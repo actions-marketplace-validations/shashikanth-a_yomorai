@@ -1,0 +1,98 @@
+Yomorai review rev_1m8p1k5en90jwjdr42c
+larkspur/shop#102  commit bbbbbbb  base aaaaaaa  (production matches the base commit)
+
+● No blocking findings - No confirmed regression or unintended change at or above the failing threshold in the 8 scenarios compared.
+
+Findings (40)
+  ID     SEVERITY  CLASSIFICATION              CATEGORY  ROUTE      VIEWPORT      OBSERVED
+  F-001  medium    ▲ Unintended change         visual    /checkout  desktop-1440  region "Order summary" moved 40px down
+  F-002  medium    ▲ Unintended change         visual    /checkout  desktop-1440  Spacing of region "Order summary" changed: margin-top 0px → 40px
+  F-003  medium    ▲ Unintended change         visual    /checkout  desktop-1440  p "Free delivery on orders over £40." moved 53px up and 80px right
+  F-004  medium    ▲ Unintended change         visual    /checkout  desktop-1440  p "Free delivery on orders over £40." (position absolute) overlaps 1 control(s) in previe…
+  F-005  medium    ▲ Unintended change         visual    /checkout  desktop-1440  p "Free delivery on orders over £40." changed size from 480×37 to 237.64×37
+  F-009  medium    ▲ Unintended change         visual    /checkout  desktop-1440  <div> moved 8px up
+  F-011  medium    ▲ Unintended change         visual    /checkout  mobile-390    p "Free delivery on orders over £40." moved 53px up and 80px right
+  F-012  medium    ▲ Unintended change         visual    /checkout  mobile-390    p "Free delivery on orders over £40." (position absolute) overlaps 1 control(s) in previe…
+  F-013  medium    ▲ Unintended change         visual    /checkout  mobile-390    p "Free delivery on orders over £40." changed size from 358×37 to 237.64×37
+  F-014  medium    ▲ Unintended change         visual    /checkout  mobile-390    region "Order summary" moved 13px up (and 1 more element with the same change)
+  F-015  medium    ▲ Unintended change         visual    /checkout  mobile-390    Spacing of region "Order summary" changed: margin-top 0px → 40px
+  F-018  medium    ▲ Unintended change         visual    /checkout  mobile-390    <div> moved 5px up
+  F-025  medium    ▲ Unintended change         visual    /checkout  desktop-1440  <main> changed size from 1440×755 to 1440×743.28
+  F-029  medium    ▲ Unintended change         visual    /checkout  mobile-390    <div> moved 8px down
+  F-032  medium    ▲ Unintended change         visual    /checkout  desktop-1440  <div> moved 8px down
+  F-006  info      ● Intended change           visual    /checkout  desktop-1440  <footer> moved 16px up
+  F-007  info      ● Intended change           visual    /checkout  desktop-1440  <footer> changed size from 1440×78 to 1440×94
+  F-008  info      ● Intended change           visual    /checkout  desktop-1440  Spacing of <footer> changed: padding-bottom 24px → 32px; padding-top 24px → 32px
+  F-016  info      ● Intended change           visual    /checkout  mobile-390    <footer> changed size from 390×107 to 390×123
+  F-017  info      ● Intended change           visual    /checkout  mobile-390    Spacing of <footer> changed: padding-bottom 24px → 32px; padding-top 24px → 32px
+  F-019  info      ● Intended change           visual    /checkout  mobile-390    Page size changed from 390×1094 to 390×1097 CSS pixels
+  F-022  info      ● Intended change           visual    /checkout  mobile-390    Page size changed from 390×1094 to 390×1097 CSS pixels
+  F-024  info      ● Intended change           visual    /checkout  mobile-390    Page size changed from 390×1094 to 390×1097 CSS pixels
+  F-026  info      ● Intended change           visual    /checkout  desktop-1440  <footer> moved 11.72px up
+  F-027  info      ● Intended change           visual    /checkout  desktop-1440  Page size changed from 1440×900 to 1440×904 CSS pixels
+  F-030  info      ● Intended change           visual    /checkout  mobile-390    Page size changed from 390×2310 to 390×2326 CSS pixels
+  F-033  info      ● Intended change           visual    /checkout  desktop-1440  Page size changed from 1440×1395 to 1440×1411 CSS pixels
+  F-035  info      ● Intended change           visual    /checkout  mobile-390    Page size changed from 390×2352 to 390×2368 CSS pixels
+  F-037  info      ● Intended change           visual    /checkout  desktop-1440  Page size changed from 1440×1023 to 1440×1039 CSS pixels
+  F-039  info      ● Intended change           visual    /checkout  mobile-390    Page size changed from 390×3740 to 390×3756 CSS pixels
+  F-010  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "10:57:00" to "10:56:45"
+  F-020  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "10:57:02" to "10:56:46"
+  F-021  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "10:57:05" to "10:56:48"
+  F-023  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "10:57:08" to "10:56:50"
+  F-028  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "10:57:11" to "10:56:51"
+  F-031  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "10:57:14" to "10:56:53"
+  F-034  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "10:57:17" to "10:56:54"
+  F-036  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "10:57:20" to "10:56:55"
+  F-038  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "10:57:22" to "10:56:57"
+  F-040  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "10:57:25" to "10:56:58"
+
+AI assessments (separate from what was observed)
+  F-001  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-002  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-003  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-004  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-005  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-009  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-011  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-012  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-013  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-014  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-015  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-018  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-025  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-029  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-032  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-006  AI assessment (fixture-reasoning-model): The footer padding change is the stated purpose of the pull request.
+  F-007  AI assessment (fixture-reasoning-model): The footer padding change is the stated purpose of the pull request.
+  F-008  AI assessment (fixture-reasoning-model): The footer padding change is the stated purpose of the pull request.
+  F-016  AI assessment (fixture-reasoning-model): The footer padding change is the stated purpose of the pull request.
+  F-017  AI assessment (fixture-reasoning-model): The footer padding change is the stated purpose of the pull request.
+  F-019  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
+  F-022  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
+  F-024  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
+  F-026  AI assessment (fixture-reasoning-model): The footer padding change is the stated purpose of the pull request.
+  F-027  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
+  F-030  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
+  F-033  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
+  F-035  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
+  F-037  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
+  F-039  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
+  F-010  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-020  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-021  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-023  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-028  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-031  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-034  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-036  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-038  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-040  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+
+Scenarios
+  8 scenarios compared in both environments; 2 not fully compared.
+  ◌ Reduced for safety (state-changing steps were not run in production)  Fill and submit: Place order  /checkout  desktop-1440  steps 6 activate a destructive control and are not executed in production
+  ◌ Reduced for safety (state-changing steps were not run in production)  Fill and submit: Place order  /checkout  mobile-390    steps 6 activate a destructive control and are not executed in production
+
+Ignored runtime events: 0   Masked regions: 2   Test candidates: 0
+Cost: $0.1516
+Exit code: 0 (no findings at or above the failing threshold)

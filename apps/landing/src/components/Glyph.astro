@@ -1,0 +1,12 @@
+---
+// Classification glyphs: shape carries the meaning, colour only repeats it.
+interface Props { kind: 'circle' | 'triangle' | 'square' | 'ring' | 'approx' | string }
+const { kind } = Astro.props;
+---
+<svg viewBox="0 0 10 10" aria-hidden="true" focusable="false">
+  {kind === 'circle' && <circle cx="5" cy="5" r="4.2" fill="currentColor" />}
+  {kind === 'triangle' && <path d="M5 .8 9.6 9.2H.4Z" fill="currentColor" />}
+  {kind === 'square' && <rect x="1" y="1" width="8" height="8" fill="currentColor" />}
+  {kind === 'ring' && <circle cx="5" cy="5" r="3.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-dasharray="1.6 1.4" />}
+  {kind === 'approx' && <path d="M.6 3.8c1.6-1.6 2.9-1.6 4.4 0s2.8 1.6 4.4 0M.6 7.4c1.6-1.6 2.9-1.6 4.4 0s2.8 1.6 4.4 0" fill="none" stroke="currentColor" stroke-width="1.3" />}
+</svg>

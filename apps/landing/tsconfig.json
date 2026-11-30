@@ -1,0 +1,12 @@
+{
+  "extends": "astro/tsconfigs/strict",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact",
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
+    "types": ["astro/client"]
+  },
+  "include": ["src", "tests", "scripts", "*.ts", "*.mjs"],
+  "exclude": ["dist", "node_modules"]
+}

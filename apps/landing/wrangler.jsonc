@@ -1,0 +1,11 @@
+{
+  // Static-assets deployment: `pnpm --filter @yomorai/landing build && wrangler deploy` from this directory.
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "yomorai-landing",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page",
+    "html_handling": "auto-trailing-slash"
+  }
+}

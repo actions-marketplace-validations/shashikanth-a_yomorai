@@ -1,0 +1,208 @@
+{
+ "description": "Everything the landing page shows about a review was exported from these local reviews of the sample application (apps/sample-app) by the engine in this repository.",
+ "generatedAt": "2026-11-30T10:58:26.697Z",
+ "generator": "apps/landing/scripts/build-evidence.ts",
+ "review": {
+  "id": "rev_1m8p1k5en90jwjdr42c",
+  "variant": "visual-regression",
+  "repository": "larkspur/shop",
+  "pr": {
+   "number": 102,
+   "title": "Tidy footer spacing",
+   "author": "dev-ada"
+  },
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "conclusion": "success",
+  "findings": 40,
+  "evidenceItems": 277,
+  "reportGeneratedAt": "2026-11-30T10:57:34.017Z",
+  "costUsd": 0.15157291518500002
+ },
+ "notes": [
+  "Production is the sample application baseline and the preview is the \"visual-regression\" variant, both served on the loopback interface and captured with local Chromium.",
+  "The commit SHAs are the fixed identifiers the local review helper assigns to the two builds (verification/e2e/review.ts); the sample application has no public repository.",
+  "Model proposals came from the repository's authored evaluation fixture (fixtures/variants/visual-regression/model.json), not from a live model. Classifications were decided by the deterministic gate.",
+  "delta.png is derived at export time from the two stored screenshots (per-pixel colour distance, the metric the visual analysis uses) so the tolerance control can be shown; crops are cut from the stored screenshots.",
+  "Performance (Lighthouse) measurement: not configured for this run."
+ ],
+ "evidence": [
+  {
+   "file": "evidence/production.png",
+   "role": "pixels plate, production",
+   "evidenceId": "ev_1m8p1kp23w73hs4jk51",
+   "kind": "screenshot",
+   "sha256": "60e0fd7a06d5aa178d3de4d8f7e9d2b9e2ff73ebc6068c58310cf528dc7179aa",
+   "bytes": 51076,
+   "environment": "production",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-visit-checkout-desktop-1440",
+   "checkpoint": "final",
+   "capturedAt": "2026-11-30T10:57:00.993Z",
+   "browser": "local-chromium 159.0.8154.6"
+  },
+  {
+   "file": "evidence/preview.png",
+   "role": "pixels plate, preview",
+   "evidenceId": "ev_1m8p1k7dxxs77byf2kg",
+   "kind": "screenshot",
+   "sha256": "3cc82c59947b7ad4e82d9a04c3858df456ac277bba04e1a097906ff97da0ac9a",
+   "bytes": 50378,
+   "environment": "preview",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-visit-checkout-desktop-1440",
+   "checkpoint": "final",
+   "capturedAt": "2026-11-30T10:56:46.010Z",
+   "browser": "local-chromium 159.0.8154.6"
+  },
+  {
+   "file": "evidence/diff-mask.png",
+   "role": "diff mask written by the visual analysis",
+   "evidenceId": "ev_1m8p1mh0mjwd40q4wsx",
+   "kind": "diff_mask",
+   "sha256": "133d77d85ffb83101f3cd50f9a747ecf32cc62cbd756876e341b221322553abf",
+   "bytes": 17306,
+   "environment": "preview",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-visit-checkout-desktop-1440",
+   "checkpoint": "final",
+   "capturedAt": "2026-11-30T10:57:28.598Z",
+   "browser": "engine n/a"
+  },
+  {
+   "file": "evidence/production-dom.json",
+   "role": "DOM plate, production",
+   "evidenceId": "ev_1m8p1kp25dvdb9zsfen",
+   "kind": "dom_snapshot",
+   "sha256": "b6234cb42aa393aa5b9a446314d3b8a07aef327f39a31988e5ec3ab7535dec6e",
+   "bytes": 49154,
+   "environment": "production",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-visit-checkout-desktop-1440",
+   "checkpoint": "final",
+   "capturedAt": "2026-11-30T10:57:00.993Z",
+   "browser": "local-chromium 159.0.8154.6"
+  },
+  {
+   "file": "evidence/preview-dom.json",
+   "role": "DOM plate, preview",
+   "evidenceId": "ev_1m8p1k7e1zxkp3104m3",
+   "kind": "dom_snapshot",
+   "sha256": "53bebc1afb99c720049957fbadeac33821819d081dbd286958768f856335a7bf",
+   "bytes": 49160,
+   "environment": "preview",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-visit-checkout-desktop-1440",
+   "checkpoint": "final",
+   "capturedAt": "2026-11-30T10:56:46.010Z",
+   "browser": "local-chromium 159.0.8154.6"
+  },
+  {
+   "file": "evidence/production-ax.json",
+   "role": "accessibility plate, production",
+   "evidenceId": "ev_1m8p1kp25mps39nkpbm",
+   "kind": "ax_tree",
+   "sha256": "457f4b05efbdbb7631afa1a83e85116c31e0a83de0cc82f975bba405a5280425",
+   "bytes": 5635,
+   "environment": "production",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-visit-checkout-desktop-1440",
+   "checkpoint": "final",
+   "capturedAt": "2026-11-30T10:57:00.993Z",
+   "browser": "local-chromium 159.0.8154.6"
+  },
+  {
+   "file": "evidence/preview-ax.json",
+   "role": "accessibility plate, preview",
+   "evidenceId": "ev_1m8p1k7e27q86jkt540",
+   "kind": "ax_tree",
+   "sha256": "e1f8b3c573d46558f5387aa0eb5993dca8e71bfda4ed805b5dc9470a041c8abf",
+   "bytes": 5631,
+   "environment": "preview",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-visit-checkout-desktop-1440",
+   "checkpoint": "final",
+   "capturedAt": "2026-11-30T10:56:46.010Z",
+   "browser": "local-chromium 159.0.8154.6"
+  },
+  {
+   "file": "evidence/production-resources.json",
+   "role": "performance plate, production",
+   "evidenceId": "ev_1m8p1kp26t778fgbejy",
+   "kind": "resource_timing",
+   "sha256": "e31c8b819ac148665a94cc7aa2b176e0823893e94c7e8de4686d51170cef130b",
+   "bytes": 604,
+   "environment": "production",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-visit-checkout-desktop-1440",
+   "checkpoint": "final",
+   "capturedAt": "2026-11-30T10:57:00.993Z",
+   "browser": "local-chromium 159.0.8154.6"
+  },
+  {
+   "file": "evidence/preview-resources.json",
+   "role": "performance plate, preview",
+   "evidenceId": "ev_1m8p1k7e3kt2sb2d15z",
+   "kind": "resource_timing",
+   "sha256": "2dda098a15c373d85c2f8bdc02d8055c8908c46c7dee59a9edcb0bb58e33ad7c",
+   "bytes": 634,
+   "environment": "preview",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-visit-checkout-desktop-1440",
+   "checkpoint": "final",
+   "capturedAt": "2026-11-30T10:56:46.010Z",
+   "browser": "local-chromium 159.0.8154.6"
+  }
+ ],
+ "derived": [
+  {
+   "file": "evidence/delta.png",
+   "sha256": "e15af8b27b2519e52bfb15cc4d90be5098f4666051b7b580e91c2fa222f06aa8",
+   "from": [
+    "ev_1m8p1kp23w73hs4jk51",
+    "ev_1m8p1k7dxxs77byf2kg"
+   ]
+  }
+ ],
+ "otherReviews": [
+  {
+   "variant": "a11y-regression",
+   "reviewId": "rev_1m8p1mpz2h4ve70y389",
+   "pr": {
+    "number": 104,
+    "title": "Use icon for dialog close button"
+   },
+   "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "conclusion": "failure",
+   "findings": 17,
+   "generatedAt": "2026-11-30T10:58:00.138Z"
+  },
+  {
+   "variant": "functional-regression",
+   "reviewId": "rev_1m8p1ng9nhvzasmfn9m",
+   "pr": {
+    "number": 103,
+    "title": "Refactor filters dialog state"
+   },
+   "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "conclusion": "failure",
+   "findings": 19,
+   "generatedAt": "2026-11-30T10:58:13.619Z"
+  },
+  {
+   "variant": "runtime-error",
+   "reviewId": "rev_1m8p1nxek8p2sfe30rp",
+   "pr": {
+    "number": 106,
+    "title": "Show recently viewed products"
+   },
+   "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "conclusion": "failure",
+   "findings": 13,
+   "generatedAt": "2026-11-30T10:58:26.672Z"
+  }
+ ]
+}

@@ -1,0 +1,312 @@
+[
+ {
+  "variant": "a11y-regression",
+  "pr": {
+   "number": 104,
+   "title": "Use icon for dialog close button"
+  },
+  "reviewId": "rev_1m8p1mpz2h4ve70y389",
+  "id": "F-003",
+  "category": "accessibility",
+  "kind": "axe_violation",
+  "classification": "confirmed_regression",
+  "severity": "high",
+  "confidence": 0.9,
+  "route": "/products",
+  "viewport": "desktop-1440",
+  "scenarioId": "sc-visit-products-desktop-1440",
+  "checkpoint": "final",
+  "intentRef": "none",
+  "summary": "New accessibility violation color-contrast (serious) at .result-count: Elements must meet minimum color contrast ratio thresholds (and 18 more elements with the same change)",
+  "explanation": "New accessibility violation color-contrast (serious) at .result-count: Elements must meet minimum color contrast ratio thresholds (and 18 more elements with the same change)",
+  "recommendedAction": "Fix before merging, or state in the pull request that this change is intended.",
+  "region": null,
+  "selector": ".result-count",
+  "environmentalCause": null,
+  "rules": [
+   "deterministic_failure"
+  ],
+  "proposed": "confirmed_regression",
+  "evidence": {
+   "production": 8,
+   "preview": 8
+  }
+ },
+ {
+  "variant": "a11y-regression",
+  "pr": {
+   "number": 104,
+   "title": "Use icon for dialog close button"
+  },
+  "reviewId": "rev_1m8p1mpz2h4ve70y389",
+  "id": "F-001",
+  "category": "visual",
+  "kind": "colour_change",
+  "classification": "unintended_change",
+  "severity": "medium",
+  "confidence": 0.75,
+  "route": "/products",
+  "viewport": "desktop-1440",
+  "scenarioId": "sc-visit-products-desktop-1440",
+  "checkpoint": "final",
+  "intentRef": "none",
+  "summary": "Colour of p \"8 products\" changed: color rgb(90, 98, 114) → rgb(163, 169, 180) (and 20 more elements with the same change)",
+  "explanation": "Colour of p \"8 products\" changed: color rgb(90, 98, 114) → rgb(163, 169, 180) (and 20 more elements with the same change)",
+  "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
+  "region": {
+   "x": 196,
+   "y": 255,
+   "width": 1048,
+   "height": 24
+  },
+  "selector": "[data-testid=\"result-count\"]",
+  "environmentalCause": null,
+  "rules": [],
+  "proposed": "unintended_change",
+  "evidence": {
+   "production": 16,
+   "preview": 24
+  }
+ },
+ {
+  "variant": "a11y-regression",
+  "pr": {
+   "number": 104,
+   "title": "Use icon for dialog close button"
+  },
+  "reviewId": "rev_1m8p1mpz2h4ve70y389",
+  "id": "F-008",
+  "category": "dom",
+  "kind": "structure_change",
+  "classification": "intended_change",
+  "severity": "info",
+  "confidence": 0.6,
+  "route": "/products",
+  "viewport": "desktop-1440",
+  "scenarioId": "sc-control-products-open-filters-desktop-1440",
+  "checkpoint": "activated",
+  "intentRef": "I-15",
+  "summary": "0 non-semantic element(s) removed and 1 added in preview",
+  "explanation": "0 non-semantic element(s) removed and 1 added in preview",
+  "recommendedAction": "No action needed; this matches the stated intent.",
+  "region": null,
+  "selector": null,
+  "environmentalCause": null,
+  "rules": [
+   "intent_ref_accepted"
+  ],
+  "proposed": "intended_change",
+  "evidence": {
+   "production": 1,
+   "preview": 1
+  }
+ },
+ {
+  "variant": "functional-regression",
+  "pr": {
+   "number": 103,
+   "title": "Refactor filters dialog state"
+  },
+  "reviewId": "rev_1m8p1ng9nhvzasmfn9m",
+  "id": "F-016",
+  "category": "functional",
+  "kind": "broken_modal",
+  "classification": "confirmed_regression",
+  "severity": "high",
+  "confidence": 0.95,
+  "route": "/products",
+  "viewport": "desktop-1440",
+  "scenarioId": "sc-control-products-open-filters-desktop-1440",
+  "checkpoint": "final",
+  "intentRef": "none",
+  "summary": "step 1 (click role=button[name=\"Open filters\"]) leaves a dialog open in production and no dialog in preview",
+  "explanation": "step 1 (click role=button[name=\"Open filters\"]) leaves a dialog open in production and no dialog in preview",
+  "recommendedAction": "Fix before merging, or state in the pull request that this change is intended.",
+  "region": null,
+  "selector": "role=button[name=\"Open filters\"]",
+  "environmentalCause": null,
+  "rules": [
+   "deterministic_failure"
+  ],
+  "proposed": "confirmed_regression",
+  "evidence": {
+   "production": 1,
+   "preview": 1
+  }
+ },
+ {
+  "variant": "functional-regression",
+  "pr": {
+   "number": 103,
+   "title": "Refactor filters dialog state"
+  },
+  "reviewId": "rev_1m8p1ng9nhvzasmfn9m",
+  "id": "F-002",
+  "category": "visual",
+  "kind": "missing_element",
+  "classification": "unintended_change",
+  "severity": "low",
+  "confidence": 0.7,
+  "route": "/products",
+  "viewport": "desktop-1440",
+  "scenarioId": "sc-control-products-open-filters-desktop-1440",
+  "checkpoint": "activated",
+  "intentRef": "none",
+  "summary": "After the failed interaction: <div> is visible in production and absent in preview",
+  "explanation": "After the failed interaction: <div> is visible in production and absent in preview",
+  "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
+  "region": {
+   "x": 0,
+   "y": 0,
+   "width": 1440,
+   "height": 900
+  },
+  "selector": "body/div[1]/main[1]/div[1]/div[2]",
+  "environmentalCause": null,
+  "rules": [],
+  "proposed": "unintended_change",
+  "evidence": {
+   "production": 4,
+   "preview": 6
+  }
+ },
+ {
+  "variant": "functional-regression",
+  "pr": {
+   "number": 103,
+   "title": "Refactor filters dialog state"
+  },
+  "reviewId": "rev_1m8p1ng9nhvzasmfn9m",
+  "id": "F-003",
+  "category": "dom",
+  "kind": "missing_control",
+  "classification": "unintended_change",
+  "severity": "low",
+  "confidence": 0.7,
+  "route": "/products",
+  "viewport": "desktop-1440",
+  "scenarioId": "sc-control-products-open-filters-desktop-1440",
+  "checkpoint": "activated",
+  "intentRef": "none",
+  "summary": "After the failed interaction: Control button \"Close dialog\" is present in production and absent in preview",
+  "explanation": "After the failed interaction: Control button \"Close dialog\" is present in production and absent in preview",
+  "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
+  "region": {
+   "x": 852,
+   "y": 340,
+   "width": 44,
+   "height": 44
+  },
+  "selector": "body/div[1]/main[1]/div[1]/div[2]/div[1]/div[1]/button[1]",
+  "environmentalCause": null,
+  "rules": [],
+  "proposed": "unintended_change",
+  "evidence": {
+   "production": 2,
+   "preview": 2
+  }
+ },
+ {
+  "variant": "functional-regression",
+  "pr": {
+   "number": 103,
+   "title": "Refactor filters dialog state"
+  },
+  "reviewId": "rev_1m8p1ng9nhvzasmfn9m",
+  "id": "F-012",
+  "category": "accessibility",
+  "kind": "focus_stop_removed",
+  "classification": "unintended_change",
+  "severity": "low",
+  "confidence": 0.7,
+  "route": "/products",
+  "viewport": "desktop-1440",
+  "scenarioId": "sc-control-products-open-filters-desktop-1440",
+  "checkpoint": "final",
+  "intentRef": "none",
+  "summary": "After the failed interaction: Focus stop input \"Kitchen\" is reachable by keyboard in production and not in preview",
+  "explanation": "After the failed interaction: Focus stop input \"Kitchen\" is reachable by keyboard in production and not in preview",
+  "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
+  "region": null,
+  "selector": "body/div[1]/main[1]/div[1]/div[2]/div[1]/fieldset[1]/label[1]/input[1]",
+  "environmentalCause": null,
+  "rules": [],
+  "proposed": "unintended_change",
+  "evidence": {
+   "production": 1,
+   "preview": 1
+  }
+ },
+ {
+  "variant": "runtime-error",
+  "pr": {
+   "number": 106,
+   "title": "Show recently viewed products"
+  },
+  "reviewId": "rev_1m8p1nxek8p2sfe30rp",
+  "id": "F-002",
+  "category": "runtime",
+  "kind": "introduced_console_error",
+  "classification": "confirmed_regression",
+  "severity": "high",
+  "confidence": 0.9,
+  "route": "/products",
+  "viewport": "desktop-1440",
+  "scenarioId": "sc-visit-products-desktop-1440",
+  "checkpoint": "final",
+  "intentRef": "none",
+  "summary": "New console error in preview at /api/recent, step 0: Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "explanation": "New console error in preview at /api/recent, step 0: Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "recommendedAction": "Fix before merging, or state in the pull request that this change is intended.",
+  "region": null,
+  "selector": null,
+  "environmentalCause": null,
+  "rules": [
+   "deterministic_failure"
+  ],
+  "proposed": "confirmed_regression",
+  "evidence": {
+   "production": 1,
+   "preview": 1
+  }
+ },
+ {
+  "variant": "runtime-error",
+  "pr": {
+   "number": 106,
+   "title": "Show recently viewed products"
+  },
+  "reviewId": "rev_1m8p1nxek8p2sfe30rp",
+  "id": "F-001",
+  "category": "dom",
+  "kind": "text_change",
+  "classification": "environmental_difference",
+  "severity": "info",
+  "confidence": 0.9,
+  "route": "/products",
+  "viewport": "desktop-1440",
+  "scenarioId": "sc-visit-products-desktop-1440",
+  "checkpoint": "final",
+  "intentRef": "none",
+  "summary": "Text of [data-testid=\"now\"] changed from \"10:58:18\" to \"10:58:14\"",
+  "explanation": "Text of [data-testid=\"now\"] changed from \"10:58:18\" to \"10:58:14\"",
+  "recommendedAction": "No action needed; this difference does not come from the pull request.",
+  "region": {
+   "x": 1184,
+   "y": 975.8,
+   "width": 60,
+   "height": 17
+  },
+  "selector": "[data-testid=\"now\"]",
+  "environmentalCause": "masked_dynamic",
+  "rules": [
+   "environmental_cause:masked_dynamic",
+   "proposal_overridden:inconclusive"
+  ],
+  "proposed": "inconclusive",
+  "evidence": {
+   "production": 1,
+   "preview": 1
+  }
+ }
+]

@@ -5,7 +5,15 @@
   "license": "MIT",
   "private": true,
   "type": "module",
-  "scripts": {},
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "evidence": "tsx --tsconfig ../../tsconfig.json scripts/build-evidence.ts && astro build && tsx scripts/render-stills.ts && astro build",
+    "stills": "astro build && tsx scripts/render-stills.ts && astro build",
+    "test": "astro build && playwright test",
+    "lighthouse": "tsx scripts/lighthouse.ts"
+  },
   "dependencies": {
     "@astrojs/preact": "^6.1.6",
     "astro": "^7.4.13",

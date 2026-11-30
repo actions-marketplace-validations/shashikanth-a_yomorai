@@ -1,0 +1,23 @@
+---
+// A still rendered from the live scene (scripts/render-stills.ts). It is the first paint of every
+// 3D stage and the whole of the reduced-motion, no-WebGL and Save-Data path.
+// `paint` draws it into a canvas after first paint, so that the hero's H1 stays the LCP element.
+import { still, STILLS } from '../lib/data';
+interface Props { name: (typeof STILLS)[number]; alt: string; class?: string; eager?: boolean; paint?: boolean }
+const { name, alt, eager = false, paint = false } = Astro.props;
+const s = still(name);
+if (!s && !process.env.LANDING_BOOTSTRAP) throw new Error(`[landing] still "${name}" is missing. Run \`pnpm --filter @yomorai/landing stills\`.`);
+const cls = Astro.props.class ?? 'still';
+---
+{s && paint && (
+  <>
+    <canvas class={cls} width={s.width} height={s.height} role="img" aria-label={alt} data-still={'/' + s.src} data-still-avif={s.avif ? '/' + s.avif : undefined}></canvas>
+    <noscript><img class={cls} src={'/' + s.src} width={s.width} height={s.height} alt={alt} /></noscript>
+  </>
+)}
+{s && !paint && (
+  <picture>
+    {s.avif && <source srcset={'/' + s.avif} type="image/avif" />}
+    <img class={cls} src={'/' + s.src} width={s.width} height={s.height} alt={alt} loading={eager ? 'eager' : 'lazy'} decoding="async" />
+  </picture>
+)}
