@@ -68,7 +68,7 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 - [ ] 9.1 Implement `BrowserProvider` for local Playwright and Browser Run (`@cloudflare/playwright`), per-execution contexts (service workers blocked, determinism controls, readiness waits), browser-version capture, launch retry, account-level limiter DO [BROWSER-001, BROWSER-002, BROWSER-003, BROWSER-006, LIFE-005]; verify the same scenario fixture runs on both providers in the adapter conformance suite
 - [x] 9.2 Implement fail-closed production guard (method allowlist, WebSocket blocking, form submission blocking, probe check) navigation allowlist, and an executor that holds no GitHub or orchestration credentials and exposes no privileged page bindings [SCEN-003, BROWSER-007, BROWSER-008]; verify adversarial e2e tests against sample-app POST, fetch, sendBeacon, form submit, WebSocket, redirect, and a page calling the Yomorai API
 - [x] 9.3 Implement evidence capture (screenshot with height cap, DOM snapshot with geometry/styles, AX tree, focus order, console/pageerror/network, resource timing) with full metadata and content hashes [BROWSER-004, BROWSER-005]; verify capture tests assert every evidence kind or a recorded reason
-- [ ] 9.4 Build `apps/perf-runner` (Node Lighthouse, interleaved runs, presets, timespan INP) as Container image and in-process library; implement gated `cdp-browser-run` option with comparability conformance test [PERF-001, PERF-002, PERF-005]; verify runner produces metrics for sample-app and the CDP option is enabled only if its conformance test passes (result documented)
+- [x] 9.4 Build `apps/perf-runner` (Node Lighthouse, interleaved runs, presets, timespan INP) as Container image and in-process library; implement gated `cdp-browser-run` option with comparability conformance test [PERF-001, PERF-002, PERF-005]; verify runner produces metrics for sample-app and the CDP option is enabled only if its conformance test passes (result documented)
 - [x] 9.5 Isolation conformance: fast-check against `isolation` model plus e2e test running two PR executions concurrently checking no cookie/storage leakage [BROWSER-006, AUTH-006, VERIFY-004]; verify both pass
 
 ## 10. Storage, evidence and audit
@@ -93,14 +93,14 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 - [x] 13.1 Implement visual diff (pixelmatch tiles, masks, dynamic detectors, geometry/style diffs, region output) [VISUAL-001..003]; verify against sample-app intended-change and regression fixtures and the noise-only fixture producing no difference
 - [x] 13.2 Implement visual description via `visual` model with evidence-reference resolution [VISUAL-004, VISUAL-005]; verify hallucinated-reference fixture is rejected
 - [x] 13.3 Implement DOM and AX-tree diff, focus-order diff and axe-core new/resolved/persisting classification with raw results stored [DOM-001..004]; verify accessibility-regression fixture yields `broken_accessible_name` and new `color-contrast`
-- [ ] 13.4 Implement performance comparison (medians, spread-aware thresholds, incomparable handling) [PERF-003, PERF-004]; verify noisy, missing and regression fixtures
+- [x] 13.4 Implement performance comparison (medians, spread-aware thresholds, incomparable handling) [PERF-003, PERF-004]; verify noisy, missing and regression fixtures
 - [x] 13.5 Implement runtime normalization, introduced/resolved detection and explicit ignore rules with counts [RUNTIME-001..003]; verify runtime-error fixture and suppression test
 
 ## 14. Classification and reporting
 
 - [x] 14.1 Implement classification proposal via reasoning model and deterministic gate (vocabulary, evidence completeness, intent reference, severity proportionality, evidence gaps, no-claims-without-execution, resolvable explanation references, recorded environmental causes, unexplained-difference rules, double production capture for self-variance) [CLASS-001..011]; verify unit tests per rule and conformance against `classification` model
 - [ ] 14.2 Implement consolidated report model and renderers (JSON, Markdown for GitHub with escaping, HTML summary) [GH-002, GH-003, CLASS-006]; verify snapshot tests and an injection fixture rendering inert
-- [ ] 14.3 Run golden-fixture evaluation: each sample-app variant produces its expected classifications using recorded model responses [CLASS-003, INTENT-001]; verify evaluation passes in CI
+- [x] 14.3 Run golden-fixture evaluation: each sample-app variant produces its expected classifications using recorded model responses [CLASS-003, INTENT-001]; verify evaluation passes in CI
 
 ## 15. Test generation
 
@@ -109,8 +109,8 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 
 ## 16. Authentication profiles
 
-- [ ] 16.1 Implement encrypted profile storage (AES-256-GCM, AAD binding), scripted login flows, storage-state handling, origin-bound cookie application [AUTH-001, AUTH-004, AUTH-006]; verify crypto tests and a secret-scan over all logs/evidence/reports after an authenticated sample-app review
-- [ ] 16.2 Implement challenge detection (CAPTCHA/MFA) and human-assisted pause/resume with timeout [AUTH-002, AUTH-003]; verify e2e test with sample-app MFA page pausing and resuming, and timeout path
+- [x] 16.1 Implement encrypted profile storage (AES-256-GCM, AAD binding), scripted login flows, storage-state handling, origin-bound cookie application [AUTH-001, AUTH-004, AUTH-006]; verify crypto tests and a secret-scan over all logs/evidence/reports after an authenticated sample-app review
+- [x] 16.2 Implement challenge detection (CAPTCHA/MFA) and human-assisted pause/resume with timeout [AUTH-002, AUTH-003]; verify e2e test with sample-app MFA page pausing and resuming, and timeout path
 
 ## 17. Cloudflare orchestration and GitHub integration
 

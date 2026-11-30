@@ -1,0 +1,63 @@
+{
+  "note": "Authored responses in the shape a reasoning model returns. They are not recordings of a live model: no model credentials were available when these fixtures were written. They let the pipeline and the classification gate be exercised deterministically in CI.",
+  "intent": {
+    "summary": "Adds the winter campaign banner to the home and pricing pages.",
+    "items": [
+      {
+        "kind": "expected_visual_change",
+        "statement": "A seasonal banner appears above the page heading on the home page and the pricing page",
+        "basis": "description",
+        "routes": [],
+        "components": [],
+        "categories": [
+          "visual",
+          "dom"
+        ]
+      }
+    ],
+    "uncertainty": {
+      "level": "low",
+      "reasons": [],
+      "openQuestions": []
+    },
+    "speculativeRoutes": []
+  },
+  "classify": [
+    {
+      "match": {
+        "category": "performance"
+      },
+      "classification": "confirmed_regression",
+      "severity": "high",
+      "confidence": 0.9,
+      "explanation": "The page became measurably heavier or slower."
+    },
+    {
+      "match": {
+        "category": "visual"
+      },
+      "classification": "intended_change",
+      "intent": "seasonal banner",
+      "severity": "low",
+      "confidence": 0.8,
+      "explanation": "The banner and the content it pushes down."
+    },
+    {
+      "match": {
+        "category": "dom"
+      },
+      "classification": "intended_change",
+      "intent": "seasonal banner",
+      "severity": "info",
+      "confidence": 0.8,
+      "explanation": "Markup of the banner."
+    },
+    {
+      "match": {},
+      "classification": "inconclusive",
+      "severity": "low",
+      "confidence": 0.4,
+      "explanation": "Not enough information."
+    }
+  ]
+}

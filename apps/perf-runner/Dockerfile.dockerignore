@@ -1,0 +1,16 @@
+# Root dotfiles and dot-directories (local settings, environment files, VCS data) stay out of the image.
+.*
+!.npmrc
+**/node_modules
+**/dist
+**/.wrangler
+**/.astro
+**/.turbo
+**/.env
+**/.env.*
+**/.dev.vars
+docs
+formal
+fixtures
+verification
+openspec

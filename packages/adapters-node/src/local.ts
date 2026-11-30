@@ -97,6 +97,7 @@ export async function createLocalEngine(o: LocalEngineOptions): Promise<LocalEng
     complete: async (id, opts) => coordinator.complete(id, opts),
     setPartial: async (id) => coordinator.setPartial(id),
     awaitHumanAuth: async (id) => coordinator.awaitHumanAuth(id),
+    resumeFromHumanAuth: async (id, actor) => coordinator.resumeFromHumanAuth(id, actor),
   };
   const ledgerPort: LedgerPort = {
     reserve: async (i) => ledger.reserve(i),

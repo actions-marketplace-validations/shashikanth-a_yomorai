@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BrowserProvider } from '@yomorai/core';
 import { Finding, ReviewReport, severityAtLeast, type Severity } from '@yomorai/schemas';
 import { createLogger, memorySink } from '@yomorai/telemetry';
+import { lighthousePerformanceProvider } from '../../apps/perf-runner/src/lighthouse.ts';
 import { localChromiumProvider } from '../../packages/adapters-node/src/browser.ts';
 import { fixtureModel } from './fixture-model.ts';
 import { reviewVariant, type VariantReview } from './review.ts';
@@ -152,6 +153,33 @@ describe('golden evaluation of the sample application', () => {
     // Production stops before the submission: the control is destructive by name, and preview showed the request it sends.
     expect(report.scenarios.some((s) => s.productionStopBefore !== null && s.sources.includes('discovered_form'))).toBe(true);
   });
+
+  it('[PERF-001, PERF-003, PERF-004] a heavier, slower page is a confirmed performance regression, measured by Lighthouse in both environments', async () => {
+    const expected = expectedOf('perf-regression');
+    const r = await reviewVariant('perf-regression', {
+      browser,
+      models: { reasoning: fixtureModel('perf-regression') },
+      performance: lighthousePerformanceProvider(),
+      only: { routes: ['/pricing'], categories: ['performance', 'visual'] },
+      config: { routes: { framework: 'react-router', include: [{ path: '/pricing', performance: true }] }, analysis: { performance: { runs: 3 } } },
+    });
+    open.push(r);
+    expect(r.outcome.status, r.outcome.reason).toBe('succeeded');
+    const report = ReviewReport.parse(r.outcome.report);
+    check(report, expected);
+    const comparisons = report.performance.filter((c) => c.route === '/pricing');
+    expect(comparisons.map((c) => c.formFactor).sort()).toEqual(['desktop', 'mobile']);
+    for (const metric of ['transferBytes', 'imageBytes']) {
+      const m = comparisons[0]!.metrics.find((x) => x.metric === metric)!;
+      expect(m.verdict, metric).toBe('regression');
+      expect(m.production.values.filter((v) => v !== null)).toHaveLength(3);
+      expect(m.delta!).toBeGreaterThan(1_000_000);
+    }
+    // INP is not estimated from a navigation run.
+    expect(comparisons[0]!.metrics.find((x) => x.metric === 'inp')!.verdict).toBe('not_measured');
+    expect(report.categories.performance).toEqual({ status: 'completed' });
+    expect(report.categories.dom).toEqual({ status: 'not_requested' });
+  }, 600_000);
 
   it('[MODEL-002, CLASS-011] without any model, deterministic failures are still reported and nothing is called intended', async () => {
     const { report } = await review('functional-regression', { models: false });

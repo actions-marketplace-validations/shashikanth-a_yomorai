@@ -11,6 +11,8 @@ export interface EngineCoordinator extends CoordinatorPort {
   complete(reviewId: string, opts?: { partial?: boolean }): Promise<OpResult>;
   setPartial(reviewId: string): Promise<void>;
   awaitHumanAuth(reviewId: string): Promise<OpResult>;
+  /** The human finished the login; the review continues (AUTH-002). */
+  resumeFromHumanAuth(reviewId: string, actor: string): Promise<OpResult>;
 }
 
 export interface LedgerPort {
