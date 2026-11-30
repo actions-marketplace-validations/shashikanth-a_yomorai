@@ -1,0 +1,14 @@
+{
+  "id": 9001,
+  "node_id": "R_kgDOFixture",
+  "name": "shop",
+  "full_name": "acme/shop",
+  "private": false,
+  "owner": { "login": "acme", "id": 2001, "type": "Organization", "site_admin": false },
+  "html_url": "https://github.com/acme/shop",
+  "fork": false,
+  "default_branch": "main",
+  "visibility": "public",
+  "archived": false,
+  "disabled": false
+}

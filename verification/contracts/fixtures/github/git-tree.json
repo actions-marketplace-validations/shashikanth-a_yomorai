@@ -1,0 +1,13 @@
+{
+  "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "url": "https://api.github.com/repos/acme/shop/git/trees/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "tree": [
+    { "path": ".github", "mode": "040000", "type": "tree", "sha": "6666666666666666666666666666666666666661" },
+    { "path": ".github/yomorai.yml", "mode": "100644", "type": "blob", "sha": "5555555555555555555555555555555555555555", "size": 44 },
+    { "path": "apps", "mode": "040000", "type": "tree", "sha": "6666666666666666666666666666666666666662" },
+    { "path": "apps/web/src/components/Button.tsx", "mode": "100644", "type": "blob", "sha": "1111111111111111111111111111111111111111", "size": 812 },
+    { "path": "apps/web/src/routes/checkout.tsx", "mode": "100644", "type": "blob", "sha": "2222222222222222222222222222222222222222", "size": 1933 },
+    { "path": "vendor/ui", "mode": "160000", "type": "commit", "sha": "7777777777777777777777777777777777777777" }
+  ],
+  "truncated": false
+}

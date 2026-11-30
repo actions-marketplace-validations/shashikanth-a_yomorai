@@ -1,0 +1,781 @@
+/**
+ * Storage contract: one suite, run against every metadata backend (SQLite in
+ * memory, SQLite on a file that is reopened, and the D1 driver on a D1
+ * look-alike) and every blob backend (memory, filesystem, R2 look-alike).
+ */
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { BlobStore } from '@yomorai/core';
+import { RepoConfig, YomoraiError, type AuditInput } from '@yomorai/schemas';
+import { sha256Hex } from '@yomorai/security';
+import {
+  assertSchemaCurrent, EXPECTED_SCHEMA_VERSION, evidenceExpiredAt, expireEvidence, expiryFor, exportReview, MemoryBlobStore, MIGRATIONS,
+  putVerified, readTar, readVerified, SqlMetadataStore, verifyExport,
+  type MemoryBlobObject, type Migration, type SqlDriver,
+} from '@yomorai/storage';
+import { d1Driver, type D1DatabaseLike, type D1PreparedStatementLike, type D1ResultLike } from '../../packages/adapters-cloudflare/src/storage/d1.ts';
+import { R2BlobStore, type R2BucketLike, type R2PutOptionsLike } from '../../packages/adapters-cloudflare/src/storage/r2.ts';
+import { FileBlobStore } from '../../packages/adapters-node/src/storage/file-blob-store.ts';
+import { nodeSqliteDriver } from '../../packages/adapters-node/src/storage/sqlite.ts';
+import { sampleConfig } from '../../packages/schemas/src/testing.ts';
+import {
+  bytesOf, DAY_MS, sampleCandidate, sampleEvidence, sampleFinding, sampleIntent, sampleReport, sampleReview, sampleScenario, sampleUsage, T0, T0_MS,
+} from '../../packages/storage/src/testing.ts';
+
+/* ------------------------------------------------------------ helpers */
+
+const clockAt = (ms: number) => ({ t: ms, now(): number { return this.t; } });
+
+async function codeOf(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise;
+  } catch (error) {
+    return error instanceof YomoraiError ? error.code : `unexpected: ${String(error)}`;
+  }
+  return 'no error';
+}
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+function indexOfBytes(haystack: Uint8Array, needle: Uint8Array): number {
+  outer: for (let i = 0; i <= haystack.length - needle.length; i++) {
+    for (let j = 0; j < needle.length; j++) if (haystack[i + j] !== needle[j]) continue outer;
+    return i;
+  }
+  return -1;
+}
+
+const auditInput = (over: Partial<AuditInput> = {}): AuditInput => ({
+  actor: { type: 'user', id: 'maint-mia' },
+  action: 'approval_granted',
+  target: { repository: 'acme/shop', prNumber: 7, sha: 'b'.repeat(40), reviewId: 'rev-1' },
+  outcome: 'success',
+  reason: 'approved',
+  ...over,
+});
+
+/* ------------------------------------------------- metadata backends */
+
+/**
+ * A D1 look-alike on node:sqlite. Like D1 it has no interactive
+ * transactions: only `batch` is atomic, and transaction statements and
+ * `undefined` parameters are refused.
+ */
+function fakeD1(db: DatabaseSync): D1DatabaseLike {
+  const bound = new WeakMap<D1PreparedStatementLike, { sql: string; values: unknown[] }>();
+  const check = (sql: string, values: unknown[]): SQLInputValue[] => {
+    if (/^\s*(BEGIN|COMMIT|ROLLBACK|SAVEPOINT)\b/i.test(sql)) throw new Error('D1_ERROR: transaction statements are not supported');
+    if (values.some((v) => v === undefined)) throw new Error('D1_TYPE_ERROR: undefined is not a supported value');
+    return values as SQLInputValue[];
+  };
+  const execute = (sql: string, values: unknown[]): D1ResultLike => ({
+    results: [],
+    meta: { changes: Number(db.prepare(sql).run(...check(sql, values)).changes) },
+  });
+  const statement = (sql: string, values: unknown[] = []): D1PreparedStatementLike => {
+    const s: D1PreparedStatementLike = {
+      bind: (...v: unknown[]) => statement(sql, v),
+      all: async <T>() => ({ results: db.prepare(sql).all(...check(sql, values)) as T[], meta: { changes: 0 } }),
+      run: async () => execute(sql, values),
+    };
+    bound.set(s, { sql, values });
+    return s;
+  };
+  return {
+    prepare: (sql) => statement(sql),
+    async batch(statements) {
+      db.exec('BEGIN');
+      try {
+        const results = statements.map((s) => {
+          const b = bound.get(s);
+          if (!b) throw new Error('unknown statement');
+          return execute(b.sql, b.values);
+        });
+        db.exec('COMMIT');
+        return results;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  };
+}
+
+interface MetadataBackend {
+  /** A driver on the same data; for the file backend the database is closed and opened again. */
+  open(): SqlDriver;
+  close(): void;
+}
+
+const metadataBackends: [string, () => MetadataBackend][] = [
+  ['node:sqlite in memory', () => {
+    const driver = nodeSqliteDriver(':memory:');
+    return { open: () => driver, close: () => driver.close() };
+  }],
+  ['node:sqlite file, reopened', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'yomorai-meta-'));
+    let driver: ReturnType<typeof nodeSqliteDriver> | null = null;
+    return {
+      open: () => {
+        driver?.close();
+        driver = nodeSqliteDriver(join(dir, 'metadata.sqlite'));
+        return driver;
+      },
+      close: () => {
+        driver?.close();
+        rmSync(dir, { recursive: true, force: true });
+      },
+    };
+  }],
+  ['d1Driver on a D1 look-alike', () => {
+    const db = new DatabaseSync(':memory:');
+    const d1 = fakeD1(db);
+    return { open: () => d1Driver(d1), close: () => db.close() };
+  }],
+];
+
+describe.each(metadataBackends)('metadata store contract: %s', (_name, create) => {
+  let backend: MetadataBackend;
+  let clock: ReturnType<typeof clockAt>;
+  let raw: SqlDriver;
+
+  /** A new store on freshly (re)opened storage. */
+  const reopen = (options: { secretValues?: string[]; migrations?: readonly Migration[] } = {}): SqlMetadataStore => {
+    raw = backend.open();
+    return new SqlMetadataStore(raw, { clock, ...options });
+  };
+  const migrated = async (options: { secretValues?: string[] } = {}): Promise<SqlMetadataStore> => {
+    const store = reopen(options);
+    await store.migrate();
+    return store;
+  };
+
+  beforeEach(() => {
+    backend = create();
+    clock = clockAt(T0_MS);
+  });
+  afterEach(() => backend.close());
+
+  /* ------------------------------------------------------- migrations */
+
+  it('[DEPLOYOPS-005] a database with no migrations applied is reported as behind and refused', async () => {
+    const store = reopen();
+    expect(await store.schemaStatus()).toEqual({ current: 0, expected: EXPECTED_SCHEMA_VERSION, upToDate: false });
+    expect(await codeOf(assertSchemaCurrent(store))).toBe('schema_out_of_date');
+  });
+
+  it('[DEPLOYOPS-005] migrations apply once, in order, and are recorded', async () => {
+    const store = reopen();
+    expect(await store.migrate()).toBe(EXPECTED_SCHEMA_VERSION);
+    expect(await store.migrate()).toBe(EXPECTED_SCHEMA_VERSION);
+    const again = reopen();
+    expect(await again.schemaStatus()).toEqual({ current: EXPECTED_SCHEMA_VERSION, expected: EXPECTED_SCHEMA_VERSION, upToDate: true });
+    await expect(assertSchemaCurrent(again)).resolves.toBeUndefined();
+    expect(await raw.all('SELECT version, applied_at FROM schema_version')).toEqual([{ version: 1, applied_at: T0 }]);
+  });
+
+  it('[DEPLOYOPS-005] a database one migration behind is not up to date until the migration is applied', async () => {
+    await migrated();
+    const next: Migration = { version: EXPECTED_SCHEMA_VERSION + 1, name: 'next', statements: ['CREATE TABLE next_feature (id TEXT PRIMARY KEY)'] };
+    const newer = reopen({ migrations: [...MIGRATIONS, next] });
+    expect(await newer.schemaStatus()).toEqual({ current: EXPECTED_SCHEMA_VERSION, expected: EXPECTED_SCHEMA_VERSION + 1, upToDate: false });
+    const error = await assertSchemaCurrent(newer).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(YomoraiError);
+    expect((error as YomoraiError).code).toBe('schema_out_of_date');
+    expect((error as YomoraiError).details).toEqual({ current: EXPECTED_SCHEMA_VERSION, expected: EXPECTED_SCHEMA_VERSION + 1 });
+    expect(await newer.migrate()).toBe(EXPECTED_SCHEMA_VERSION + 1);
+    await expect(assertSchemaCurrent(newer)).resolves.toBeUndefined();
+  });
+
+  it('[DEPLOYOPS-005] a failing migration is rolled back completely', async () => {
+    await migrated();
+    const broken: Migration = {
+      version: EXPECTED_SCHEMA_VERSION + 1,
+      name: 'broken',
+      statements: ['CREATE TABLE half_done (id TEXT PRIMARY KEY)', 'CREATE TABLE reviews (id TEXT)'],
+    };
+    const store = reopen({ migrations: [...MIGRATIONS, broken] });
+    await expect(store.migrate()).rejects.toThrow(/rolled back/);
+    expect((await store.schemaStatus()).current).toBe(EXPECTED_SCHEMA_VERSION);
+    expect(await raw.all("SELECT name FROM sqlite_master WHERE name = 'half_done'")).toEqual([]);
+  });
+
+  /* --------------------------------------------------------- metadata */
+
+  it('[STORE-001] review metadata is written to the database and read back after reopening', async () => {
+    const store = await migrated();
+    const review = sampleReview();
+    await store.saveReview(review);
+    await store.saveIntent('rev-1', sampleIntent());
+    await store.saveScenarios('rev-1', [sampleScenario(), sampleScenario({ id: 'sc-2', name: 'Second' })]);
+    await store.saveFindings('rev-1', [sampleFinding(), sampleFinding({ id: 'F-002' })]);
+    await store.saveGaps('rev-1', [{ kind: 'axe', environment: 'preview', scenarioId: 'sc-1', checkpoint: 'final', reason: 'timeout' }]);
+    await store.saveDeployments('rev-1', [{ environment: 'preview', url: 'https://preview.example.com/', provider: 'static', deploymentId: 'dep-1', sha: 'b'.repeat(40), source: 'config', readyAt: null }]);
+    await store.saveReport(sampleReport());
+    await store.saveTestCandidates([sampleCandidate()]);
+    await store.putState('coordinator:acme/shop', '{"n":1}');
+
+    const after = reopen();
+    expect(await after.getReview('rev-1')).toEqual(review);
+    expect(await after.getReview('rev-missing')).toBeNull();
+    expect(await after.getIntent('rev-1')).toEqual(sampleIntent());
+    expect((await after.listScenarios('rev-1')).map((s) => s.id)).toEqual(['sc-1', 'sc-2']);
+    expect((await after.listFindings('rev-1')).map((f) => f.id)).toEqual(['F-001', 'F-002']);
+    expect(await after.listGaps('rev-1')).toHaveLength(1);
+    expect((await after.listDeployments('rev-1'))[0]?.deploymentId).toBe('dep-1');
+    expect(await after.getReport('rev-1')).toEqual(sampleReport());
+    expect(await after.getTestCandidate('tc-1')).toEqual(sampleCandidate());
+    expect(await after.listTestCandidates({ repository: 'acme/shop' })).toHaveLength(1);
+    expect(await after.listTestCandidates({ repository: 'acme/other' })).toHaveLength(0);
+    expect(await after.getState('coordinator:acme/shop')).toBe('{"n":1}');
+    expect(await after.getState('missing')).toBeNull();
+
+    // Saving a list again replaces it; saving a review again updates it.
+    await after.saveFindings('rev-1', [sampleFinding({ id: 'F-003' })]);
+    await after.saveReview({ ...review, state: 'running', updatedAt: iso(T0_MS + 1000) });
+    expect((await after.listFindings('rev-1')).map((f) => f.id)).toEqual(['F-003']);
+    expect((await after.getReview('rev-1'))?.state).toBe('running');
+  });
+
+  it('[STORE-001] records that do not match their schema are refused on write', async () => {
+    const store = await migrated();
+    expect(await codeOf(store.saveReview({ ...sampleReview(), state: 'nonsense' } as never))).toBe('invalid_input');
+    expect(await codeOf(store.putEvidence({ ...sampleEvidence(), sha256: 'short' }))).toBe('invalid_input');
+    expect(await codeOf(store.saveFindings('rev-1', [{ ...sampleFinding(), confidence: 2 }]))).toBe('invalid_input');
+    expect(await store.getReview('rev-1')).toBeNull();
+  });
+
+  it('[STORE-001] reviews are listed newest first, page by page, with an opaque cursor', async () => {
+    const store = await migrated();
+    for (let i = 1; i <= 5; i++) {
+      await store.saveReview(sampleReview({ id: `rev-${i}`, createdAt: iso(T0_MS + i * 1000), target: { ...sampleReview().target, prNumber: i % 2 === 0 ? 8 : 7 } }));
+    }
+    await store.saveReview(sampleReview({ id: 'rev-other', target: { ...sampleReview().target, repository: 'acme/other' } }));
+
+    const first = await store.listReviews({ repository: 'acme/shop', limit: 2 });
+    expect(first.items.map((r) => r.id)).toEqual(['rev-5', 'rev-4']);
+    expect(first.nextCursor).not.toBeNull();
+    const second = await store.listReviews({ repository: 'acme/shop', limit: 2, cursor: first.nextCursor });
+    expect(second.items.map((r) => r.id)).toEqual(['rev-3', 'rev-2']);
+    const third = await store.listReviews({ repository: 'acme/shop', limit: 2, cursor: second.nextCursor });
+    expect(third.items.map((r) => r.id)).toEqual(['rev-1']);
+    expect(third.nextCursor).toBeNull();
+
+    expect((await store.listReviews({ repository: 'acme/shop', prNumber: 8 })).items.map((r) => r.id)).toEqual(['rev-4', 'rev-2']);
+    expect(await codeOf(store.listReviews({ repository: 'acme/shop', cursor: 'not a cursor' }))).toBe('invalid_input');
+  });
+
+  it('[STORE-001] usage is summarised per meter and subject and per review for one month', async () => {
+    const store = await migrated();
+    await store.appendUsage([
+      sampleUsage({ id: 'u1', quantity: 10, costUsd: 0.25 }),
+      sampleUsage({ id: 'u2', quantity: 5, costUsd: 0.125 }),
+      sampleUsage({ id: 'u3', reviewId: 'rev-2', meter: 'model_input_tokens', subject: 'model-a', quantity: 1000, costUsd: 0.5 }),
+      sampleUsage({ id: 'u4', at: '2026-12-01T00:00:00.000Z', costUsd: 9 }),
+    ], 'acme/shop');
+    await store.appendUsage([sampleUsage({ id: 'u1', quantity: 10, costUsd: 0.25 })], 'acme/shop'); // a retry is not counted twice
+    await store.appendUsage([sampleUsage({ id: 'u5', costUsd: 7 })], 'acme/other');
+
+    expect(await store.usageSummary('acme/shop', '2026-11')).toEqual({
+      repository: 'acme/shop',
+      month: '2026-11',
+      totalUsd: 0.875,
+      byMeter: [
+        { meter: 'browser_seconds', subject: 'local-chromium', quantity: 15, costUsd: 0.375 },
+        { meter: 'model_input_tokens', subject: 'model-a', quantity: 1000, costUsd: 0.5 },
+      ],
+      byReview: [{ reviewId: 'rev-1', costUsd: 0.375 }, { reviewId: 'rev-2', costUsd: 0.5 }],
+    });
+    expect((await store.usageSummary('acme/shop', '2026-10')).totalUsd).toBe(0);
+    expect(await codeOf(store.usageSummary('acme/shop', 'November'))).toBe('invalid_input');
+  });
+
+  it('[LIFE-008] a completed stage result is stored durably and returned instead of running the stage again', async () => {
+    const store = await migrated();
+    expect(await store.get('rev-1', 'compare')).toBeNull();
+    await store.put('rev-1', 'compare', { observations: 3, nested: [1, { a: null }] });
+    await store.put('rev-1', 'publish', undefined);
+    const after = reopen();
+    expect(await after.get('rev-1', 'compare')).toEqual({ value: { observations: 3, nested: [1, { a: null }] } });
+    expect(await after.get('rev-1', 'publish')).toEqual({ value: null });
+    expect(await after.get('rev-2', 'compare')).toBeNull();
+  });
+
+  /* --------------------------------------------------------- evidence */
+
+  it('[STORE-003] an overwrite attempt is refused and the original evidence is kept', async () => {
+    const store = await migrated();
+    const original = sampleEvidence();
+    await store.putEvidence(original);
+    await expect(store.putEvidence(sampleEvidence())).resolves.toBeUndefined(); // identical content: a harmless retry
+    expect(await codeOf(store.putEvidence(sampleEvidence({ sha256: '2'.repeat(64) })))).toBe('invalid_input');
+    expect(await codeOf(store.putEvidence(sampleEvidence({ note: 'changed' })))).toBe('invalid_input');
+    const after = reopen();
+    expect(await after.getEvidence('ev-1')).toEqual(original);
+    expect(await after.listEvidence('rev-1')).toHaveLength(1);
+  });
+
+  it('[STORE-003] a retried stage writes new evidence under attempt 2 and the first attempt is retained', async () => {
+    const store = await migrated();
+    await store.putEvidence(sampleEvidence({ id: 'ev-shot-a1', metadata: { attempt: 1 } }));
+    await store.putEvidence(sampleEvidence({ id: 'ev-shot-a2', sha256: '2'.repeat(64), metadata: { attempt: 2 } }));
+    const items = await store.listEvidence('rev-1', { kind: 'screenshot' });
+    expect(items.map((e) => [e.id, e.metadata.attempt, e.sha256[0]])).toEqual([['ev-shot-a1', 1, '1'], ['ev-shot-a2', 2, '2']]);
+    expect(await store.listEvidence('rev-1', { kind: 'axe' })).toEqual([]);
+    expect(await store.listEvidence('rev-1', { environment: 'production' })).toEqual([]);
+    expect(await store.listEvidence('rev-1', { scenarioId: 'sc-1', environment: 'preview' })).toHaveLength(2);
+  });
+
+  it('[STORE-003] the database itself refuses to modify or delete an evidence row', async () => {
+    const store = await migrated();
+    await store.putEvidence(sampleEvidence());
+    await expect(raw.run("UPDATE evidence SET sha256 = ? WHERE id = 'ev-1'", ['2'.repeat(64)])).rejects.toThrow(/write-once/);
+    await expect(raw.run("UPDATE evidence SET doc = '{}' WHERE id = 'ev-1'")).rejects.toThrow(/write-once/);
+    await expect(raw.run("DELETE FROM evidence WHERE id = 'ev-1'")).rejects.toThrow(/never deleted/);
+    expect(await store.getEvidence('ev-1')).toEqual(sampleEvidence());
+  });
+
+  it('[STORE-004] expired screenshots are deleted, their rows show evidence_expired with the date, and the run is audited', async () => {
+    const store = await migrated();
+    const blobs = new MemoryBlobStore();
+    const retention = RepoConfig.parse(sampleConfig()).retention;
+    const expiresAt = expiryFor('screenshot', retention, T0_MS);
+    expect(expiresAt).toBe(iso(T0_MS + 30 * DAY_MS));
+
+    const unique = await putVerified(blobs, bytesOf('screenshot only this evidence has'), 'image/png');
+    const shared = await putVerified(blobs, bytesOf('screenshot two evidence items share'), 'image/png');
+    await store.putEvidence(sampleEvidence({ id: 'ev-unique', sha256: unique.sha256, bytes: unique.bytes, expiresAt }));
+    await store.putEvidence(sampleEvidence({ id: 'ev-shared-old', sha256: shared.sha256, bytes: shared.bytes, expiresAt }));
+    await store.putEvidence(sampleEvidence({ id: 'ev-shared-kept', sha256: shared.sha256, bytes: shared.bytes, expiresAt: iso(T0_MS + 90 * DAY_MS) }));
+
+    clock.t = T0_MS + 29 * DAY_MS;
+    expect(await expireEvidence({ store, blobs, now: clock.now(), limit: 100 })).toEqual({ expired: 0, blobsDeleted: 0, blobsRetained: 0, more: false });
+    expect(await store.blobReferenced(unique.sha256)).toBe(true);
+
+    clock.t = T0_MS + 31 * DAY_MS;
+    expect(await expireEvidence({ store, blobs, now: clock.now(), limit: 100 })).toEqual({ expired: 2, blobsDeleted: 1, blobsRetained: 1, more: false });
+
+    const after = reopen();
+    const expired = await after.getEvidence('ev-unique');
+    expect(expired).toEqual({ ...sampleEvidence({ id: 'ev-unique', sha256: unique.sha256, bytes: unique.bytes, expiresAt }), note: `evidence_expired:${iso(clock.t)}` });
+    expect(evidenceExpiredAt(expired!)).toBe(iso(clock.t));
+    expect(evidenceExpiredAt((await after.getEvidence('ev-shared-kept'))!)).toBeNull();
+    expect(await blobs.has(unique.sha256)).toBe(false);
+    expect(await codeOf(readVerified(blobs, unique.sha256))).toBe('not_found');
+    // Content still referenced by unexpired evidence is kept.
+    expect(await blobs.has(shared.sha256)).toBe(true);
+    expect(await after.blobReferenced(shared.sha256)).toBe(true);
+    expect(await after.blobReferenced(unique.sha256)).toBe(false);
+
+    const audit = await after.listAudit({ repository: 'acme/shop' });
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({
+      action: 'evidence_expired', actor: { type: 'system', id: 'retention' }, outcome: 'success',
+      target: { repository: 'acme/shop', subject: '2 evidence items' }, timestamp: iso(clock.t),
+    });
+
+    // Nothing is left to expire, and an idle run writes no audit record.
+    expect((await expireEvidence({ store: after, blobs, now: clock.now(), limit: 100 })).expired).toBe(0);
+    expect(await after.listAudit({})).toHaveLength(1);
+    expect(await codeOf(after.markEvidenceExpired('ev-missing', iso(clock.t)))).toBe('not_found');
+  });
+
+  it('[STORE-004] a retention run handles at most `limit` rows and reports that more remain', async () => {
+    const store = await migrated();
+    const blobs = new MemoryBlobStore();
+    for (let i = 0; i < 3; i++) {
+      const blob = await putVerified(blobs, bytesOf(`dom ${i}`), 'application/json');
+      await store.putEvidence(sampleEvidence({ id: `ev-${i}`, kind: 'dom_snapshot', sha256: blob.sha256, bytes: blob.bytes, expiresAt: iso(T0_MS + (i + 1) * DAY_MS) }));
+    }
+    clock.t = T0_MS + 10 * DAY_MS;
+    expect((await store.listExpiredEvidence(iso(clock.t), 10)).map((e) => e.id)).toEqual(['ev-0', 'ev-1', 'ev-2']);
+    expect(await expireEvidence({ store, blobs, now: clock.now(), limit: 2 })).toEqual({ expired: 2, blobsDeleted: 2, blobsRetained: 0, more: true });
+    expect(await expireEvidence({ store, blobs, now: clock.now(), limit: 2 })).toEqual({ expired: 1, blobsDeleted: 1, blobsRetained: 0, more: false });
+  });
+
+  /* ----------------------------------------------------------- export */
+
+  it('[STORE-005] every hash in an export manifest matches its file, and a corrupted export is detected', async () => {
+    const store = await migrated();
+    const blobs = new MemoryBlobStore();
+    await store.saveReview(sampleReview());
+    await store.saveReport(sampleReport());
+    await store.saveFindings('rev-1', [sampleFinding()]);
+    await store.saveIntent('rev-1', sampleIntent());
+    await store.saveScenarios('rev-1', [sampleScenario()]);
+
+    const pngBytes = bytesOf('PNG bytes of the checkout screenshot');
+    const png = await putVerified(blobs, pngBytes, 'image/png');
+    const dom = await putVerified(blobs, bytesOf('{"nodes":[]}'), 'application/json');
+    const gone = await putVerified(blobs, bytesOf('an old screenshot'), 'image/png');
+    await store.putEvidence(sampleEvidence({ id: 'ev-png', sha256: png.sha256, bytes: png.bytes }));
+    await store.putEvidence(sampleEvidence({ id: 'ev-png-again', sha256: png.sha256, bytes: png.bytes, metadata: { attempt: 2 } }));
+    await store.putEvidence(sampleEvidence({ id: 'ev-dom', kind: 'dom_snapshot', contentType: 'application/json', sha256: dom.sha256, bytes: dom.bytes }));
+    await store.putEvidence(sampleEvidence({ id: 'ev-expired', sha256: gone.sha256, bytes: gone.bytes, expiresAt: iso(T0_MS + DAY_MS) }));
+    await store.putEvidence(sampleEvidence({ id: 'ev-lost', kind: 'axe', contentType: 'application/json', sha256: '9'.repeat(64), bytes: 10 }));
+    clock.t = T0_MS + 2 * DAY_MS;
+    await expireEvidence({ store, blobs, now: clock.now(), limit: 10 });
+
+    const reopened = reopen();
+    const tar = await exportReview({ store: reopened, blobs, reviewId: 'rev-1', now: clock.now() });
+    const paths = readTar(tar).map((e) => e.path);
+    expect(paths).toEqual([
+      'manifest.json', 'review.json', 'report.json', 'findings.json', 'intent.json', 'scenarios.json',
+      `evidence/${png.sha256}.png`, `evidence/${dom.sha256}.json`,
+    ]);
+
+    const verified = await verifyExport(tar);
+    expect(verified.mismatches).toEqual([]);
+    expect(verified.ok).toBe(true);
+    const manifest = verified.manifest!;
+    expect(manifest).toMatchObject({ reviewId: 'rev-1', generatedAt: iso(clock.t) });
+    // The user recomputes the hashes independently of verifyExport.
+    for (const file of manifest.files.filter((f) => !f.missing)) {
+      const entry = readTar(tar).find((e) => e.path === file.path);
+      expect(await sha256Hex(entry!.bytes)).toBe(file.sha256);
+    }
+    const byEvidence = Object.fromEntries(manifest.files.filter((f) => f.evidenceId).map((f) => [f.evidenceId, f]));
+    expect(byEvidence['ev-png']).toEqual({ path: `evidence/${png.sha256}.png`, sha256: png.sha256, bytes: png.bytes, kind: 'screenshot', evidenceId: 'ev-png' });
+    expect(byEvidence['ev-png-again']?.path).toBe(`evidence/${png.sha256}.png`);
+    // Expired and lost evidence is listed, not silently dropped.
+    expect(byEvidence['ev-expired']).toMatchObject({ missing: true, reason: 'evidence_expired', expiredAt: iso(clock.t), sha256: gone.sha256 });
+    expect(byEvidence['ev-lost']).toMatchObject({ missing: true, reason: 'blob_missing' });
+    expect(JSON.parse(new TextDecoder().decode(readTar(tar).find((e) => e.path === 'review.json')!.bytes))).toEqual(sampleReview());
+
+    const corrupted = tar.slice();
+    const at = indexOfBytes(corrupted, pngBytes);
+    expect(at).toBeGreaterThan(0);
+    corrupted[at + 3] = corrupted[at + 3]! ^ 0xff;
+    const bad = await verifyExport(corrupted);
+    expect(bad.ok).toBe(false);
+    expect(bad.mismatches).toEqual([expect.objectContaining({ path: `evidence/${png.sha256}.png`, reason: 'hash_mismatch', expected: png.sha256 })]);
+
+    // Damage the header of the second file (it follows the manifest's header and padded content).
+    const second = 512 + Math.ceil(readTar(tar)[0]!.bytes.byteLength / 512) * 512;
+    const brokenHeader = tar.slice();
+    brokenHeader[second] = brokenHeader[second]! ^ 0xff;
+    expect((await verifyExport(brokenHeader)).mismatches[0]?.reason).toBe('archive_unreadable');
+    expect((await verifyExport(tar.slice(0, tar.length - 2048))).ok).toBe(false);
+
+    expect(await codeOf(exportReview({ store: reopened, blobs, reviewId: 'rev-none' }))).toBe('not_found');
+  });
+
+  /* ------------------------------------------------------------ audit */
+
+  it('[AUDIT-001] a credential load is audited with profile, review, execution and actor, and no secret', async () => {
+    const secret = 'storage-state-cookie-9f3c1a';
+    const store = await migrated({ secretValues: [secret] });
+    const record = await store.appendAudit({
+      actor: { type: 'system', id: 'orchestrator' },
+      action: 'credential_accessed',
+      target: { repository: 'acme/shop', reviewId: 'rev-1', executionId: 'ex-1', subject: 'auth-profile:member' },
+      outcome: 'success',
+      reason: 'profile_loaded',
+    });
+    expect(record).toMatchObject({
+      seq: 1, timestamp: T0, prevHash: '', action: 'credential_accessed', actor: { type: 'system', id: 'orchestrator' },
+      target: { reviewId: 'rev-1', executionId: 'ex-1', subject: 'auth-profile:member' },
+    });
+    const stored = await raw.all('SELECT * FROM audit_log');
+    expect(JSON.stringify(stored)).not.toContain(secret);
+    expect(JSON.stringify(await reopen().listAudit({}))).toContain('auth-profile:member');
+  });
+
+  it('[AUDIT-002] a denied approval records actor, PR, SHA, outcome and reason', async () => {
+    const store = await migrated();
+    clock.t = T0_MS + 5000;
+    const record = await store.appendAudit(auditInput({ actor: { type: 'user', id: 'dev-ada' }, action: 'approval_denied', outcome: 'denied', reason: 'insufficient_permission' }));
+    expect(record).toMatchObject({
+      timestamp: iso(T0_MS + 5000),
+      actor: { type: 'user', id: 'dev-ada' },
+      action: 'approval_denied',
+      target: { repository: 'acme/shop', prNumber: 7, sha: 'b'.repeat(40) },
+      outcome: 'denied',
+      reason: 'insufficient_permission',
+    });
+    expect((await store.listAudit({ repository: 'acme/shop' }))[0]).toEqual(record);
+    expect(await store.listAudit({ repository: 'acme/other' })).toEqual([]);
+    // A caller-provided timestamp is kept; unknown fields and actions are refused.
+    expect((await store.appendAudit(auditInput({ timestamp: '2026-11-30T09:00:00.000Z' }))).timestamp).toBe('2026-11-30T09:00:00.000Z');
+    expect(await codeOf(store.appendAudit({ ...auditInput(), action: 'made_up' } as never))).toBe('invalid_input');
+    expect(await codeOf(store.appendAudit({ ...auditInput(), target: { password: 'x' } } as never))).toBe('invalid_input');
+  });
+
+  it('[AUDIT-002] a record containing a secret value is rejected and nothing is written', async () => {
+    const secret = 'ghs_installationTokenValue123';
+    const store = await migrated({ secretValues: [secret, ''] });
+    await store.appendAudit(auditInput());
+    for (const input of [
+      auditInput({ reason: `token ${secret} was used` }),
+      auditInput({ target: { repository: 'acme/shop', subject: secret } }),
+      auditInput({ actor: { type: 'system', id: `id-${secret}` } }),
+    ]) {
+      const error = await store.appendAudit(input).catch((e: unknown) => e);
+      expect((error as YomoraiError).code).toBe('invalid_input');
+      expect((error as YomoraiError).message).not.toContain(secret);
+    }
+    expect(await store.listAudit({})).toHaveLength(1);
+    expect(JSON.stringify(await raw.all('SELECT * FROM audit_log'))).not.toContain(secret);
+    expect(await store.verifyAudit()).toEqual({ ok: true, records: 1 });
+  });
+
+  const seedAudit = async (n: number): Promise<SqlMetadataStore> => {
+    const store = await migrated();
+    for (let i = 1; i <= n; i++) {
+      clock.t = T0_MS + i * 1000;
+      await store.appendAudit(auditInput({ reason: `event ${i}` }));
+    }
+    return store;
+  };
+  /** What someone with direct database access would have to do first. */
+  const dropAuditGuards = async (): Promise<void> => {
+    await raw.run('DROP TRIGGER audit_no_update');
+    await raw.run('DROP TRIGGER audit_no_delete');
+  };
+
+  it('[AUDIT-003] records are chained by hash and the chain verifies after reopening', async () => {
+    const store = await migrated();
+    expect(await store.verifyAudit()).toEqual({ ok: true, records: 0 });
+    const a = await store.appendAudit(auditInput({ reason: 'first' }));
+    const b = await store.appendAudit(auditInput({ reason: 'second' }));
+    const c = await reopen().appendAudit(auditInput({ reason: 'third' }));
+    expect([a.seq, b.seq, c.seq]).toEqual([1, 2, 3]);
+    expect([a.prevHash, b.prevHash, c.prevHash]).toEqual(['', a.hash, b.hash]);
+    expect(a.hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(new Set([a.hash, b.hash, c.hash]).size).toBe(3);
+
+    const after = reopen();
+    expect(await after.verifyAudit()).toEqual({ ok: true, records: 3 });
+    expect((await after.listAudit({})).map((r) => r.seq)).toEqual([3, 2, 1]);
+    expect((await after.listAudit({ beforeSeq: 3, limit: 1 })).map((r) => r.seq)).toEqual([2]);
+  });
+
+  it('[AUDIT-003] concurrent appends, also from separate store instances, form one unbroken chain', async () => {
+    const one = await migrated();
+    const two = new SqlMetadataStore(raw, { clock });
+    const records = await Promise.all(Array.from({ length: 24 }, (_x, i) => (i % 2 ? one : two).appendAudit(auditInput({ reason: `event ${i}` }))));
+    expect(records.map((r) => r.seq).sort((x, y) => x - y)).toEqual(Array.from({ length: 24 }, (_x, i) => i + 1));
+    expect(await one.verifyAudit()).toEqual({ ok: true, records: 24 });
+  });
+
+  it('[AUDIT-003] the audit log is append-only: the database refuses updates and deletes', async () => {
+    const store = await seedAudit(2);
+    await expect(raw.run("UPDATE audit_log SET reason = 'rewritten' WHERE seq = 1")).rejects.toThrow(/append-only/);
+    await expect(raw.run('DELETE FROM audit_log WHERE seq = 1')).rejects.toThrow(/append-only/);
+    expect(await store.verifyAudit()).toEqual({ ok: true, records: 2 });
+  });
+
+  it('[AUDIT-003] a deleted record is reported as a chain break at its position', async () => {
+    await seedAudit(4);
+    await dropAuditGuards();
+    await raw.run('DELETE FROM audit_log WHERE seq = 2');
+    const result = await reopen().verifyAudit();
+    expect(result).toMatchObject({ ok: false, brokenAtSeq: 2 });
+    expect(result.ok === false && result.reason).toMatch(/deleted/);
+  });
+
+  it('[AUDIT-003] deleting the newest records is detected as well', async () => {
+    await seedAudit(4);
+    await dropAuditGuards();
+    await raw.run('DELETE FROM audit_log WHERE seq >= 3');
+    const result = await reopen().verifyAudit();
+    expect(result).toMatchObject({ ok: false, brokenAtSeq: 3 });
+    expect(result.ok === false && result.reason).toMatch(/deleted/);
+  });
+
+  it('[AUDIT-003] a modified record is reported at its position', async () => {
+    await seedAudit(4);
+    await dropAuditGuards();
+    await raw.run("UPDATE audit_log SET outcome = 'denied' WHERE seq = 3");
+    const result = await reopen().verifyAudit();
+    expect(result).toMatchObject({ ok: false, brokenAtSeq: 3 });
+    expect(result.ok === false && result.reason).toMatch(/modified/);
+
+    // Rewriting the record's own hash does not help: the next record still points at the old one.
+    const rows = await raw.all<{ hash: string }>('SELECT hash FROM audit_log WHERE seq = 2');
+    await raw.run('UPDATE audit_log SET hash = ? WHERE seq = 3', [rows[0]!.hash]);
+    expect(await reopen().verifyAudit()).toMatchObject({ ok: false, brokenAtSeq: 3 });
+  });
+
+  it('[AUDIT-003] reordered records are reported at the first position out of order', async () => {
+    await seedAudit(4);
+    await dropAuditGuards();
+    await raw.batch([
+      { sql: 'UPDATE audit_log SET seq = -1 WHERE seq = 2' },
+      { sql: 'UPDATE audit_log SET seq = 2 WHERE seq = 3' },
+      { sql: 'UPDATE audit_log SET seq = 3 WHERE seq = -1' },
+    ]);
+    const result = await reopen().verifyAudit();
+    expect(result).toMatchObject({ ok: false, brokenAtSeq: 2 });
+    expect(result.ok === false && result.reason).toMatch(/reordered/);
+  });
+});
+
+/* ------------------------------------------------------ blob backends */
+
+class FakeR2Bucket implements R2BucketLike {
+  readonly objects = new Map<string, { bytes: Uint8Array; options: R2PutOptionsLike | undefined }>();
+  writes = 0;
+
+  async head(key: string): Promise<object | null> {
+    return this.objects.has(key) ? { key } : null;
+  }
+  async get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> {
+    const object = this.objects.get(key);
+    return object ? { arrayBuffer: async () => object.bytes.slice().buffer as ArrayBuffer } : null;
+  }
+  async put(key: string, value: Uint8Array | ArrayBuffer, options?: R2PutOptionsLike): Promise<object | null> {
+    if (options?.onlyIf?.etagDoesNotMatch === '*' && this.objects.has(key)) return null;
+    this.writes++;
+    this.objects.set(key, { bytes: new Uint8Array(value).slice(), options });
+    return { key };
+  }
+  async delete(key: string): Promise<void> {
+    this.objects.delete(key);
+  }
+}
+
+interface BlobBackend {
+  blobs: BlobStore;
+  /** Change stored bytes behind the store's back. */
+  tamper(sha256: string, bytes: Uint8Array): void;
+  close(): void;
+}
+
+const blobBackends: [string, () => BlobBackend][] = [
+  ['MemoryBlobStore', () => {
+    const objects = new Map<string, MemoryBlobObject>();
+    return { blobs: new MemoryBlobStore(objects), tamper: (sha, bytes) => void (objects.get(sha)!.bytes = bytes), close: () => undefined };
+  }],
+  ['FileBlobStore', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'yomorai-blobs-'));
+    const blobs = new FileBlobStore(dir);
+    return {
+      blobs,
+      tamper: (sha, bytes) => {
+        chmodSync(blobs.pathFor(sha), 0o644);
+        writeFileSync(blobs.pathFor(sha), bytes);
+      },
+      close: () => rmSync(dir, { recursive: true, force: true }),
+    };
+  }],
+  ['R2BlobStore on an R2 look-alike', () => {
+    const bucket = new FakeR2Bucket();
+    return { blobs: new R2BlobStore(bucket), tamper: (sha, bytes) => void (bucket.objects.get(`evidence/sha256/${sha}`)!.bytes = bytes), close: () => undefined };
+  }],
+];
+
+describe.each(blobBackends)('blob store contract: %s', (_name, create) => {
+  let backend: BlobBackend;
+  beforeEach(() => {
+    backend = create();
+  });
+  afterEach(() => backend.close());
+
+  it('[STORE-002] an object is stored under the SHA-256 of its bytes and read back unchanged', async () => {
+    const bytes = bytesOf('a screenshot');
+    const stored = await putVerified(backend.blobs, bytes, 'image/png');
+    expect(stored).toEqual({ sha256: await sha256Hex(bytes), bytes: bytes.byteLength, created: true });
+    expect(await backend.blobs.has(stored.sha256)).toBe(true);
+    expect(await backend.blobs.get(stored.sha256)).toEqual(bytes);
+    expect(await readVerified(backend.blobs, stored.sha256)).toEqual(bytes);
+    const empty = await putVerified(backend.blobs, new Uint8Array(), 'application/octet-stream');
+    expect(await readVerified(backend.blobs, empty.sha256)).toEqual(new Uint8Array());
+  });
+
+  it('[STORE-002] bytes are refused under a key that is not their hash', async () => {
+    const wrong = await sha256Hex('something else');
+    expect(await codeOf(backend.blobs.put(wrong, bytesOf('a screenshot'), 'image/png'))).toBe('invalid_input');
+    expect(await backend.blobs.has(wrong)).toBe(false);
+    for (const key of ['../../etc/passwd', 'ABC', '1'.repeat(63), `${'1'.repeat(64)}/x`]) {
+      expect(await codeOf(backend.blobs.put(key, bytesOf('x'), 'text/plain'))).toBe('invalid_input');
+      expect(await codeOf(backend.blobs.get(key))).toBe('invalid_input');
+    }
+  });
+
+  it('[STORE-002] a tampered screenshot fails its integrity check', async () => {
+    const stored = await putVerified(backend.blobs, bytesOf('the original screenshot'), 'image/png');
+    backend.tamper(stored.sha256, bytesOf('a different screenshot!'));
+    expect(await backend.blobs.get(stored.sha256)).toEqual(bytesOf('a different screenshot!'));
+    const error = await readVerified(backend.blobs, stored.sha256).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(YomoraiError);
+    expect((error as YomoraiError).code).toBe('evidence_integrity_failed');
+    expect((error as YomoraiError).details).toMatchObject({ expected: stored.sha256 });
+  });
+
+  it('[STORE-002] a missing object is reported as not found', async () => {
+    const absent = await sha256Hex('never stored');
+    expect(await backend.blobs.get(absent)).toBeNull();
+    expect(await backend.blobs.has(absent)).toBe(false);
+    expect(await codeOf(readVerified(backend.blobs, absent))).toBe('not_found');
+  });
+
+  it('[STORE-003] an existing object is never overwritten', async () => {
+    const bytes = bytesOf('written once');
+    const first = await putVerified(backend.blobs, bytes, 'image/png');
+    backend.tamper(first.sha256, bytesOf('marker: still the first object'));
+    // A second put of the same content must leave the stored object untouched.
+    expect(await backend.blobs.put(first.sha256, bytes, 'image/png')).toEqual({ created: false });
+    expect(await backend.blobs.get(first.sha256)).toEqual(bytesOf('marker: still the first object'));
+    // Different bytes can never be put under the existing key at all.
+    expect(await codeOf(backend.blobs.put(first.sha256, bytesOf('replacement'), 'image/png'))).toBe('invalid_input');
+  });
+
+  it('[STORE-003] concurrent writers of the same object create it exactly once', async () => {
+    const bytes = bytesOf('raced');
+    const sha = await sha256Hex(bytes);
+    const results = await Promise.all(Array.from({ length: 8 }, () => backend.blobs.put(sha, bytes, 'image/png')));
+    expect(results.filter((r) => r.created)).toHaveLength(1);
+    expect(await readVerified(backend.blobs, sha)).toEqual(bytes);
+  });
+
+  it('[STORE-004] a deleted object is gone and deleting again is harmless', async () => {
+    const stored = await putVerified(backend.blobs, bytesOf('expiring'), 'image/png');
+    await backend.blobs.delete(stored.sha256);
+    await backend.blobs.delete(stored.sha256);
+    expect(await backend.blobs.has(stored.sha256)).toBe(false);
+    expect(await backend.blobs.get(stored.sha256)).toBeNull();
+  });
+});
+
+describe('blob backend specifics', () => {
+  it('[STORE-001] the CLI stores evidence in a local directory under sha256/<aa>/<hash>, read-only', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'yomorai-blobs-'));
+    try {
+      const blobs = new FileBlobStore(dir);
+      const stored = await putVerified(blobs, bytesOf('local evidence'), 'image/png');
+      const path = join(dir, 'sha256', stored.sha256.slice(0, 2), stored.sha256);
+      expect(blobs.pathFor(stored.sha256)).toBe(path);
+      expect(existsSync(path)).toBe(true);
+      // A second store on the same directory sees the same objects.
+      expect(await readVerified(new FileBlobStore(dir), stored.sha256)).toEqual(bytesOf('local evidence'));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('[STORE-001] R2 objects are keyed evidence/sha256/<hash> and carry their content type', async () => {
+    const bucket = new FakeR2Bucket();
+    const stored = await putVerified(new R2BlobStore(bucket), bytesOf('remote evidence'), 'image/png');
+    const object = bucket.objects.get(`evidence/sha256/${stored.sha256}`);
+    expect(object?.options).toEqual({ onlyIf: { etagDoesNotMatch: '*' }, httpMetadata: { contentType: 'image/png' }, customMetadata: { sha256: stored.sha256 } });
+  });
+
+  it('[STORE-003] an R2 write is a conditional create: losing a race reports the object as existing', async () => {
+    // `head` misses an object that another writer creates in the meantime.
+    class RacingBucket extends FakeR2Bucket {
+      override async head(): Promise<object | null> {
+        return null;
+      }
+    }
+    const bucket = new RacingBucket();
+    const blobs = new R2BlobStore(bucket);
+    const bytes = bytesOf('raced in R2');
+    expect((await putVerified(blobs, bytes, 'image/png')).created).toBe(true);
+    expect((await putVerified(blobs, bytes, 'image/png')).created).toBe(false);
+    expect(bucket.writes).toBe(1);
+  });
+});

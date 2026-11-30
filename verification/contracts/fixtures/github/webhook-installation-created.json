@@ -1,0 +1,18 @@
+{
+  "action": "created",
+  "installation": {
+    "id": 61000001,
+    "account": { "login": "acme", "id": 2001, "type": "Organization" },
+    "repository_selection": "selected",
+    "app_id": 4002,
+    "app_slug": "yomorai",
+    "target_type": "Organization",
+    "permissions": { "checks": "write", "contents": "read", "deployments": "read", "issues": "write", "metadata": "read", "pull_requests": "write" },
+    "events": ["check_run", "deployment_status", "issue_comment", "pull_request"]
+  },
+  "repositories": [
+    { "id": 9001, "name": "shop", "full_name": "acme/shop", "private": false },
+    { "id": 9002, "name": "docs", "full_name": "acme/docs", "private": true }
+  ],
+  "sender": { "login": "maint-grace", "id": 1002, "type": "User" }
+}

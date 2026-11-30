@@ -1,0 +1,19 @@
+{
+  "action": "requested_action",
+  "check_run": {
+    "id": 4400001,
+    "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "external_id": "rev_1",
+    "status": "completed",
+    "conclusion": "action_required",
+    "name": "Yomorai",
+    "app": { "id": 4002, "slug": "yomorai" },
+    "pull_requests": [
+      { "url": "https://api.github.com/repos/acme/shop/pulls/7", "id": 2190000007, "number": 7, "head": { "ref": "round-buttons", "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }, "base": { "ref": "main", "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } }
+    ]
+  },
+  "requested_action": { "identifier": "approve" },
+  "repository": { "id": 9001, "name": "shop", "full_name": "acme/shop", "private": false, "owner": { "login": "acme", "id": 2001, "type": "Organization" } },
+  "sender": { "login": "maint-grace", "id": 1002, "type": "User" },
+  "installation": { "id": 61000001, "node_id": "MDIzFixture" }
+}

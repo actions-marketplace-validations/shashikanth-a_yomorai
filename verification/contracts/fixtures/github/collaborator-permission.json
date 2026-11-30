@@ -1,0 +1,12 @@
+{
+  "permission": "write",
+  "role_name": "maintain",
+  "user": {
+    "login": "maint-grace",
+    "id": 1002,
+    "type": "User",
+    "site_admin": false,
+    "permissions": { "pull": true, "triage": true, "push": true, "maintain": true, "admin": false },
+    "role_name": "maintain"
+  }
+}

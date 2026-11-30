@@ -1,0 +1,13 @@
+{
+  "type": "file",
+  "encoding": "base64",
+  "size": 44,
+  "name": "yomorai.yml",
+  "path": ".github/yomorai.yml",
+  "content": "dmVyc2lvbjogMQojIGNhZsOpIOKAlCBub24tQVND\nSUkgc3Vydml2ZXMKdHJpZ2dlcnM6IHt9Cg==\n",
+  "sha": "5555555555555555555555555555555555555555",
+  "url": "https://api.github.com/repos/acme/shop/contents/.github/yomorai.yml?ref=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "git_url": "https://api.github.com/repos/acme/shop/git/blobs/5555555555555555555555555555555555555555",
+  "html_url": "https://github.com/acme/shop/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/.github/yomorai.yml",
+  "download_url": "https://raw.githubusercontent.com/acme/shop/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/.github/yomorai.yml"
+}

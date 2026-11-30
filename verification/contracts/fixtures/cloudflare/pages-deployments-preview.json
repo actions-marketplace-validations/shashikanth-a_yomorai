@@ -1,0 +1,56 @@
+{
+  "success": true,
+  "errors": [],
+  "messages": [],
+  "result": [
+    {
+      "id": "f64788e9-fccd-4d4a-a28a-cb84f88f6b01",
+      "short_id": "f64788e9",
+      "project_id": "7b162ea7-7367-4d67-bcde-1160995d5b01",
+      "project_name": "shop",
+      "environment": "preview",
+      "url": "https://f64788e9.shop-preview.pages.dev",
+      "created_on": "2026-11-30T09:31:00.000000Z",
+      "modified_on": "2026-11-30T09:33:00.000000Z",
+      "aliases": ["https://round-buttons.shop-preview.pages.dev"],
+      "is_skipped": false,
+      "latest_stage": { "name": "deploy", "started_on": "2026-11-30T09:32:40.000000Z", "ended_on": "2026-11-30T09:33:00.000000Z", "status": "success" },
+      "stages": [
+        { "name": "queued", "started_on": "2026-11-30T09:31:00.000000Z", "ended_on": "2026-11-30T09:31:02.000000Z", "status": "success" },
+        { "name": "initialize", "started_on": "2026-11-30T09:31:02.000000Z", "ended_on": "2026-11-30T09:31:05.000000Z", "status": "success" },
+        { "name": "clone_repo", "started_on": "2026-11-30T09:31:05.000000Z", "ended_on": "2026-11-30T09:31:09.000000Z", "status": "success" },
+        { "name": "build", "started_on": "2026-11-30T09:31:09.000000Z", "ended_on": "2026-11-30T09:32:40.000000Z", "status": "success" },
+        { "name": "deploy", "started_on": "2026-11-30T09:32:40.000000Z", "ended_on": "2026-11-30T09:33:00.000000Z", "status": "success" }
+      ],
+      "deployment_trigger": {
+        "type": "github:push",
+        "metadata": { "branch": "round-buttons", "commit_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "commit_message": "Round the primary button", "commit_dirty": false }
+      },
+      "build_config": { "build_command": "pnpm build", "destination_dir": "dist", "root_dir": "", "web_analytics_tag": null, "web_analytics_token": null },
+      "source": { "type": "github", "config": { "owner": "acme", "repo_name": "shop", "production_branch": "main", "pr_comments_enabled": true } },
+      "env_vars": {}
+    },
+    {
+      "id": "0a2b9c11-11aa-4c4a-9d0e-3f8a51f6b002",
+      "short_id": "0a2b9c11",
+      "project_id": "7b162ea7-7367-4d67-bcde-1160995d5b01",
+      "project_name": "shop",
+      "environment": "preview",
+      "url": "https://0a2b9c11.shop-preview.pages.dev",
+      "created_on": "2026-11-30T08:10:00.000000Z",
+      "modified_on": "2026-11-30T08:12:00.000000Z",
+      "aliases": ["https://round-buttons.shop-preview.pages.dev"],
+      "is_skipped": false,
+      "latest_stage": { "name": "deploy", "started_on": "2026-11-30T08:11:40.000000Z", "ended_on": "2026-11-30T08:12:00.000000Z", "status": "success" },
+      "stages": [],
+      "deployment_trigger": {
+        "type": "github:push",
+        "metadata": { "branch": "round-buttons", "commit_hash": "cccccccccccccccccccccccccccccccccccccccc", "commit_message": "WIP", "commit_dirty": false }
+      },
+      "build_config": { "build_command": "pnpm build", "destination_dir": "dist", "root_dir": "", "web_analytics_tag": null, "web_analytics_token": null },
+      "source": { "type": "github", "config": { "owner": "acme", "repo_name": "shop", "production_branch": "main", "pr_comments_enabled": true } },
+      "env_vars": {}
+    }
+  ],
+  "result_info": { "page": 1, "per_page": 25, "count": 2, "total_count": 2, "total_pages": 1 }
+}
