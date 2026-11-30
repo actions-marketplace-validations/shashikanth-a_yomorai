@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { Category, Classification, Id, Severity } from './common.ts';
 import { Box } from './evidence.ts';
 
-export const EnvironmentalCause = z.enum(['masked_dynamic', 'data_only', 'self_variance', 'baseline_mismatch']);
+export const EnvironmentalCause = z.enum(['masked_dynamic', 'data_only', 'self_variance']);
 export type EnvironmentalCause = z.infer<typeof EnvironmentalCause>;
 
 /**

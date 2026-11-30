@@ -56,14 +56,14 @@ ID CLASS-007 (critical). Reports SHALL NOT state that a scenario, test or check 
 - **THEN** the report lists it as skipped and never as passed
 
 ### Requirement: Explanations cite only collected evidence
-ID CLASS-008 (critical). Every observation and evidence reference cited by a reasoning-model explanation SHALL resolve to stored evidence of the same review. Explanations containing an unresolved reference SHALL be discarded and the finding set to `inconclusive` with reason `unsupported_explanation`.
+ID CLASS-008 (critical). Every observation and evidence reference cited by a reasoning-model explanation SHALL resolve to stored evidence of the same review. A proposal containing an unresolved reference SHALL be discarded with reason `unsupported_explanation`, and the finding SHALL be decided as if no assessment existed: `confirmed_regression` only on a deterministic failure, otherwise `inconclusive`.
 
 #### Scenario: Explanation cites a nonexistent console error
 - **WHEN** an explanation cites an evidence ID that is not stored for the review
-- **THEN** the explanation is discarded and the finding becomes `inconclusive`
+- **THEN** the proposal is discarded and, with no deterministic failure observed, the finding becomes `inconclusive`
 
 ### Requirement: Environmental differences need a recorded cause
-ID CLASS-009. A difference SHALL be `environmental_difference` only when a deterministic cause is recorded: `masked_dynamic` (masked dynamic region), `data_only` (text differs under identical structure), `self_variance` (also differs between two runs of one environment) or `baseline_mismatch` (production does not match the PR base and the diff does not explain it).
+ID CLASS-009. A difference SHALL be `environmental_difference` only when a deterministic cause is recorded: `masked_dynamic` (masked dynamic region), `data_only` (text differs under identical structure) or `self_variance` (also differs between two runs of one environment). A production deployment that does not match the PR base is not such a cause; it limits affected findings to `inconclusive` (DEPLOY-004).
 
 #### Scenario: Different seeded user name
 - **WHEN** the only difference on a route is the text of a user-name element whose structure is identical in both environments
@@ -74,7 +74,7 @@ ID CLASS-009. A difference SHALL be `environmental_difference` only when a deter
 - **THEN** the proposal is rejected and the difference is classified by the remaining rules
 
 ### Requirement: Unexplained differences
-ID CLASS-011. A difference with complete evidence, no intent reference and no environmental cause SHALL be `unintended_change`, or `confirmed_regression` when a deterministic failure is observed (failed interaction, introduced runtime error, new audit violation, or metric change beyond threshold and noise).
+ID CLASS-011. A difference with complete evidence, an intent assessment that accepted no intent reference, and no environmental cause SHALL be `unintended_change`, or `confirmed_regression` when a deterministic failure is observed (failed interaction, introduced runtime error, new audit violation, or metric change beyond threshold and noise). Without any intent assessment, a difference that is not a deterministic failure SHALL be `inconclusive`.
 
 #### Scenario: Unexplained layout change
 - **WHEN** a footer moves 40px with complete evidence, no intent reference and no environmental cause

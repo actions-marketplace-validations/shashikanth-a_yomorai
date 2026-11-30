@@ -6,3 +6,4 @@ export * from './budget.ts';
 export * from './stage-runner.ts';
 export * from './config-loader.ts';
 export * from './io.ts';
+export * from './classification.ts';

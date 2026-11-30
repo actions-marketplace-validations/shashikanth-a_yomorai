@@ -58,6 +58,7 @@ export const ErrorCode = z.enum([
   'provider_unavailable',
   'model_unavailable',
   'invalid_model_output',
+  'prompt_blocked',
   'auth_challenge_detected',
   'human_auth_timeout',
   'production_guard_failed',

@@ -236,3 +236,36 @@ export const budgetInvariants: Record<string, (k: BudgetConstants, s: BudgetMode
   NoOpWithoutReservation: (_k, s) => Object.keys(s.phase).every((r) => s.phase[r] !== 'running' || s.reserved[r]! > 0),
   IdleHoldsNothing: (_k, s) => Object.keys(s.phase).every((r) => s.phase[r] === 'running' || s.reserved[r] === 0),
 };
+
+/* ----------------------------------- formal/classification/Classification.tla */
+
+export type Label = 'intended_change' | 'confirmed_regression' | 'unintended_change' | 'environmental_difference' | 'inconclusive';
+export const LABELS: Label[] = ['intended_change', 'confirmed_regression', 'unintended_change', 'environmental_difference', 'inconclusive'];
+
+export interface ClassificationFacts {
+  complete: boolean;
+  detFail: boolean;
+  intentRef: boolean;
+  envCause: boolean;
+}
+
+/** The model's `Decide` operator. */
+export function classificationDecide(f: ClassificationFacts, proposal: Label): Label {
+  if (!f.complete) return 'inconclusive';
+  if (f.envCause) return 'environmental_difference';
+  if (proposal === 'intended_change' && f.intentRef) return 'intended_change';
+  if (f.detFail) return 'confirmed_regression';
+  if (proposal === 'inconclusive') return 'inconclusive';
+  return 'unintended_change';
+}
+
+export const classificationInvariants: Record<string, (f: ClassificationFacts, label: Label) => boolean> = {
+  ConfirmedNeedsCompleteEvidence: (f, l) => l !== 'confirmed_regression' || (f.complete && f.detFail),
+  IntendedNeedsIntentRef: (f, l) => l !== 'intended_change' || (f.complete && f.intentRef),
+  MissingEvidenceNotNegative: (f, l) => f.complete || l === 'inconclusive',
+  EnvironmentalNeedsCause: (f, l) => l !== 'environmental_difference' || f.envCause,
+};
+
+export type PerfVerdictLabel = 'regression' | 'improvement' | 'within_noise' | 'incomparable';
+/** PERF-004 as modelled: an incomparable measurement admits only `incomparable`. */
+export const perfVerdictAllowed = (comparable: boolean, v: PerfVerdictLabel): boolean => (comparable ? v !== 'incomparable' : v === 'incomparable');
