@@ -71,14 +71,19 @@ function modelMethod(req: RegistryEntry, tlc: TlcResult[] | null): MethodStatus 
   const method: Method = 'model';
   if (tlc === null) return { method, satisfied: false, failing: false, evidence: [], reason: 'no TLC results available' };
   const main = tlc.find((r) => r.model === plan.model && r.expected === 'pass');
-  const bug = tlc.find((r) => r.model === plan.model && r.expected === 'violated');
-  const evidence = [main, bug].filter(Boolean).map((r) => `${r!.model}/${r!.config}: ${r!.result} (${r!.states ?? '?'} states)`);
+  // A model may have several planted-bug configurations (MC_bug.cfg, MC_bug_<name>.cfg); every one must fail.
+  const bugs = tlc.filter((r) => r.model === plan.model && r.expected === 'violated');
+  const evidence = [main, ...bugs].filter(Boolean).map((r) => `${r!.model}/${r!.config}: ${r!.result} (${r!.states ?? '?'} states)`);
   if (!main) return { method, satisfied: false, failing: false, evidence, reason: `model ${plan.model} was not checked` };
   if (main.result !== 'pass') return { method, satisfied: false, failing: true, evidence, reason: `TLC: ${main.detail || main.result}` };
   const missing = plan.checks.filter((c) => !main.checks.includes(c));
   if (missing.length) return { method, satisfied: false, failing: false, evidence, reason: `not checked by MC.cfg: ${missing.join(', ')}` };
   // The planted-bug configuration must fail, or the invariants prove nothing.
-  if (!bug || bug.result !== 'violated') return { method, satisfied: false, failing: Boolean(bug), evidence, reason: 'planted-bug configuration did not produce a counterexample' };
+  const silent = bugs.filter((r) => r.result !== 'violated');
+  if (!bugs.length || silent.length) {
+    const which = silent.map((r) => r.config).join(', ');
+    return { method, satisfied: false, failing: silent.length > 0, evidence, reason: `planted-bug configuration did not produce a counterexample${which ? `: ${which}` : ''}` };
+  }
   return { method, satisfied: true, failing: false, evidence, reason: `TLC passed: ${plan.checks.join(', ')}` };
 }
 

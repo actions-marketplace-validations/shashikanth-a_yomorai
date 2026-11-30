@@ -1,0 +1,78 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: Bounded parallel model calls
+ID MODEL-007. Independent model calls of a review (classification batches, the visual description, intent inference alongside deployment discovery) SHALL run concurrently up to a configurable bound per role (default 3), each with its own budget reservation (BUDGET-002) and model I/O record; results SHALL be identical to sequential execution apart from timing.
+
+#### Scenario: Seven classification batches
+- **WHEN** a review produces 7 classification batches and the bound is 3
+- **THEN** at most 3 batch calls are in flight at once and every batch is recorded and reserved separately
+
+### Requirement: Screenshots redacted before vision calls
+ID MODEL-008 (critical). Before any image is sent to a model, regions covered by configured masks and secret selectors, and regions of text nodes in which the redactor finds a secret or configured sensitive pattern, SHALL be filled with an opaque colour in the image itself; an image whose sensitive regions cannot be determined SHALL NOT be sent, and the call SHALL be skipped with reason `image_not_redactable`.
+
+#### Scenario: Token rendered on the page
+- **WHEN** a crop sent for visual description contains an element whose text matches a configured secret pattern
+- **THEN** the pixels of that element are filled before the call and the model never receives them
+
+### Requirement: Refusal and truncation handling
+ID MODEL-009. A model reply cut off by the output limit SHALL never be parsed as a result: it SHALL be repaired once with a larger output limit or a smaller batch, after which the affected observations SHALL be `inconclusive`. A refusal or content-filter reply SHALL be recorded with its own outcome `model_refused` and SHALL NOT be parsed either.
+
+#### Scenario: Truncated reply
+- **WHEN** a classification reply ends because it reached the output token limit
+- **THEN** the batch is retried once with a doubled limit or split in two, and the first reply is recorded as `truncated`
+
+### Requirement: Repair retry includes the previous reply
+ID MODEL-010. A retry after invalid structured output SHALL include the model's previous reply and the validation errors, within the retry bound of MODEL-003.
+
+#### Scenario: Missing field
+- **WHEN** a reply lacks a required field
+- **THEN** the retry request contains that reply as the assistant turn and the validation error, and the I/O records show both calls
+
+### Requirement: Recorded fallback model
+ID MODEL-011. A per-role fallback model MAY be configured; it SHALL be used only after the primary model is unavailable or exhausts its retries, and every finding, intent record and model I/O record produced by it SHALL name the fallback model (MODEL-002: no silent substitution).
+
+#### Scenario: Primary unavailable
+- **WHEN** the primary reasoning model returns 503 for every attempt and a fallback is configured
+- **THEN** the fallback answers, and the findings' assessments name the fallback model
+
+### Requirement: Skip model calls the gate decides
+ID MODEL-012. Observations whose classification the gate fixes regardless of any proposal (incomplete evidence, a recorded environmental cause, a baseline mismatch, and deterministic failures for which no intent item names the observation's category and route) SHALL NOT be sent to the classification model; their findings SHALL record `no_assessment_needed`.
+
+#### Scenario: Masked carousel
+- **WHEN** an observation has environmental cause `masked_dynamic`
+- **THEN** it is not part of any classification request and its finding is decided by the gate alone
+
+### Requirement: Gateway response caching
+ID MODEL-013. On the Cloudflare deployment, model requests routed through the AI gateway SHALL opt into response caching for byte-identical requests with a configurable time-to-live (default 1 hour, never below the gateway minimum), and a cached response SHALL be recorded as cached in the model I/O record; requests whose retention policy is `none` SHALL skip the cache.
+
+#### Scenario: Re-review of an identical batch
+- **WHEN** a superseding review sends a classification request identical to one sent 10 minutes earlier
+- **THEN** the gateway answers from cache and the I/O record marks the response as cached
+
+#### Scenario: Still truncated after the repair
+- **WHEN** the repaired request with the larger limit is also cut off by the output limit
+- **THEN** no proposal is parsed from it and the batch's observations are decided as `inconclusive` with reason `model_output_truncated`
+
+### Requirement: Per-call model profiles
+ID MODEL-014. Every model call site (intent, vision, classification, drafting, judging, repair, fallback) SHALL use an explicit configurable profile: model id, reasoning effort or thinking budget (none where unsupported), output token limit, temperature, timeout, retries and structured-output mode. Defaults SHALL favour speed: the lowest effort passing the evaluation thresholds, output limits near 1.5 × measured p95. Each call SHALL record its profile.
+
+#### Scenario: Profile recorded
+- **WHEN** a classification batch is sent with the default profile
+- **THEN** its model I/O record names the model, the effort, the output limit, the temperature and the structured-output mode that were used
+
+#### Scenario: Unsupported setting
+- **WHEN** a profile sets a reasoning effort for a model whose page documents no reasoning control
+- **THEN** `doctor` and review start report the profile as invalid instead of sending the parameter silently
+
+### Requirement: Default Workers AI models per plan
+ID MODEL-015. The Cloudflare deployment SHALL ship default model profiles per account plan, configurable per repository, using a model id only after its needed capabilities (image input, structured output, reasoning control) are confirmed in provider documentation and recorded with the date. Defaults SHALL be confirmed or replaced by the bake-off (VERIFY-015). An unavailable configured model SHALL fail `doctor` and review start, never be substituted silently.
+
+#### Scenario: Paid plan defaults
+- **WHEN** an installation on a paid plan has not configured models
+- **THEN** the paid-plan profile's models are used for vision, intent and classification, and judging, and each call records the model id
+
+#### Scenario: Judge family validated
+- **WHEN** a repository configures a judge of the same model family as its classifier
+- **THEN** configuration validation fails; a judge of the vision describer's family is accepted with a warning

@@ -24,7 +24,7 @@ import { sampleEvidence } from '../../packages/storage/src/testing.ts';
 
 const intent: IntentRecord = {
   summary: 'Round primary buttons',
-  items: [{ id: 'I-1', kind: 'expected_visual_change', statement: 'Primary buttons become rounded', basis: 'title', routes: [], components: [], categories: ['visual'] }],
+  items: [{ id: 'I-1', kind: 'expected_visual_change', statement: 'Primary buttons become rounded', basis: 'title', source: 'title', quote: 'Primary buttons become rounded', routes: [], components: [], categories: ['visual'] }],
   affectedRoutes: [{ path: '/checkout', impact: 'direct', justification: [], source: 'filesystem' }],
   affectedComponents: [],
   dataDependencies: [],
@@ -71,6 +71,7 @@ async function classify(o: Observation, p: ClassificationProposal) {
   const decision = decide({
     observation: o, proposal: got, intent, evidenceIds: mine, observationIds: new Set(observations.map((x) => x.id)), baseline: 'matches_base',
     thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 },
+    pullRequest: { title: 'Primary buttons become rounded', body: '', files: [] },
   });
   const finding = buildFinding({ id: 'F-001', observation: o, decision, originalProposal: got, visualDescription: null, source: { model: 'reasoning', promptVersion: 'classify-v1' } });
   return { decision, finding, accepted: got };

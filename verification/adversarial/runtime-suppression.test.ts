@@ -116,7 +116,7 @@ describe('volume, sampling and de-duplication', () => {
 describe('model output and report size cannot drop an error', () => {
   const intent: IntentRecord = {
     summary: 'Restyle checkout',
-    items: [{ id: 'I-1', kind: 'expected_visual_change', statement: 'The Pay button becomes green', basis: 'title', routes: ['/checkout'], components: [], categories: ['visual'] }],
+    items: [{ id: 'I-1', kind: 'expected_visual_change', statement: 'The Pay button becomes green', basis: 'title', source: 'title', quote: 'The Pay button becomes green', routes: ['/checkout'], components: [], categories: ['visual'] }],
     affectedRoutes: [{ path: '/products', impact: 'direct', justification: [], source: 'filesystem' }],
     affectedComponents: [], dataDependencies: [], navigation: [], uncertainty: { level: 'low', reasons: [], openQuestions: [] }, suspiciousContent: [], inferredBy: { model: 'm', promptVersion: 'v' },
   };

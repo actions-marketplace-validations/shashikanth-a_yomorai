@@ -7,6 +7,7 @@
         "kind": "expected_visual_change",
         "statement": "Buttons and button-styled links become pill-shaped (border radius 4px to 999px)",
         "basis": "description",
+        "quote": "Design asked for pill-shaped buttons to match the new brand guidelines.",
         "routes": [],
         "components": [],
         "categories": [

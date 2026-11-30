@@ -145,6 +145,28 @@ export const CATALOGUE: Mutation[] = [
     tests: ['packages/core/src/classification.test.ts', 'verification/model-based/classification.conformance.test.ts'],
   },
   {
+    name: 'model-confidence-lowers-regression',
+    requirement: 'CLASS-012',
+    description:
+      "A deterministic outcome takes the model's stated confidence when the model agrees, and CLASS-005 then lowers a high regression to medium on that confidence, below the default failOn.",
+    file: 'packages/core/src/classification.ts',
+    find: 'if (deterministicOutcome) confidence = DETERMINISTIC_CONFIDENCE;\n  else if (agreed) confidence = proposal!.confidence;',
+    replace: 'if (agreed) confidence = proposal!.confidence;\n  else if (deterministicOutcome) confidence = DETERMINISTIC_CONFIDENCE;',
+    also: [{ find: '(!deterministicOutcome && confidence < input.thresholds.minConfidenceForHigh)', replace: 'confidence < input.thresholds.minConfidenceForHigh' }],
+    tests: ['verification/adversarial/gate-laundering.test.ts', 'verification/model-based/classification.conformance.test.ts'],
+  },
+  {
+    name: 'unscoped-intent-excuses-failure',
+    requirement: 'CLASS-013',
+    description:
+      'The gate accepts any matching intent item again: one naming no route and no category matches everything, and a deterministic failure no longer needs an item naming its category and route.',
+    file: 'packages/core/src/classification.ts',
+    find: "if (item.routes.length === 0 && item.categories.length === 0) return { ok: false, rule: 'intent_ref_unscoped' };",
+    replace: '',
+    also: [{ find: "if (o.deterministicFailure && (item.routes.length === 0 || item.categories.length === 0)) return { ok: false, rule: 'intent_ref_not_explicit_for_failure' };", replace: '' }],
+    tests: ['verification/adversarial/gate-laundering.test.ts', 'verification/model-based/classification.conformance.test.ts'],
+  },
+  {
     name: 'skip-webhook-signature-check',
     requirement: 'LIFE-009',
     description: 'receiveWebhook computes the signature check and ignores its result, so a forged or unsigned delivery is parsed and accepted.',

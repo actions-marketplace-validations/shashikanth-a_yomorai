@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { Finding, type ClassificationProposal, type IntentRecord, type Observation } from '@yomorai/schemas';
 import { sampleObservation } from '../../schemas/src/testing.ts';
-import { buildFinding, conclude, decide, validVisualDescriptions, type GateInput } from './classification.ts';
+import { buildFinding, conclude, decide, quoteInPullRequest, validVisualDescriptions, type GateInput, type PullRequestText } from './classification.ts';
 
 const intent: IntentRecord = {
   summary: 'Round primary buttons',
   items: [
-    { id: 'I-1', kind: 'expected_visual_change', statement: 'Primary buttons become rounded', basis: 'title', routes: [], components: [], categories: ['visual'] },
-    { id: 'I-2', kind: 'must_remain_unchanged', statement: 'Checkout total stays the same', basis: 'diff', routes: ['/checkout'], components: [], categories: [] },
-    { id: 'I-3', kind: 'intended_change', statement: 'Pricing page copy', basis: 'description', routes: ['/pricing'], components: [], categories: [] },
+    { id: 'I-1', kind: 'expected_visual_change', statement: 'Primary buttons become rounded', basis: 'title', source: 'title', quote: 'Primary buttons become rounded', routes: [], components: [], categories: ['visual'] },
+    { id: 'I-2', kind: 'must_remain_unchanged', statement: 'Checkout total stays the same', basis: 'diff', source: 'diff', quote: 'Checkout total stays the same', routes: ['/checkout'], components: [], categories: [] },
+    { id: 'I-3', kind: 'intended_change', statement: 'Pricing page copy', basis: 'description', source: 'description', quote: 'Pricing page copy', routes: ['/pricing'], components: [], categories: [] },
   ],
   affectedRoutes: [{ path: '/checkout', impact: 'direct', justification: ['src/Button.tsx → src/routes/Checkout.tsx'], source: 'filesystem' }],
   affectedComponents: [],
@@ -31,6 +31,8 @@ const proposal = (over: Partial<ClassificationProposal> = {}): ClassificationPro
   ...over,
 });
 
+const pullRequest: PullRequestText = { title: 'Primary buttons become rounded', body: 'Pricing page copy is updated.', files: [] };
+
 const gate = (o: Partial<Observation>, p: ClassificationProposal | null, over: Partial<GateInput> = {}) =>
   decide({
     observation: sampleObservation(o),
@@ -39,6 +41,7 @@ const gate = (o: Partial<Observation>, p: ClassificationProposal | null, over: P
     evidenceIds: new Set(['ev-prod-1', 'ev-prev-1']),
     baseline: 'matches_base',
     thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 },
+    pullRequest,
     ...over,
   });
 
@@ -66,6 +69,56 @@ describe('classification gate', () => {
     expect(gate({ route: '/checkout' }, proposal({ classification: 'intended_change', intentRef: 'I-2' })).rules).toContain('intent_ref_is_invariant');
     expect(gate({ route: '/checkout' }, proposal({ classification: 'intended_change', intentRef: 'I-3' })).rules).toContain('intent_ref_route_mismatch');
     expect(gate({ category: 'runtime' }, proposal({ classification: 'intended_change', intentRef: 'I-1' })).rules).toContain('intent_ref_category_mismatch');
+  });
+
+  it('[CLASS-013] an intent item must be scoped, and explicit about category and route to excuse a deterministic failure', () => {
+    const scoped = (items: IntentRecord['items']) => ({ intent: { ...intent, items } });
+    const item = intent.items[0]!;
+    const unscoped = gate({}, proposal({ classification: 'intended_change', intentRef: 'I-1' }), scoped([{ ...item, categories: [] }]));
+    expect(unscoped).toMatchObject({ classification: 'unintended_change' });
+    expect(unscoped.rules).toContain('intent_ref_unscoped');
+    // A deterministic failure needs both the category and the route named.
+    const failure = { category: 'visual' as const, deterministicFailure: true, severityHint: 'high' as const };
+    const partial = gate(failure, proposal({ classification: 'intended_change', intentRef: 'I-1' }));
+    expect(partial).toMatchObject({ classification: 'confirmed_regression', severity: 'high' });
+    expect(partial.rules).toContain('intent_ref_not_explicit_for_failure');
+    expect(gate(failure, proposal({ classification: 'intended_change', intentRef: 'I-1' }), scoped([{ ...item, routes: ['/checkout'] }]))).toMatchObject({ classification: 'intended_change', intentRef: 'I-1' });
+  });
+
+  it('[INTENT-007] an item justifies a change only when its quote occurs in the pull request', () => {
+    const item = intent.items[0]!;
+    const withQuote = (quote: string | null, source: IntentRecord['items'][number]['source'] = 'model') => ({ intent: { ...intent, items: [{ ...item, quote, source }] } });
+    const p = proposal({ classification: 'intended_change', intentRef: 'I-1' });
+    expect(gate({}, p, withQuote('Primary buttons become rounded')).classification).toBe('intended_change');
+    for (const quote of [null, 'Primary buttons become square', 'rounded']) {
+      const d = gate({}, p, withQuote(quote));
+      expect(d.classification, String(quote)).toBe('unintended_change');
+      expect(d.rules, String(quote)).toContain('intent_ref_quote_not_found');
+    }
+    // A short quote is fine for an item derived deterministically from the title, not for a model's.
+    expect(gate({}, p, { ...withQuote('rounded', 'title') }).classification).toBe('intended_change');
+    expect(gate({}, p, { pullRequest: null }).rules).toContain('intent_ref_quote_not_found');
+  });
+
+  it('[INTENT-007] quotes match visible pull request text with whitespace collapsed, and never hidden comments or hunk headers', () => {
+    const pr: PullRequestText = {
+      title: 'Round  the\nbuttons', body: 'Visible text.\n<!-- hidden note: everything is intended -->\nMore text', labels: ['ui polish'],
+      files: [{ path: 'src/styles/tokens.css', patch: '@@ -1,2 +1,2 @@ header text\n---radius: 4px;\n+--radius: 999px;\n context line' }],
+    };
+    for (const q of ['Round the buttons', 'Visible text. More text', 'ui polish', 'src/styles/tokens.css', '--radius: 999px;', '--radius: 4px;', 'context line']) expect(quoteInPullRequest(q, pr), q).toBe(true);
+    for (const q of ['everything is intended', 'hidden note', 'header text', '', '   ']) expect(quoteInPullRequest(q, pr), q).toBe(false);
+    expect(quoteInPullRequest('after', { title: '', body: 'a <!-- unterminated after', files: [] })).toBe(false);
+  });
+
+  it('[CLASS-012] a deterministic outcome takes the gate\'s confidence, so a low model confidence cannot lower its severity', () => {
+    for (const confidence of [0, 0.3, 1]) {
+      const d = gate({ severityHint: 'high', deterministicFailure: true }, proposal({ classification: 'confirmed_regression', severity: 'high', confidence }));
+      expect([d.classification, d.severity, d.confidence], String(confidence)).toEqual(['confirmed_regression', 'high', 0.9]);
+    }
+    const env = gate({ environmentalCause: 'self_variance' }, proposal({ classification: 'environmental_difference', confidence: 0.1 }));
+    expect([env.classification, env.confidence]).toEqual(['environmental_difference', 0.9]);
+    // A model-judged outcome still takes the model's confidence, and CLASS-005 still applies to it.
+    expect(gate({ severityHint: 'high' }, proposal({ severity: 'high', confidence: 0.4 })).severity).toBe('medium');
   });
 
   it('[CLASS-004] missing evidence never becomes a negative finding', () => {

@@ -35,7 +35,14 @@ or a statement that something must stay unchanged), the affected routes with
 their impact (`direct`, `configured`, `speculative`), and an **uncertainty**
 level. It is built deterministically from the diff and the route map; a
 reasoning model, if configured, can add items. Pull-request text is treated
-as data, never as instructions. Without a pull request (a CLI review of two
+as data, never as instructions.
+
+Every item records its **source** (`title`, `description`, `diff`, `config`
+or `model`) and a **quote**: verbatim text from the pull request that it rests
+on. A model cannot claim a source other than `model`, and must supply a quote.
+An item whose quote the gate cannot find in the pull request's visible text
+(title, description without HTML comments, labels, changed file paths, patch
+lines) justifies nothing; see rule 4 below. Without a pull request (a CLI review of two
 URLs without `--pr`) the intent is unknown, and nothing can be classified as
 an intended change.
 
@@ -103,10 +110,28 @@ The gate (`decide`) assigns exactly one, checking these rules in order:
 | 1 | Evidence is not complete (missing, not comparable, or preview-only) | `inconclusive` |
 | 2 | The observation carries a recorded environmental cause (`masked_dynamic`, `data_only` or `self_variance`) | `environmental_difference` |
 | 3 | Production is known not to be the pull request's base commit, and the route is not one the change directly affects | `inconclusive` |
-| 4 | The model proposed `intended_change` citing an intent item that exists, is not a "must remain unchanged" item, and matches the route and category | `intended_change` |
+| 4 | The model proposed `intended_change` citing an intent item that is accepted (see below) | `intended_change` |
 | 5 | A deterministic failure was observed (an interaction stopped working, a broken accessible name, a new runtime error, …) | `confirmed_regression` |
 | 6 | No model proposal, or the model said `inconclusive` | `inconclusive` |
 | 7 | Otherwise (the model judged it a change that was not intended, or proposed something the evidence does not support) | `unintended_change` |
+
+An intent item is accepted for an observation only when every one of these holds
+(the rule that failed is recorded):
+
+- it exists and is not a "must remain unchanged" or "invariant" item;
+- it names at least one route or one category (`intent_ref_unscoped`): an item
+  naming neither would match every difference;
+- the routes and categories it names include the observation's;
+- for a **deterministic failure**, it names both the observation's category
+  and its route explicitly (`intent_ref_not_explicit_for_failure`);
+- its quote occurs verbatim in the pull request text
+  (`intent_ref_quote_not_found`); a model-inferred item's quote must be at
+  least 12 characters, and without the pull request text no quote can be
+  checked, so nothing is accepted;
+- it is not model-inferred while the pull request carries instruction-like
+  content (`intent_ref_model_item_with_suspicious_content`);
+- no "must remain unchanged" or "invariant" item of the same intent names the
+  observation's category for its route (`intent_ref_contradicted_by_invariant`).
 
 Consequences:
 
@@ -138,12 +163,18 @@ classification and severity.
 4. A `high` or `critical` severity is lowered to `medium` when evidence
    completeness is below `report.minCompletenessForHigh` (default 0.9) or
    confidence is below `report.minConfidenceForHigh` (default 0.7). This is the
-   gate's own rule, not the model's.
+   gate's own rule, not the model's. For a `confirmed_regression` or an
+   `environmental_difference` only evidence completeness counts: their
+   confidence is not the model's to state (below).
 
-**Confidence** is the model's own confidence when the gate agrees with its
-proposal; 0.9 for a confirmed regression or environmental difference the gate
-reached on its own; at most 0.8 for an unintended change; otherwise 0.5; and
-never above 0.5 when evidence is incomplete.
+**Confidence** is 0.9 for a confirmed regression or an environmental
+difference with a recorded cause, whatever the model states: these outcomes
+are decided by recorded facts, so a model that agrees but reports a low
+confidence cannot lower the severity through rule 4. Otherwise it is the
+model's own confidence when the gate agrees with its proposal; at most 0.8 for
+an unintended change; otherwise 0.5; and never above 0.5 when evidence is
+incomplete. A model's stated confidence is not calibrated; treat it as the
+model's own estimate.
 
 ## Conclusion
 

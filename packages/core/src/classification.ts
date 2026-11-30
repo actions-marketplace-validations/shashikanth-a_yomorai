@@ -14,7 +14,23 @@ import {
  * never produce a confirmed regression, an environmental difference or a
  * high severity that the recorded evidence does not support, and it can
  * never lower a severity.
+ *
+ * The confidence of a deterministic outcome (a confirmed regression, or an
+ * environmental difference with a recorded cause) is the gate's own, never the
+ * model's, so a model that agrees but states a low confidence cannot lower the
+ * severity through CLASS-005 (CLASS-012). An intent item justifies a change
+ * only when it is scoped, quoted verbatim from the pull request, and, for a
+ * deterministic failure, names the failure's category and route (CLASS-013,
+ * INTENT-007).
  */
+
+/** The pull request text an intent item's quote must come from (INTENT-007). */
+export interface PullRequestText {
+  title: string;
+  body: string;
+  labels?: readonly string[];
+  files: readonly { path: string; patch?: string | undefined }[];
+}
 
 export interface GateInput {
   observation: Observation;
@@ -32,6 +48,12 @@ export interface GateInput {
   /** Whether production corresponds to the PR base (DEPLOY-004). */
   baseline: ReviewReport['baseline'];
   thresholds: Pick<RepoConfig['report'], 'minCompletenessForHigh' | 'minConfidenceForHigh'>;
+  /**
+   * The pull request whose text an intent item's quote is checked against.
+   * Omitted or null: no quote can be checked, so no intent item can justify
+   * a change (fail closed).
+   */
+  pullRequest?: PullRequestText | null;
 }
 
 export interface GateDecision {
@@ -45,6 +67,57 @@ export interface GateDecision {
 }
 
 const UNCHANGED_KINDS = new Set(['must_remain_unchanged', 'invariant']);
+
+/** Confidence the gate assigns to an outcome decided by recorded facts alone (CLASS-012). */
+export const DETERMINISTIC_CONFIDENCE = 0.9;
+/** A model-inferred item's quote must be at least this long once whitespace is collapsed, so a stray word cannot ground it. */
+export const MIN_MODEL_QUOTE_CHARS = 12;
+
+const collapse = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
+/** Text between `<!--` and `-->` is not shown to a reader of the pull request, so it states no intent. */
+function withoutHtmlComments(text: string): string {
+  let out = '';
+  let pos = 0;
+  for (;;) {
+    const open = text.indexOf('<!--', pos);
+    if (open === -1) return out + text.slice(pos);
+    out += text.slice(pos, open) + ' ';
+    const close = text.indexOf('-->', open + 4);
+    if (close === -1) return out;
+    pos = close + 3;
+  }
+}
+
+/**
+ * Patch content lines without their diff markers; hunk headers are not text of
+ * the change. Patches as the forge returns them carry no file headers, so a
+ * line starting `---` is a removed line beginning with `--`.
+ */
+function patchLines(patch: string): string {
+  return patch
+    .split('\n')
+    .filter((line) => !line.startsWith('@@'))
+    .map((line) => (line.startsWith('+') || line.startsWith('-') || line.startsWith(' ') ? line.slice(1) : line))
+    .join('\n');
+}
+
+/**
+ * INTENT-007: whether a quote occurs verbatim (whitespace collapsed) in the
+ * visible text of the pull request: title, description without HTML
+ * comments, labels, changed file paths and patch lines.
+ */
+export function quoteInPullRequest(quote: string, pr: PullRequestText): boolean {
+  const q = collapse(quote);
+  if (q === '') return false;
+  const sources = [
+    pr.title,
+    withoutHtmlComments(pr.body),
+    ...(pr.labels ?? []),
+    ...pr.files.flatMap((f) => [f.path, f.patch === undefined ? '' : patchLines(f.patch)]),
+  ];
+  return sources.some((text) => collapse(text).includes(q));
+}
 
 /** Both environments produced comparable evidence for this observation (the model's `complete`). */
 export function evidenceComplete(o: Observation): boolean {
@@ -74,14 +147,28 @@ export function unresolvedCitations(
   return [...new Set([...evidence, ...observations])];
 }
 
-function acceptedIntentRef(proposal: ClassificationProposal, o: Observation, intent: IntentRecord | null): { ok: true; id: string } | { ok: false; rule: string } {
+function acceptedIntentRef(
+  proposal: ClassificationProposal,
+  o: Observation,
+  intent: IntentRecord | null,
+  pr: PullRequestText | null,
+): { ok: true; id: string } | { ok: false; rule: string } {
   if (!proposal.intentRef) return { ok: false, rule: 'intended_without_intent_ref' };
   const item = intent?.items.find((i) => i.id === proposal.intentRef);
   if (!item) return { ok: false, rule: 'intent_ref_not_found' };
   // An item saying something must stay the same cannot justify a change.
   if (UNCHANGED_KINDS.has(item.kind)) return { ok: false, rule: 'intent_ref_is_invariant' };
+  // CLASS-013: an item that names no route and no category would match every difference.
+  if (item.routes.length === 0 && item.categories.length === 0) return { ok: false, rule: 'intent_ref_unscoped' };
   if (item.routes.length > 0 && !item.routes.includes(o.route)) return { ok: false, rule: 'intent_ref_route_mismatch' };
   if (item.categories.length > 0 && !item.categories.includes(o.category)) return { ok: false, rule: 'intent_ref_category_mismatch' };
+  // CLASS-013: a deterministic failure is intended only if the item names its category and its route explicitly.
+  if (o.deterministicFailure && (item.routes.length === 0 || item.categories.length === 0)) return { ok: false, rule: 'intent_ref_not_explicit_for_failure' };
+  // INTENT-007: the item must be grounded in text the pull request actually shows.
+  const minQuote = item.source === 'model' ? MIN_MODEL_QUOTE_CHARS : 1;
+  if (!item.quote || !pr || collapse(item.quote).length < minQuote || !quoteInPullRequest(item.quote, pr)) return { ok: false, rule: 'intent_ref_quote_not_found' };
+  // INTENT-004: when the pull request tries to instruct the reviewer, a model's reading of it is not trusted.
+  if (item.source === 'model' && (intent?.suspiciousContent.length ?? 0) > 0) return { ok: false, rule: 'intent_ref_model_item_with_suspicious_content' };
   // Nor can any item justify a change the same intent explicitly says must not happen: an
   // invariant naming this category (and this route, or every route) outranks a broader item.
   const contradicted = intent?.items.some(
@@ -147,7 +234,7 @@ export function decide(input: GateInput): GateDecision {
     classification = 'inconclusive';
     rules.push('baseline_mismatch');
   } else {
-    const ref = proposal?.classification === 'intended_change' ? acceptedIntentRef(proposal, o, intent) : null;
+    const ref = proposal?.classification === 'intended_change' ? acceptedIntentRef(proposal, o, intent, input.pullRequest ?? null) : null;
     if (ref?.ok) {
       classification = 'intended_change';
       intentRef = ref.id;
@@ -170,9 +257,11 @@ export function decide(input: GateInput): GateDecision {
   }
 
   const agreed = proposal !== null && proposal.classification === classification;
+  // CLASS-012: these outcomes are decided by recorded facts, so their confidence is the gate's, not the model's.
+  const deterministicOutcome = classification === 'confirmed_regression' || classification === 'environmental_difference';
   let confidence: number;
-  if (agreed) confidence = proposal!.confidence;
-  else if (classification === 'confirmed_regression' || classification === 'environmental_difference') confidence = 0.9;
+  if (deterministicOutcome) confidence = DETERMINISTIC_CONFIDENCE;
+  else if (agreed) confidence = proposal!.confidence;
   else if (proposal && classification === 'unintended_change') confidence = Math.min(proposal.confidence, 0.8);
   else confidence = 0.5;
   if (!complete) confidence = Math.min(confidence, 0.5);
@@ -181,8 +270,12 @@ export function decide(input: GateInput): GateDecision {
   let severity = capSeverity(o.severityHint, proposal?.severity ?? null);
   if (classification === 'intended_change' || classification === 'environmental_difference') {
     severity = 'info';
-  } else if (severityAtLeast(severity, 'high') && (o.completeness < input.thresholds.minCompletenessForHigh || confidence < input.thresholds.minConfidenceForHigh)) {
-    // CLASS-005: critical and high findings need stronger evidence.
+  } else if (
+    severityAtLeast(severity, 'high') &&
+    (o.completeness < input.thresholds.minCompletenessForHigh || (!deterministicOutcome && confidence < input.thresholds.minConfidenceForHigh))
+  ) {
+    // CLASS-005: critical and high findings need stronger evidence. For a deterministic outcome only the
+    // evidence completeness counts; confidence there is not a judgement a model can weaken (CLASS-012).
     severity = 'medium';
     rules.push(o.completeness < input.thresholds.minCompletenessForHigh ? 'severity_lowered:evidence_completeness' : 'severity_lowered:confidence');
   }

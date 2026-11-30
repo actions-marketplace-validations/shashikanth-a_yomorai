@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Runs TLC on every model. MC.cfg must pass; MC_bug.cfg (the same model with
-# its safeguard removed) must produce a counterexample.
+# Runs TLC on every model. MC.cfg must pass; MC_bug.cfg and every further
+# MC_bug_<name>.cfg (the same model with one safeguard removed) must produce a
+# counterexample.
 #
 # Writes machine-readable results to verification/reports/tlc.json.
 # Requires Java 11+. Exits non-zero if any run does not match its expectation.
@@ -20,7 +21,8 @@ first=1
 printf '[' > "$REPORT"
 for m in $MODELS; do
   dir=${m%%:*}; mod=${m##*:}
-  for cfg in MC MC_bug; do
+  extra=$(cd "$dir" && ls MC_bug_*.cfg 2>/dev/null | sed 's/\.cfg$//' | sort)
+  for cfg in MC MC_bug $extra; do
     [ -f "$dir/$cfg.cfg" ] || continue
     out=$(cd "$dir" && java -XX:+UseParallelGC -cp "../$JAR" tlc2.TLC -deadlock -noGenerateSpecTE -workers auto \
           -metadir "../.tools/states/$dir-$cfg" -config "$cfg.cfg" "$mod.tla" 2>&1)
@@ -33,7 +35,7 @@ for m in $MODELS; do
       res=violated
       detail=$(echo "$out" | grep -Eo 'Invariant [A-Za-z]+ is violated|Action property [A-Za-z]+ is violated|Temporal properties were violated' | head -1)
     else res=error; detail="TLC did not complete"; echo "$out" | tail -25; fi
-    want=pass; [ "$cfg" = MC_bug ] && want=violated
+    want=pass; case "$cfg" in MC_bug*) want=violated;; esac
     ok=ok; [ "$res" = "$want" ] || { ok=FAIL; fail=1; }
     checks=$(grep -E '^(INVARIANTS|PROPERTIES)' "$dir/$cfg.cfg" | sed -E 's/^(INVARIANTS|PROPERTIES) *//' | tr '\n' ' ' | sed -E 's/ +$//; s/ +/","/g')
     [ $first = 1 ] || printf ',' >> "$REPORT"; first=0

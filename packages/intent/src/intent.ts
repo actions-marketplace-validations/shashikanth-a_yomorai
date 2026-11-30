@@ -5,7 +5,8 @@
  * everything returned by a model is data. Nothing in this module changes its
  * behaviour because of what that data says; instruction-like text is flagged
  * and otherwise ignored, and model output can add items or raise uncertainty
- * but can never lower it or invent routes.
+ * but can never lower it or invent routes. Every item records its source and
+ * the verbatim text it rests on (INTENT-007).
  */
 import type { AffectedRoute, IntentItem, IntentModelOutput, PullRequestInfo } from '@yomorai/schemas';
 import { IntentRecord } from '@yomorai/schemas';
@@ -135,7 +136,8 @@ export function deterministicIntent(pr: PullRequestInfo, impact: ImpactAnalysis)
   const names = [...new Set(changedComponents.map((c) => c.name).filter((n): n is string => n !== null))];
   const title = pr.title.trim() === '' ? `Pull request #${pr.number}` : pr.title.trim();
 
-  items.push({ kind: 'intended_change', statement: title, basis: 'title', routes: direct, components: names, categories: [] });
+  // INTENT-007: each item records who produced it and the pull request text it rests on.
+  items.push({ kind: 'intended_change', statement: title, basis: 'title', source: 'title', quote: pr.title.trim() === '' ? null : pr.title.trim().slice(0, 500), routes: direct, components: names, categories: [] });
 
   const styleFiles = changedComponents.filter((c) => isStylePath(c.file)).map((c) => c.file);
   if (styleFiles.length > 0 || impact.changedTokens.length > 0) {
@@ -148,6 +150,9 @@ export function deterministicIntent(pr: PullRequestInfo, impact: ImpactAnalysis)
       kind: 'expected_visual_change',
       statement: `The appearance of ${subject} is expected to change wherever rendered, following the change to ${cause}: "${title}"`,
       basis: 'diff',
+      source: 'diff',
+      // A changed stylesheet path is text of the diff itself.
+      quote: (styleFiles[0] ?? changedComponents[0]?.file ?? null)?.slice(0, 500) ?? null,
       routes: direct,
       components: [...new Set([...names, ...impact.affectedComponents.filter((c) => c.changeKind === 'dependency').map((c) => c.name).filter((n): n is string => n !== null)])],
       categories: ['visual'],
@@ -161,6 +166,9 @@ export function deterministicIntent(pr: PullRequestInfo, impact: ImpactAnalysis)
       kind: 'must_remain_unchanged',
       statement: `Behaviour of ${path} outside the described change must remain unchanged`,
       basis: 'diff',
+      source: 'diff',
+      // Restrictive items never justify a change, so they need no supporting quote.
+      quote: null,
       routes: [path],
       components: [],
       categories: [],
@@ -172,6 +180,8 @@ export function deterministicIntent(pr: PullRequestInfo, impact: ImpactAnalysis)
       kind: 'must_remain_unchanged',
       statement: `Behaviour of ${rest.length} further affected routes outside the described change must remain unchanged`,
       basis: 'diff',
+      source: 'diff',
+      quote: null,
       routes: rest,
       components: [],
       categories: [],
@@ -205,7 +215,8 @@ export function buildIntentRecord(input: BuildIntentInput): IntentRecord {
     const key = `${item.kind}\u0000${item.statement}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    drafts.push(item);
+    // The model cannot claim a deterministic origin; the gate checks its quote (CLASS-013).
+    drafts.push({ ...item, source: 'model' });
   }
   const items = drafts.map((draft, index) => ({ id: `I-${index + 1}`, ...draft }));
 

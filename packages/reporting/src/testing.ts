@@ -78,7 +78,7 @@ export function sampleReport(over: Partial<ReviewReport> = {}): ReviewReport {
     baseline: 'matches_base',
     intent: {
       summary: 'Restyles the checkout button.',
-      items: [{ id: 'I-1', kind: 'expected_visual_change', statement: 'The Pay button becomes green', basis: 'description', routes: ['/checkout'], components: [], categories: ['visual'] }],
+      items: [{ id: 'I-1', kind: 'expected_visual_change', statement: 'The Pay button becomes green', basis: 'description', source: 'description', quote: 'The Pay button becomes green', routes: ['/checkout'], components: [], categories: ['visual'] }],
       affectedRoutes: [],
       affectedComponents: [],
       dataDependencies: [],
@@ -125,7 +125,7 @@ export function hostileReport(payload: string): ReviewReport {
     conclusion: 'failure',
     intent: {
       summary: p,
-      items: [{ id: 'I-1', kind: 'intended_change', statement: p, basis: 'title', routes: [p], components: [p], categories: [] }],
+      items: [{ id: 'I-1', kind: 'intended_change', statement: p, basis: 'title', source: 'title', quote: p, routes: [p], components: [p], categories: [] }],
       affectedRoutes: [],
       affectedComponents: [],
       dataDependencies: 'undiscoverable',

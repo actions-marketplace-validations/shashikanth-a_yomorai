@@ -10,6 +10,7 @@ The script downloads `tla2tools.jar` v1.8.0 (checksum-pinned) and needs Java 11 
 
 - `MC.cfg` — the protocol as specified. Must pass.
 - `MC_bug.cfg` — the same model with `Bug = TRUE`, which removes the protocol's safeguard. Must produce a counterexample. This shows the invariants can actually fail.
+- `MC_bug_<name>.cfg` (optional, any number) — the same model with one further safeguard removed, each reproducing one specific defect. Every one must produce a counterexample.
 
 **What these models establish, and what they do not.** They show that the *design* of each protocol keeps its invariants over every reachable state within the stated bounds. They say nothing by themselves about the TypeScript implementation. Implementation conformance is separate evidence: property-based tests that drive the real code with generated event sequences and compare it with a transcription of each model's `Next` relation (VERIFY-004).
 
@@ -21,7 +22,9 @@ The script downloads `tla2tools.jar` v1.8.0 (checksum-pinned) and needs Java 11 
 | execution | pass | 160,041 | `AtMostOneLive` violated |
 | budget | pass | 3,320 | `WithinBudget` violated |
 | isolation | pass | 18,688 | `ContextDestroyedOnEnd` violated |
-| classification | pass | 1,056 | `IncomparableNoPerfVerdict` violated |
+| classification | pass | 47,232 | `IncomparableNoPerfVerdict` violated |
+| classification (`MC_bug_confidence.cfg`) | — | — | `DeterministicSeverityKept` violated |
+| classification (`MC_bug_intent.cfg`) | — | — | `FailureIntendedOnlyByExplicitItem` violated |
 
 ## approval/Approval.tla
 
@@ -78,17 +81,22 @@ Requirements: BROWSER-006, AUTH-004, AUTH-006.
 
 ## classification/Classification.tla
 
-Requirements: CLASS-003, CLASS-004, CLASS-009, CLASS-011, PERF-004.
+Requirements: CLASS-003, CLASS-004, CLASS-005, CLASS-009, CLASS-011, CLASS-012, CLASS-013, INTENT-007, PERF-004.
 
-- **State:** evidence facts `complete`, `detFail`, `intentRef`, `envCause`, `comparable`; the model's `proposal`; the decided `label`; the performance verdict `perf`.
-- **Actions:** `Propose(l)` (any label — the model is untrusted), `Gate`, `ComparePerf(v)`.
-- **Invariants:** `ConfirmedNeedsCompleteEvidence`, `IntendedNeedsIntentRef`, `MissingEvidenceNotNegative`, `EnvironmentalNeedsCause`, `IncomparableNoPerfVerdict`.
+- **State:** evidence facts `complete`, `enough` (completeness reaches the high-severity threshold), `detFail`, `envCause`, `hint` (deterministic severity hint), `comparable`; the cited intent item's `itemScope` (`none`, `unscoped`, `partial`, `explicit`) and whether it is `grounded` (its quote is in the pull request text and it is trustworthy); the model's `proposal`, stated confidence `propConf` and severity raise `propRaise`; the decided `label`, `severity` and `conf`; the performance verdict `perf`.
+- **Actions:** `Propose(l, c, r)` (any label, any stated confidence, any severity — the model is untrusted), `Gate`, `ComparePerf(v)`.
+- **Invariants:** `ConfirmedNeedsCompleteEvidence`, `IntendedNeedsIntentRef`, `IntendedNeedsGroundedScopedItem`, `FailureIntendedOnlyByExplicitItem`, `DeterministicSeverityKept`, `DeterministicConfidence`, `MissingEvidenceNotNegative`, `EnvironmentalNeedsCause`, `IncomparableNoPerfVerdict`.
 - **Action property:** `LabelIsFinal`.
-- **Bounds:** all 32 combinations of evidence facts × all proposals.
-- **Assumptions:** evidence facts are computed deterministically before the gate runs.
-- **Abstraction limits:** one finding (findings are independent); confidence and severity thresholds (CLASS-005) are not modelled; whether the evidence facts themselves are right is a testing matter, not a modelling one.
-- **Bug variant:** the gate accepts the model's proposal, and performance comparison ignores comparability.
+- **Bounds:** every combination of evidence facts, item scopes and groundings × every proposal (5 labels × 2 confidences × raise or not).
+- **Assumptions:** evidence facts, the item's scope relative to the observation, and whether its quote is in the pull request are computed deterministically before the gate runs. Complete evidence has completeness 1, so it always reaches the threshold.
+- **Abstraction limits:** one finding (findings are independent); confidence is abstracted to below / at least `minConfidenceForHigh`, and severity to `info` / `medium` / at least `high`; quote matching itself is a testing matter (unit and adversarial tests), not a modelling one.
+- **Bug variants:**
+  - `MC_bug.cfg`: the gate accepts the model's proposal, and performance comparison ignores comparability.
+  - `MC_bug_confidence.cfg` (`BugConfidence`): a deterministic outcome takes the model's stated confidence when the model agrees, so CLASS-005 may lower a high regression to medium. Counterexample: `DeterministicSeverityKept`. `DeterministicConfidence`, the direct effect of the same defect, is left out of that configuration so the reported counterexample is the harm.
+  - `MC_bug_intent.cfg` (`BugIntent`): any matching item is accepted, including one with no routes and no categories, one whose quote is not in the pull request, and one naming only the route or only the category of a deterministic failure. Counterexample: `FailureIntendedOnlyByExplicitItem`. `IntendedNeedsGroundedScopedItem`, violated in the same state, is left out for the same reason.
 
 ## Counterexamples found while writing the models
 
 None of the `MC.cfg` runs produced a counterexample; the designs were written with the invariants in mind. The planted-bug runs above are the recorded counterexamples. New counterexamples found during implementation are appended here with the fix.
+
+- **2026-11-30, classification.** A design review found two ways model output reached the gate's decision that the model did not cover, because it abstracted away confidence, severity and intent-item scope. (1) A model agreeing that a deterministic failure is a confirmed regression, but stating a low confidence, had that confidence adopted; CLASS-005 then lowered `high` to `medium`, below the default `failOn`. (2) An intent item with no routes and no categories matched every observation, so citing it turned a new runtime error into an intended change. The model now covers both (`MC_bug_confidence.cfg`, `MC_bug_intent.cfg` reproduce them), the gate was fixed (CLASS-012, CLASS-013, INTENT-007), and `verification/adversarial/gate-laundering.test.ts` reproduces them against the code.

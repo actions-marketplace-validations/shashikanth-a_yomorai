@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ChangedFile, IntentModelOutput, PullRequestInfo } from '@yomorai/schemas';
-import { IntentRecord, RoutesConfig } from '@yomorai/schemas';
+import type { ChangedFile, PullRequestInfo } from '@yomorai/schemas';
+import { IntentModelOutput, IntentRecord, RoutesConfig } from '@yomorai/schemas';
 import type { ImpactAnalysis } from './impact.ts';
 import { analyzePullRequest } from './index.ts';
 import { buildIntentRecord, detectSuspiciousContent, deterministicIntent } from './intent.ts';
@@ -23,7 +23,7 @@ const impact = (over: Partial<ImpactAnalysis> = {}): ImpactAnalysis => ({
 });
 const modelOutput = (over: Partial<IntentModelOutput> = {}): IntentModelOutput => ({
   summary: 'Aligns totals in the cart summary.',
-  items: [{ kind: 'expected_visual_change', statement: 'Totals in the cart summary are right-aligned', basis: 'description', routes: ['/cart'], components: ['Cart'], categories: ['visual'] }],
+  items: [{ kind: 'expected_visual_change', statement: 'Totals in the cart summary are right-aligned', basis: 'description', quote: 'Totals in the cart summary are right-aligned', routes: ['/cart'], components: ['Cart'], categories: ['visual'] }],
   uncertainty: { level: 'low', reasons: [], openQuestions: [] },
   speculativeRoutes: [],
   ...over,
@@ -47,6 +47,29 @@ describe('intent record', () => {
     expect(record.inferredBy).toEqual(model);
     expect(record.uncertainty.level).toBe('low');
     expect(buildIntentRecord(input)).toEqual(record);
+  });
+
+  it('[INTENT-007] every item records who produced it and the pull request text it rests on', () => {
+    const pr = pullRequest({ files: [file('src/Cart.tsx'), file('src/styles/cart.css', '@@\n-a\n+b')] });
+    const record = buildIntentRecord({ pr, impact: impact({ affectedComponents: [{ file: 'src/styles/cart.css', name: null, impact: 'direct', changeKind: 'modified' }] }), routes, modelOutput: modelOutput(), model });
+    expect(record.items.map((i) => [i.kind, i.source, i.quote])).toEqual([
+      ['intended_change', 'title', 'Tidy the cart summary'],
+      ['expected_visual_change', 'diff', 'src/styles/cart.css'],
+      ['must_remain_unchanged', 'diff', null],
+      ['expected_visual_change', 'model', 'Totals in the cart summary are right-aligned'],
+    ]);
+    // An empty title supports nothing.
+    expect(buildIntentRecord({ pr: pullRequest({ title: '  ' }), impact: impact(), routes, modelOutput: null, model }).items[0]).toMatchObject({ source: 'title', quote: null });
+  });
+
+  it('[INTENT-007] a model cannot claim a deterministic source, and must quote the pull request', () => {
+    const item = modelOutput().items[0]!;
+    expect(IntentModelOutput.safeParse(modelOutput({ items: [{ ...item, source: 'title' } as typeof item] })).success).toBe(false);
+    const { quote: _quote, ...withoutQuote } = item;
+    expect(IntentModelOutput.safeParse(modelOutput({ items: [withoutQuote as typeof item] })).success).toBe(false);
+    // A stored record from before provenance existed parses as model-inferred with no quote.
+    const legacy = IntentRecord.parse({ ...buildIntentRecord({ pr: pullRequest(), impact: impact(), routes, modelOutput: null, model }), items: [{ id: 'I-1', kind: 'intended_change', statement: 'x', basis: 'title' }] });
+    expect(legacy.items[0]).toMatchObject({ source: 'model', quote: null });
   });
 
   it('[INTENT-001] works without a model and records that nothing was inferred by one', () => {

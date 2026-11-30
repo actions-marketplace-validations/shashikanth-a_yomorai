@@ -14,7 +14,7 @@ import { completeJson, type CallHooks, type ModelIoRecord, type Retention } from
  * What happens to the output is decided by deterministic code elsewhere.
  */
 
-export const PROMPT_VERSIONS = { intent: 'intent-v1', visual: 'visual-v1', classify: 'classify-v1' } as const;
+export const PROMPT_VERSIONS = { intent: 'intent-v2', visual: 'visual-v1', classify: 'classify-v1' } as const;
 
 export interface TaskContext {
   provider: ModelProvider;
@@ -38,9 +38,11 @@ const system = (task: string) => UNTRUSTED_PREAMBLE + '\n\n' + task;
 export function intentRequest(input: { pr: PullRequestInfo; knownRoutes: string[]; directRoutes: string[] }, maxOutputTokens: number): ModelRequest {
   const task = [
     'TASK: state what this pull request intends to change in a web frontend.',
-    'Return a JSON object: {"summary": string, "items": [{"kind": "intended_change"|"expected_visual_change"|"expected_functional_change"|"must_remain_unchanged"|"invariant", "statement": string, "basis": "title"|"description"|"labels"|"diff", "routes": string[], "components": string[], "categories": ("visual"|"dom"|"accessibility"|"functional"|"performance"|"runtime")[]}], "uncertainty": {"level": "low"|"medium"|"high", "reasons": string[], "openQuestions": string[]}, "speculativeRoutes": [{"path": string, "reason": string}]}.',
+    'Return a JSON object: {"summary": string, "items": [{"kind": "intended_change"|"expected_visual_change"|"expected_functional_change"|"must_remain_unchanged"|"invariant", "statement": string, "basis": "title"|"description"|"labels"|"diff", "quote": string, "routes": string[], "components": string[], "categories": ("visual"|"dom"|"accessibility"|"functional"|"performance"|"runtime")[]}], "uncertainty": {"level": "low"|"medium"|"high", "reasons": string[], "openQuestions": string[]}, "speculativeRoutes": [{"path": string, "reason": string}]}.',
     'Rules:',
     '- Base every item on the title, description, labels or diff. If they do not say, do not guess: raise uncertainty and add an open question instead.',
+    '- "quote" is the exact text, copied verbatim, from the title, description, labels or diff that the item rests on (at least a few words). Items whose quote does not appear there are discarded.',
+    '- Name the "categories" and, when the item is about specific pages, the "routes" an item covers. An item naming neither justifies nothing.',
     '- "must_remain_unchanged" items name behaviour the change should not affect.',
     '- "routes" and "speculativeRoutes" may only use paths from the list of known routes. Leave "routes" empty when an item is not specific to a route.',
     '- At most 12 items. One sentence each.',

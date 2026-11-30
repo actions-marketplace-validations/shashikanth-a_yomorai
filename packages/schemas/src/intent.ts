@@ -4,6 +4,9 @@ import { Id } from './common.ts';
 export const ImpactKind = z.enum(['direct', 'speculative']);
 export type ImpactKind = z.infer<typeof ImpactKind>;
 
+export const IntentSource = z.enum(['title', 'description', 'diff', 'config', 'model']);
+export type IntentSource = z.infer<typeof IntentSource>;
+
 export const IntentItem = z.strictObject({
   /** Stable within the review, e.g. I-1. Findings refer to it (CLASS-001). */
   id: Id,
@@ -11,6 +14,19 @@ export const IntentItem = z.strictObject({
   statement: z.string().min(1),
   /** Where the item came from in the PR, quoted or summarized. */
   basis: z.enum(['title', 'description', 'labels', 'diff', 'configuration']),
+  /**
+   * Who produced the item (INTENT-007): a deterministic derivation from the
+   * title, description, diff or configuration, or a model. A record without
+   * this field predates provenance and is treated as model-inferred.
+   */
+  source: IntentSource.default('model'),
+  /**
+   * Verbatim text of the pull request (title, visible description, labels,
+   * file paths or patch lines) that supports the item. The classification
+   * gate checks that it occurs there before the item may justify a change
+   * (CLASS-013). Null: the item can never justify a change.
+   */
+  quote: z.string().min(1).max(500).nullable().default(null),
   routes: z.array(z.string()).default([]),
   components: z.array(z.string()).default([]),
   categories: z.array(z.enum(['visual', 'dom', 'accessibility', 'functional', 'performance', 'runtime'])).default([]),
@@ -61,7 +77,8 @@ export type IntentRecord = z.infer<typeof IntentRecord>;
 /** What the reasoning model may return for intent. Deterministic fields are added by code. */
 export const IntentModelOutput = z.strictObject({
   summary: z.string(),
-  items: z.array(IntentItem.omit({ id: true })).max(30),
+  // A model never states its own provenance; code records it as `model`. It must quote the PR verbatim.
+  items: z.array(IntentItem.omit({ id: true, source: true }).extend({ quote: z.string().min(1).max(500) })).max(30),
   uncertainty: IntentRecord.shape.uncertainty,
   speculativeRoutes: z.array(z.strictObject({ path: z.string().startsWith('/'), reason: z.string() })).max(20).default([]),
 });

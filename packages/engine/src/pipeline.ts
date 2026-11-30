@@ -649,7 +649,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       const byObservation = new Map(descriptions.map((v) => [v.observationId, v]));
       const findings = observations.map((observation, i) => {
         const proposal = proposals.get(observation.id) ?? null;
-        const decision = decide({ observation, proposal, intent, evidenceIds: known, observationIds, baseline: d.baseline, thresholds: config.report });
+        const decision = decide({ observation, proposal, intent, evidenceIds: known, observationIds, baseline: d.baseline, thresholds: config.report, pullRequest: input.pr });
         const gate = span?.child('gate ' + observation.id, { type: 'guardrail', input: { proposed: proposal?.classification ?? null, kind: observation.kind } });
         gate?.end({ output: { decided: decision.classification, severity: decision.severity, rules: decision.rules } });
         return buildFinding({ id: 'F-' + String(i + 1).padStart(3, '0'), observation, decision, originalProposal: proposal, visualDescription: byObservation.get(observation.id) ?? null, source: source ?? (byObservation.has(observation.id) && deps.models.visual ? { model: deps.models.visual.model, promptVersion: 'visual-v1' } : null) });

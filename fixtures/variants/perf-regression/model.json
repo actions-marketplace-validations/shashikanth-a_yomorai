@@ -7,6 +7,7 @@
         "kind": "expected_visual_change",
         "statement": "A seasonal banner appears above the page heading on the home page and the pricing page",
         "basis": "description",
+        "quote": "Adds the winter campaign banner to the top of the home page and the pricing page.",
         "routes": [],
         "components": [],
         "categories": [

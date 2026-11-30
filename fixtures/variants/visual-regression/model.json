@@ -7,6 +7,7 @@
         "kind": "expected_visual_change",
         "statement": "Footer vertical padding increases from 24px to 32px",
         "basis": "description",
+        "quote": "footer vertical padding goes from `--space-5` (24px) to `--space-6` (32px).",
         "routes": [],
         "components": [],
         "categories": [
@@ -17,6 +18,7 @@
         "kind": "must_remain_unchanged",
         "statement": "Nothing else on the page changes",
         "basis": "description",
+        "quote": "Only the footer padding changes; nothing else on any page should move.",
         "routes": [],
         "components": [],
         "categories": []

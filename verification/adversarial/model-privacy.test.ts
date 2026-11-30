@@ -29,7 +29,7 @@ const pr = (over: Partial<PullRequestInfo> = {}): PullRequestInfo => ({
 
 const intent: IntentRecord = {
   summary: 'Round primary buttons',
-  items: [{ id: 'I-1', kind: 'expected_visual_change', statement: 'Primary buttons become rounded', basis: 'title', routes: [], components: [], categories: ['visual'] }],
+  items: [{ id: 'I-1', kind: 'expected_visual_change', statement: 'Primary buttons become rounded', basis: 'title', source: 'title', quote: 'Primary buttons become rounded', routes: [], components: [], categories: ['visual'] }],
   affectedRoutes: [{ path: '/checkout', impact: 'direct', justification: [], source: 'filesystem' }],
   affectedComponents: [],
   dataDependencies: [],
@@ -188,7 +188,7 @@ describe('structured output', () => {
       const model = new ScriptedModel('m', [okIntent]);
       const r = await inferIntent(ctx(model, { retention }), { pr: pr(), knownRoutes: [], directRoutes: [] });
       expect(r.io.usage.inputTokens).toBeGreaterThan(0);
-      expect(r.io).toMatchObject({ model: 'm', promptVersion: 'intent-v1', outcome: 'valid' });
+      expect(r.io).toMatchObject({ model: 'm', promptVersion: 'intent-v2', outcome: 'valid' });
       expect('prompt' in r.io, retention).toBe(retention === 'full');
       expect('response' in r.io, retention).toBe(retention === 'full');
     }

@@ -7,6 +7,7 @@
         "kind": "expected_visual_change",
         "statement": "The filters dialog close button shows the circled close icon",
         "basis": "description",
+        "quote": "Swaps the plain cross on the filters dialog for the circled close icon from the new icon set.",
         "routes": [
           "/products"
         ],

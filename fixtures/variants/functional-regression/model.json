@@ -7,6 +7,7 @@
         "kind": "must_remain_unchanged",
         "statement": "The filters dialog opens and closes as before",
         "basis": "description",
+        "quote": "Pure refactor, no behaviour change intended.",
         "routes": [
           "/products"
         ],

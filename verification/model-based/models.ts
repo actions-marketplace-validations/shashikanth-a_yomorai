@@ -242,28 +242,74 @@ export const budgetInvariants: Record<string, (k: BudgetConstants, s: BudgetMode
 export type Label = 'intended_change' | 'confirmed_regression' | 'unintended_change' | 'environmental_difference' | 'inconclusive';
 export const LABELS: Label[] = ['intended_change', 'confirmed_regression', 'unintended_change', 'environmental_difference', 'inconclusive'];
 
+export type IntentScope = 'none' | 'unscoped' | 'partial' | 'explicit';
+export const INTENT_SCOPES: IntentScope[] = ['none', 'unscoped', 'partial', 'explicit'];
+export type ModelSeverity = 'info' | 'medium' | 'high';
+export type ModelConfidence = 'low' | 'high';
+
 export interface ClassificationFacts {
   complete: boolean;
+  /** Evidence completeness reaches minCompletenessForHigh; always true when `complete`. */
+  enough: boolean;
   detFail: boolean;
-  intentRef: boolean;
+  /** Scope of the cited intent item that matches the difference ("none": no item matches). */
+  itemScope: IntentScope;
+  /** The item's quote is in the pull request text and the item is trustworthy (INTENT-007). */
+  grounded: boolean;
   envCause: boolean;
+  hint: 'medium' | 'high';
 }
+
+export interface ClassificationProposalFacts {
+  label: Label;
+  conf: ModelConfidence;
+  /** The model proposes a severity one step above the hint. */
+  raise: boolean;
+}
+
+export interface ClassificationOutcome {
+  label: Label;
+  severity: ModelSeverity;
+  conf: ModelConfidence;
+}
+
+/** The model's `IntentAccepted` (CLASS-013, INTENT-007). */
+const intentAccepted = (f: ClassificationFacts, proposal: Label): boolean =>
+  proposal === 'intended_change' && f.grounded && (f.itemScope === 'explicit' || (f.itemScope === 'partial' && !f.detFail));
 
 /** The model's `Decide` operator. */
 export function classificationDecide(f: ClassificationFacts, proposal: Label): Label {
   if (!f.complete) return 'inconclusive';
   if (f.envCause) return 'environmental_difference';
-  if (proposal === 'intended_change' && f.intentRef) return 'intended_change';
+  if (intentAccepted(f, proposal)) return 'intended_change';
   if (f.detFail) return 'confirmed_regression';
   if (proposal === 'inconclusive') return 'inconclusive';
   return 'unintended_change';
 }
 
-export const classificationInvariants: Record<string, (f: ClassificationFacts, label: Label) => boolean> = {
-  ConfirmedNeedsCompleteEvidence: (f, l) => l !== 'confirmed_regression' || (f.complete && f.detFail),
-  IntendedNeedsIntentRef: (f, l) => l !== 'intended_change' || (f.complete && f.intentRef),
-  MissingEvidenceNotNegative: (f, l) => f.complete || l === 'inconclusive',
-  EnvironmentalNeedsCause: (f, l) => l !== 'environmental_difference' || f.envCause,
+const deterministic = (l: Label) => l === 'confirmed_regression' || l === 'environmental_difference';
+
+/** The model's `Gate`: label, then `Confidence` and `Severity` (CLASS-005, CLASS-012). */
+export function classificationOutcome(f: ClassificationFacts, p: ClassificationProposalFacts): ClassificationOutcome {
+  const label = classificationDecide(f, p.label);
+  const conf: ModelConfidence = !f.complete ? 'low' : deterministic(label) ? 'high' : p.label === label || label === 'unintended_change' ? p.conf : 'low';
+  const base = f.hint === 'medium' && p.raise ? 'high' : f.hint;
+  let severity: ModelSeverity;
+  if (label === 'intended_change' || label === 'environmental_difference') severity = 'info';
+  else if (base === 'high' && (!f.enough || (!deterministic(label) && conf === 'low'))) severity = 'medium';
+  else severity = base;
+  return { label, severity, conf };
+}
+
+export const classificationInvariants: Record<string, (f: ClassificationFacts, o: ClassificationOutcome) => boolean> = {
+  ConfirmedNeedsCompleteEvidence: (f, { label: l }) => l !== 'confirmed_regression' || (f.complete && f.detFail),
+  IntendedNeedsIntentRef: (f, { label: l }) => l !== 'intended_change' || (f.complete && f.itemScope !== 'none'),
+  IntendedNeedsGroundedScopedItem: (f, { label: l }) => l !== 'intended_change' || (f.grounded && (f.itemScope === 'partial' || f.itemScope === 'explicit')),
+  FailureIntendedOnlyByExplicitItem: (f, { label: l }) => !(l === 'intended_change' && f.detFail) || f.itemScope === 'explicit',
+  DeterministicSeverityKept: (f, o) => !(o.label === 'confirmed_regression' && f.hint === 'high') || o.severity === 'high',
+  DeterministicConfidence: (_f, o) => !deterministic(o.label) || o.conf === 'high',
+  MissingEvidenceNotNegative: (f, { label: l }) => f.complete || l === 'inconclusive',
+  EnvironmentalNeedsCause: (f, { label: l }) => l !== 'environmental_difference' || f.envCause,
 };
 
 export type PerfVerdictLabel = 'regression' | 'improvement' | 'within_noise' | 'incomparable';

@@ -60,7 +60,7 @@ describe('visual description task', () => {
 describe('classification task', () => {
   const intent: IntentRecord = {
     summary: 'Round primary buttons',
-    items: [{ id: 'I-1', kind: 'expected_visual_change', statement: 'Primary buttons become rounded', basis: 'title', routes: [], components: [], categories: ['visual'] }],
+    items: [{ id: 'I-1', kind: 'expected_visual_change', statement: 'Primary buttons become rounded', basis: 'title', source: 'title', quote: 'Primary buttons become rounded', routes: [], components: [], categories: ['visual'] }],
     affectedRoutes: [{ path: '/checkout', impact: 'direct', justification: [], source: 'filesystem' }],
     affectedComponents: [], dataDependencies: [], navigation: [], uncertainty: { level: 'low', reasons: [], openQuestions: [] }, suspiciousContent: [], inferredBy: { model: 'm', promptVersion: 'v' },
   };

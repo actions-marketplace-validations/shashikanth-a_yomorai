@@ -7,6 +7,7 @@
         "kind": "expected_functional_change",
         "statement": "The products page shows the most recently viewed product name above the grid when there is one",
         "basis": "description",
+        "quote": "show the most recent product name above the grid when there is one",
         "routes": [
           "/products"
         ],

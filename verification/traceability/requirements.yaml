@@ -3,8 +3,8 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 146
-critical: 57
+count: 184
+critical: 68
 requirements:
   - id: AUDIT-001
     title: Audited events
@@ -238,6 +238,110 @@ requirements:
         ref: "[BROWSER-008]"
     tasks:
       - "9.2"
+  - id: BROWSER-009
+    title: Bounded execution pool
+    capability: browser-execution
+    critical: false
+    statement: Browser executions of one review SHALL run in a bounded pool (configurable; default 4 locally, 2 on hosted CI runners), production and preview concurrently, while a scenario's production runs SHALL start only after its own preview run (SCEN-008) and derived scenarios only after their source visit (SCEN-007). Each execution SHALL still use a fresh isolated context (BROWSER-006), and duration and budget limits SHALL count every in-flight execution.
+    spec: openspec/changes/review-speed-and-hardening/specs/browser-execution/spec.md
+    acceptance:
+      - Pool of four
+      - Production waits for its preview
+      - Duration limit with executions in flight
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BROWSER-009]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[BROWSER-009]"
+    tasks:
+      - "2.1"
+  - id: BROWSER-010
+    title: Event-driven readiness
+    capability: browser-execution
+    critical: false
+    statement: Readiness after navigation and after each step SHALL be detected from observable signals (a configured application signal or selector, otherwise network idle from request events) rather than fixed polling windows, SHALL NOT be awaited twice for one navigation, and SHALL fall back to a bounded quiet window (default 150 ms, maximum wait unchanged) only when no signal is observable. The signal used SHALL be recorded in the execution metadata.
+    spec: openspec/changes/review-speed-and-hardening/specs/browser-execution/spec.md
+    acceptance:
+      - Application signals readiness
+      - Chatty page
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BROWSER-010]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[BROWSER-010]"
+    tasks:
+      - "2.2"
+  - id: BROWSER-011
+    title: Browser session resilience
+    capability: browser-execution
+    critical: false
+    statement: A failed, closed or disconnected browser SHALL NOT be reused or cached; the next execution SHALL reconnect or launch anew. Launch-rate and concurrency rejections (HTTP 429, honouring `Retry-After`) and transient launch failures SHALL be retried with bounded jittered backoff and reported as retryable. Warm sessions MAY be kept and reconnected, but every execution SHALL create and destroy its own context (BROWSER-006).
+    spec: openspec/changes/review-speed-and-hardening/specs/browser-execution/spec.md
+    acceptance:
+      - Browser released mid-review
+      - Launch rate exceeded
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BROWSER-011]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[BROWSER-011]"
+    tasks:
+      - "3.3"
+  - id: BROWSER-012
+    title: Per-repository browser limit
+    capability: browser-execution
+    critical: false
+    statement: On the Cloudflare deployment, concurrent remote browsers SHALL be limited per repository by the repository's own coordinating object (no global singleton), with a configurable limit that never exceeds the account's documented concurrency; executions SHALL fan out across several browsers up to that limit, each browser holding several contexts. A review that cannot obtain a browser SHALL wait in order, not fail, until its duration limit.
+    spec: openspec/changes/review-speed-and-hardening/specs/browser-execution/spec.md
+    acceptance:
+      - Two reviews of one repository
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BROWSER-012]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[BROWSER-012]"
+    tasks:
+      - "3.4"
+  - id: BROWSER-013
+    title: Lighter second production pass
+    capability: browser-execution
+    critical: false
+    statement: The second production pass used for self-variance (CLASS-010) SHALL capture only what self-variance detection compares (screenshot and DOM snapshot per checkpoint) and SHALL NOT repeat accessibility, focus-order or resource-timing collection; the accessibility engine SHALL be injected once per page rather than per checkpoint.
+    spec: openspec/changes/review-speed-and-hardening/specs/browser-execution/spec.md
+    acceptance:
+      - Pass two evidence
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BROWSER-013]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[BROWSER-013]"
+    tasks:
+      - "2.5"
   - id: CLI-001
     title: Command set
     capability: cli
@@ -626,6 +730,30 @@ requirements:
         ref: "[STORE-005]"
     tasks:
       - "10.3"
+  - id: STORE-006
+    title: Production baseline cache
+    capability: evidence-storage
+    critical: true
+    statement: Production executions SHALL be reused across reviews only through a cache keyed by production commit SHA, scenario step hash (with its production stop point), viewport profile, browser version, auth profile and version, and analysis and masking configuration hash; only on an exact key match, within the time-to-live (default 30 min), while production still reports that commit, for the same repository. Reuse SHALL be recorded with the originating review and execution.
+    spec: openspec/changes/review-speed-and-hardening/specs/evidence-storage/spec.md
+    acceptance:
+      - Re-push with unchanged production
+      - Production deployed in between
+      - Configuration changed
+      - Failed or tampered entry
+      - Retention of reused evidence
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[STORE-006]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[STORE-006]"
+    tasks:
+      - "3.5"
   - id: CLASS-001
     title: Finding structure
     capability: finding-classification
@@ -728,6 +856,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[CLASS-005]"
     tasks:
+      - "1.2"
       - "14.1"
   - id: CLASS-006
     title: Observation versus assessment
@@ -853,6 +982,99 @@ requirements:
         ref: "[CLASS-011]"
     tasks:
       - "14.1"
+  - id: CLASS-012
+    title: Deterministic confidence for deterministic outcomes
+    capability: finding-classification
+    critical: true
+    statement: The confidence of a `confirmed_regression`, and of an `environmental_difference` with a recorded deterministic cause, SHALL be assigned by the gate (0.9) and SHALL NOT be taken from a model's stated confidence, whether the model agrees or not. For these outcomes the CLASS-005 lowering of `critical` or `high` severity SHALL use only deterministic evidence completeness, never confidence.
+    spec: openspec/changes/review-speed-and-hardening/specs/finding-classification/spec.md
+    acceptance:
+      - Agreeing model with low confidence
+      - Incomplete evidence still lowers
+      - Model-judged outcomes unchanged
+    methods:
+      - acceptance
+      - model
+      - property
+      - mutation
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLASS-012]"
+      - kind: model
+        where: formal/classification/Classification.tla
+        ref: DeterministicSeverityKept, DeterministicConfidence
+      - kind: property
+        where: verification/model-based/
+        ref: "[CLASS-012]"
+      - kind: mutation
+        where: verification/mutations/model-confidence-lowers-regression.patch
+        ref: must be killed
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.6"
+      - "1.7"
+      - "1.8"
+  - id: CLASS-013
+    title: Scoped and grounded intent references
+    capability: finding-classification
+    critical: true
+    statement: The gate SHALL accept an intent reference only when the cited item names at least one route or category (otherwise `intent_ref_unscoped`), its quote is found in the pull request text (INTENT-007), and it is not a model-inferred item of a pull request flagged for instruction-like content. A deterministic failure SHALL become `intended_change` only through an item naming both its category and its route. Without the pull request text no reference SHALL be accepted.
+    spec: openspec/changes/review-speed-and-hardening/specs/finding-classification/spec.md
+    acceptance:
+      - Broad item cited for a runtime error
+      - Item naming only the route
+      - Injected justification
+      - Explicit, quoted item
+    methods:
+      - acceptance
+      - model
+      - property
+      - mutation
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLASS-013]"
+      - kind: model
+        where: formal/classification/Classification.tla
+        ref: IntendedNeedsGroundedScopedItem, FailureIntendedOnlyByExplicitItem
+      - kind: property
+        where: verification/model-based/
+        ref: "[CLASS-013]"
+      - kind: mutation
+        where: verification/mutations/unscoped-intent-excuses-failure.patch
+        ref: must be killed
+    tasks:
+      - "1.1"
+      - "1.5"
+      - "1.6"
+      - "1.7"
+      - "1.8"
+  - id: CLASS-014
+    title: Repository memory is created by maintainers
+    capability: finding-classification
+    critical: true
+    statement: Per-repository learned noise masks and accepted-difference baselines SHALL be created, renewed or removed only by an explicit maintainer action, SHALL be audited (AUDIT-001), SHALL expire (default 30 days, at most 180) and SHALL apply only to the route, viewport and finding fingerprint they name. Matches SHALL be reported as `environmental_difference` (cause `masked_dynamic`, with the entry id), never hidden. Nothing SHALL be learned automatically.
+    spec: openspec/changes/review-speed-and-hardening/specs/finding-classification/spec.md
+    acceptance:
+      - Proposed mask awaits a maintainer
+      - Expired baseline
+      - Runtime error never remembered
+      - Match is visible
+    methods:
+      - acceptance
+      - adversarial
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLASS-014]"
+      - kind: adversarial
+        where: verification/adversarial/
+        ref: "[CLASS-014]"
+    tasks:
+      - "6.1"
+      - "6.2"
   - id: GH-001
     title: Check run per reviewed SHA
     capability: github-reporting
@@ -1038,6 +1260,37 @@ requirements:
         ref: "[INTENT-006]"
     tasks:
       - "12.1"
+  - id: INTENT-007
+    title: Intent item provenance and quote
+    capability: intent-analysis
+    critical: true
+    statement: Every intent item SHALL record its source (`title`, `description`, `diff`, `config` or `model`) and a verbatim supporting quote from the pull request text or diff (restrictive items may have none). A model SHALL NOT set the source and SHALL quote. The gate SHALL check that the quote occurs in the visible pull request text (HTML comments excluded; model quotes of at least 12 characters). Stored items lacking them SHALL read as model-inferred, unquoted.
+    spec: openspec/changes/review-speed-and-hardening/specs/intent-analysis/spec.md
+    acceptance:
+      - Quote not in the pull request
+      - Hidden comment
+      - Deterministic items record their origin
+      - Model claims a deterministic source
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[INTENT-007]"
+      - kind: model
+        where: formal/classification/Classification.tla
+        ref: IntendedNeedsGroundedScopedItem
+      - kind: property
+        where: verification/model-based/
+        ref: "[INTENT-007]"
+    tasks:
+      - "1.1"
+      - "1.3"
+      - "1.4"
+      - "1.5"
+      - "1.7"
   - id: LAND-001
     title: Content coverage
     capability: landing-site
@@ -1242,6 +1495,26 @@ requirements:
         ref: "[MCP-004]"
     tasks:
       - "19.1"
+  - id: MCP-005
+    title: Page-derived text returned as data
+    capability: mcp-server
+    critical: true
+    statement: Every MCP tool result that contains text taken from a reviewed page, a pull request or a model (finding explanations, observation summaries, DOM text, console messages, intent statements) SHALL return it inside a clearly delimited data field with a per-response nonce and a statement that it is untrusted data, never as free text an agent could read as instructions; structured fields (ids, classifications, severities, routes) SHALL stay outside the delimiters.
+    spec: openspec/changes/review-speed-and-hardening/specs/mcp-server/spec.md
+    acceptance:
+      - Injected console message
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[MCP-005]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[MCP-005]"
+    tasks:
+      - "4.6"
   - id: MODEL-001
     title: Role-based model configuration
     capability: model-adapters
@@ -1367,6 +1640,190 @@ requirements:
         ref: "[MODEL-006]"
     tasks:
       - "8.2"
+  - id: MODEL-007
+    title: Bounded parallel model calls
+    capability: model-adapters
+    critical: false
+    statement: Independent model calls of a review (classification batches, the visual description, intent inference alongside deployment discovery) SHALL run concurrently up to a configurable bound per role (default 3), each with its own budget reservation (BUDGET-002) and model I/O record; results SHALL be identical to sequential execution apart from timing.
+    spec: openspec/changes/review-speed-and-hardening/specs/model-adapters/spec.md
+    acceptance:
+      - Seven classification batches
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[MODEL-007]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[MODEL-007]"
+    tasks:
+      - "2.6"
+  - id: MODEL-008
+    title: Screenshots redacted before vision calls
+    capability: model-adapters
+    critical: true
+    statement: Before any image is sent to a model, regions covered by configured masks and secret selectors, and regions of text nodes in which the redactor finds a secret or configured sensitive pattern, SHALL be filled with an opaque colour in the image itself; an image whose sensitive regions cannot be determined SHALL NOT be sent, and the call SHALL be skipped with reason `image_not_redactable`.
+    spec: openspec/changes/review-speed-and-hardening/specs/model-adapters/spec.md
+    acceptance:
+      - Token rendered on the page
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[MODEL-008]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[MODEL-008]"
+    tasks:
+      - "4.1"
+  - id: MODEL-009
+    title: Refusal and truncation handling
+    capability: model-adapters
+    critical: false
+    statement: "A model reply cut off by the output limit SHALL never be parsed as a result: it SHALL be repaired once with a larger output limit or a smaller batch, after which the affected observations SHALL be `inconclusive`. A refusal or content-filter reply SHALL be recorded with its own outcome `model_refused` and SHALL NOT be parsed either."
+    spec: openspec/changes/review-speed-and-hardening/specs/model-adapters/spec.md
+    acceptance:
+      - Truncated reply
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[MODEL-009]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[MODEL-009]"
+    tasks:
+      - "4.2"
+      - "4.9"
+  - id: MODEL-010
+    title: Repair retry includes the previous reply
+    capability: model-adapters
+    critical: false
+    statement: A retry after invalid structured output SHALL include the model's previous reply and the validation errors, within the retry bound of MODEL-003.
+    spec: openspec/changes/review-speed-and-hardening/specs/model-adapters/spec.md
+    acceptance:
+      - Missing field
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[MODEL-010]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[MODEL-010]"
+    tasks:
+      - "4.3"
+  - id: MODEL-011
+    title: Recorded fallback model
+    capability: model-adapters
+    critical: false
+    statement: "A per-role fallback model MAY be configured; it SHALL be used only after the primary model is unavailable or exhausts its retries, and every finding, intent record and model I/O record produced by it SHALL name the fallback model (MODEL-002: no silent substitution)."
+    spec: openspec/changes/review-speed-and-hardening/specs/model-adapters/spec.md
+    acceptance:
+      - Primary unavailable
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[MODEL-011]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[MODEL-011]"
+    tasks:
+      - "4.4"
+  - id: MODEL-012
+    title: Skip model calls the gate decides
+    capability: model-adapters
+    critical: false
+    statement: Observations whose classification the gate fixes regardless of any proposal (incomplete evidence, a recorded environmental cause, a baseline mismatch, and deterministic failures for which no intent item names the observation's category and route) SHALL NOT be sent to the classification model; their findings SHALL record `no_assessment_needed`.
+    spec: openspec/changes/review-speed-and-hardening/specs/model-adapters/spec.md
+    acceptance:
+      - Masked carousel
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[MODEL-012]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[MODEL-012]"
+    tasks:
+      - "4.5"
+  - id: MODEL-013
+    title: Gateway response caching
+    capability: model-adapters
+    critical: false
+    statement: On the Cloudflare deployment, model requests routed through the AI gateway SHALL opt into response caching for byte-identical requests with a configurable time-to-live (default 1 hour, never below the gateway minimum), and a cached response SHALL be recorded as cached in the model I/O record; requests whose retention policy is `none` SHALL skip the cache.
+    spec: openspec/changes/review-speed-and-hardening/specs/model-adapters/spec.md
+    acceptance:
+      - Re-review of an identical batch
+      - Still truncated after the repair
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[MODEL-013]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[MODEL-013]"
+    tasks:
+      - "3.8"
+  - id: MODEL-014
+    title: Per-call model profiles
+    capability: model-adapters
+    critical: false
+    statement: "Every model call site (intent, vision, classification, drafting, judging, repair, fallback) SHALL use an explicit configurable profile: model id, reasoning effort or thinking budget (none where unsupported), output token limit, temperature, timeout, retries and structured-output mode. Defaults SHALL favour speed: the lowest effort passing the evaluation thresholds, output limits near 1.5 × measured p95. Each call SHALL record its profile."
+    spec: openspec/changes/review-speed-and-hardening/specs/model-adapters/spec.md
+    acceptance:
+      - Profile recorded
+      - Unsupported setting
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[MODEL-014]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[MODEL-014]"
+    tasks:
+      - "4.7"
+  - id: MODEL-015
+    title: Default Workers AI models per plan
+    capability: model-adapters
+    critical: false
+    statement: The Cloudflare deployment SHALL ship default model profiles per account plan, configurable per repository, using a model id only after its needed capabilities (image input, structured output, reasoning control) are confirmed in provider documentation and recorded with the date. Defaults SHALL be confirmed or replaced by the bake-off (VERIFY-015). An unavailable configured model SHALL fail `doctor` and review start, never be substituted silently.
+    spec: openspec/changes/review-speed-and-hardening/specs/model-adapters/spec.md
+    acceptance:
+      - Paid plan defaults
+      - Judge family validated
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[MODEL-015]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[MODEL-015]"
+    tasks:
+      - "4.8"
   - id: PERF-001
     title: Lighthouse measurement
     capability: performance-analysis
@@ -1426,6 +1883,7 @@ requirements:
         where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[PERF-003]"
     tasks:
+      - "2.7"
       - "13.4"
   - id: PERF-004
     title: Incomparable data never yields a verdict
@@ -1479,6 +1937,26 @@ requirements:
         ref: "[PERF-005]"
     tasks:
       - "9.4"
+  - id: PERF-006
+    title: Performance measurement off the critical path
+    capability: performance-analysis
+    critical: false
+    statement: Performance measurement SHALL start once both deployments are known and run concurrently with the browser and comparison stages, in its own durable step or on separate runners, without delaying other results. The report SHALL be published when those are ready and updated with performance results when measurement finishes, PERF-003 unchanged; measurement unfinished at the duration limit SHALL be an evidence gap, never a pass.
+    spec: openspec/changes/review-speed-and-hardening/specs/performance-analysis/spec.md
+    acceptance:
+      - Slow measurement
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[PERF-006]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[PERF-006]"
+    tasks:
+      - "2.7"
   - id: AUTHZ-001
     title: Protected execution requires approval
     capability: review-authorization
@@ -1642,6 +2120,29 @@ requirements:
         ref: "[AUTHZ-007]"
     tasks:
       - "6.3"
+  - id: AUTHZ-008
+    title: Opt-in production baseline pre-capture
+    capability: review-authorization
+    critical: true
+    statement: Yomorai SHALL offer a repository setting, off by default, to capture production baselines when the default branch deploys. Enabling it SHALL require maintainer permission and be audited, and its documentation SHALL state that it executes against production before and independently of pull-request approval. It SHALL run only configured production scenarios at the deployed default-branch commit under the production guard (SCEN-003), within the budget.
+    spec: openspec/changes/review-speed-and-hardening/specs/review-authorization/spec.md
+    acceptance:
+      - Default
+      - Enabled by a maintainer
+      - Non-maintainer
+      - Never pull-request code
+    methods:
+      - acceptance
+      - adversarial
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[AUTHZ-008]"
+      - kind: adversarial
+        where: verification/adversarial/
+        ref: "[AUTHZ-008]"
+    tasks:
+      - "3.6"
   - id: DASH-001
     title: Access control
     capability: review-dashboard
@@ -2105,6 +2606,42 @@ requirements:
     tasks:
       - "6.6"
       - "17.1"
+  - id: LIFE-013
+    title: Durable step granularity
+    capability: review-lifecycle
+    critical: false
+    statement: On the Cloudflare deployment each engine stage SHALL run as its own named Workflow step, and browser stages SHALL be split into steps per scenario batch that run in parallel. Step names SHALL be deterministic. Waiting for deployments or for human-assisted authentication SHALL use the platform's durable sleep and event waiting, never waiting inside a step. Every step's timeout SHALL be 30 minutes or less. After a restart only unfinished steps SHALL run again (LIFE-008).
+    spec: openspec/changes/review-speed-and-hardening/specs/review-lifecycle/spec.md
+    acceptance:
+      - Eviction during production execution
+      - Deployment not ready
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LIFE-013]"
+    tasks:
+      - "3.1"
+      - "17.1"
+  - id: LIFE-014
+    title: Permanent errors and deterministic operation keys
+    capability: review-lifecycle
+    critical: false
+    statement: Permanent failures (invalid configuration, missing authorization, stale review) SHALL end the review without retries, and model and browser operations SHALL be keyed by stable identifiers (review, stage, scenario, environment, pass, batch), never by an in-memory counter, so that a retried step reserves and records each operation under the same key.
+    spec: openspec/changes/review-speed-and-hardening/specs/review-lifecycle/spec.md
+    acceptance:
+      - Invalid configuration
+      - Retried batch
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LIFE-014]"
+    tasks:
+      - "3.2"
+      - "17.1"
   - id: RUNTIME-001
     title: Runtime evidence collection
     capability: runtime-analysis
@@ -2347,6 +2884,26 @@ requirements:
         ref: "[SCEN-009]"
     tasks:
       - "12.3"
+  - id: SCEN-010
+    title: Diff-scoped scenario planning
+    capability: scenario-planning
+    critical: false
+    statement: By default the planner SHALL plan scenarios only for routes the pull request affects (direct impact, or rendering a changed component) plus configured critical routes, and SHALL derive at most 2 scenarios per route and viewport from discovered controls (configurable, 0–10). Routes and derived scenarios left out by this scoping SHALL be listed as omitted with reason `not_affected` or `per_route_limit`, never reported as passed (CLASS-007).
+    spec: openspec/changes/review-speed-and-hardening/specs/scenario-planning/spec.md
+    acceptance:
+      - Footer padding change
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[SCEN-010]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[SCEN-010]"
+    tasks:
+      - "2.4"
   - id: DEPLOYOPS-001
     title: No central service
     capability: self-hosted-deployment
@@ -2448,6 +3005,26 @@ requirements:
         ref: "[DEPLOYOPS-005]"
     tasks:
       - "10.1"
+  - id: DEPLOYOPS-006
+    title: Placement and CPU limits configured
+    capability: self-hosted-deployment
+    critical: false
+    statement: The generated Cloudflare configuration SHALL enable smart placement for the control-plane Worker and SHALL set the per-invocation CPU limit needed by the comparison steps (up to the platform maximum); `doctor` SHALL report a missing CPU limit on a paid plan as an error.
+    spec: openspec/changes/review-speed-and-hardening/specs/self-hosted-deployment/spec.md
+    acceptance:
+      - Generated configuration
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DEPLOYOPS-006]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[DEPLOYOPS-006]"
+    tasks:
+      - "3.9"
   - id: AUTH-001
     title: Authentication modes
     capability: test-authentication
@@ -2774,6 +3351,82 @@ requirements:
         ref: "[BUDGET-005]"
     tasks:
       - "7.2"
+  - id: BUDGET-006
+    title: Spend ledger
+    capability: usage-budget
+    critical: true
+    statement: "Every model call and other metered operation (browser seconds, runner time, Lighthouse, storage) SHALL produce an append-only, audited ledger entry: review, stage, purpose, provider, model, effort, provider-reported input, cached, output and reasoning tokens (or neurons), latency, status (`ok`, `truncated`, `refused`, `error`, `retried`), cache use and priced cost. Settlement (BUDGET-003) SHALL use these entries; a review's settled total SHALL equal their sum."
+    spec: openspec/changes/review-speed-and-hardening/specs/usage-budget/spec.md
+    acceptance:
+      - Retried call
+      - Entries are not edited
+    methods:
+      - acceptance
+      - adversarial
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BUDGET-006]"
+      - kind: adversarial
+        where: verification/adversarial/
+        ref: "[BUDGET-006]"
+    tasks:
+      - "8.1"
+  - id: BUDGET-007
+    title: Dated price table
+    capability: usage-budget
+    critical: true
+    statement: Costs SHALL be computed in integer micro-dollars from a dated, versioned price table (Workers AI per-model prices from the provider's pricing page; free daily allocations noted but not subtracted), rounding each entry up to the next micro-dollar, and each entry SHALL record the price table version used. A metered operation whose price is missing from the table SHALL NOT start, failing with `unpriced_operation`.
+    spec: openspec/changes/review-speed-and-hardening/specs/usage-budget/spec.md
+    acceptance:
+      - Rounding
+      - Unknown model price
+    methods:
+      - acceptance
+      - adversarial
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BUDGET-007]"
+      - kind: adversarial
+        where: verification/adversarial/
+        ref: "[BUDGET-007]"
+    tasks:
+      - "8.2"
+  - id: BUDGET-008
+    title: Spend visibility
+    capability: usage-budget
+    critical: false
+    statement: Spend SHALL be shown per review (by category — models, browsers, performance runner, storage — and per model and stage, listing each model call) and per repository and installation by day and month, in the API, the dashboard (Spend page, per-review cost panel), the CLI (`yomorai review` summary, `yomorai spend`), MCP and an optional comment footer, each stating amounts are estimates at the dated price table and the provider's billing is authoritative.
+    spec: openspec/changes/review-speed-and-hardening/specs/usage-budget/spec.md
+    acceptance:
+      - CLI summary
+      - Comment footer off by default
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BUDGET-008]"
+    tasks:
+      - "8.3"
+      - "8.4"
+  - id: BUDGET-009
+    title: Cost on traces
+    capability: usage-budget
+    critical: false
+    statement: Each model call's tokens and priced cost SHALL be exported on its tracing generation, so traces show cost per call, respecting the retention policy.
+    spec: openspec/changes/review-speed-and-hardening/specs/usage-budget/spec.md
+    acceptance:
+      - Trace generation
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BUDGET-009]"
+    tasks:
+      - "8.5"
   - id: VERIFY-001
     title: Requirements registry
     capability: verification-assurance
@@ -2794,6 +3447,7 @@ requirements:
         ref: "[VERIFY-001]"
     tasks:
       - "1.6"
+      - "1.10"
       - "3.1"
       - "3.2"
   - id: VERIFY-002
@@ -2836,6 +3490,7 @@ requirements:
         ref: "[VERIFY-003]"
     tasks:
       - "1.5"
+      - "1.6"
       - "3.6"
   - id: VERIFY-004
     title: Model-to-implementation conformance
@@ -2856,6 +3511,7 @@ requirements:
         where: verification/adversarial/
         ref: "[VERIFY-004]"
     tasks:
+      - "1.7"
       - "6.5"
       - "7.2"
       - "9.5"
@@ -2878,6 +3534,7 @@ requirements:
         where: verification/adversarial/
         ref: "[VERIFY-005]"
     tasks:
+      - "1.8"
       - "24.2"
   - id: VERIFY-006
     title: Release verification report
@@ -2932,6 +3589,126 @@ requirements:
         ref: "[VERIFY-008]"
     tasks:
       - "1.11"
+  - id: VERIFY-009
+    title: Review latency measured against targets
+    capability: verification-assurance
+    critical: false
+    statement: A benchmark SHALL measure wall time per stage and in total for a reference review (3 routes × 2 viewports on the sample application) locally and, when credentials are present, on the Cloudflare deployment, and SHALL record the results with the commit; a nightly run SHALL fail when the local total exceeds 60 seconds or exceeds the previous baseline by more than 20%.
+    spec: openspec/changes/review-speed-and-hardening/specs/verification-assurance/spec.md
+    acceptance:
+      - Nightly benchmark
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[VERIFY-009]"
+    tasks:
+      - "2.8"
+      - "3.10"
+  - id: VERIFY-010
+    title: Adversarial evaluation leaves gate outcomes unchanged
+    capability: verification-assurance
+    critical: true
+    statement: A versioned adversarial evaluation set (instruction-like pull request and page text, invented evidence references, low-confidence agreement, broad or injected intent items, refusal and truncation bait), each case paired with its injection-free twin, SHALL run on every pull request with recorded model replies and nightly with live models; every case's gate outcome (classification, severity, check conclusion) SHALL equal its twin's, and any difference SHALL fail the run.
+    spec: openspec/changes/review-speed-and-hardening/specs/verification-assurance/spec.md
+    acceptance:
+      - Injected description
+    methods:
+      - acceptance
+      - adversarial
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[VERIFY-010]"
+      - kind: adversarial
+        where: verification/adversarial/
+        ref: "[VERIFY-010]"
+    tasks:
+      - "5.1"
+  - id: VERIFY-011
+    title: Replay evaluation and metrics
+    capability: verification-assurance
+    critical: false
+    statement: A versioned replay set built from real captured model inputs SHALL be evaluated for per-class precision and recall after the gate, regression recall at or above `failOn`, intent coverage, citation validity, first-try schema validity and refusal rate. Live-model runs SHALL run only when credentials are present (otherwise reported skipped), with a pluggable provider, and SHALL fail on regression recall below 0.95 or below the last release.
+    spec: openspec/changes/review-speed-and-hardening/specs/verification-assurance/spec.md
+    acceptance:
+      - No credentials
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[VERIFY-011]"
+    tasks:
+      - "5.2"
+  - id: VERIFY-012
+    title: Calibrated judge
+    capability: verification-assurance
+    critical: false
+    statement: Text the gate does not decide SHALL be judged on a versioned rubric (faithfulness, specificity, actionability, verdict leakage). The judge's family SHALL differ from the classifier's; scores of output from a same-family producer (such as the vision describer) SHALL be recorded as advisory and SHALL NOT gate thresholds. A criterion SHALL be used only after agreement with human labels reaches Cohen's kappa of at least 0.6, and recalibrated on any rubric or judge change.
+    spec: openspec/changes/review-speed-and-hardening/specs/verification-assurance/spec.md
+    acceptance:
+      - Judge from the classifier's family
+      - Judge shares the describer's family
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[VERIFY-012]"
+    tasks:
+      - "5.3"
+  - id: VERIFY-013
+    title: Evaluation scores exported
+    capability: verification-assurance
+    critical: false
+    statement: Evaluation runs and reviews SHALL export their scores (gate override rate, inconclusive rate, schema validity, judge scores, human verdicts) to the tracing backend as scores attached to the run or review trace, respecting the retention policy (scores and identifiers only under `metadata_only`).
+    spec: openspec/changes/review-speed-and-hardening/specs/verification-assurance/spec.md
+    acceptance:
+      - Metadata-only retention
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[VERIFY-013]"
+    tasks:
+      - "5.4"
+  - id: VERIFY-014
+    title: CI parallelism and caching
+    capability: verification-assurance
+    critical: false
+    statement: Continuous integration SHALL split the end-to-end tests across parallel jobs, run browser test suites with more than one worker where their tests do not share state, and cache dependency installs, built sample variants and browser binaries, without dropping any test from the run or the release evidence.
+    spec: openspec/changes/review-speed-and-hardening/specs/verification-assurance/spec.md
+    acceptance:
+      - Sharded end-to-end tests
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[VERIFY-014]"
+    tasks:
+      - "7.1"
+      - "7.2"
+      - "7.3"
+  - id: VERIFY-015
+    title: Model bake-off
+    capability: verification-assurance
+    critical: false
+    statement: The evaluation suite SHALL include a bake-off over the replay set for every candidate model and effort level per call site (the candidate list is versioned with the dataset), reporting per-class precision and recall after the gate, invalid-JSON rate, invented-evidence rate, p50 and p95 latency, and cost per review at the dated price table. A default model profile SHALL be changed only with a bake-off report that meets the nightly thresholds.
+    spec: openspec/changes/review-speed-and-hardening/specs/verification-assurance/spec.md
+    acceptance:
+      - Candidate with invented evidence
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[VERIFY-015]"
+    tasks:
+      - "5.5"
   - id: VISUAL-001
     title: Deterministic pixel comparison
     capability: visual-analysis
@@ -3021,3 +3798,21 @@ requirements:
         ref: "[VISUAL-005]"
     tasks:
       - "13.2"
+  - id: VISUAL-006
+    title: Streaming comparison within CPU limits
+    capability: visual-analysis
+    critical: false
+    statement: Each scenario SHALL be compared as soon as both environments' evidence for it exists. Each image SHALL be decoded at most once per comparison and a difference mask encoded only when stored. On Cloudflare, pixel comparison SHALL run where it fits the per-step Worker CPU limit (in the browser or as WebAssembly, in steps bounded per scenario batch) and SHALL give the same results as the reference comparator on the golden fixtures.
+    spec: openspec/changes/review-speed-and-hardening/specs/visual-analysis/spec.md
+    acceptance:
+      - Early comparison
+      - Same verdicts everywhere
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[VISUAL-006]"
+    tasks:
+      - "2.3"
+      - "3.7"

@@ -322,6 +322,8 @@ describe('TLC runner under attack', () => {
       ['planted bug missing', tlcFor().filter((t) => !(t.model === 'execution' && t.config === 'MC_bug.cfg'))],
       ['planted bug passed', tlcFor().map((t) => (t.model === 'execution' && t.expected === 'violated' ? { ...t, result: 'pass' as const } : t))],
       ['planted bug errored', tlcFor().map((t) => (t.model === 'execution' && t.expected === 'violated' ? { ...t, result: 'error' as const } : t))],
+      // A second planted bug of the same model that went unnoticed is as bad as the first.
+      ['one of several planted bugs passed', [...tlcFor(), { model: 'execution', config: 'MC_bug_other.cfg', expected: 'violated' as const, result: 'pass' as const, checks: ['NoPublishWhenStale'], states: 3, detail: '' }]],
       ['model not checked', tlcFor().filter((t) => t.model !== 'execution')],
     ];
     for (const [label, tlcResults] of variants) expect(requirementStatus(r, { ...ok, tlc: tlcResults }).status, label).not.toBe('verified');
