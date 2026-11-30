@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { Finding, RepoConfig, type Deployment, type PullRequestInfo } from '@yomorai/schemas';
+import { Finding, SPEND_NOTICE, SpendView, RepoConfig, type Deployment, type PullRequestInfo } from '@yomorai/schemas';
 import { runCli } from '../../apps/cli/src/program.ts';
 import { runLocalReview, type LocalReviewResult } from '../../apps/cli/src/local.ts';
 import { normalizeFindings } from '../../apps/cli/src/parity.ts';
@@ -70,6 +70,20 @@ describe('the CLI process', () => {
     expect([0, 1]).toContain(r.code);
   }, 300_000);
 
+  it('[BUDGET-008] when yomorai review finishes it prints the total, per category and per model, with the price table date and the estimate notice; spend reads it back', async () => {
+    const dataDir = join(tmp, 'data-spend');
+    const r = await cliProcess(['review', '--production', baseline.url, '--preview', regression.url, '--routes', '/products', '--viewports', 'desktop-1440', '--categories', 'visual', '--no-models', '--data-dir', dataDir]);
+    expect([0, 1], r.stderr).toContain(r.code);
+    expect(r.stdout).toMatch(/Cost \(review rev_[^)]*\): \$\d/);
+    expect(r.stdout).toMatch(/by category: .*browser \$/);
+    expect(r.stdout).toContain('Price table 2026-12-01.1 (2026-12-01)');
+    expect(r.stdout).toContain(SPEND_NOTICE);
+    const id = /Review (rev_[A-Za-z0-9_-]+)/.exec(r.stdout)![1]!;
+    const json = await cliProcess(['spend', id, '--json', '--data-dir', dataDir]);
+    expect(json.code, json.stderr).toBe(0);
+    expect(SpendView.parse(JSON.parse(json.stdout))).toMatchObject({ scope: { kind: 'review', id }, verified: true, notice: SPEND_NOTICE });
+  }, 300_000);
+
   it('[CLI-001] every command of the process answers --help, naming its machine-readable --json output', async () => {
     for (const command of [['init'], ['connect'], ['doctor'], ['review'], ['status'], ['findings'], ['evidence', 'export'], ['tests', 'generate'], ['approve'], ['audit', 'verify']]) {
       const r = await cliProcess([...command, '--help']);
@@ -115,6 +129,22 @@ describe('remote mode against the deployment API', () => {
     expect(findings).toEqual(fromApi);
     const status = await cliProcess(['status', reviewId, '--remote', '--json'], { YOMORAI_URL: d.url, YOMORAI_TOKEN: token });
     expect(JSON.parse(status.stdout)).toMatchObject({ mode: 'remote', reviewId, state: 'succeeded' });
+  }, 60_000);
+
+  it('[BUDGET-008] spend <id> --remote and spend --remote show the API\'s view, with the price table date and the estimate notice', async () => {
+    const r = await cliProcess(['spend', reviewId, '--remote', '--json'], { YOMORAI_URL: d.url, YOMORAI_TOKEN: token });
+    expect(r.code, r.stderr).toBe(0);
+    const view = SpendView.parse(JSON.parse(r.stdout));
+    const fromApi = SpendView.parse(await (await d.as('maint-mia', 'GET', '/api/reviews/' + reviewId + '/spend')).json());
+    expect(view).toEqual(fromApi);
+    expect(view.totals.byCategory.browser).toBeGreaterThan(0);
+    expect(view.notice).toBe(SPEND_NOTICE);
+    const text = await cliProcess(['spend', reviewId, '--remote'], { YOMORAI_URL: d.url, YOMORAI_TOKEN: token });
+    expect(text.stdout).toContain('Price table ' + view.priceTable.version + ' (' + view.priceTable.date + ')');
+    expect(text.stdout).toContain(SPEND_NOTICE);
+    const repo = SpendView.parse(JSON.parse((await cliProcess(['spend', '--remote', '--repo', 'acme/shop', '--json'], { YOMORAI_URL: d.url, YOMORAI_TOKEN: token })).stdout));
+    expect(repo.scope).toMatchObject({ kind: 'repository', id: 'acme/shop' });
+    expect(repo.totals.totalMicros).toBeGreaterThanOrEqual(view.totals.totalMicros);
   }, 60_000);
 });
 

@@ -8,6 +8,7 @@ import { Cls, ErrorPanel, SkeletonRows, Tabs, severityTone, tabPanelProps } from
 import { pick, regionsOf, viewportWidth, type Box, type Checkpoint } from '../lib/evidence.ts';
 import { dateTime, pct, sha7 } from '../lib/format.ts';
 import { useRepoName } from '../lib/repo.ts';
+import { MemoryMatch, RememberFinding } from './Memory.tsx';
 import { AccessibilityTab, DomTab } from './viewer/Trees.tsx';
 import { AssessmentBlock, ObservedBlock } from './viewer/Observed.tsx';
 import { ConsoleTab, DiffTab, PerfTab, ProvenanceTab, StepsTab } from './viewer/Other.tsx';
@@ -288,8 +289,11 @@ export function EvidenceViewer() {
             <span>{f.route}</span>
             <span>{f.viewport}</span>
             <span>{f.category}</span>
+            {f.environmentalCause && <span>cause {f.environmentalCause.replace(/_/g, ' ')}</span>}
           </p>
+          <MemoryMatch finding={f} repository={repository} />
         </div>
+        <RememberFinding finding={f} repository={repository} reviewId={id} />
         <nav className="vh-nav btn-row" aria-label="Findings">
           <span className="mono small muted">{idx >= 0 ? idx + 1 + ' / ' + findings.length : ''}</span>
           <button type="button" className="btn small" disabled={!prevF} onClick={() => prevF && navigate(base + '/findings/' + prevF.id)}>

@@ -2,16 +2,17 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createLocalEngine, FileBlobStore, nodeSqliteDriver, type LocalEngine } from '@yomorai/adapters-node';
 import { providerForRole } from '@yomorai/ai';
-import { targetKey, validateConfig, type BlobStore, type BrowserProvider, type LoadedConfig, type ModelProvider, type PerformanceProvider, type SecretStore } from '@yomorai/core';
+import { priceBook, readSpendView, targetKey, validateConfig, type BlobStore, type BrowserProvider, type LoadedConfig, type ModelProvider, type PerformanceProvider, type SecretStore } from '@yomorai/core';
 import type { EngineDeps } from '@yomorai/engine';
 import { createGitHubClient } from '@yomorai/github';
 import {
   BUILTIN_VIEWPORTS, Category, Origin, Sha, YomoraiError, type Deployment, type Environment, type Finding, type PullRequestInfo, type RepoConfig,
   type Review, type ReviewReport, type StageName,
 } from '@yomorai/schemas';
+import type { SpendView } from '@yomorai/schemas';
 import { sha256Hex } from '@yomorai/security';
 import { SqlMetadataStore } from '@yomorai/storage';
-import { createTracer, exporterFromEnv } from '@yomorai/telemetry';
+import { createTracer, exporterFromEnv, scoreExporterFromEnv } from '@yomorai/telemetry';
 import type { Io } from './io.ts';
 import { loadLighthouse, loadTestGen } from './optional.ts';
 
@@ -236,6 +237,8 @@ export interface LocalReviewResult {
   /** What was and was not used, and why. */
   notes: string[];
   configVersion: string;
+  /** BUDGET-008: the review's spend from the ledger. */
+  spend: SpendView | null;
 }
 
 const SOURCE_FILE = /\.(tsx?|jsx?|mjs|cjs|css|scss|vue|svelte|astro|mdx?|html|json)$/;
@@ -311,7 +314,7 @@ export async function runLocalReview(p: LocalReviewParams): Promise<LocalReviewR
 
   const result: LocalReviewResult = {
     reviewId: null, repository: p.repository ?? LOCAL_REPOSITORY, status: 'failed', reason: null, failedStage: null, errorCode: null, review: null, report: null,
-    findings: [], allowlisted: run.allowlisted, intentSource: 'none', notes, configVersion: version,
+    findings: [], allowlisted: run.allowlisted, intentSource: 'none', notes, configVersion: version, spend: null,
   };
 
   // Discovery: both deployments must answer before anything is created.
@@ -384,6 +387,8 @@ export async function runLocalReview(p: LocalReviewParams): Promise<LocalReviewR
     ...(tracer ? { tracer } : {}),
     ...(p.actor ? { actor: p.actor } : {}),
   });
+  // VERIFY-013: with --trace and Langfuse configured, the review's scores go to its trace as well.
+  if (p.trace) engine.deps.scores = scoreExporterFromEnv(p.io.env, p.io.fetch);
   try {
     if (testgen.createTestGenerator) {
       try {
@@ -428,8 +433,10 @@ export async function runLocalReview(p: LocalReviewParams): Promise<LocalReviewR
     const failedStage = review?.failure?.stage ?? review?.stages.find((s) => s.status === 'failed')?.stage ?? null;
     if (p.withEngine) await p.withEngine(engine, outcome.reviewId);
     await tracer?.flush();
+    const spend = await readSpendView(engine.store, { kind: 'review', id: outcome.reviewId, period: null }, priceBook(config.budgets.prices ?? null));
     return {
       ...result,
+      spend,
       reviewId: outcome.reviewId,
       status: outcome.status === 'paused' ? 'stopped' : outcome.status,
       reason: outcome.reason ?? null,

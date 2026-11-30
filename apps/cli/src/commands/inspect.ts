@@ -2,14 +2,16 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Command } from 'commander';
 import { createLocalEngine } from '@yomorai/adapters-node';
-import { Classification, Severity, YomoraiError, type AuditInput, type Finding, type Review, type ReviewReport, type TestCandidate } from '@yomorai/schemas';
+import { readSpendView } from '@yomorai/core';
+import { acceptNoiseCandidate, rememberFinding, removeMemoryEntry, renewMemoryEntry } from '@yomorai/engine';
+import { Classification, Severity, YomoraiError, type AuditInput, type Finding, type Review, type ReviewReport, type SpendView, type TestCandidate } from '@yomorai/schemas';
 import { exportReview, verifyExport, type ExportMismatch } from '@yomorai/storage';
 import { CliExit, EXIT } from '../io.ts';
-import { list, openLocalState, requireReview } from '../local.ts';
+import { list, LOCAL_REPOSITORY, openLocalState, requireReview } from '../local.ts';
 import { loadTestGen } from '../optional.ts';
 import { abs, assertRepository, dataDirFor, readProject } from '../project.ts';
 import { resolveRemote } from '../remote.ts';
-import { countByClassification, findingsText, plain, statusText } from '../render.ts';
+import { countByClassification, findingsText, plain, spendText, statusText } from '../render.ts';
 import type { CommonFlags, Ctx } from './context.ts';
 
 const remoteOptions = (c: Command): Command =>
@@ -243,4 +245,93 @@ export function registerAudit(program: Command, ctx: Ctx): void {
     else ctx.out.out(result.ok ? 'Audit log intact: ' + result.records + ' record(s) verified.' : 'Audit chain BROKEN at record ' + result.brokenAtSeq + ': ' + result.reason);
     if (!result.ok) throw new CliExit(EXIT.findings);
   });
+}
+
+/* ------------------------------------------------------------------- spend */
+
+/** BUDGET-008: spend per review, or per repository or installation by day and month. */
+export function registerSpend(program: Command, ctx: Ctx): void {
+  remoteOptions(program.command('spend [review-id]').description('Estimated spend of a review, or of the repository (or installation) for a period'))
+    .option('--period <period>', 'YYYY-MM or YYYY-MM-DD (default: this month)')
+    .option('--installation', 'the whole installation instead of the repository')
+    .option('--repo <owner/name>', 'repository; defaults to the linked project')
+    .action(async (reviewId: string | undefined, flags: CommonFlags & { period?: string; installation?: boolean; repo?: string }) => {
+      const period = flags.period ?? new Date().toISOString().slice(0, 7);
+      if (!/^\d{4}-(0[1-9]|1[0-2])(-\d{2})?$/.test(period)) throw new YomoraiError('invalid_input', '--period takes YYYY-MM or YYYY-MM-DD.');
+      let view: SpendView;
+      if (flags.remote) {
+        const client = resolveRemote(ctx.io, flags);
+        view = reviewId ? await client.reviewSpend(reviewId) : await client.spend(assertRepository(flags.repo ?? readProject(ctx.io).repository ?? ''), { period, scope: flags.installation ? 'installation' : 'repository' });
+      } else {
+        view = await withLocal(ctx, flags, async (s) => {
+          if (reviewId) return readSpendView(s.store, { kind: 'review', id: (await requireReview(s, reviewId)).id, period: null });
+          const repository = flags.repo ?? readProject(ctx.io).repository ?? LOCAL_REPOSITORY;
+          return readSpendView(s.store, flags.installation ? { kind: 'installation', id: 'local', period } : { kind: 'repository', id: repository, period });
+        });
+      }
+      if (flags.json) ctx.out.json(view);
+      else ctx.out.out(spendText(view));
+      if (!view.verified) throw new CliExit(EXIT.findings);
+    });
+}
+
+/* ------------------------------------------------------------------ memory */
+
+/**
+ * CLASS-014: repository memory, created, renewed and removed only by a maintainer. Locally, the person
+ * running the command owns the data directory and acts as the maintainer; remotely the deployment checks.
+ */
+export function registerMemory(program: Command, ctx: Ctx): void {
+  const memory = program.command('memory').description('Remembered noise masks and accepted differences (maintainers only)');
+  const repoOf = (flags: { repo?: string }) => flags.repo ?? readProject(ctx.io).repository ?? LOCAL_REPOSITORY;
+  const actor = () => ({ login: 'local:' + (ctx.io.env.USER ?? 'user'), maintainer: true });
+  const now = () => Date.now();
+  const show = (flags: CommonFlags, value: unknown, text: string) => (flags.json ? ctx.out.json(value) : ctx.out.out(text));
+  remoteOptions(memory.command('list').description('List entries and proposed noise masks')).option('--repo <owner/name>', 'repository').action(async (flags: CommonFlags & { repo?: string }) => {
+    const repository = repoOf(flags);
+    const result = flags.remote
+      ? await resolveRemote(ctx.io, flags).memory(assertRepository(repository))
+      : await withLocal(ctx, flags, async (s) => ({ entries: (await s.store.listMemoryEntries(repository)).map((e) => ({ ...e, active: !e.removedAt && e.expiresAt > new Date().toISOString() })), candidates: (await s.store.listNoiseCandidates(repository)).filter((c) => c.state === 'proposed') }));
+    show(flags, result, [
+      ...result.entries.map((e) => e.id + '  ' + e.kind + '  ' + plain(e.description) + '  by ' + e.createdBy + (e.active ? '  expires ' + e.expiresAt : e.removedAt ? '  removed' : '  expired')),
+      ...result.candidates.map((c) => c.id + '  proposed noise mask  ' + plain(c.description) + '  (' + c.seenIn + ' of ' + c.outOf + ' reviews)'),
+    ].join('\n') || 'No memory entries or proposals.');
+  });
+  remoteOptions(memory.command('remember <review-id> <finding-id>').description('Remember a finding as an accepted difference or a noise mask'))
+    .option('--kind <kind>', 'accepted_baseline or noise_mask', 'accepted_baseline').option('--days <n>', 'expiry in days (1-180, default 30)').option('--repo <owner/name>', 'repository')
+    .action(async (reviewId: string, findingId: string, flags: CommonFlags & { kind: string; days?: string; repo?: string }) => {
+      if (flags.kind !== 'accepted_baseline' && flags.kind !== 'noise_mask') throw new YomoraiError('invalid_input', '--kind is accepted_baseline or noise_mask.');
+      const days = flags.days ? Number(flags.days) : undefined;
+      const entry = flags.remote
+        ? await resolveRemote(ctx.io, flags).remember(assertRepository(repoOf(flags)), { reviewId, findingId, kind: flags.kind, ...(days ? { days } : {}) })
+        : await withLocal(ctx, flags, async (s) => {
+          const review = await requireReview(s, reviewId);
+          const finding = (await s.store.listFindings(review.id)).find((f) => f.id === findingId);
+          if (!finding) throw new YomoraiError('not_found', 'Finding ' + findingId + ' does not exist in review ' + reviewId + '.');
+          return rememberFinding(s.store, { repository: review.target.repository, finding, kind: flags.kind as 'accepted_baseline', actor: actor(), ...(days ? { days } : {}), nowMs: now(), id: 'mem_' + crypto.randomUUID().slice(0, 12) });
+        });
+      show(flags, entry, 'Remembered ' + entry.id + ' (' + entry.kind + '), expires ' + entry.expiresAt + '.');
+    });
+  remoteOptions(memory.command('accept <candidate-id>').description('Accept a proposed noise mask')).option('--days <n>', 'expiry in days').option('--repo <owner/name>', 'repository')
+    .action(async (candidateId: string, flags: CommonFlags & { days?: string; repo?: string }) => {
+      const days = flags.days ? Number(flags.days) : undefined;
+      const repository = repoOf(flags);
+      const entry = flags.remote
+        ? await resolveRemote(ctx.io, flags).remember(assertRepository(repository), { candidateId, ...(days ? { days } : {}) })
+        : await withLocal(ctx, flags, (s) => acceptNoiseCandidate(s.store, { repository, candidateId, actor: actor(), ...(days ? { days } : {}), nowMs: now(), id: 'mem_' + crypto.randomUUID().slice(0, 12) }));
+      show(flags, entry, 'Accepted as ' + entry.id + ', expires ' + entry.expiresAt + '.');
+    });
+  remoteOptions(memory.command('renew <entry-id>').description('Extend an entry')).option('--days <n>', 'expiry in days from now').option('--repo <owner/name>', 'repository')
+    .action(async (entryId: string, flags: CommonFlags & { days?: string; repo?: string }) => {
+      const days = flags.days ? Number(flags.days) : undefined;
+      const repository = repoOf(flags);
+      const entry = flags.remote ? await resolveRemote(ctx.io, flags).renewMemory(assertRepository(repository), entryId, days) : await withLocal(ctx, flags, (s) => renewMemoryEntry(s.store, { repository, id: entryId, actor: actor(), ...(days ? { days } : {}), nowMs: now() }));
+      show(flags, entry, 'Renewed ' + entry.id + ' until ' + entry.expiresAt + '.');
+    });
+  remoteOptions(memory.command('remove <entry-id>').description('Remove an entry')).option('--repo <owner/name>', 'repository')
+    .action(async (entryId: string, flags: CommonFlags & { repo?: string }) => {
+      const repository = repoOf(flags);
+      const entry = flags.remote ? await resolveRemote(ctx.io, flags).removeMemory(assertRepository(repository), entryId) : await withLocal(ctx, flags, (s) => removeMemoryEntry(s.store, { repository, id: entryId, actor: actor(), nowMs: now() }));
+      show(flags, entry, 'Removed ' + entry.id + '.');
+    });
 }

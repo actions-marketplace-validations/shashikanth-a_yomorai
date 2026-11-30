@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { decide, type PullRequestText } from '@yomorai/core';
-import { IntentRecord, type ClassificationProposal, type Severity } from '@yomorai/schemas';
+import { decide, gateFixesOutcome, type PullRequestText } from '@yomorai/core';
+import { IntentRecord, type ClassificationProposal, type Observation, type Severity } from '@yomorai/schemas';
 import { sampleObservation } from '../../packages/schemas/src/testing.ts';
 import {
   classificationDecide, classificationInvariants, classificationOutcome, INTENT_SCOPES, LABELS,
@@ -47,7 +47,7 @@ const scopesFor = (category: 'visual' | 'runtime') => ({
   explicit: [{ ref: 'I-1', routes: [ROUTE], categories: [category] }],
 });
 
-interface Case { f: ClassificationFacts; how: string; run: (p: ClassificationProposalFacts | null) => ReturnType<typeof decide> }
+interface Case { f: ClassificationFacts; how: string; run: (p: ClassificationProposalFacts | null) => ReturnType<typeof decide>; observation: Observation; intent: IntentRecord }
 
 const bools = [false, true];
 const cases: Case[] = [];
@@ -94,7 +94,7 @@ for (const complete of bools) for (const enough of complete ? [true] : bools) fo
           pullRequest: PR,
         });
       };
-      cases.push({ f, how: `${JSON.stringify(scope)} / ${g.name}`, run });
+      cases.push({ f, how: `${JSON.stringify(scope)} / ${g.name}`, run, observation, intent });
     }
   }
 
@@ -123,6 +123,24 @@ describe('classification model conformance', () => {
     // of scope and grounding (scopes 1+1+2+1, groundings 2+3) = 600 cases; × 20 proposals.
     expect(cases).toHaveLength(600);
     expect(checked).toBe(600 * 20);
+  });
+
+  it('[MODEL-012] wherever the skip predicate says the gate fixes the outcome, no proposal changes the classification, and none lowers the severity', () => {
+    const order = ['info', 'low', 'medium', 'high', 'critical'];
+    let skipped = 0;
+    for (const c of cases) {
+      if (!gateFixesOutcome({ observation: c.observation, intent: c.intent, baseline: 'matches_base' })) continue;
+      skipped++;
+      const alone = c.run(null);
+      for (const p of proposals) {
+        const d = c.run(p);
+        const where = JSON.stringify({ f: c.f, how: c.how, p });
+        expect(d.classification, where).toBe(alone.classification);
+        expect(order.indexOf(d.severity), where).toBeGreaterThanOrEqual(order.indexOf(alone.severity));
+      }
+    }
+    // Incomplete evidence, recorded causes and unexcused deterministic failures are a large share of the states.
+    expect(skipped).toBeGreaterThan(cases.length / 3);
   });
 
   it('[CLASS-003, CLASS-011, VERIFY-004] with no assessment the gate decides as the model does for an inconclusive proposal', () => {

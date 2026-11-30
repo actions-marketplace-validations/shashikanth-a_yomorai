@@ -1,0 +1,9 @@
+{
+  "version": "replay-v1",
+  "regressionRecall": 0.95,
+  "citationValidity": 0.99,
+  "firstTrySchemaValidity": 0.9,
+  "inventedEvidenceRate": 0.01,
+  "refusalRate": 0.05,
+  "lastRelease": null
+}

@@ -101,6 +101,8 @@ export const Finding = z.strictObject({
   recommendedAction: z.string(),
   evidenceCompleteness: z.number().min(0).max(1),
   environmentalCause: EnvironmentalCause.nullable().default(null),
+  /** CLASS-014: the maintainer-created memory entry that matched, shown with who created it and when it expires. */
+  memory: z.strictObject({ id: Id, createdBy: z.string(), expiresAt: z.string() }).nullable().optional(),
   gate: GateRecord,
 });
 export type Finding = z.infer<typeof Finding>;

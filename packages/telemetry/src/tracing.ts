@@ -20,6 +20,9 @@ export interface Usage {
   input?: number;
   output?: number;
   total?: number;
+  /** BUDGET-009: part of the output spent on reasoning, and part of the input served from a prompt cache. */
+  reasoning?: number;
+  cached_input?: number;
 }
 
 export interface SpanRecord {

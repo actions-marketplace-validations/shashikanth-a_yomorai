@@ -44,7 +44,7 @@ review owner/repo#pr                     agent       (root; session id owner/rep
 │   └── browser: <scenario> (preview)    tool
 ├── stage:execute_production             span
 │   └── browser: <scenario> (production) tool        (twice per scenario)
-├── stage:measure_performance            span
+├── stage:measure_performance            span        (beside the browser stages)
 │   └── lighthouse <route> (<form factor>) tool
 ├── stage:describe_visual                span
 │   └── describe visual differences      generation
@@ -67,7 +67,21 @@ or `ERROR`.
   headers are replaced by `[REDACTED]`).
 - Model prompts and responses are included in `generation` observations only
   when `models.retention` is `full`. With the default `metadata_only`, a
-  generation carries the model, token usage and whether the output was valid.
+  generation carries the model, its parameters (effort, output limit,
+  structured-output mode, call site), token usage (input, output, reasoning,
+  cached input), its priced cost (`cost_details` in dollars, and
+  `metadata.costMicros`), its status and whether it was answered from cache.
+
+### Scores
+
+A finished review attaches scores to its trace: `gate_override_rate`,
+`inconclusive_rate`, `schema_validity` (model calls valid on the first
+try) and `cost_micros`. The nightly evaluation attaches its own
+(`eval_adversarial_agreement`, `eval_regression_recall`,
+`eval_schema_validity`). Scores go to Langfuse's scores endpoint when
+Langfuse is configured (with `--trace` for the CLI). Under `metadata_only`
+or `none` only the score's name, value and identifiers are sent, never a
+comment.
 - An export failure is logged (`trace_export_failed`) and never fails a review.
 
 ### Turning it on

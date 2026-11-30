@@ -1,8 +1,8 @@
+import { readSpendView } from '@yomorai/core';
 import { readVerified, evidenceExpiredAt } from '@yomorai/storage';
 import {
   TERMINAL_STATES, YomoraiError, type EvidenceItem, type EvidenceStatus, type Finding, type IntentRecord, type Review, type ReviewReport, type Scenario,
-  type TestCandidate,
-} from '@yomorai/schemas';
+  type TestCandidate, type SpendView } from '@yomorai/schemas';
 import type { Io } from '../../cli/src/io.ts';
 import { failingFindings, httpUrl, openLocalState, requireReview, runLocalReview, type LocalReviewResult } from '../../cli/src/local.ts';
 import { dataDirFor, findConfigFile, readConfigFile, readProject } from '../../cli/src/project.ts';
@@ -41,6 +41,8 @@ export interface StatusOutput {
   review: Review;
   report: ReviewReport | null;
   findings: Finding[];
+  /** BUDGET-008: the review's spend from the ledger; null when the deployment does not serve it. */
+  spend?: SpendView | null;
 }
 
 export interface EvidenceOutput {
@@ -128,7 +130,7 @@ export function createLocalBackend(io: BackendIo, opts: { dataDir?: string } = {
       void run.catch(() => {}).finally(() => running.delete(first.id));
       return { reviewId: first.id, status: 'running', started: true, message: 'The review is running locally. Read its progress with get_review_status.', allowlisted: [new URL(input.productionUrl).origin + ' (production)', new URL(input.previewUrl).origin + ' (preview)'] };
     },
-    status: (reviewId) => withState(async (s) => ({ review: await requireReview(s, reviewId), report: await s.store.getReport(reviewId), findings: await s.store.listFindings(reviewId) })),
+    status: (reviewId) => withState(async (s) => ({ review: await requireReview(s, reviewId), report: await s.store.getReport(reviewId), findings: await s.store.listFindings(reviewId), spend: await readSpendView(s.store, { kind: 'review', id: reviewId, period: null }) })),
     findings: (reviewId) => withState(async (s) => (await requireReview(s, reviewId), s.store.listFindings(reviewId))),
     async findingEvidence(reviewId, findingId) {
       const state = await openLocalState(dataDir);
@@ -196,7 +198,8 @@ export function createRemoteBackend(io: BackendIo, settings: { url: string; toke
     },
     async status(reviewId) {
       const detail = await client.getReview(reviewId);
-      return { review: detail.review, report: detail.report, findings: detail.report?.findings ?? (TERMINAL_STATES.includes(detail.review.state) ? await client.findings(reviewId) : []) };
+      const spend = await client.reviewSpend(reviewId).catch(() => null);
+      return { review: detail.review, report: detail.report, findings: detail.report?.findings ?? (TERMINAL_STATES.includes(detail.review.state) ? await client.findings(reviewId) : []), spend };
     },
     findings: (reviewId) => client.findings(reviewId),
     async findingEvidence(reviewId, findingId) {

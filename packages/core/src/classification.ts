@@ -54,6 +54,14 @@ export interface GateInput {
    * a change (fail closed).
    */
   pullRequest?: PullRequestText | null;
+  /**
+   * Why there is no proposal, when it is known (recorded as the rule instead of `no_assessment`):
+   * `no_assessment_needed` (MODEL-012: the gate fixes the outcome, so no model was asked),
+   * `model_output_truncated` or `model_refused` (MODEL-009), `invalid_model_output` (MODEL-003).
+   */
+  noAssessmentReason?: 'no_assessment_needed' | 'model_output_truncated' | 'model_refused' | 'invalid_model_output';
+  /** CLASS-014: a maintainer-created memory entry matching this observation, applied as `masked_dynamic`. */
+  memory?: { id: string; createdBy: string; expiresAt: string } | null;
 }
 
 export interface GateDecision {
@@ -64,6 +72,8 @@ export interface GateDecision {
   /** The proposal as used; null if there was none or it was discarded. */
   acceptedProposal: ClassificationProposal | null;
   rules: string[];
+  /** CLASS-014: the memory entry that decided the outcome, if any. */
+  memory: { id: string; createdBy: string; expiresAt: string } | null;
 }
 
 const UNCHANGED_KINDS = new Set(['must_remain_unchanged', 'invariant']);
@@ -122,6 +132,30 @@ export function quoteInPullRequest(quote: string, pr: PullRequestText): boolean 
 /** Both environments produced comparable evidence for this observation (the model's `complete`). */
 export function evidenceComplete(o: Observation): boolean {
   return !o.previewOnly && o.completeness >= 1 && o.productionEvidence.length > 0 && o.previewEvidence.length > 0;
+}
+
+/** DEPLOY-004: production is not the PR's base, and the diff does not reach this route. */
+function baselineUnexplained(o: Observation, intent: IntentRecord | null, baseline: ReviewReport['baseline']): boolean {
+  return baseline === 'differs_from_base' && !(intent?.affectedRoutes ?? []).some((r) => r.impact === 'direct' && r.path === o.route);
+}
+
+/** An intent item that could ever justify this observation: not restrictive, naming its category and its route. */
+const itemNamesFailure = (o: Observation, intent: IntentRecord | null): boolean =>
+  (intent?.items ?? []).some((i) => !UNCHANGED_KINDS.has(i.kind) && i.routes.includes(o.route) && i.categories.includes(o.category));
+
+/**
+ * MODEL-012: true when the gate's classification of this observation is the same whatever a model
+ * proposes, so asking a model would change nothing: incomplete evidence, a recorded environmental cause
+ * (or a matching memory entry), a baseline mismatch, and a deterministic failure no intent item names by
+ * category and route. `decide` uses the same rules, so the two cannot drift apart.
+ */
+export function gateFixesOutcome(input: Pick<GateInput, 'observation' | 'intent' | 'baseline' | 'memory'>): boolean {
+  const o = input.observation;
+  if (!evidenceComplete(o)) return true;
+  if (o.environmentalCause || (input.memory && !o.deterministicFailure)) return true;
+  if (baselineUnexplained(o, input.intent, input.baseline)) return true;
+  if (o.deterministicFailure && !itemNamesFailure(o, input.intent)) return true;
+  return false;
 }
 
 /** CLASS-008: a proposal may cite only evidence that is stored for this review. */
@@ -211,13 +245,13 @@ export function decide(input: GateInput): GateDecision {
       proposal = null;
     }
   } else if (!input.proposal) {
-    rules.push('no_assessment');
+    rules.push(input.noAssessmentReason ?? 'no_assessment');
   }
 
   const complete = evidenceComplete(o);
-  // DEPLOY-004: production is not the PR's base, and the diff does not reach this route.
-  const baselineUnexplained =
-    input.baseline === 'differs_from_base' && !(intent?.affectedRoutes ?? []).some((r) => r.impact === 'direct' && r.path === o.route);
+  const mismatch = baselineUnexplained(o, intent, input.baseline);
+  // CLASS-014: a maintainer-created memory entry acts as a recorded cause, never for a deterministic failure.
+  const remembered = input.memory && !o.deterministicFailure ? input.memory : null;
 
   let classification: Classification;
   let intentRef: string | 'none' = 'none';
@@ -230,7 +264,11 @@ export function decide(input: GateInput): GateDecision {
     // CLASS-009: only a recorded deterministic cause makes a difference environmental.
     classification = 'environmental_difference';
     rules.push('environmental_cause:' + o.environmentalCause);
-  } else if (baselineUnexplained) {
+  } else if (remembered) {
+    // CLASS-014: reported, never hidden, as masked_dynamic with the entry that matched.
+    classification = 'environmental_difference';
+    rules.push('environmental_cause:masked_dynamic', 'memory_entry:' + remembered.id);
+  } else if (mismatch) {
     classification = 'inconclusive';
     rules.push('baseline_mismatch');
   } else {
@@ -280,7 +318,7 @@ export function decide(input: GateInput): GateDecision {
     rules.push(o.completeness < input.thresholds.minCompletenessForHigh ? 'severity_lowered:evidence_completeness' : 'severity_lowered:confidence');
   }
 
-  return { classification, severity, confidence, intentRef, acceptedProposal: proposal, rules };
+  return { classification, severity, confidence, intentRef, acceptedProposal: proposal, rules, memory: classification === 'environmental_difference' && !o.environmentalCause ? remembered : null };
 }
 
 /** VISUAL-005: keep only descriptions whose every evidence reference resolves and whose observation exists. */
@@ -352,7 +390,8 @@ export function buildFinding(input: {
     explanation: o.summary,
     recommendedAction: p && p.classification === d.classification && p.recommendedAction ? p.recommendedAction : DEFAULT_ACTIONS[d.classification],
     evidenceCompleteness: o.completeness,
-    environmentalCause: d.classification === 'environmental_difference' ? o.environmentalCause : null,
+    environmentalCause: d.classification === 'environmental_difference' ? (o.environmentalCause ?? (d.memory ? 'masked_dynamic' : null)) : null,
+    memory: d.memory,
     gate: {
       proposed: input.originalProposal?.classification ?? null,
       proposedSeverity: input.originalProposal?.severity ?? null,

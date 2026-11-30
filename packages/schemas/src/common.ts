@@ -68,6 +68,16 @@ export const ErrorCode = z.enum([
   'duration_limit',
   'schema_out_of_date',
   'evidence_integrity_failed',
+  /** BUDGET-007: the price table has no price for this operation, so it does not start. */
+  'unpriced_operation',
+  /** MODEL-009: the model refused, or its reply was withheld by a content filter. */
+  'model_refused',
+  /** MODEL-009: the reply was cut off by the output limit, also after the repair. */
+  'model_output_truncated',
+  /** MODEL-008: the sensitive regions of an image could not be determined, so it was not sent. */
+  'image_not_redactable',
+  /** CLASS-014: a deterministic failure cannot be remembered as accepted. */
+  'deterministic_failure_not_acceptable',
   'internal',
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;

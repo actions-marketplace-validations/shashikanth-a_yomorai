@@ -176,4 +176,15 @@ describe('documentation', () => {
     }
     expect(hits).toEqual([]);
   });
+
+  it('[AUTHZ-008] the documentation states that pre-capture is off by default, maintainer-only and audited, and executes against production before and independently of pull-request approval', () => {
+    const flat = (file: string) => readFileSync(join(root, file), 'utf8').replace(/\s+/g, ' ');
+    for (const file of ['docs/self-hosting.md', 'docs/concepts.md']) {
+      expect(flat(file), file).toContain('executes against production before and independently of pull-request approval');
+    }
+    const hosting = flat('docs/self-hosting.md');
+    expect(hosting).toContain('Production-baseline pre-capture (off by default)');
+    expect(hosting).toMatch(/refused attempt by someone who is not a maintainer, is audited/);
+    expect(hosting).toContain('never runs pull-request code');
+  });
 });

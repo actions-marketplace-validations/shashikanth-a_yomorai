@@ -649,6 +649,8 @@ describe('webhook intake', () => {
     expect(parseWebhook('deployment_status', 'd-7', hookDeploymentStatus)).toEqual({
       kind: 'deployment_status', repository: REPO, installationId: 61000001, deliveryId: 'd-7', deploymentId: 880002, sha: SHA_B,
       environment: 'Preview', state: 'success', environmentUrl: 'https://preview.example.com',
+      // AUTHZ-008: the deployment's ref, for the pre-capture decision.
+      ref: 'round-buttons',
     });
     expect(parseWebhook('installation', 'd-8', hookInstallation)).toEqual({
       kind: 'installation', deliveryId: 'd-8', action: 'created', installationId: 61000001, account: 'acme', repositories: ['acme/shop', 'acme/docs'],

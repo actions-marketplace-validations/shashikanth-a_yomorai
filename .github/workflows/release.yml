@@ -23,10 +23,62 @@ env:
   CI: 'true'
 
 jobs:
+  # The browser end-to-end tests run in three parallel jobs (VERIFY-014). Each
+  # writes junit-e2e-shard-<n>-of-3.xml; the release gate below merges all
+  # three and is blocked when any is missing or a test appears in two.
+  e2e:
+    name: Browser end-to-end (shard ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      # Browsers are cached per Playwright version; their system packages are not, so install-deps always runs.
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - name: Cache the Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium and its system dependencies
+        run: |
+          pnpm exec playwright install chromium
+          pnpm exec playwright install-deps chromium
+      # Sample-application builds, one directory per content hash of their inputs (verification/e2e/sample.ts).
+      - name: Use the cached sample variant builds
+        run: echo "YOMORAI_VARIANT_CACHE_DIR=$HOME/.cache/yomorai-variants" >> "$GITHUB_ENV"
+      - name: Cache the sample variant builds
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/yomorai-variants
+          key: sample-variants-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'apps/sample-app/**', '!apps/sample-app/node_modules/**', '!apps/sample-app/test-results/**', 'fixtures/variants/**') }}
+      - name: Browser end-to-end (shard ${{ matrix.shard }} of 3)
+        run: >-
+          pnpm exec vitest run --project e2e --shard=${{ matrix.shard }}/3
+          --outputFile.junit=verification/reports/junit-e2e-shard-${{ matrix.shard }}-of-3.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-e2e-shard-${{ matrix.shard }}
+          path: verification/reports/junit-e2e-shard-${{ matrix.shard }}-of-3.xml
+          if-no-files-found: warn
+
   verify:
     name: Release gates
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    # Runs even when a shard failed, so the report is complete; the gate then blocks.
+    needs: e2e
+    if: ${{ !cancelled() }}
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -35,8 +87,27 @@ jobs:
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '21' }
       - run: pnpm install --frozen-lockfile
-      - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
+      # Browsers are cached per Playwright version; their system packages are not, so install-deps always runs.
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - name: Cache the Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium and its system dependencies
+        run: |
+          pnpm exec playwright install chromium
+          pnpm exec playwright install-deps chromium
+      # Sample-application builds, one directory per content hash of their inputs (verification/e2e/sample.ts).
+      - name: Use the cached sample variant builds
+        run: echo "YOMORAI_VARIANT_CACHE_DIR=$HOME/.cache/yomorai-variants" >> "$GITHUB_ENV"
+      - name: Cache the sample variant builds
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/yomorai-variants
+          key: sample-variants-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'apps/sample-app/**', '!apps/sample-app/node_modules/**', '!apps/sample-app/test-results/**', 'fixtures/variants/**') }}
 
       # Each gate runs even when an earlier one failed, so the report is
       # complete; the job fails if any of them did.
@@ -63,10 +134,14 @@ jobs:
           --project unit --project acceptance --project contract
           --project property --project integration --project security
           --outputFile.junit=verification/reports/junit-tests.xml
-      - name: Browser end-to-end
+      - name: Browser end-to-end (three shards)
         id: e2e
         if: always()
-        run: pnpm exec vitest run --project e2e --outputFile.junit=verification/reports/junit-e2e.xml
+        env:
+          RESULT: ${{ needs.e2e.result }}
+        run: |
+          echo "sharded browser end-to-end jobs: $RESULT"
+          test "$RESULT" = success
       - name: Sample application end-to-end
         id: sample
         if: always()
@@ -84,10 +159,15 @@ jobs:
         if: always()
         run: pnpm mutation
 
+      - name: Collect the end-to-end shard results
+        if: always()
+        uses: actions/download-artifact@v5
+        with: { pattern: release-e2e-shard-*, path: verification/reports, merge-multiple: true }
+
       - name: Release gate
         id: gate
         if: always()
-        run: pnpm release:check --write
+        run: pnpm release:check --write --shards e2e=3
       - name: Summary
         if: always()
         run: |
@@ -125,8 +205,8 @@ jobs:
     name: Attach the verification report to the release
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Runs only when every gate and the release check passed.
-    needs: verify
+    # Runs only when every gate, every end-to-end shard and the release check passed.
+    needs: [e2e, verify]
     if: github.event_name == 'push' || inputs.dry_run == false
     permissions:
       contents: write

@@ -280,7 +280,7 @@ describe('yomorai init and doctor', () => {
     expect(r.code).toBe(1);
     const report = JSON.parse(r.stdout) as { ok: boolean; checks: { name: string; status: string; reason: string }[] };
     expect(report.ok).toBe(false);
-    expect(report.checks.map((c) => c.name)).toEqual(['node', 'config', 'chromium', 'lighthouse', 'model:visual', 'model:reasoning', 'tracing', 'deployment', 'java', 'tla-tools']);
+    expect(report.checks.map((c) => c.name)).toEqual(['node', 'config', 'chromium', 'lighthouse', 'model:visual', 'model:reasoning', 'price:reasoning', 'model:profiles', 'tracing', 'deployment', 'java', 'tla-tools']);
     for (const c of report.checks) {
       expect(['pass', 'warn', 'fail']).toContain(c.status);
       expect(c.reason.length).toBeGreaterThan(0);

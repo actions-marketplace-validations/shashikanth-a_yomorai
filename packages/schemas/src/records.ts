@@ -57,6 +57,9 @@ export const AuditAction = z.enum([
   'test_candidate_approved', 'test_candidate_rejected', 'test_candidate_exported',
   'human_auth_requested', 'human_auth_completed',
   'evidence_expired', 'api_token_created', 'api_token_revoked',
+  // STORE-006, AUTHZ-008, CLASS-014
+  'production_baseline_reused', 'precapture_setting_changed', 'precapture_executed', 'memory_entry_created', 'memory_entry_renewed', 'memory_entry_removed',
+  'memory_entry_refused', 'noise_candidate_proposed', 'noise_candidate_dismissed',
 ]);
 export type AuditAction = z.infer<typeof AuditAction>;
 

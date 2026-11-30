@@ -304,8 +304,8 @@ export class RepoCore implements CoordinatorFacade, EngineCoordinator {
     return this.coordinator ? this.done(this.coordinator.fail(reviewId, failure)) : this.gone;
   }
 
-  async authorizePublication(reviewId: string): Promise<{ ok: true; sha: string } | { ok: false; reason: string }> {
-    return this.coordinator ? this.done(this.coordinator.authorizePublication(reviewId)) : this.gone;
+  async authorizePublication(reviewId: string, opts?: { interim?: boolean }): Promise<{ ok: true; sha: string } | { ok: false; reason: string }> {
+    return this.coordinator ? this.done(this.coordinator.authorizePublication(reviewId, opts)) : this.gone;
   }
 
   async complete(reviewId: string, opts?: { partial?: boolean }): Promise<OpResult> {

@@ -1,4 +1,4 @@
-import { providerForRole } from '@yomorai/ai';
+import { providerForRole, withPlanDefaults } from '@yomorai/ai';
 import { createAuthResolver } from '@yomorai/auth-profiles';
 import { workersAiProvider, type WorkersAiBindingLike } from '@yomorai/adapters-cloudflare';
 import {
@@ -11,7 +11,7 @@ import { RepoConfig, YomoraiError, type ModelRole, type PullRequestInfo, type Re
 import { discoverDeployment } from '@yomorai/deployments';
 import { createRedactor } from '@yomorai/security';
 import { putVerified, readVerified } from '@yomorai/storage';
-import { createTracer, exporterFromEnv, Metrics, type Logger } from '@yomorai/telemetry';
+import { createTracer, exporterFromEnv, Metrics, scoreExporterFromEnv, type Logger } from '@yomorai/telemetry';
 import { createTestGenerator } from '@yomorai/testgen';
 import { effectiveConfig } from './repo-config.ts';
 
@@ -154,12 +154,21 @@ export interface EnginePorts {
   comparePixelsInBrowser?: boolean;
 }
 
-async function modelFor(role: ModelRole | undefined, name: string, p: EnginePorts): Promise<ModelProvider | null> {
+/**
+ * MODEL-015: a repository that configures no models gets the defaults of the installation's plan
+ * (`YOMORAI_PLAN`: `free` or `paid`); without a plan setting, none.
+ */
+export function withPlan<T extends { config: RepoConfig }>(p: Pick<EnginePorts, 'settings'>, input: T): T {
+  const plan = p.settings.YOMORAI_PLAN === 'paid' || p.settings.YOMORAI_PLAN === 'free' ? p.settings.YOMORAI_PLAN : null;
+  return { ...input, config: { ...input.config, models: withPlanDefaults(input.config.models, plan) } };
+}
+
+async function modelFor(role: Pick<ModelRole, 'provider' | 'model' | 'endpoint' | 'apiKeySecret'> | undefined, name: string, p: EnginePorts, gateway?: RepoConfig['models']['gateway']): Promise<ModelProvider | null> {
   if (!role) return null;
   try {
-    return await providerForRole(role, { secrets: p.secrets, fetch: p.fetch, ...(p.settings.CLOUDFLARE_ACCOUNT_ID ? { cloudflareAccountId: p.settings.CLOUDFLARE_ACCOUNT_ID } : {}) });
+    return await providerForRole(role, { secrets: p.secrets, fetch: p.fetch, ...(p.settings.CLOUDFLARE_ACCOUNT_ID ? { cloudflareAccountId: p.settings.CLOUDFLARE_ACCOUNT_ID } : {}), ...(gateway ? { gateway } : {}) });
   } catch (error) {
-    if (role.provider === 'workers-ai' && !role.endpoint && p.ai) return workersAiProvider(p.ai, role.model);
+    if (role.provider === 'workers-ai' && !role.endpoint && p.ai) return workersAiProvider(p.ai, role.model, gateway ? { gateway: { id: gateway.id } } : {});
     // The review still runs on deterministic analysis alone; the report says no model took part.
     p.logger.error('model_not_available', { role: name, model: role.model, errorCode: error instanceof YomoraiError ? error.code : 'internal', error: error instanceof Error ? error.message : String(error) });
     return null;
@@ -197,7 +206,13 @@ export async function engineDeps(p: EnginePorts, config: RepoConfig): Promise<En
     github: p.github,
     browser: p.browser,
     performance: p.performance,
-    models: p.models ?? { visual: await modelFor(config.models.visual, 'visual', p), reasoning: await modelFor(config.models.reasoning, 'reasoning', p) },
+    // MODEL-011: each role's fallback model, when configured; MODEL-013: the gateway, when configured.
+    models: p.models ?? {
+      visual: await modelFor(config.models.visual, 'visual', p, config.models.gateway),
+      reasoning: await modelFor(config.models.reasoning, 'reasoning', p, config.models.gateway),
+      visualFallback: await modelFor(config.models.visual?.fallback, 'visual fallback', p, config.models.gateway),
+      reasoningFallback: await modelFor(config.models.reasoning?.fallback, 'reasoning fallback', p, config.models.gateway),
+    },
     coordinator: p.coordinator,
     ledger: p.ledger,
     auth,
@@ -211,6 +226,8 @@ export async function engineDeps(p: EnginePorts, config: RepoConfig): Promise<En
     // LIFE-011: per-stage counters and durations for this run.
     metrics: new Metrics(),
     ...(exporter ? { tracer } : {}),
+    // VERIFY-013: review scores on the trace when Langfuse is configured.
+    scores: scoreExporterFromEnv(p.settings, p.fetch),
     installationId: p.installationId,
     secretValues: p.secretValues,
     ...(p.executionPool ? { concurrency: { executions: p.executionPool } } : {}),
@@ -221,7 +238,7 @@ export async function engineDeps(p: EnginePorts, config: RepoConfig): Promise<En
 
 /** Run (or resume) the prepared review. */
 export async function runPrepared(p: EnginePorts, inputs: BlobStore, inputKey: string): Promise<Pick<ReviewOutcome, 'status' | 'reason'>> {
-  const input = await loadPrepared(inputs, inputKey);
+  const input = withPlan(p, await loadPrepared(inputs, inputKey));
   const outcome = await runReview(await engineDeps(p, input.config), input);
   // Only a small value leaves the step: the report itself is in the database (Workflows limit step results to 1 MiB).
   return { status: outcome.status, ...(outcome.reason ? { reason: outcome.reason } : {}) };
@@ -248,21 +265,28 @@ export async function permanentlyFailing<T>(run: () => Promise<T>, wrap: (error:
 
 /** Run the prepared review up to and including `stage`. */
 export async function runPreparedUntil(p: EnginePorts, inputs: BlobStore, inputKey: string, stage: StageName): Promise<{ status: ReviewOutcome['status']; reason?: string }> {
-  const input = await loadPrepared(inputs, inputKey);
+  const input = withPlan(p, await loadPrepared(inputs, inputKey));
   const outcome = await runReview(await engineDeps(p, input.config), input, { until: stage });
+  return { status: outcome.status, ...(outcome.reason ? { reason: outcome.reason } : {}) };
+}
+
+/** PERF-006: the performance measurement as its own step, once the deployments are known. */
+export async function runPreparedPerformance(p: EnginePorts, inputs: BlobStore, inputKey: string): Promise<{ status: ReviewOutcome['status']; reason?: string }> {
+  const input = withPlan(p, await loadPrepared(inputs, inputKey));
+  const outcome = await runReview(await engineDeps(p, input.config), input, { performance: true });
   return { status: outcome.status, ...(outcome.reason ? { reason: outcome.reason } : {}) };
 }
 
 /** The scenarios the plan stage chose, read back through the engine (the stage is not run again). */
 export async function plannedScenarios(p: EnginePorts, inputs: BlobStore, inputKey: string): Promise<{ scenarios: Scenario[]; config: RepoConfig }> {
-  const input = await loadPrepared(inputs, inputKey);
+  const input = withPlan(p, await loadPrepared(inputs, inputKey));
   const outcome = await runReview(await engineDeps(p, input.config), input, { until: 'plan_scenarios' });
   return { scenarios: outcome.planned ?? [], config: input.config };
 }
 
 /** One batch step: the scenarios' executions and comparisons, recorded; what their visits found. */
 export async function runPreparedBatch(p: EnginePorts, inputs: BlobStore, inputKey: string, scenarios: Scenario[], generation: string): Promise<{ derived: Record<string, Scenario[]>; status: ReviewOutcome['status'] }> {
-  const input = await loadPrepared(inputs, inputKey);
+  const input = withPlan(p, await loadPrepared(inputs, inputKey));
   const outcome = await runReview(await engineDeps(p, input.config), input, { batch: { scenarios, generation } });
   return { derived: outcome.derived ?? {}, status: outcome.status };
 }

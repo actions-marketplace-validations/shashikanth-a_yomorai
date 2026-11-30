@@ -13,6 +13,9 @@ import type { Scenario, StageName } from '@yomorai/schemas';
  *   decided from the first wave's results by the same rule the engine applies (SCEN-007, SCEN-010).
  * - Deployments that are not ready yet are polled between steps with durable sleep: no step stays open
  *   while waiting.
+ * - Performance measurement runs in its own step beside the browser work (PERF-006). When the other
+ *   stages are done first, the report is published with performance pending, and a final publication
+ *   step updates it once the measurement step has finished.
  * - Step names are deterministic, every step's timeout is at most 30 minutes, and permanent failures
  *   (invalid configuration, missing authorization, a stale review) are not retried.
  */
@@ -35,6 +38,11 @@ export interface ReviewSteps {
   probeDeployments(): Promise<{ ready: true } | { ready: false; retryInMs: number; deadlineMs: number }>;
   /** Run the engine up to and including `stage`. */
   runUntil(stage: StageName): Promise<StageRun>;
+  /**
+   * PERF-006: run the performance measurement on its own, once the deployments are known. Without it the
+   * measurement runs as an ordinary stage between comparison and visual description.
+   */
+  runPerformance?(): Promise<StageRun>;
   /** The scenarios the plan stage chose (after it has run). */
   planned(): Promise<{ scenarios: Scenario[]; maxScenarios: number; maxDerivedPerRoute: number }>;
   /** Run one batch: previews, production passes and comparisons of `scenarios`; visits report what they found. */
@@ -66,7 +74,12 @@ export async function runReviewSteps(step: StepRuntime, r: ReviewSteps): Promise
     if (probe.ready || r.now() >= probe.deadlineMs) break;
     await step.sleep('deployments:wait:' + n, Math.min(probe.retryInMs, Math.max(1000, probe.deadlineMs - r.now())));
   }
-  for (const name of ['discover_deployments', ...BEFORE_BROWSER] as StageName[]) {
+  const discovered = await stage('discover_deployments');
+  if (stopped(discovered)) return discovered;
+  // PERF-006: the measurement needs only the deployments; it is awaited after the first publication.
+  const perf = r.runPerformance ? step.do('stage:measure_performance', { retries: STAGE_RETRIES, timeout: STEP_TIMEOUT }, () => r.runPerformance!()) : null;
+  perf?.catch(() => {});
+  for (const name of BEFORE_BROWSER) {
     const o = await stage(name);
     if (stopped(o)) return o;
   }
@@ -82,8 +95,15 @@ export async function runReviewSteps(step: StepRuntime, r: ReviewSteps): Promise
 
   let last: StageRun = { status: 'paused' };
   for (const name of AFTER_BROWSER) {
+    if (name === 'measure_performance' && perf) continue;
     last = await stage(name);
     if (stopped(last)) return last;
+  }
+  if (perf) {
+    const measured = await perf;
+    if (measured.status === 'stopped' || measured.status === 'failed') return measured;
+    // `publish` paused: the report went out with performance pending; now it is updated with the results.
+    if (last.status === 'paused') last = await step.do('stage:publish:final', { retries: STAGE_RETRIES, timeout: STEP_TIMEOUT }, () => r.runUntil('publish'));
   }
   return last;
 }

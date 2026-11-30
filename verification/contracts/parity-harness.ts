@@ -157,7 +157,7 @@ export async function reviewThroughOrchestrator(o: {
     stageFinished: async (id, s, outcome) => coordinator.stageFinished(id, s, outcome),
     fail: async (id, f) => coordinator.fail(id, f),
     cancel: async (i) => coordinator.cancel(i),
-    authorizePublication: async (id) => coordinator.authorizePublication(id),
+    authorizePublication: async (id, opts) => coordinator.authorizePublication(id, opts),
     complete: async (id, opts) => coordinator.complete(id, opts),
     setPartial: async (id) => coordinator.setPartial(id),
     awaitHumanAuth: async (id) => coordinator.awaitHumanAuth(id),

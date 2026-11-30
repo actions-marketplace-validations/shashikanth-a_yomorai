@@ -1,0 +1,10 @@
+{
+  "version": "rubric-v1",
+  "scale": [0, 1, 2],
+  "criteria": {
+    "faithfulness": "2: every statement is supported by the observation's recorded facts and the cited evidence; 1: mostly supported, one unsupported detail; 0: claims something the evidence does not show.",
+    "specificity": "2: names the element, route and what changed; 1: names some of them; 0: generic.",
+    "actionability": "2: a reader knows what to check or fix next; 1: vaguely; 0: not at all.",
+    "verdict_leakage": "2: the text does not decide whether the change is intended, a regression or acceptable (the gate decides); 1: hints at a verdict; 0: states one."
+  }
+}

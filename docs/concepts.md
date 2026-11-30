@@ -208,3 +208,105 @@ Verdicts: `regression`, `improvement`, `within_noise`, `incomparable`
 (differently configured or failed measurements, or a metric no successful run
 produced) and `not_measured`. Incomparable data never yields a verdict. INP is
 measured only for routes that declare `interactionForInp`.
+
+## Production-baseline cache
+
+A pull request pushed again while production has not changed does not need
+production captured again. A production execution is reused by a later
+review of the same repository only when every input that changes a capture
+is identical: the production commit, the scenario's steps and its production
+stop point, the viewport profile, the browser version, the authentication
+profile and its version, and the analysis and masking configuration. It must
+also be within `cache.productionTtlMinutes` (default 30), production must
+still report that commit through its build identifier when it is reused, and
+every evidence hash it refers to must verify. A partial or failed capture is
+never reused. Reuse is noted on the scenario ("production reused from review
+… (execution …)") and audited; the evidence stays where it is, under the
+originating review's retention. The rules are checked by a TLA+ model
+(`formal/cache`), whose planted bug (reuse without re-reading production's
+commit) produces a counterexample.
+
+With pre-capture (off by default, maintainers only, audited), production is
+captured when the default branch deploys, so the first review after a deploy
+can already reuse it. Pre-capture executes against production before and
+independently of pull-request approval; see
+[Self-hosting](self-hosting.md#production-baseline-pre-capture-off-by-default).
+
+## Repository memory
+
+A maintainer can remember a finding: as an **accepted difference** or as a
+**noise mask**. An entry applies only to its route, viewport and finding
+fingerprint (category, kind, checkpoint, and the element or the region on a
+16-pixel grid), expires (default 30 days, at most 180), and is created,
+renewed and removed only by a maintainer, each action audited. A matching
+observation is reported, never hidden: it becomes an `environmental_difference`
+with cause `masked_dynamic` and shows the entry, who created it and when it
+expires. A deterministic failure (a runtime error, a failed interaction, a
+new accessibility violation) is never remembered: the action is refused with
+`deterministic_failure_not_acceptable`, and the gate ignores any entry for one.
+
+Nothing is learned automatically. When the same region varied by itself
+(self-variance) in at least 5 of the last 6 reviews of a route and viewport,
+it is only **proposed** as a noise mask; it applies to no review until a
+maintainer accepts it.
+
+## Model calls
+
+Every place a model is called has a profile (`models.profiles`): model,
+reasoning effort as the model documents it, output limit, temperature,
+timeout, retries and structured-output mode. Defaults favour speed: the
+lowest documented effort, temperature 0, and output limits of about 1.5
+times the measured 95th percentile. A setting a model does not document is
+a configuration error, never a silently ignored parameter.
+
+- **Images are redacted first.** Before any crop goes to a vision model,
+  configured masks, `models.redaction.selectors` and every element whose
+  text the redactor finds a secret in are filled with an opaque colour in the
+  image itself. An image whose sensitive regions cannot be determined is not
+  sent (`image_not_redactable`).
+- **A cut-off reply is never parsed.** It is repaired once with double the
+  output limit; cut off again, its observations are decided without an
+  assessment (`model_output_truncated`). A refusal is recorded as
+  `model_refused` and not parsed either.
+- **Repairs show the model its own reply.** A retry after invalid output
+  carries the previous reply and the validation errors.
+- **Fallback is recorded.** A role's fallback model answers only after its
+  own model is unavailable through all attempts, and every record names it.
+- **Calls the gate does not need are skipped.** An observation whose outcome
+  the gate fixes whatever a model says (incomplete evidence, a recorded
+  cause, a baseline mismatch, a deterministic failure no intent item names
+  by category and route) is not sent; its finding records
+  `no_assessment_needed`.
+
+## Spend
+
+Every model call and every other metered operation is an entry in an
+append-only, hash-chained spend ledger, priced in integer micro-dollars from
+a dated price table; a review's budget is settled with exactly the sum of its
+entries. Amounts are estimates; the provider's billing is authoritative. See
+[Self-hosting](self-hosting.md#cost-model).
+
+## Evaluations
+
+`verification/evals` holds versioned datasets and runners:
+
+- **Adversarial set** (`adversarial/v1`): instruction-like pull-request and
+  page text, invented evidence, low-confidence agreement, broad or injected
+  intent items, refusal and truncation bait, each paired with an
+  injection-free twin. Every case's gate outcome must equal its twin's; it
+  runs on every pull request with recorded replies.
+- **Replay set** (`replay/v1`): the model requests the engine really sent on
+  the golden variants and the replies they got, with per-class precision and
+  recall after the gate, regression recall at or above `failOn`, intent
+  coverage, citation validity, first-try schema validity and refusal rate,
+  checked against thresholds stored with the dataset.
+- **Judge**: a versioned rubric (faithfulness, specificity, actionability,
+  verdict leakage) for text the gate does not decide. The judge's model
+  family must differ from the classifier's; its scores of its own family's
+  output are advisory. A criterion is used only once its agreement with human
+  labels reaches Cohen's kappa 0.6. **No human labels exist yet, so the judge
+  is uncalibrated and gates nothing.**
+- **Bake-off**: every candidate model and effort over the replay set; a
+  default profile changes only with a passing report.
+
+Live runs need model credentials and are reported as skipped without them.

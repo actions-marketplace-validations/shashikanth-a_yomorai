@@ -5,3 +5,7 @@ export * from './aggregate.ts';
 export * from './perf.ts';
 export * from './derive.ts';
 export * from './pool.ts';
+export * from './memory.ts';
+export * from './baseline-cache.ts';
+export * from './precapture.ts';
+export * from './redact-image.ts';

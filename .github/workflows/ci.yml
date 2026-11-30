@@ -52,8 +52,27 @@ jobs:
         with: { distribution: temurin, java-version: '21' }
       - run: pnpm install --frozen-lockfile
       # The isolation conformance test in the property project drives a real browser.
-      - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
+      # Browsers are cached per Playwright version; their system packages are not, so install-deps always runs.
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - name: Cache the Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium and its system dependencies
+        run: |
+          pnpm exec playwright install chromium
+          pnpm exec playwright install-deps chromium
+      # Sample-application builds, one directory per content hash of their inputs (verification/e2e/sample.ts).
+      - name: Use the cached sample variant builds
+        run: echo "YOMORAI_VARIANT_CACHE_DIR=$HOME/.cache/yomorai-variants" >> "$GITHUB_ENV"
+      - name: Cache the sample variant builds
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/yomorai-variants
+          key: sample-variants-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'apps/sample-app/**', '!apps/sample-app/node_modules/**', '!apps/sample-app/test-results/**', 'fixtures/variants/**') }}
       - name: Run every test project except e2e
         run: >-
           pnpm exec vitest run
@@ -64,8 +83,57 @@ jobs:
         if: always()
         with: { name: reports-tests, path: verification/reports/junit-tests.xml, if-no-files-found: warn }
 
+  # The engine end-to-end tests run in three parallel jobs (VERIFY-014). Each
+  # shard writes its own JUnit file; the report and the release gate read all
+  # three, and the release gate refuses an incomplete or overlapping set.
   e2e:
-    name: Browser end-to-end
+    name: Browser end-to-end (shard ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      # Browsers are cached per Playwright version; their system packages are not, so install-deps always runs.
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - name: Cache the Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium and its system dependencies
+        run: |
+          pnpm exec playwright install chromium
+          pnpm exec playwright install-deps chromium
+      # Sample-application builds, one directory per content hash of their inputs (verification/e2e/sample.ts).
+      - name: Use the cached sample variant builds
+        run: echo "YOMORAI_VARIANT_CACHE_DIR=$HOME/.cache/yomorai-variants" >> "$GITHUB_ENV"
+      - name: Cache the sample variant builds
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/yomorai-variants
+          key: sample-variants-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'apps/sample-app/**', '!apps/sample-app/node_modules/**', '!apps/sample-app/test-results/**', 'fixtures/variants/**') }}
+      - name: Engine end-to-end tests (shard ${{ matrix.shard }} of 3)
+        run: >-
+          pnpm exec vitest run --project e2e --shard=${{ matrix.shard }}/3
+          --outputFile.junit=verification/reports/junit-e2e-shard-${{ matrix.shard }}-of-3.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reports-e2e-shard-${{ matrix.shard }}
+          path: verification/reports/junit-e2e-shard-${{ matrix.shard }}-of-3.xml
+          if-no-files-found: warn
+
+  playwright:
+    name: Playwright suites (dashboard, landing, sample application)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -74,21 +142,35 @@ jobs:
       - uses: actions/setup-node@v5
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
-      - name: Engine end-to-end tests
-        run: pnpm exec vitest run --project e2e --outputFile.junit=verification/reports/junit-e2e.xml
-      # Dashboard, landing site and sample application suites; each writes
-      # verification/reports/junit-<suite>.xml with repo-relative test paths.
+      # Browsers are cached per Playwright version; their system packages are not, so install-deps always runs.
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - name: Cache the Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium and its system dependencies
+        run: |
+          pnpm exec playwright install chromium
+          pnpm exec playwright install-deps chromium
+      # Sample-application builds, one directory per content hash of their inputs (verification/e2e/sample.ts).
+      - name: Use the cached sample variant builds
+        run: echo "YOMORAI_VARIANT_CACHE_DIR=$HOME/.cache/yomorai-variants" >> "$GITHUB_ENV"
+      - name: Cache the sample variant builds
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/yomorai-variants
+          key: sample-variants-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'apps/sample-app/**', '!apps/sample-app/node_modules/**', '!apps/sample-app/test-results/**', 'fixtures/variants/**') }}
+      # Each suite writes verification/reports/junit-<suite>.xml with repo-relative test paths.
       - name: Playwright suites (dashboard, landing, sample application)
-        if: always()
         run: pnpm test:playwright
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: reports-e2e
+          name: reports-playwright
           path: |
-            verification/reports/junit-e2e.xml
             verification/reports/junit-web.xml
             verification/reports/junit-landing.xml
             verification/reports/junit-sample-app.xml
@@ -127,8 +209,19 @@ jobs:
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       # Two critical mutations are detected by tests that drive a real browser.
-      - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
+      # Browsers are cached per Playwright version; their system packages are not, so install-deps always runs.
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - name: Cache the Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium and its system dependencies
+        run: |
+          pnpm exec playwright install chromium
+          pnpm exec playwright install-deps chromium
       - name: Named critical mutations (every pull request)
         run: pnpm mutation:critical
       - name: Restore the incremental mutation state
@@ -166,7 +259,7 @@ jobs:
     name: Verification report
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: [tests, e2e, tlc, mutation]
+    needs: [tests, e2e, playwright, tlc, mutation]
     if: always()
     steps:
       - uses: actions/checkout@v5

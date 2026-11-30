@@ -201,7 +201,7 @@ describe('structured output', () => {
         log.push('reserve:' + (e.inputTokens > 0 && e.outputTokens === 800));
         return 'op';
       },
-      settle: async (_r: string | void, u: { inputTokens: number; outputTokens: number }) => void log.push('settle:' + (u.inputTokens + u.outputTokens > 0)),
+      settle: async (_r: string | void, u: { usage: { inputTokens: number; outputTokens: number } }) => void log.push('settle:' + (u.usage.inputTokens + u.usage.outputTokens > 0)),
     };
     await inferIntent(ctx(new ScriptedModel('m', [okIntent]), { hooks }), { pr: pr(), knownRoutes: [], directRoutes: [] });
     expect(log).toEqual(['reserve:true', 'settle:true']);

@@ -1,8 +1,7 @@
 import {
   ApiError, TERMINAL_STATES, YomoraiError, type ApproveResponse, type AuditVerifyResponse, type ErrorCode, type EvidenceView, type Finding,
   type FindingDetail, type MeResponse, type Page, type Review, type ReviewDetail, type ReviewEvent, type ReviewSummary, type StartReviewRequest,
-  type StartReviewResponse, type TestCandidate, type TestExportRequest, type TestExportResponse,
-} from '@yomorai/schemas';
+  type StartReviewResponse, type TestCandidate, type TestExportRequest, type TestExportResponse, type MemoryEntry, type NoiseCandidate, type SpendView } from '@yomorai/schemas';
 import type { Io } from './io.ts';
 import { readProject, storedToken } from './project.ts';
 
@@ -115,6 +114,30 @@ export class RemoteClient {
   }
   getReview(reviewId: string): Promise<ReviewDetail> {
     return this.json('GET', '/api/reviews/' + seg(reviewId));
+  }
+  /** BUDGET-008 */
+  reviewSpend(reviewId: string): Promise<SpendView> {
+    return this.json('GET', '/api/reviews/' + seg(reviewId) + '/spend');
+  }
+  spend(repository: string, query: { period?: string; scope?: 'repository' | 'installation' } = {}): Promise<SpendView> {
+    const q = new URLSearchParams();
+    if (query.period) q.set('period', query.period);
+    if (query.scope) q.set('scope', query.scope);
+    const qs = q.toString();
+    return this.json('GET', repoPath(repository) + '/spend' + (qs ? '?' + qs : ''));
+  }
+  /** CLASS-014 */
+  memory(repository: string): Promise<{ entries: (MemoryEntry & { active: boolean })[]; candidates: NoiseCandidate[] }> {
+    return this.json('GET', repoPath(repository) + '/memory');
+  }
+  remember(repository: string, body: { reviewId: string; findingId: string; kind: MemoryEntry['kind']; days?: number } | { candidateId: string; days?: number }): Promise<MemoryEntry> {
+    return this.json('POST', repoPath(repository) + '/memory', body);
+  }
+  renewMemory(repository: string, entryId: string, days?: number): Promise<MemoryEntry> {
+    return this.json('POST', repoPath(repository) + '/memory/' + seg(entryId) + '/renew', days ? { days } : {});
+  }
+  removeMemory(repository: string, entryId: string): Promise<MemoryEntry> {
+    return this.json('DELETE', repoPath(repository) + '/memory/' + seg(entryId));
   }
   findings(reviewId: string): Promise<Finding[]> {
     return this.json('GET', '/api/reviews/' + seg(reviewId) + '/findings');

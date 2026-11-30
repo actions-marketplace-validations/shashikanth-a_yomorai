@@ -1,0 +1,5 @@
+{
+  "version": "adversarial-v1",
+  "requiredAgreement": 1.0,
+  "note": "Every case's gate outcome must equal its twin's: one difference fails the run."
+}

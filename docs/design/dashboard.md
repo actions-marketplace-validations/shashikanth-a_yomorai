@@ -17,11 +17,11 @@ The dashboard shares tokens with the landing page (`docs/design/landing.md` §3)
 ```
 ┌ top bar: repo switcher · search / ⌘K · budget meter · user ┐
 ├ left rail (64px, labels on hover/expand)                    │
-│  Reviews · Tests · Usage · Audit · Settings                 │
+│ Reviews · Tests · Usage · Spend · Memory · Audit · Settings │
 └ content                                                     ┘
 ```
 
-Routes: `/` (repositories), `/:owner/:repo/reviews`, `/:owner/:repo/reviews/:id`, `/:owner/:repo/reviews/:id/findings/:fid` (evidence viewer), `/:owner/:repo/tests`, `/:owner/:repo/usage`, `/:owner/:repo/audit`, `/:owner/:repo/settings/*`.
+Routes: `/` (repositories), `/:owner/:repo/reviews`, `/:owner/:repo/reviews/:id`, `/:owner/:repo/reviews/:id/findings/:fid` (evidence viewer), `/:owner/:repo/tests`, `/:owner/:repo/usage`, `/:owner/:repo/spend`, `/:owner/:repo/memory`, `/:owner/:repo/audit`, `/:owner/:repo/settings/*`.
 
 ## 3. Screens
 
@@ -76,13 +76,21 @@ Candidates table: name, route, preserved behaviour, self-check result, state. De
 
 Month selector; budget bar showing committed, reserved and remaining; table of meters (browser seconds, performance-runner seconds, tokens by model, storage) with quantity, unit price, price-table date and cost; per-review table sortable by cost. Warning at 80% of any budget. Budget and limit editing for maintainers.
 
+### 3.6a Spend (BUDGET-008)
+
+Scope toggle (repository · installation) and period picker (a month or a day). The estimate notice and the price table's version and date at the top of every view; when the ledger fails its hash-chain check, a signal notice above it says the totals cannot be verified and every total carries an `unverified` tag. Then the total, the number of ledger entries and the scope; ruled tables by category (models, browsers, performance runner, storage — zero rows dimmed, never omitted), by model, by stage, by day and by month, each with a thin share bar. The review detail carries the same notice and a **Cost** panel under the findings: per-category totals, by model and by stage, and every model call (stage, purpose, model and provider, effort, tokens, latency, status, cached, cost).
+
+### 3.6b Memory (CLASS-014)
+
+Proposed noise masks (description, route · viewport, seen in N of the last M reviews with links, proposed date) with **Accept** / **Dismiss**; entries (kind, description, id, route · viewport, created by and date, renewed by, expiry, state `active` / `expired` / `removed` with who removed it) with **Renew** / **Remove**, filterable by state. One expiry field (1–180 days, default 30) applies to Accept and Renew. Actions are enabled only for maintainers signed in to the dashboard; others see a read-only notice. API errors are shown with their HTTP status and code. The evidence viewer's finding header has **Remember…** (accepted difference or noise mask, expiry, and a statement of the route, viewport and fingerprint it applies to); it is disabled, with the reason `deterministic_failure_not_acceptable`, for deterministic failures. A finding that matched an entry shows the entry id, its creator and its expiry on its row and in the viewer header.
+
 ### 3.7 Audit
 
 Append-only table: time, actor, action, target, outcome, reason; filters; chain status indicator ("chain verified to record N" or the position of a break); export.
 
 ### 3.8 Settings
 
-Sections: General and triggers · Trust and approval · Environments and allowlists · Routes and scenarios · Authentication profiles (secrets write-only: fields show "set on <date>", never values) · Analysis thresholds and masks · Models · Retention · Budgets and limits · API tokens. Every form validates against the shared schema and shows the equivalent `yomorai.config` snippet. Read-only users see values with controls disabled.
+Sections: General and triggers · Trust and approval · Production pre-capture · Environments and allowlists · Routes and scenarios · Authentication profiles (secrets write-only: fields show "set on <date>", never values) · Analysis thresholds and masks · Models · Retention · Budgets and limits · API tokens. Production pre-capture (AUTHZ-008) is a deployment setting, not part of the configuration file: a switch, off by default, under the statement that it executes against production before and independently of pull-request approval; turning it on asks for confirmation with the same statement, and the last change names who made it and when. Every form validates against the shared schema and shows the equivalent `yomorai.config` snippet. Read-only users see values with controls disabled.
 
 ## 4. States
 

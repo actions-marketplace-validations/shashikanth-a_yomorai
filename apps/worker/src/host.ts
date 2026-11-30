@@ -304,6 +304,10 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
           logger: p.logger,
           dashboardUrl: p.dashboardUrl,
           agent: p.agent,
+          startPrecapture: async (input) => {
+            const agent = p.agent(input.repository);
+            if (agent.startPrecapture) await agent.startPrecapture(input);
+          },
           githubFor: (installationId) => {
             const github = p.githubFor(installationId);
             if (!github) throw new YomoraiError('invalid_config', 'The GitHub App credentials are not set.');

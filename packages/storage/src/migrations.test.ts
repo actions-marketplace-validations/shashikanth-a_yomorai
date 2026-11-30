@@ -11,21 +11,22 @@ describe('migrations', () => {
     expect(EXPECTED_SCHEMA_VERSION).toBe(MIGRATIONS.length);
   });
 
-  it('[DEPLOYOPS-005] version 1 creates every table the store uses', async () => {
+  it('[DEPLOYOPS-005] the migrations create every table the store uses', async () => {
     const driver = nodeSqliteDriver(':memory:');
     expect(await currentSchemaVersion(driver)).toBe(0);
-    expect(await applyMigrations(driver, { now })).toBe(1);
+    expect(await applyMigrations(driver, { now })).toBe(EXPECTED_SCHEMA_VERSION);
     const tables = (await driver.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")).map((r) => r.name);
     expect(tables).toEqual([
-      'api_tokens', 'audit_head', 'audit_log', 'auth_profiles', 'deployments', 'evidence', 'evidence_gaps', 'findings', 'host_state',
-      'intent_records', 'repo_config_versions', 'reports', 'reviews', 'scenarios', 'schema_version', 'stage_results', 'test_candidates', 'usage_events',
+      'api_tokens', 'audit_head', 'audit_log', 'auth_profiles', 'baseline_cache', 'deployments', 'evidence', 'evidence_gaps', 'findings', 'host_state',
+      'intent_records', 'memory_entries', 'noise_candidates', 'repo_config_versions', 'repo_settings', 'reports', 'reviews', 'scenarios', 'schema_version',
+      'spend_entries', 'spend_head', 'stage_results', 'test_candidates', 'usage_events',
     ]);
     driver.close();
   });
 
   it('[DEPLOYOPS-005] migrations out of order are refused before anything is applied', async () => {
     const driver = nodeSqliteDriver(':memory:');
-    const skipping: Migration[] = [...MIGRATIONS, { version: 3, name: 'skips two', statements: ['CREATE TABLE x (id TEXT)'] }];
+    const skipping: Migration[] = [...MIGRATIONS, { version: MIGRATIONS.length + 2, name: 'skips one', statements: ['CREATE TABLE x (id TEXT)'] }];
     await expect(applyMigrations(driver, { now, migrations: skipping })).rejects.toThrow(/numbered 1\.\.n/);
     expect(await currentSchemaVersion(driver)).toBe(0);
     driver.close();
@@ -34,16 +35,17 @@ describe('migrations', () => {
   it('[DEPLOYOPS-005] only pending migrations run, and a schema one migration behind makes assertSchemaCurrent throw', async () => {
     const driver = nodeSqliteDriver(':memory:');
     await applyMigrations(driver, { now });
-    const v2: Migration = { version: 2, name: 'add notes', statements: ['CREATE TABLE notes (id TEXT PRIMARY KEY)'] };
-    const set = [...MIGRATIONS, v2];
+    const n = MIGRATIONS.length;
+    const next: Migration = { version: n + 1, name: 'add notes', statements: ['CREATE TABLE notes (id TEXT PRIMARY KEY)'] };
+    const set = [...MIGRATIONS, next];
     const status = await schemaStatus(driver, set);
-    expect(status).toEqual({ current: 1, expected: 2, upToDate: false });
+    expect(status).toEqual({ current: n, expected: n + 1, upToDate: false });
     await expect(assertSchemaCurrent({ schemaStatus: async () => status })).rejects.toMatchObject({ code: 'schema_out_of_date', retryable: false });
-    expect(await applyMigrations(driver, { now, migrations: set })).toBe(2);
-    expect(await applyMigrations(driver, { now, migrations: set })).toBe(2);
-    expect(await schemaStatus(driver, set)).toEqual({ current: 2, expected: 2, upToDate: true });
+    expect(await applyMigrations(driver, { now, migrations: set })).toBe(n + 1);
+    expect(await applyMigrations(driver, { now, migrations: set })).toBe(n + 1);
+    expect(await schemaStatus(driver, set)).toEqual({ current: n + 1, expected: n + 1, upToDate: true });
     // A build older than the database is not "behind" and keeps serving.
-    expect(await schemaStatus(driver)).toEqual({ current: 2, expected: 1, upToDate: true });
+    expect(await schemaStatus(driver)).toEqual({ current: n + 1, expected: n, upToDate: true });
     driver.close();
   });
 });

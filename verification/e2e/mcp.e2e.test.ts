@@ -97,7 +97,10 @@ describe('MCP server', () => {
     expect(((await call(local, 'no_such_tool', {})).structuredContent!.error as { code: string }).code).toBe('invalid_input');
     const down = await call(local, 'verify_change', { baselineUrl: baseline.url, changedUrl: 'http://127.0.0.1:9', routes: [ROUTE] });
     expect(down.isError).toBeFalsy();
-    expect(down.structuredContent).toMatchObject({ status: 'incomplete', reviewId: null, incompleteReason: expect.stringContaining('discover_deployments') });
+    // MCP-005: the reason can echo what a server answered, so it is returned as delimited untrusted data; the failed stage is structured.
+    expect(down.structuredContent).toMatchObject({ status: 'incomplete', reviewId: null, failedStage: 'discover_deployments', incompleteReason: 'untrusted:/incompleteReason' });
+    const downUntrusted = down.structuredContent!.untrusted as { nonce: string; fields: Record<string, string> };
+    expect(downUntrusted.fields['/incompleteReason']).toMatch(new RegExp('^<untrusted-data nonce="' + downUntrusted.nonce + '">[^]*discover_deployments[^]*</untrusted-data nonce="' + downUntrusted.nonce + '">$'));
   });
 
   it('[MCP-002] verify_change returns the regression before the fix and not after it', async () => {
@@ -108,6 +111,17 @@ describe('MCP server', () => {
     // The two origins were added to this run's allowlists, and the result says so.
     expect(first.allowlistedOrigins).toEqual([new URL(baseline.url).origin + ' (production)', new URL(regression.url).origin + ' (preview)']);
     expect(before.content[0]!.text).toContain('added to the allowlists for this run only');
+    // MCP-005: what the findings say about the page is delimited untrusted data; ids, classifications and routes are not.
+    const untrusted = before.structuredContent!.untrusted as { notice: string; nonce: string; fields: Record<string, string> };
+    expect(untrusted.nonce).toMatch(/^[0-9a-f]{32}$/);
+    expect(untrusted.notice).toMatch(/untrusted data/i);
+    const broken = first.findings.find((f) => f.kind === 'broken_modal')!;
+    const at = first.findings.indexOf(broken);
+    expect((broken as Summary & { summary: string }).summary).toBe('untrusted:/findings/' + at + '/summary');
+    const delimited = new RegExp('^<untrusted-data nonce="' + untrusted.nonce + '">[^]*</untrusted-data nonce="' + untrusted.nonce + '">$');
+    expect(untrusted.fields['/findings/' + at + '/summary']).toMatch(delimited);
+    for (const value of Object.values(untrusted.fields)) expect(value).toMatch(delimited);
+    expect(before.content[0]!.text).toContain(untrusted.fields['/findings/' + at + '/summary']);
     // The baseline was treated as production: nothing that changes data was sent to it.
     expect(baseline.requests().filter((r) => !['GET', 'HEAD', 'OPTIONS'].includes(r.method))).toEqual([]);
 

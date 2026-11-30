@@ -122,6 +122,11 @@ export type CheckReview = Pick<Review, 'state'> & Partial<Pick<Review, 'failure'
 export interface CheckOptions extends CommentOptions {
   reason?: string | null;
   humanAuth?: PendingCheckInput['humanAuth'];
+  /**
+   * PERF-006: the report is published while performance measurement still runs. The check stays
+   * `in_progress` with no conclusion until the final publication replaces it.
+   */
+  interim?: boolean;
 }
 
 function finishedTitle(report: ReviewReport, conclusion: ReviewReport['conclusion'], budgetExhausted: boolean): string {
@@ -138,7 +143,7 @@ function finishedTitle(report: ReviewReport, conclusion: ReviewReport['conclusio
  * Every other state is rendered by `renderPendingCheck`.
  */
 export function renderCheck(report: ReviewReport | null, review: CheckReview, opts: CheckOptions = {}): CheckOutput {
-  const finished = review.state === 'succeeded' || review.state === 'budget_exhausted';
+  const finished = review.state === 'succeeded' || review.state === 'budget_exhausted' || (opts.interim === true && review.state === 'running');
   if (!report || !finished) {
     return renderPendingCheck({
       state: review.state,
@@ -150,6 +155,14 @@ export function renderCheck(report: ReviewReport | null, review: CheckReview, op
       dashboardUrl: opts.dashboardUrl,
       reviewUrl: opts.reviewUrl,
     });
+  }
+  if (opts.interim) {
+    return {
+      status: 'in_progress',
+      title: 'Performance measurement still running',
+      summary: '**◌ Results so far** — performance measurement has not finished; this check concludes when it does.\n\n' + renderSummary(report, opts),
+      text: renderDetails(report, opts),
+    };
   }
   const budgetExhausted = review.state === 'budget_exhausted';
   const partial = report.partial || review.partial === true || budgetExhausted;

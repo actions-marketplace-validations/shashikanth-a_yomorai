@@ -8,11 +8,13 @@ import { BudgetBar, ErrorPanel } from './components/ui.tsx';
 import { usd } from './lib/format.ts';
 import { useTheme } from './lib/theme.ts';
 import { Audit } from './screens/Audit.tsx';
+import { Memory } from './screens/Memory.tsx';
 import { EvidenceViewer } from './screens/EvidenceViewer.tsx';
 import { Repositories } from './screens/Repositories.tsx';
 import { ReviewDetailScreen } from './screens/ReviewDetail.tsx';
 import { ReviewList } from './screens/ReviewList.tsx';
 import { Settings } from './screens/Settings.tsx';
+import { Spend } from './screens/Spend.tsx';
 import { Tests } from './screens/Tests.tsx';
 import { Usage } from './screens/Usage.tsx';
 
@@ -26,6 +28,8 @@ const ICONS = {
   reviews: icon(<><rect x="2.5" y="4" width="9" height="12" rx="1" /><rect x="8.5" y="4" width="9" height="12" rx="1" /></>),
   tests: icon(<><path d="M7 3h6M8 3v5l-4 7.5a1 1 0 0 0 .9 1.5h10.2a1 1 0 0 0 .9-1.5L12 8V3" /><path d="M6.5 12.5h7" /></>),
   usage: icon(<><path d="M3 16.5h14" /><path d="M5.5 13V9M10 13V4.5M14.5 13V7" /></>),
+  spend: icon(<><circle cx="10" cy="10" r="6.5" /><path d="M12.2 7.6c-.4-.7-1.2-1.1-2.2-1.1-1.3 0-2.2.7-2.2 1.6 0 2.2 4.6 1.2 4.6 3.6 0 1-1 1.7-2.4 1.7-1.1 0-2-.5-2.4-1.3M10 5v1.5M10 13.4V15" /></>),
+  memory: icon(<><path d="M6 3.5h8v13l-4-3-4 3z" /><path d="M8.5 8h3" /></>),
   audit: icon(<><path d="M5 3.5h10v13H5z" /><path d="M7.5 7h5M7.5 10h5M7.5 13h3" /></>),
   settings: icon(<><path d="M3 6h9M15 6h2M3 14h2M8 14h9" /><circle cx="13.5" cy="6" r="1.6" /><circle cx="6.5" cy="14" r="1.6" /></>),
 };
@@ -197,6 +201,8 @@ function Shell({ children }: { children: ReactNode }) {
               {section('reviews', 'Reviews', ICONS.reviews)}
               {section('tests', 'Tests', ICONS.tests)}
               {section('usage', 'Usage', ICONS.usage)}
+              {section('spend', 'Spend', ICONS.spend)}
+              {section('memory', 'Memory', ICONS.memory)}
               {section('audit', 'Audit', ICONS.audit)}
               {section('settings', 'Settings', ICONS.settings)}
             </>
@@ -266,6 +272,8 @@ export function App() {
         <Route path="/:owner/:repo/reviews/:id/findings/:fid" element={repo(<EvidenceViewer />)} />
         <Route path="/:owner/:repo/tests" element={repo(<Tests />)} />
         <Route path="/:owner/:repo/usage" element={repo(<Usage />)} />
+        <Route path="/:owner/:repo/spend" element={repo(<Spend />)} />
+        <Route path="/:owner/:repo/memory" element={repo(<Memory />)} />
         <Route path="/:owner/:repo/audit" element={repo(<Audit />)} />
         <Route path="/:owner/:repo/settings" element={<Navigate to="general" replace />} />
         <Route path="/:owner/:repo/settings/:section" element={repo(<Settings />)} />

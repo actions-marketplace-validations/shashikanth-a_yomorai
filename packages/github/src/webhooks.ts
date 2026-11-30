@@ -57,6 +57,9 @@ export type WebhookEvent =
       environment: string;
       state: string;
       environmentUrl: string | null;
+      /** The ref the deployment was made from, and the repository's default branch (AUTHZ-008). */
+      ref?: string;
+      defaultBranch?: string;
     }
   | {
       kind: 'installation';
@@ -65,6 +68,8 @@ export type WebhookEvent =
       installationId: number;
       account: string;
       repositories: string[];
+      /** Repositories the App lost access to (uninstalled, or removed from the installation). */
+      removed?: string[];
     }
   | { kind: 'ignored'; reason: string };
 
@@ -150,7 +155,9 @@ export function parseWebhook(eventName: string, deliveryId: string, payload: unk
   if (eventName === 'installation' || eventName === 'installation_repositories') {
     const inst = obj(p.installation);
     if (installationId === null) return ignored('malformed_payload');
-    const listed = [p.repositories, p.repositories_added].flatMap((l) => (Array.isArray(l) ? l : []));
+    const deleted = eventName === 'installation' && p.action === 'deleted';
+    const listed = deleted ? [] : [p.repositories, p.repositories_added].flatMap((l) => (Array.isArray(l) ? l : []));
+    const gone = (deleted ? [p.repositories] : [p.repositories_removed]).flatMap((l) => (Array.isArray(l) ? l : []));
     return {
       kind: 'installation',
       deliveryId,
@@ -158,6 +165,7 @@ export function parseWebhook(eventName: string, deliveryId: string, payload: unk
       installationId,
       account: str(obj(inst.account).login),
       repositories: listed.map((r) => str(obj(r).full_name)).filter((n) => REPOSITORY.test(n)),
+      ...(gone.length ? { removed: gone.map((r) => str(obj(r).full_name)).filter((n) => REPOSITORY.test(n)) } : {}),
     };
   }
 
@@ -221,6 +229,8 @@ export function parseWebhook(eventName: string, deliveryId: string, payload: unk
         environment: str(status.environment) || str(deployment.environment),
         state: str(status.state),
         environmentUrl: str(status.environment_url) || null,
+        ...(str(deployment.ref) ? { ref: str(deployment.ref) } : {}),
+        ...(str(obj(p.repository).default_branch) ? { defaultBranch: str(obj(p.repository).default_branch) } : {}),
       };
     }
 

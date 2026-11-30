@@ -622,7 +622,11 @@ describe('worker: running a review', () => {
     const usage = w.ledger.usage(['review:' + review.id, 'repo:' + REPO + ':' + month, 'installation:42:' + month]);
     expect(usage['review:' + review.id]).toMatchObject({ reservedUsd: 0 });
     expect(usage['installation:42:' + month]!.committedUsd).toBeGreaterThan(0);
-    expect((await w.store.usageSummary(REPO, month)).totalUsd).toBeCloseTo(usage['repo:' + REPO + ':' + month]!.committedUsd, 6);
+    // BUDGET-006: what was settled is exactly the sum of the review's spend ledger entries.
+    const entries = await w.store.listSpend({ reviewId: review.id });
+    expect(entries.length).toBeGreaterThan(0);
+    expect(entries.reduce((n, e) => n + e.costMicros, 0)).toBe(Math.round(usage['repo:' + REPO + ':' + month]!.committedUsd * 1_000_000));
+    expect((await w.store.verifySpend()).ok).toBe(true);
 
     // The workflow step is retried after the review finished: the engine re-enters and does nothing again (LIFE-008).
     const executions = (ports.browser as ReturnType<typeof scriptedBrowser>).executions.length;

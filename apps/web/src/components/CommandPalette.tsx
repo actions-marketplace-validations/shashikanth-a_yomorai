@@ -45,7 +45,7 @@ export function CommandPalette({ open, onClose, repository }: { open: boolean; o
     const ordered = repository ? [repository, ...repos.filter((r) => r !== repository)] : repos;
     for (const r of ordered) {
       const base = '/' + r;
-      for (const [slug, title] of [['reviews', 'Reviews'], ['tests', 'Tests'], ['usage', 'Usage'], ['audit', 'Audit'], ['settings', 'Settings']] as const) {
+      for (const [slug, title] of [['reviews', 'Reviews'], ['tests', 'Tests'], ['usage', 'Usage'], ['spend', 'Spend'], ['memory', 'Memory'], ['audit', 'Audit'], ['settings', 'Settings']] as const) {
         out.push({ id: r + slug, group: r, title, hint: base + '/' + slug, run: go(base + '/' + slug) });
       }
       if (r === repository) {

@@ -203,26 +203,103 @@ Chromium, unprivileged user), invoked through the `PerfRunner` Durable Object.
 ## Cost model
 
 Every metered operation reserves its estimated maximum cost against the
-review, repository and installation budgets before it starts, and settles
-with the actual usage. Usage is priced with a dated price table; you can
-replace it with `budgets.prices` in the configuration. The built-in table
-(`DEFAULT_PRICES` in `packages/core/src/budget.ts`):
+review, repository and installation budgets before it starts. When it ends,
+what it used is written to the **spend ledger**: one append-only,
+hash-chained entry per model call (provider-reported input, cached, output
+and reasoning tokens, latency, status, cache use, effort and call profile)
+and per other metered operation (browser time, performance-runner time,
+stored evidence). The reservation is then settled with exactly the sum of
+those entries, so a review's settled total always equals its ledger.
+The ledger's hash chain is verified with every spend view; a changed or
+removed entry makes the totals report as unverified.
 
-| Meter | Price | Source (checked 2026-11-30) |
+Costs are integer micro-dollars from a dated, versioned price table
+(`PRICE_TABLE` in `packages/core/src/pricing.ts`, version `2026-12-01.1`),
+rounded up to the next micro-dollar per entry. A model with no price is
+never called: the review fails with `unpriced_operation`. Prices in
+`budgets.prices` replace the entries they name, and the version then says so.
+
+| Item | Price | Source (read 2026-12-01) |
 |---|---|---|
-| Browser time | $0.09 per browser-hour | Browser Run pricing, beyond 10 included hours a month |
-| Performance runner time | $0.25 per hour | Derived from Containers pricing for `standard-3` (about $0.004 per run-minute beyond included amounts), rounded up |
-| Evidence storage | $0.015 per GB-month | R2 Standard storage |
-| `@cf/google/gemma-4-26b-a4b-it` | $0.10 / $0.30 per million input / output tokens | Workers AI pricing |
-| `deepseek-flash` | $0.30 / $1.20 per million input / output tokens | DeepSeek pricing, peak rate, cache-miss input |
-| `deepseek-v4-pro` | $1.32 / $3.96 per million input / output tokens | same |
-| any other model | $5 / $15 per million input / output tokens | deliberately high, so an unpriced model cannot look free |
+| Browser time | $0.09 per browser-hour | https://developers.cloudflare.com/browser-run/pricing/ (beyond 10 included hours a month) |
+| Performance runner time | $0.25 per hour | Containers pricing for `standard-3`, rounded up |
+| Evidence storage | $0.015 per GB-month | https://developers.cloudflare.com/r2/pricing/ |
+| `@cf/google/gemma-4-26b-a4b-it` | $0.10 / $0.30 per million input / output tokens | https://developers.cloudflare.com/workers-ai/platform/pricing/ |
+| `@cf/qwen/qwen3.8-27b` | $0.45 / $3.20 (cached input $0.05) | same |
+| `@cf/zai-org/glm-5.3` | $1.40 / $4.40 (cached input $0.26) | same |
+| `@cf/deepseek-ai/deepseek-v4.1-flash-1017` | $0.30 / $1.20 (cached input $0.006) | same |
+| `deepseek-flash` | $0.30 / $1.20 | https://api-docs.deepseek.com/quick_start/pricing |
+| `deepseek-v4-pro` | $1.32 / $3.96 | same |
+| any other model | no price: refused (`unpriced_operation`) | add it under `budgets.prices` |
 
-Sources and the full research are in
-[research/providers.md](research/providers.md). What the table does **not**
-model: included free allowances, Browser Run's concurrency charge ($2.00 per
-concurrent browser beyond 10, monthly average of daily peaks), the Workers
-Paid base fee ($5 a month), Workflows, Durable Object, D1 and R2 operation
-charges, and DeepSeek's off-peak discount. Treat reported costs as an
-estimate of the metered parts, not a bill. In the local runs on this page a
-review of one route cost about $0.0003 of browser time.
+Free allowances (Workers AI's 10,000 neurons a day, Browser Run's included
+hours) are noted in the table but never subtracted. Workers AI responses
+report tokens, not neurons, so models are priced by token at the dollar
+rates the pricing page gives for them. What the table does **not** model:
+Browser Run's concurrency charge, the Workers Paid base fee, Workflows,
+Durable Object, D1 and R2 operation charges, and DeepSeek's off-peak
+discount. **Every amount is an estimate at the dated price table; the
+provider's billing is authoritative.** Spend is shown per review (by
+category, model and stage, with every model call), per repository and per
+installation by day and month: in the API (`/api/reviews/<id>/spend`,
+`/api/repos/<owner>/<repo>/spend`), the dashboard (Spend page, cost panel
+on a review), the CLI (`yomorai review` prints a summary; `yomorai spend`),
+MCP (`get_review_status`), on traces, and in the pull-request comment when
+`report.costFooter` is on (off by default).
+
+## Default models per plan
+
+A repository that configures no models uses the defaults of the account's
+plan, set with the Worker variable `YOMORAI_PLAN` (`free` or `paid`; unset:
+no default models, deterministic analysis only). They are to be confirmed or
+replaced by the model bake-off (`verification/evals/bakeoff.ts`); no bake-off
+report has confirmed them yet, because it needs live model credentials.
+
+| Call site | Free plan | Paid plan |
+|---|---|---|
+| Vision | `@cf/google/gemma-4-26b-a4b-it` (thinking off) | `@cf/qwen/qwen3.8-27b` (effort `low`) |
+| Intent and classification | `@cf/qwen/qwen3.8-27b` (effort `low`) | `@cf/zai-org/glm-5.3` (effort `low`) |
+| Judge (evaluations) | `@cf/google/gemma-4-26b-a4b-it` (advisory on visual descriptions) | `@cf/deepseek-ai/deepseek-v4.1-flash-1017` (effort `none`) |
+
+Each model's capabilities (image input, structured output, reasoning
+control) were read from its page under
+https://developers.cloudflare.com/workers-ai/models/ on 2026-12-01 and are
+recorded in `packages/schemas/src/models.ts`. `glm-5.3` and
+`deepseek-v4.1-flash-1017` need paid billing. `yomorai doctor` lists the
+profile of every call site, refuses a setting a model does not document,
+and reports a missing price.
+
+To cache identical model requests, create an AI Gateway and set
+`models.gateway.id`; requests then carry `cf-aig-cache-ttl` (default one
+hour), requests under retention `none` carry `cf-aig-skip-cache`, and a
+cached answer is recorded as cached. This has not been checked against a
+live gateway yet.
+
+## Production-baseline pre-capture (off by default)
+
+A maintainer can turn on pre-capture for a repository in the dashboard
+(Settings › Production pre-capture) or with
+`PUT /api/repos/<owner>/<repo>/settings/precapture`. Every change, and every
+refused attempt by someone who is not a maintainer, is audited.
+
+**Pre-capture executes against production before and independently of
+pull-request approval.** When a successful `deployment_status` arrives for a
+deployment of the default branch, the configured production scenarios run at
+the deployed commit, under the production guard and within the budget, and
+their captures enter the production-baseline cache. It never opens a preview
+and never runs pull-request code; it does generate production traffic and
+browser cost without a maintainer approving a specific pull request. A later
+review reuses those captures only under the cache's rules: same production
+commit (re-read from `readiness.buildIdPath`), identical scenario steps,
+viewport, browser version, authentication profile and analysis
+configuration, within `cache.productionTtlMinutes`, with every evidence
+hash verified. Signed-in scenarios are not pre-captured.
+
+## Nightly evaluations
+
+The nightly workflow's `evaluations` job runs `verification/evals/nightly.ts`:
+the adversarial and replay sets with recorded replies and, when
+`CLOUDFLARE_ACCOUNT_ID` and the `EVAL_CLOUDFLARE_API_TOKEN` secret are set,
+with live Workers AI models, plus the model bake-off. Without credentials the
+live parts are reported as skipped. Scores go to Langfuse when its keys are
+set.

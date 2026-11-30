@@ -271,10 +271,34 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | `models.<role>.model` | string | required | The provider's model identifier. There is no default: `yomorai doctor` checks that it exists. |
 | `models.<role>.endpoint` | URL |  | Base URL of the API. Required for `openai-compatible`; optional for the others. |
 | `models.<role>.apiKeySecret` | string matching `^[A-Z][A-Z0-9_]*$` |  | Name of the secret (or environment variable) that holds the API key. Never the key itself. Defaults by provider: `DEEPSEEK_API_KEY`, `CLOUDFLARE_API_TOKEN`, `MODEL_API_KEY`. |
-| `models.<role>.maxOutputTokens` | integer 64–32000 | `2000` | Upper limit of generated tokens per call. |
+| `models.<role>.maxOutputTokens` | integer 64–32000 |  | Upper limit of generated tokens per call of this role; a call profile's limit (`models.profiles`) takes precedence. |
+| `models.<role>.fallback` | object |  | A model used only after this role's model is unavailable through all its attempts. Every finding, intent record and model I/O record it produces names it. |
+| `models.<role>.fallback.provider` | `"workers-ai"` \| `"deepseek"` \| `"openai-compatible"` | required | Which adapter talks to the fallback model. |
+| `models.<role>.fallback.model` | string | required | The fallback model's identifier. It needs a price (`budgets.prices`) like any other. |
+| `models.<role>.fallback.endpoint` | URL |  | Base URL of the fallback model's API. |
+| `models.<role>.fallback.apiKeySecret` | string matching `^[A-Z][A-Z0-9_]*$` |  | Name of the secret holding the fallback model's API key. |
+| `models.judge` | object |  | The evaluation judge. Its model family must differ from the reasoning model's; when it shares the visual model's family its scores on visual descriptions are advisory. |
+| `models.judge.provider` | `"workers-ai"` \| `"deepseek"` \| `"openai-compatible"` | required | Which adapter talks to the judge. |
+| `models.judge.model` | string | required | The judge's model identifier. |
+| `models.judge.endpoint` | URL |  | Base URL of the judge's API. |
+| `models.judge.apiKeySecret` | string matching `^[A-Z][A-Z0-9_]*$` |  | Name of the secret holding the judge's API key. |
 | `models.retention` | `"full"` \| `"metadata_only"` \| `"none"` | `"metadata_only"` | What is kept of each model call: prompts and responses (`full`), only model, token counts and outcome (`metadata_only`), or nothing (`none`). |
 | `models.maxRetries` | integer 0–3 | `1` | How often a model call is repeated after output that fails validation. After that the output is discarded and the review continues without it. |
 | `models.maxConcurrentCalls` | integer 1–8 | `3` | Independent model calls of one role (classification batches) in flight at once. Results are the same as one after another; each call is reserved and recorded on its own. |
+| `models.profiles` | map | `{}` | How each call site calls its model: `intent`, `visual`, `classify`, `draft`, `judge`, `repair` (retries after invalid output) and `fallback`. Anything left out uses the defaults, which favour speed. |
+| `models.profiles.<name>` | object |  | The settings of one call site. |
+| `models.profiles.<name>.effort` | string matching `^[a-z]+$` |  | Reasoning effort as the model documents it, e.g. `low` for `@cf/qwen/qwen3.8-27b` or `none` for `@cf/google/gemma-4-26b-a4b-it`; `none` for a model without reasoning control. A value the model does not document is a configuration error. Default: the lowest documented effort. |
+| `models.profiles.<name>.maxOutputTokens` | integer 64–32000 |  | Output limit of the call. Default: about 1.5 times the measured 95th percentile for the call site. A reply cut off by it is repaired once with double the limit. |
+| `models.profiles.<name>.temperature` | number 0–2 |  | Sampling temperature. Default 0. |
+| `models.profiles.<name>.timeoutMs` | integer 1000–600000 |  | Per-call timeout in milliseconds. |
+| `models.profiles.<name>.retries` | integer 0–3 |  | Attempts after the first for invalid output or an unavailable provider. Default: `models.maxRetries`. |
+| `models.profiles.<name>.structuredOutput` | `"json_schema"` \| `"json_object"` \| `"none"` |  | `json_schema` sends the reply schema, `json_object` asks for JSON, `none` for neither. Default: `json_schema` where the model documents it. Replies are always validated. |
+| `models.redaction` | object |  | What is filled in an image before any vision call, besides `analysis.visual.masks`: an image whose sensitive regions cannot be determined is not sent (`image_not_redactable`). |
+| `models.redaction.selectors` | string[] | `["input[type=password]"]` | Elements whose pixels are never sent to a model. |
+| `models.redaction.patterns` | string[] | `[]` | Further sensitive patterns (regular expressions) for page text; matching elements are filled like secrets. |
+| `models.gateway` | object |  | Route Workers AI requests through this Cloudflare AI Gateway and cache identical requests. Requests under retention `none` skip the cache; a cached answer is recorded as cached. |
+| `models.gateway.id` | string matching `^[a-z0-9][a-z0-9-]{0,63}$` | required | The gateway's id. |
+| `models.gateway.cacheTtlSeconds` | integer 60–2592000 | `3600` | How long an identical request is answered from the cache, in seconds (the gateway's minimum is 60). |
 
 ### `report`
 
@@ -284,6 +308,7 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | `report.failOn` | `"critical"` \| `"high"` \| `"medium"` \| `"low"` \| `"info"` | `"high"` | A confirmed regression or unintended change at or above this severity fails the check. |
 | `report.minCompletenessForHigh` | number 0–1 | `0.9` | Evidence completeness below which a `high` or `critical` severity is lowered to `medium`. |
 | `report.minConfidenceForHigh` | number 0–1 | `0.7` | Confidence below which a `high` or `critical` severity is lowered to `medium`. |
+| `report.costFooter` | boolean | `false` | Add one line with the review's estimated cost (by category, at the dated price table, with the statement that the provider's billing is authoritative) to the pull-request comment. |
 
 ### `retention`
 
@@ -311,7 +336,7 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | `budgets.limits.maxDurationMinutes` | integer 1–240 | `30` | A review still running after this time is cancelled with `duration_limit`. |
 | `budgets.limits.maxDerivedPerRoute` | integer 0–10 | `2` | Scenarios derived from controls discovered on a page, per route and viewport, taken in turn from forms, controls, selects and links. The rest is listed as not run with reason `per_route_limit`. |
 | `budgets.limits.maxConcurrentExecutions` | integer 1–16 |  | Browser executions of one review in flight at once, each in its own context. Unset, the host decides: 4 locally, 2 on CI runners. 1 runs them one after another. |
-| `budgets.prices` | object |  | Price table used to turn usage into cost. Omitted: the built-in table and its date are used. |
+| `budgets.prices` | object |  | Prices that replace the built-in, dated price table's entries they name (in micro-dollars, rounded up per entry). A model with no price is never called (`unpriced_operation`). Omitted: the built-in table and its date are used. |
 | `budgets.prices.date` | date | required | Date the prices were checked (`YYYY-MM-DD`). Shown with every cost. |
 | `budgets.prices.browserHourUsd` | number ≥ 0 | required | Price of one browser hour. |
 | `budgets.prices.perfRunnerHourUsd` | number ≥ 0 | required | Price of one hour of the performance runner. |
@@ -320,6 +345,13 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | `budgets.prices.models.<model>` | object |  | Prices of one model. |
 | `budgets.prices.models.<model>.inputPerMTok` | number ≥ 0 | required | US dollars per million input tokens. |
 | `budgets.prices.models.<model>.outputPerMTok` | number ≥ 0 | required | US dollars per million output tokens. |
+
+### `cache`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `cache` | object |  | Reuse of production captures across reviews (the production-baseline cache). |
+| `cache.productionTtlMinutes` | integer 0–240 | `30` | Minutes a production capture may be reused by a later review, on an exact key match while production still reports the same commit through `readiness.buildIdPath`. `0` turns reuse off. |
 
 ### Scenario steps
 

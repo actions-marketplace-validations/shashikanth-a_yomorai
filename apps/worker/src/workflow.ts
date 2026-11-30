@@ -4,15 +4,16 @@ import { acquire, connect, launch } from '@cloudflare/playwright';
 import pixelmatchSource from './generated/pixelmatch.txt';
 import axeSource from './generated/axe.min.txt';
 import { browserRunProvider } from '@yomorai/adapters-cloudflare';
-import type { BrowserProvider } from '@yomorai/core';
-import { chooseDerived } from '@yomorai/engine';
+import type { BrowserProvider, GitHubPort } from '@yomorai/core';
+import { chooseDerived, precaptureProduction } from '@yomorai/engine';
+import { effectiveConfig } from './repo-config.ts';
 import type { EngineCoordinator, LedgerPort } from '@yomorai/engine';
 import type { Review } from '@yomorai/schemas';
 import { publishReviewCheck } from './checks.ts';
 import { settingsOf, type Env } from './env.ts';
 import { clock, evidenceOf, githubOf, inputsOf, loggerOf, performanceOf, redactedValues, secretsOf, storeOf } from './platform.ts';
 import { BROWSER_KEEP_ALIVE_MS, type RepoAgent, type ReviewWorkflowParams } from './repo-agent.ts';
-import { permanentlyFailing, plannedScenarios, prepareReview, probeDeployments, runPreparedBatch, runPreparedUntil, type EnginePorts, type Prepared } from './review-run.ts';
+import { permanentlyFailing, plannedScenarios, prepareReview, probeDeployments, runPreparedBatch, runPreparedPerformance, runPreparedUntil, type EnginePorts, type Prepared } from './review-run.ts';
 import { runReviewSteps, type StepRuntime } from './review-steps.ts';
 import { contextsPerBrowserOf, type SlotAnswer } from './browser-slots.ts';
 
@@ -81,12 +82,97 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
       stageFinished: (id, stage, outcome) => agent.stageFinished(id, stage, outcome),
       fail: (id, failure) => agent.failReview(id, failure),
       cancel: (input) => agent.cancelReview(input),
-      authorizePublication: (id) => agent.authorizePublication(id),
+      authorizePublication: (id, opts) => agent.authorizePublication(id, opts),
       complete: (id, opts) => agent.completeReview(id, opts),
       setPartial: (id) => agent.setPartial(id),
       awaitHumanAuth: (id) => agent.awaitHumanAuth(id),
       resumeFromHumanAuth: (id, actor) => agent.resumeFromHumanAuth(id, actor),
     };
+
+    /**
+     * A step's browser: it holds one of the repository's slots, waiting in line for it (BROWSER-012),
+     * reconnects a warm session when one is free, and gives slot and session back when the step ends.
+     * Steps that need no browser (every record is already there) never take a slot.
+     */
+    const portsFor = (holder: string): { ports: EnginePorts; done: () => Promise<void> } => {
+      let slot = false;
+      const remote = browserRunProvider(env.BROWSER, {
+        launch: launch as never,
+        acquire: acquire as never,
+        connect: connect as never,
+        sessions: { take: () => agent.takeSession(), give: (id) => agent.giveSession(id), drop: (id) => agent.dropSession(id) },
+        axeSource,
+        pixelmatchSource,
+        keepAliveMs: BROWSER_KEEP_ALIVE_MS,
+      });
+      const take = async () => {
+        if (slot) return;
+        for (;;) {
+          const answer = await agent.acquireBrowser(holder);
+          if (answer.granted) break;
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+        slot = true;
+      };
+      const browser: BrowserProvider = {
+        name: remote.name,
+        execute: async (request) => (await take(), remote.execute(request)),
+        diffImages: async (request) => (await take(), remote.diffImages!(request)),
+        close: () => remote.close(),
+      };
+      const ports: EnginePorts = {
+        store: storeOf(env),
+        blobs: evidenceOf(env),
+        secrets: secretsOf(env),
+        // Only used once the credentials were found to be set (both callers check first).
+        github: github as GitHubPort,
+        browser,
+        performance: performanceOf(env),
+        coordinator,
+        ledger: { reserve: (input) => ledger.reserve(input), settle: (opId, usd) => ledger.settle(opId, usd), releaseAll: (id) => ledger.releaseAll(id) },
+        clock,
+        logger,
+        fetch: (input, init) => fetch(input, init),
+        installationId,
+        secretValues: redactedValues(env),
+        settings: settingsOf(env),
+        dashboardUrl: env.DASHBOARD_URL ?? null,
+        ai: env.AI ?? null,
+        executionPool: contextsPerBrowserOf(env),
+        comparePixelsInBrowser: true,
+      };
+      return {
+        ports,
+        done: async () => {
+          // LIFE-006: no remote browser outlives the step; a healthy session stays warm for the next one.
+          await remote.close().catch(() => {});
+          if (slot) await agent.releaseBrowser(holder);
+        },
+      };
+    };
+    const withPorts = async <T>(holder: string, run: (ports: EnginePorts) => Promise<T>): Promise<T> => {
+      const { ports, done } = portsFor(reviewId + ':' + holder);
+      try {
+        return await permanentlyFailing(() => run(ports), (e) => new NonRetryableError(e.message, e.code));
+      } finally {
+        await done();
+      }
+    };
+    // AUTHZ-008: a pre-capture instance captures production for the baseline cache and does nothing else.
+    if (event.payload.precapture) {
+      const pre = event.payload.precapture;
+      return step.do('precapture', { retries: { limit: 2, delay: '30 seconds', backoff: 'exponential' }, timeout: '25 minutes' }, async () => {
+        if (!github) return { status: 'failed', reason: 'The GitHub App credentials are not set.' };
+        const effective = await effectiveConfig(github, storeOf(env), repository);
+        if (!effective) return { status: 'skipped', reason: 'no configuration' };
+        const r = await withPorts('precapture', (ports) => precaptureProduction(
+          { store: ports.store, blobs: ports.blobs, browser: ports.browser, ledger: ports.ledger, clock: ports.clock, fetch: ports.fetch, installationId, secretValues: ports.secretValues },
+          { repository, config: effective.config, commit: pre.sha, productionUrl: pre.url, ref: pre.ref, defaultBranch: pre.defaultBranch },
+        ));
+        await ledger.closeReview(reviewId);
+        return { status: r.status, ...('reason' in r ? { reason: r.reason } : {}) };
+      });
+    }
 
     const prepared = await step.do('prepare', { retries: { limit: 4, delay: '10 seconds', backoff: 'exponential' }, timeout: '5 minutes' }, async (): Promise<Prepared> => {
       if (!github) return { ok: false, code: 'invalid_config', message: 'The GitHub App credentials are not set.' };
@@ -104,74 +190,6 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
       outcome = { status: 'failed', reason: message };
     } else {
       const inputKey = prepared.inputKey;
-      /**
-       * A step's browser: it holds one of the repository's slots, waiting in line for it (BROWSER-012),
-       * reconnects a warm session when one is free, and gives slot and session back when the step ends.
-       * Steps that need no browser (every record is already there) never take a slot.
-       */
-      const portsFor = (holder: string): { ports: EnginePorts; done: () => Promise<void> } => {
-        let slot = false;
-        const remote = browserRunProvider(env.BROWSER, {
-          launch: launch as never,
-          acquire: acquire as never,
-          connect: connect as never,
-          sessions: { take: () => agent.takeSession(), give: (id) => agent.giveSession(id), drop: (id) => agent.dropSession(id) },
-          axeSource,
-          pixelmatchSource,
-          keepAliveMs: BROWSER_KEEP_ALIVE_MS,
-        });
-        const take = async () => {
-          if (slot) return;
-          for (;;) {
-            const answer = await agent.acquireBrowser(holder);
-            if (answer.granted) break;
-            await new Promise((resolve) => setTimeout(resolve, 2000));
-          }
-          slot = true;
-        };
-        const browser: BrowserProvider = {
-          name: remote.name,
-          execute: async (request) => (await take(), remote.execute(request)),
-          diffImages: async (request) => (await take(), remote.diffImages!(request)),
-          close: () => remote.close(),
-        };
-        const ports: EnginePorts = {
-          store: storeOf(env),
-          blobs: evidenceOf(env),
-          secrets: secretsOf(env),
-          github,
-          browser,
-          performance: performanceOf(env),
-          coordinator,
-          ledger: { reserve: (input) => ledger.reserve(input), settle: (opId, usd) => ledger.settle(opId, usd), releaseAll: (id) => ledger.releaseAll(id) },
-          clock,
-          logger,
-          fetch: (input, init) => fetch(input, init),
-          installationId,
-          secretValues: redactedValues(env),
-          settings: settingsOf(env),
-          dashboardUrl: env.DASHBOARD_URL ?? null,
-          ai: env.AI ?? null,
-          executionPool: contextsPerBrowserOf(env),
-          comparePixelsInBrowser: true,
-        };
-        return {
-          ports,
-          done: async () => {
-            // LIFE-006: no remote browser outlives the step; a healthy session stays warm for the next one.
-            await remote.close().catch(() => {});
-            if (slot) await agent.releaseBrowser(holder);
-          },
-        };
-      };
-      const withPorts = async <T>(holder: string, run: (ports: EnginePorts) => Promise<T>): Promise<T> => {
-        const { ports, done } = portsFor(reviewId + ':' + holder);
-        try {
-          return await permanentlyFailing(() => run(ports), (e) => new NonRetryableError(e.message, e.code));
-        } finally {
-          await done();
-        }
-      };
       const startedAt = Date.now();
       const runtime: StepRuntime = {
         do: (name, config, run) => step.do(name, config as never, run as never) as never,
@@ -180,6 +198,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
       outcome = await runReviewSteps(runtime, {
         probeDeployments: () => probeDeployments({ github, secrets: secretsOf(env), fetch: (input, init) => fetch(input, init), clock }, inputs, inputKey, startedAt),
         runUntil: (stage) => withPorts('stage:' + stage, (ports) => runPreparedUntil(ports, inputs, inputKey, stage)),
+        runPerformance: () => withPorts('stage:measure_performance', (ports) => runPreparedPerformance(ports, inputs, inputKey)),
         planned: () => withPorts('plan', async (ports) => {
           const { scenarios, config } = await plannedScenarios(ports, inputs, inputKey);
           return { scenarios, maxScenarios: config.budgets.limits.maxScenarios, maxDerivedPerRoute: config.budgets.limits.maxDerivedPerRoute };

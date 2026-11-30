@@ -1,6 +1,8 @@
 import { Hono, type Context } from 'hono';
 import { stringify as toYaml } from 'yaml';
-import { DEFAULT_PRICES, iso, monthKey, unitPrice, validateConfig, type ApiTokenRecord } from '@yomorai/core';
+import { DEFAULT_PRICES, iso, monthKey, priceBook, readSpendView, unitPrice, validateConfig, type ApiTokenRecord } from '@yomorai/core';
+import { acceptNoiseCandidate, dismissNoiseCandidate, rememberFinding, removeMemoryEntry, renewMemoryEntry, setPrecapture } from '@yomorai/engine';
+import { z } from 'zod';
 import {
   ApproveRequest, CancelRequest, CreateTokenRequest, PutAuthProfileRequest, PutConfigRequest, StartReviewRequest, TERMINAL_STATES,
   TestDecisionRequest, TestExportRequest, YomoraiError, permissionAtLeast,
@@ -68,6 +70,7 @@ const STATUS: Partial<Record<ErrorCode, number>> = {
   invalid_config: 422,
   schema_out_of_date: 503,
   evidence_integrity_failed: 409,
+  deterministic_failure_not_acceptable: 422,
   stale_review: 409,
   cancelled: 409,
   budget_exhausted: 409,
@@ -938,6 +941,108 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   });
 
   app.get('/api/audit/verify', async (c) => c.json(await store.verifyAudit()));
+
+  /* -------------------------------------------------------------- spend */
+
+  /**
+   * BUDGET-008: spend from the ledger, per review, repository or installation, by day and month. Every
+   * answer names the price table and says that the amounts are estimates; `verified` is false when the
+   * ledger fails its hash-chain check (BUDGET-006).
+   */
+  app.get('/api/reviews/:id/spend', async (c) => {
+    const { review, access: a } = await reviewAccess(c, READ);
+    const config = await host.loadConfig(a.repository);
+    return c.json(await readSpendView(store, { kind: 'review', id: review.id, period: null }, priceBook(config?.config.budgets.prices ?? null)));
+  });
+
+  app.get('/api/repos/:owner/:repo/spend', async (c) => {
+    const a = await access(c, repoOf(c), READ);
+    const period = c.req.query('period') ?? monthKey(clock.now());
+    if (!/^\d{4}-(0[1-9]|1[0-2])(-\d{2})?$/.test(period)) throw invalid('period must be given as YYYY-MM or YYYY-MM-DD.');
+    const scope = c.req.query('scope') ?? 'repository';
+    if (scope !== 'repository' && scope !== 'installation') throw invalid('scope must be repository or installation.');
+    const config = await host.loadConfig(a.repository);
+    const id = scope === 'installation' ? await host.installationId(a.repository) : a.repository;
+    return c.json(await readSpendView(store, { kind: scope, id, period }, priceBook(config?.config.budgets.prices ?? null)));
+  });
+
+  /* ------------------------------------------------- repository settings */
+
+  app.get('/api/repos/:owner/:repo/settings', async (c) => {
+    const a = await access(c, repoOf(c), SETTINGS_READ);
+    return c.json(await store.getRepoSettings(a.repository));
+  });
+
+  /**
+   * AUTHZ-008: turn the production-baseline pre-capture on or off. Maintainers only; the change and any
+   * refusal are audited. When on, production is captured when the default branch deploys: before and
+   * independently of any pull-request approval.
+   */
+  app.put('/api/repos/:owner/:repo/settings/precapture', async (c) => {
+    const a = await access(c, repoOf(c), SETTINGS_READ);
+    const { enabled } = await body(c, z.strictObject({ enabled: z.boolean() }));
+    const r = await setPrecapture({ store, repository: a.repository, enabled, actor: a.identity.login, permission: a.permission, maintainer: permissionAtLeast(a.permission, a.min), nowIso: iso(clock.now()) });
+    if (!r.ok) throw forbidden('Changing pre-capture needs ' + a.min + ' permission on ' + a.repository + '; you have ' + a.permission + '.', { required: a.min, permission: a.permission });
+    return c.json(r.settings);
+  });
+
+  /* -------------------------------------------------------------- memory */
+
+  const memoryActor = (a: Access) => ({ login: a.identity.login, maintainer: permissionAtLeast(a.permission, a.min) });
+  const memoryErrors = async <T>(run: () => Promise<T>): Promise<T> => {
+    try {
+      return await run();
+    } catch (error) {
+      if (error instanceof YomoraiError && error.code === 'not_authorized') throw forbidden(error.message);
+      throw error;
+    }
+  };
+
+  /** CLASS-014: the repository's memory: maintainer-created entries and proposed noise masks. */
+  app.get('/api/repos/:owner/:repo/memory', async (c) => {
+    const a = await access(c, repoOf(c), READ);
+    const now = iso(clock.now());
+    const entries = await store.listMemoryEntries(a.repository);
+    return c.json({
+      entries: entries.map((e) => ({ ...e, active: !e.removedAt && e.expiresAt > now })),
+      candidates: (await store.listNoiseCandidates(a.repository)).filter((x) => x.state === 'proposed'),
+    });
+  });
+
+  const RememberRequest = z.union([
+    z.strictObject({ reviewId: z.string().min(1), findingId: z.string().min(1), kind: z.enum(['noise_mask', 'accepted_baseline']), days: z.number().int().optional() }),
+    z.strictObject({ candidateId: z.string().min(1), days: z.number().int().optional() }),
+  ]);
+
+  app.post('/api/repos/:owner/:repo/memory', async (c) => {
+    const a = await access(c, repoOf(c), SETTINGS_READ);
+    const req = await body(c, RememberRequest);
+    const id = host.ids.next('mem');
+    if ('candidateId' in req) return c.json(await memoryErrors(() => acceptNoiseCandidate(store, { repository: a.repository, candidateId: req.candidateId, actor: memoryActor(a), ...(req.days ? { days: req.days } : {}), nowMs: clock.now(), id })), 201);
+    const review = await store.getReview(req.reviewId);
+    if (!review || review.target.repository !== a.repository) throw notFound();
+    const finding = (await store.listFindings(review.id)).find((f) => f.id === req.findingId);
+    if (!finding) throw notFound();
+    return c.json(await memoryErrors(() => rememberFinding(store, { repository: a.repository, finding, kind: req.kind, actor: memoryActor(a), ...(req.days ? { days: req.days } : {}), nowMs: clock.now(), id })), 201);
+  });
+
+  app.post('/api/repos/:owner/:repo/memory/:entryId/renew', async (c) => {
+    const a = await access(c, repoOf(c), SETTINGS_READ);
+    const req = await body(c, z.strictObject({ days: z.number().int().optional() }), { optional: true });
+    return c.json(await memoryErrors(() => renewMemoryEntry(store, { repository: a.repository, id: c.req.param('entryId') ?? '', actor: memoryActor(a), ...(req.days ? { days: req.days } : {}), nowMs: clock.now() })));
+  });
+
+  app.delete('/api/repos/:owner/:repo/memory/:entryId', async (c) => {
+    const a = await access(c, repoOf(c), SETTINGS_READ);
+    return c.json(await memoryErrors(() => removeMemoryEntry(store, { repository: a.repository, id: c.req.param('entryId') ?? '', actor: memoryActor(a), nowMs: clock.now() })));
+  });
+
+  app.post('/api/repos/:owner/:repo/memory/candidates/:candidateId/dismiss', async (c) => {
+    const a = await access(c, repoOf(c), SETTINGS_READ);
+    await memoryErrors(() => dismissNoiseCandidate(store, { repository: a.repository, candidateId: c.req.param('candidateId') ?? '', actor: memoryActor(a) }));
+    return c.json({ ok: true });
+  });
+
 
   /* ------------------------------------------------------ auth profiles */
 

@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { BrowserProvider, ModelProvider, PerformanceProvider } from '@yomorai/core';
-import type { ReviewOutcome } from '@yomorai/engine';
+import type { Publisher, ReviewOutcome } from '@yomorai/engine';
 import { RepoConfig, type ChangedFile, type PullRequestInfo, type RepoConfigInput, type Category } from '@yomorai/schemas';
 import type { Logger, Tracer } from '@yomorai/telemetry';
 import { createLocalEngine, type LocalEngine } from '../../packages/adapters-node/src/local.ts';
@@ -70,6 +70,8 @@ export async function reviewVariant(
     tests?: boolean;
     /** Commit ids for the two builds; defaults to SHA_BASE / SHA_HEAD. */
     shas?: { base: string; head: string };
+    /** Receives every publication of the report (PERF-006: interim and final). */
+    publish?: Publisher;
   } = {},
 ): Promise<VariantReview> {
   const shaBase = opts.shas?.base ?? SHA_BASE, shaHead = opts.shas?.head ?? SHA_HEAD;
@@ -95,6 +97,7 @@ export async function reviewVariant(
     ...(opts.logger ? { logger: opts.logger } : {}),
     ...(opts.tracer ? { tracer: opts.tracer } : {}),
     ...(opts.tests ? { tests: true } : {}),
+    ...(opts.publish ? { publish: opts.publish } : {}),
   });
   const deployment = (environment: 'production' | 'preview', s: SampleServer, sha: string) => ({ environment, url: s.url, provider: 'static', deploymentId: environment + '-' + name, sha, source: 'test', readyAt: null });
   const outcome = await engine.review({

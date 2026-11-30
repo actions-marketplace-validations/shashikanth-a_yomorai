@@ -6,7 +6,7 @@
  * model is passed through `md` or `code`. The only raw HTML is the fixed
  * `<details>` wrapper written here.
  */
-import type { EvidenceGap, Finding, ReviewReport, Scenario } from '@yomorai/schemas';
+import type { EvidenceGap, Finding, ReviewReport, Scenario, SpendView } from '@yomorai/schemas';
 import { code, findingLink, link, md, modelName, reviewLink, type LinkOptions } from './markdown.ts';
 import {
   BASELINE_TEXT, classificationLabel, formatCost, formatDelta, formatNumber, perfVerdictLabel, plural, scenarioStatusLabel, severityLabel, shortSha,
@@ -19,6 +19,12 @@ export const COMMENT_MAX_LENGTH = 60_000;
 export interface CommentOptions extends LinkOptions {
   /** Upper bound on the rendered length. Defaults to `COMMENT_MAX_LENGTH`. */
   maxLength?: number;
+  /**
+   * BUDGET-008: the optional cost footer (`report.costFooter`, off by default): the review's estimated
+   * spend by category, the price table and its date, and the statement that the provider's billing is
+   * authoritative. Absent: no footer.
+   */
+  spend?: SpendView | null;
 }
 
 /** How much of the bounded lists and texts to show; lowered when the comment would be too long. */
@@ -46,7 +52,7 @@ const INTENT_KIND_TEXT: Record<string, string> = {
   must_remain_unchanged: 'must remain unchanged',
   invariant: 'invariant',
 };
-const STATUS_TEXT: Record<string, string> = { completed: 'completed', partial: 'partial', failed: 'failed', not_requested: 'not requested', skipped: 'skipped' };
+const STATUS_TEXT: Record<string, string> = { completed: 'completed', partial: 'partial', failed: 'failed', not_requested: 'not requested', skipped: 'skipped', pending: 'pending' };
 
 function capped<T>(items: readonly T[], cap: number, render: (item: T) => string, noun: string): string[] {
   const lines = items.slice(0, cap).map(render);
@@ -257,11 +263,19 @@ function factsSection(report: ReviewReport, view: ReportView): string {
   return lines.join('\n');
 }
 
-function footerSection(report: ReviewReport, opts: LinkOptions): string {
+function footerSection(report: ReviewReport, opts: CommentOptions): string {
   const url = reviewLink(report.reviewId, opts);
   const parts = [`Review ${code(report.reviewId, 64)}`, `generated ${md(report.generatedAt, 40)}`];
   if (url) parts.unshift(link('Open the review and its evidence in the dashboard', url));
-  return parts.join(' · ');
+  return [parts.join(' · '), costFooter(opts.spend ?? null)].filter(Boolean).join('\n\n');
+}
+
+/** BUDGET-008: one line, only when the repository turned the footer on. */
+function costFooter(spend: SpendView | null): string {
+  if (!spend) return '';
+  const usd = (m: number) => '$' + (m / 1_000_000).toFixed(4);
+  const parts = Object.entries(spend.totals.byCategory).sort((a, b) => b[1] - a[1]).map(([k, v]) => md(k, 30) + ' ' + usd(v));
+  return `Estimated cost ${usd(spend.totals.totalMicros)}${parts.length ? ' (' + parts.join(', ') + ')' : ''} at price table ${md(spend.priceTable.version, 60)} (${md(spend.priceTable.date, 20)})${spend.verified ? '' : ', unverified'}. ${md(spend.notice, 200)}`;
 }
 
 function compose(report: ReviewReport, opts: CommentOptions, mode: Mode, limit: number): string {

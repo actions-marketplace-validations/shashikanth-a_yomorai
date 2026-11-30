@@ -42,6 +42,7 @@ export const MODEL: Record<string, { model: string; module: string; checks: stri
   'CLASS-009': { model: 'classification', module: 'Classification', checks: ['EnvironmentalNeedsCause'] },
   'CLASS-011': { model: 'classification', module: 'Classification', checks: ['ConfirmedNeedsCompleteEvidence'] },
   'PERF-004': { model: 'classification', module: 'Classification', checks: ['IncomparableNoPerfVerdict'] },
+  'STORE-006': { model: 'cache', module: 'Cache', checks: ['NoStaleReuse', 'OnlyCompleteVerifiedReuse'] },
 };
 
 /** Requirement -> named critical mutation that the suite must kill. */

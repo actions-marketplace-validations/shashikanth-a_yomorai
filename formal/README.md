@@ -25,6 +25,7 @@ The script downloads `tla2tools.jar` v1.8.0 (checksum-pinned) and needs Java 11 
 | classification | pass | 47,232 | `IncomparableNoPerfVerdict` violated |
 | classification (`MC_bug_confidence.cfg`) | — | — | `DeterministicSeverityKept` violated |
 | classification (`MC_bug_intent.cfg`) | — | — | `FailureIntendedOnlyByExplicitItem` violated |
+| cache | pass | 213,730 | `NoStaleReuse` violated |
 
 ## approval/Approval.tla
 
@@ -94,6 +95,28 @@ Requirements: CLASS-003, CLASS-004, CLASS-005, CLASS-009, CLASS-011, CLASS-012, 
   - `MC_bug.cfg`: the gate accepts the model's proposal, and performance comparison ignores comparability.
   - `MC_bug_confidence.cfg` (`BugConfidence`): a deterministic outcome takes the model's stated confidence when the model agrees, so CLASS-005 may lower a high regression to medium. Counterexample: `DeterministicSeverityKept`. `DeterministicConfidence`, the direct effect of the same defect, is left out of that configuration so the reported counterexample is the harm.
   - `MC_bug_intent.cfg` (`BugIntent`): any matching item is accepted, including one with no routes and no categories, one whose quote is not in the pull request, and one naming only the route or only the category of a deterministic failure. Counterexample: `FailureIntendedOnlyByExplicitItem`. `IntendedNeedsGroundedScopedItem`, violated in the same state, is left out for the same reason.
+
+## cache/Cache.tla
+
+The production-baseline cache (STORE-006). Production is deployed from commit
+to commit; a capture stores an entry naming the commit production reported
+and whether the capture was complete; evidence can be tampered with behind
+the cache's back; time passes. A reuse checks that the entry is valid,
+complete, of the same key, within its time to live, untampered (hashes
+verified) and, unless `Bug`, that production reports the entry's commit now.
+A failed check invalidates the entry.
+
+- `NoStaleReuse`: no reused entry was captured at a commit other than the one
+  production reports at the moment of reuse.
+- `OnlyCompleteVerifiedReuse`: only complete, untampered, unexpired entries of
+  the same key are reused.
+
+Bounds: 2 commits, 2 keys, at most 2 entries, a time to live of 2 ticks.
+`MC_bug.cfg` drops the re-read of production's commit: capture at `c1`,
+deploy `c2`, reuse violates `NoStaleReuse`. The conformance test
+(`verification/model-based/cache.conformance.test.ts`) drives the real store,
+blob store and reuse checks through generated interleavings of the same
+actions.
 
 ## Counterexamples found while writing the models
 

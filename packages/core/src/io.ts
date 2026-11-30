@@ -3,6 +3,7 @@
  * implementations; nothing in the engine imports a platform (DEPLOYOPS-003).
  */
 import type {
+  BaselineCacheEntry, MemoryEntry, NoiseCandidate, RepoSettings, SpendEntry, SpendEntryInput,
   AuditInput, AuditRecord, AxeResult, AxTree, ChangedFile, Deployment, DomSnapshot, Environment, EvidenceGap, EvidenceItem, EvidenceKind,
   Finding, FocusOrder, IntentRecord, PerfMeasurement, Permission, PullRequestInfo, RepoConfig, ResourceTiming, Review, ReviewReport,
   RuntimeEvent, Scenario, StepOutcomes, TestCandidate, UsageEvent, ViewportProfile,
@@ -36,6 +37,16 @@ export interface UsageSummary {
   totalUsd: number;
   byMeter: { meter: string; subject: string; quantity: number; costUsd: number }[];
   byReview: { reviewId: string; costUsd: number }[];
+}
+
+export interface SpendFilter {
+  reviewId?: string;
+  repository?: string;
+  installationId?: string;
+  opId?: string;
+  /** YYYY-MM or YYYY-MM-DD */
+  period?: string;
+  limit?: number;
 }
 
 export interface StoredAuthProfile {
@@ -116,6 +127,29 @@ export interface MetadataStore extends StageResultStore {
   listApiTokens(repository: string): Promise<ApiTokenRecord[]>;
   revokeApiToken(id: string, atIso: string): Promise<void>;
   touchApiToken(id: string, atIso: string): Promise<void>;
+
+  /** BUDGET-006: append priced entries to the hash-chained spend ledger, in order, atomically. */
+  appendSpend(entries: SpendEntryInput[]): Promise<SpendEntry[]>;
+  listSpend(filter: SpendFilter): Promise<SpendEntry[]>;
+  /** BUDGET-006: recompute the ledger chain; reports the first changed, removed or inserted entry. */
+  verifySpend(): Promise<{ ok: true; entries: number } | { ok: false; brokenAtSeq: number; reason: string }>;
+
+  /** STORE-006: production-baseline cache metadata. */
+  putBaselineCache(entry: BaselineCacheEntry): Promise<void>;
+  getBaselineCache(key: string): Promise<BaselineCacheEntry | null>;
+  invalidateBaselineCache(filter: { key?: string; repository?: string; productionCommitNot?: string; originReviewId?: string }, reason: string): Promise<number>;
+  deleteBaselineCache(repository: string): Promise<number>;
+
+  /** CLASS-014: maintainer-created memory and proposed noise masks. */
+  putMemoryEntry(entry: MemoryEntry): Promise<void>;
+  getMemoryEntry(id: string): Promise<MemoryEntry | null>;
+  listMemoryEntries(repository: string, opts?: { activeAt?: string }): Promise<MemoryEntry[]>;
+  putNoiseCandidate(candidate: NoiseCandidate): Promise<void>;
+  listNoiseCandidates(repository: string): Promise<NoiseCandidate[]>;
+
+  /** Settings the deployment holds per repository (AUTHZ-008). */
+  getRepoSettings(repository: string): Promise<RepoSettings>;
+  putRepoSettings(repository: string, settings: RepoSettings): Promise<void>;
 
   /** Opaque host state (coordinator and ledger snapshots for hosts without their own durable storage). */
   getState(key: string): Promise<string | null>;
@@ -346,12 +380,38 @@ export interface ModelRequest {
   maxOutputTokens: number;
   temperature?: number;
   signal?: AbortSignal;
+  /**
+   * MODEL-014: reasoning effort, mapped by the adapter to the parameter the model documents. A value the
+   * model does not document is refused (`invalid_config`), never sent silently. `none` or absent: no
+   * reasoning parameter is sent unless the model documents `none`.
+   */
+  effort?: string;
+  /** MODEL-014: `json_schema` sends `jsonSchema` as the response format; default `json_object` when `json`. */
+  structuredOutput?: 'json_schema' | 'json_object' | 'none';
+  jsonSchema?: { name: string; schema: Record<string, unknown> };
+  /** Per-call timeout; the adapter's default applies otherwise. */
+  timeoutMs?: number;
+  /** MODEL-013: AI Gateway response caching for identical requests, or an explicit skip (retention `none`). */
+  cache?: { ttlSeconds: number } | { skip: true };
 }
+
+/** MODEL-009: why the model stopped. `length`: cut off by the output limit; `refusal`/`content_filter`: refused. */
+export type FinishReason = 'stop' | 'length' | 'refusal' | 'content_filter' | 'other';
 
 export interface ModelResponse {
   text: string;
   model: string;
-  usage: { inputTokens: number; outputTokens: number };
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    /** Part of the input served from the provider's prompt cache, when reported. */
+    cachedInputTokens?: number;
+    /** Part of the output spent on reasoning, when reported. */
+    reasoningTokens?: number;
+  };
+  finishReason?: FinishReason;
+  /** MODEL-013: the gateway answered from its cache. */
+  cached?: boolean;
 }
 
 export interface ModelCapabilities {

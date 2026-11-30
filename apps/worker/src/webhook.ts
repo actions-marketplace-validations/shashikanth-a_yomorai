@@ -30,6 +30,8 @@ export interface RepoAgentPort extends CoordinatorFacade {
   configure(setup: RepoSetup): Promise<void>;
   handlePullRequestEvent(event: PullRequestEvent): Promise<DeliveryResult>;
   startExecution(reviewId: string): Promise<OpResult>;
+  /** AUTHZ-008: start a pre-capture Workflow for a default-branch deployment. */
+  startPrecapture?(input: PrecaptureRequest): Promise<void>;
 }
 
 export interface WebhookContext {
@@ -42,6 +44,30 @@ export interface WebhookContext {
   githubFor(installationId: string): GitHubPort;
   agent(repository: string): RepoAgentPort;
   dashboardUrl: string | null;
+  /** AUTHZ-008: start the production-baseline pre-capture of a default-branch deployment. */
+  startPrecapture?(input: PrecaptureRequest): Promise<void>;
+}
+
+export interface PrecaptureRequest {
+  repository: string;
+  installationId: string;
+  sha: string;
+  url: string;
+  ref: string;
+  defaultBranch: string;
+}
+
+/**
+ * AUTHZ-008: whether a deployment event starts a pre-capture. Only a successful deployment of the default
+ * branch, only with the repository's setting on (off by default), and never for anything a pull request
+ * deployed. The pre-capture itself checks again that production reports the commit.
+ */
+export function precaptureDecision(event: { state: string; ref?: string; defaultBranch?: string; environmentUrl: string | null; installationId: number | null }, enabled: boolean): 'start' | 'disabled' | 'not_success' | 'not_default_branch' | 'unknown' {
+  if (!enabled) return 'disabled';
+  if (event.state !== 'success') return 'not_success';
+  if (!event.ref || !event.defaultBranch || !event.environmentUrl || event.installationId === null) return 'unknown';
+  if (event.ref !== event.defaultBranch && event.ref !== 'refs/heads/' + event.defaultBranch) return 'not_default_branch';
+  return 'start';
 }
 
 export interface WebhookResponse {
@@ -85,12 +111,20 @@ export async function handleWebhook(ctx: WebhookContext, rawBody: Uint8Array, he
         return ok('ignored', { reason: event.reason });
       case 'installation':
         for (const repository of event.repositories) await ctx.store.putState(installationKey(repository), String(event.installationId));
+        // STORE-006: a repository that is gone takes its production-baseline cache entries with it.
+        for (const repository of event.removed ?? []) await ctx.store.deleteBaselineCache(repository);
         log.info('installation_event', { action: event.action, installationId: event.installationId, repositories: event.repositories.length });
         return ok('installation_recorded');
-      case 'deployment_status':
-        // Deployment discovery polls GitHub when a review runs; the event itself starts nothing.
+      case 'deployment_status': {
+        // Deployment discovery polls GitHub when a review runs. The event itself starts only the opt-in
+        // pre-capture of a default-branch deployment (AUTHZ-008), and only when a maintainer turned it on.
         log.info('deployment_status', { repository: event.repository, sha: event.sha, state: event.state, environment: event.environment });
-        return ok('noted');
+        const settings = await ctx.store.getRepoSettings(event.repository);
+        const decision = precaptureDecision(event, settings.precapture.enabled);
+        if (decision !== 'start' || !ctx.startPrecapture) return ok('noted', decision === 'start' ? {} : { reason: 'precapture_' + decision });
+        await ctx.startPrecapture({ repository: event.repository, installationId: String(event.installationId), sha: event.sha, url: event.environmentUrl!, ref: event.ref!, defaultBranch: event.defaultBranch! });
+        return ok('precapture_started');
+      }
       case 'pull_request':
         return await onPullRequest(ctx, event, log);
       case 'command':

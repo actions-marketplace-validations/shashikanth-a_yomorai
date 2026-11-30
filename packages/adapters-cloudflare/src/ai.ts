@@ -1,3 +1,4 @@
+import { effortParameters, finishReasonOf, responseFormat } from '@yomorai/ai';
 import type { ModelCapabilities, ModelContent, ModelProvider, ModelRequest, ModelResponse } from '@yomorai/core';
 import { YomoraiError } from '@yomorai/schemas';
 
@@ -44,10 +45,12 @@ const PROBE_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkY
  * host; this one saves an API token when the Worker has the binding.
  * The model id always comes from configuration.
  */
-export function workersAiProvider(binding: WorkersAiBindingLike, model: string): ModelProvider {
-  async function run(input: Record<string, unknown>): Promise<unknown> {
+export function workersAiProvider(binding: WorkersAiBindingLike, model: string, opts: { gateway?: { id: string } } = {}): ModelProvider {
+  async function run(input: Record<string, unknown>, cache?: ModelRequest['cache']): Promise<unknown> {
+    // MODEL-013: through the AI Gateway when one is configured; retention `none` skips its cache.
+    const gateway = opts.gateway && cache ? { gateway: { id: opts.gateway.id, ...('skip' in cache ? { skipCache: true } : { skipCache: false, cacheTtl: cache.ttlSeconds }) } } : undefined;
     try {
-      return await binding.run(model, input);
+      return gateway ? await binding.run(model, input, gateway) : await binding.run(model, input);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (/no such model|model.{0,30}not found|unknown model|5007/i.test(message)) {
@@ -64,12 +67,22 @@ export function workersAiProvider(binding: WorkersAiBindingLike, model: string):
       max_completion_tokens: request.maxOutputTokens,
       ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
       // The platform does not guarantee the format; the caller validates the output itself.
-      ...(request.json ? { response_format: { type: 'json_object' } } : {}),
-    });
+      ...responseFormat(request),
+      // MODEL-014: the documented reasoning control, or nothing.
+      ...effortParameters(model, request.effort),
+    }, request.cache);
     const text = textOf(result);
     if (text === null) throw new YomoraiError('invalid_model_output', 'Workers AI returned an answer without text for model "' + model + '".');
     const usage = isObject(result) && isObject(result.usage) ? result.usage : {};
-    return { text, model, usage: { inputTokens: num(usage.prompt_tokens), outputTokens: num(usage.completion_tokens) } };
+    const details = (k: string) => (isObject(usage[k]) ? (usage[k] as Record<string, unknown>) : {});
+    const choice = isObject(result) && Array.isArray(result.choices) && isObject(result.choices[0]) ? (result.choices[0] as { finish_reason?: string; message?: { refusal?: string | null } }) : undefined;
+    return {
+      text,
+      model,
+      usage: { inputTokens: num(usage.prompt_tokens), outputTokens: num(usage.completion_tokens), cachedInputTokens: num(details('prompt_tokens_details').cached_tokens), reasoningTokens: num(details('completion_tokens_details').reasoning_tokens) },
+      finishReason: finishReasonOf(choice),
+      cached: false,
+    };
   }
 
   async function probe(): Promise<ModelCapabilities> {

@@ -98,7 +98,45 @@ const V1: Migration = {
   ],
 };
 
-export const MIGRATIONS: readonly Migration[] = [V1];
+const V2: Migration = {
+  version: 2,
+  name: 'spend ledger, baseline cache, memory, repository settings',
+  statements: [
+    // BUDGET-006: append-only, hash-chained like the audit log; `spend_head` pins the newest entry.
+    `CREATE TABLE spend_entries (
+      seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, review_id TEXT, repository TEXT NOT NULL, installation_id TEXT NOT NULL,
+      op_id TEXT NOT NULL, category TEXT NOT NULL, stage TEXT, model TEXT, cost_micros INTEGER NOT NULL, at TEXT NOT NULL,
+      day TEXT NOT NULL, month TEXT NOT NULL, doc TEXT NOT NULL, prev_hash TEXT NOT NULL, hash TEXT NOT NULL)`,
+    'CREATE INDEX spend_by_review ON spend_entries (review_id, seq)',
+    'CREATE INDEX spend_by_repository ON spend_entries (repository, month, day)',
+    'CREATE INDEX spend_by_installation ON spend_entries (installation_id, month, day)',
+    'CREATE INDEX spend_by_op ON spend_entries (op_id)',
+    refuse('spend_no_update', 'UPDATE', 'spend_entries', 'the spend ledger is append-only'),
+    refuse('spend_no_delete', 'DELETE', 'spend_entries', 'the spend ledger is append-only'),
+    'CREATE TABLE spend_head (id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL, hash TEXT NOT NULL)',
+    "INSERT INTO spend_head (id, seq, hash) VALUES (1, 0, '')",
+
+    // STORE-006: metadata only; the evidence stays under its own hashes and retention.
+    `CREATE TABLE baseline_cache (
+      key TEXT PRIMARY KEY, repository TEXT NOT NULL, production_commit TEXT NOT NULL, scenario_id TEXT NOT NULL,
+      origin_review_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, invalidated_at TEXT, doc TEXT NOT NULL)`,
+    'CREATE INDEX baseline_cache_by_repository ON baseline_cache (repository, production_commit)',
+
+    // CLASS-014
+    `CREATE TABLE memory_entries (
+      id TEXT PRIMARY KEY, repository TEXT NOT NULL, route TEXT NOT NULL, viewport TEXT NOT NULL, fingerprint TEXT NOT NULL,
+      expires_at TEXT NOT NULL, removed_at TEXT, doc TEXT NOT NULL)`,
+    'CREATE INDEX memory_by_repository ON memory_entries (repository, route, viewport)',
+    `CREATE TABLE noise_candidates (
+      id TEXT PRIMARY KEY, repository TEXT NOT NULL, fingerprint TEXT NOT NULL, state TEXT NOT NULL, doc TEXT NOT NULL,
+      UNIQUE (repository, fingerprint))`,
+
+    // AUTHZ-008 and other deployment-held repository settings.
+    'CREATE TABLE repo_settings (repository TEXT PRIMARY KEY, doc TEXT NOT NULL, updated_at TEXT NOT NULL)',
+  ],
+};
+
+export const MIGRATIONS: readonly Migration[] = [V1, V2];
 
 const latest = (migrations: readonly Migration[]): number => migrations.reduce((max, m) => Math.max(max, m.version), 0);
 

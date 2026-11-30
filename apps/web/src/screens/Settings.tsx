@@ -10,7 +10,7 @@ import { useRepoName, useRights } from '../lib/repo.ts';
 import { toYaml } from '../lib/yaml.ts';
 import { Form, type FormCtx } from './settings/fields.tsx';
 import { SETTINGS_SECTIONS, type SectionId } from './settings/sections.ts';
-import { Analysis, AuthProfiles, Budgets, Environments, General, Models, Retention, Routes, Tokens, Trust } from './settings/Sections.tsx';
+import { Analysis, AuthProfiles, Budgets, Environments, General, Models, Precapture, Retention, Routes, Tokens, Trust } from './settings/Sections.tsx';
 
 type Issue = { path: string; message: string };
 
@@ -134,6 +134,8 @@ export function Settings() {
         return <Budgets />;
       case 'tokens':
         return <Tokens repository={repository} enabled={rights.settings} />;
+      case 'precapture':
+        return null;
     }
   };
 
@@ -162,6 +164,11 @@ export function Settings() {
             </NavLink>
           ))}
         </nav>
+        {current.id === 'precapture' ? (
+          <div className="settings-form">
+            <Precapture repository={repository} enabled={rights.loaded && rights.settings} reason={rights.reason || 'Settings are changed only by maintainers signed in to the dashboard.'} />
+          </div>
+        ) : (
         <div>
           {config.isPending && <SkeletonRows rows={6} label="Loading configuration" />}
           {config.error && (
@@ -237,6 +244,7 @@ export function Settings() {
             </Form.Provider>
           )}
         </div>
+        )}
       </div>
     </div>
   );

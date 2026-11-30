@@ -106,7 +106,12 @@ yomorai review --production <url> --preview <url> [flags]
 | `--no-models` | Call no model. Otherwise configured models are used when their API keys are in the environment; a model whose key is missing is skipped and noted. |
 | `--html <file>` | Also write the report as HTML. |
 | `--trace` | Export a trace to the destination configured in the environment ([Observability](observability.md)). |
-| `--json` | One JSON document: `reviewId`, `status`, `exitCode`, `failedStage`, `conclusion`, `partial`, `partialReasons`, `failOn`, `categories`, `intent`, `findings`, `failingFindingIds`, `evidenceGaps`, `allowlisted`, `notes`, `costUsd`. |
+| `--json` | One JSON document: `reviewId`, `status`, `exitCode`, `failedStage`, `conclusion`, `partial`, `partialReasons`, `failOn`, `categories`, `intent`, `findings`, `failingFindingIds`, `evidenceGaps`, `allowlisted`, `notes`, `costUsd`, `spend` (the review's spend view). |
+
+When the review finishes, its estimated cost is printed: the total, by
+category, by model and by stage, the price table and its date, and the
+statement that the amounts are estimates and the provider's billing is
+authoritative. `yomorai spend <review-id>` shows it again.
 
 The production guard is the same as in a deployment. Authentication profiles
 are not used by `yomorai review`.
@@ -139,6 +144,12 @@ Each of these reads the local data directory, or the deployment with
 | `yomorai tests generate <review-id> [--out <dir>] [--export files\|patch\|pull-request] [--branch <name>]` | Lists the review's Playwright test candidates. `--export` writes the **approved** candidates only, as files (default directory `tests/yomorai`), a patch, or (with `--remote`) a pull request on a new branch. |
 | `yomorai approve <pr-or-review-id> --sha <sha> [--repo owner/name]` | Approves the review of exactly that commit (at least 7 hex characters, matched against the current head only). Exit 2 with the reason when refused. |
 | `yomorai audit verify` | Recomputes the audit hash chain. Exit 1 and the position of the first break when a record was changed, removed or reordered. |
+| `yomorai spend [review-id] [--period YYYY-MM\|YYYY-MM-DD] [--installation] [--repo owner/name]` | Estimated spend from the spend ledger: of one review (by category, model and stage, with its model calls), or of the repository (or the whole installation) for a month or a day. Names the price table and its date and says the amounts are estimates. Exit 1 when the ledger fails its integrity check. |
+| `yomorai memory list [--repo owner/name]` | Repository memory: remembered differences and noise masks (active, expired, removed, with who created them and when they expire), and proposed masks waiting for a maintainer. |
+| `yomorai memory remember <review-id> <finding-id> [--kind accepted_baseline] [--days 30]` | Remembers a finding as an accepted difference (`--kind accepted_baseline`) or a noise mask (`--kind noise_mask`) for its route, viewport and fingerprint, for `--days` (default 30, at most 180). A deterministic failure is refused (`deterministic_failure_not_acceptable`). |
+| `yomorai memory accept <candidate-id> [--days 30]` | Accepts a proposed noise mask; until then it applies to nothing. |
+| `yomorai memory renew <entry-id> [--days 30]` | Extends an entry from now. |
+| `yomorai memory remove <entry-id>` | Removes an entry. Locally the person running these commands owns the data and acts as maintainer; with `--remote` the deployment checks maintainer permission and audits every action. |
 
 ## Serving the local data
 

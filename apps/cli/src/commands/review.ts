@@ -5,7 +5,7 @@ import { CliExit, EXIT } from '../io.ts';
 import { failingFindings, list, parseScope, runLocalReview, type StageEvent } from '../local.ts';
 import { abs, assertRepository, dataDirFor, findConfigFile, readConfigFile, readProject } from '../project.ts';
 import { resolveRemote } from '../remote.ts';
-import { countByClassification, findingsText, reportHtml, reportText } from '../render.ts';
+import { countByClassification, findingsText, reportHtml, reportText, spendText } from '../render.ts';
 import type { Ctx, RemoteFlags } from './context.ts';
 
 interface ReviewFlags extends RemoteFlags {
@@ -109,6 +109,7 @@ async function localReview({ io, out }: Ctx, flags: ReviewFlags): Promise<number
       allowlisted: result.allowlisted,
       notes: result.notes,
       costUsd: result.report?.costUsd ?? null,
+      spend: result.spend,
     });
     return exitCode;
   }
@@ -121,6 +122,8 @@ async function localReview({ io, out }: Ctx, flags: ReviewFlags): Promise<number
   out.out('');
   out.out('Review ' + result.reviewId + ': ' + (failing.length ? failing.length + ' finding(s) at or above "' + failOn + '" are regressions or unintended changes.' : 'no regression or unintended change at or above "' + failOn + '".'));
   if (result.report?.partial) out.out('The review is partial: ' + result.report.partialReasons.join('; '));
+  // BUDGET-008: what the review cost, by category and model, as an estimate at the dated price table.
+  if (result.spend) out.out(spendText(result.spend));
   out.out('Details: yomorai findings ' + result.reviewId);
   return exitCode;
 }
@@ -165,6 +168,9 @@ async function remoteReview({ io, out }: Ctx, flags: ReviewFlags): Promise<numbe
     out.out(detail.report ? await reportText(detail.report) : findingsText(findings));
     const counts = Object.entries(countByClassification(findings)).map(([k, n]) => n + ' ' + k).join(', ');
     out.out('\nReview ' + started.reviewId + ': conclusion ' + (detail.report?.conclusion ?? 'unknown') + (counts ? ' (' + counts + ')' : ''));
+    // BUDGET-008: the cost summary, from a deployment that serves it.
+    const spend = await client.reviewSpend(started.reviewId).catch(() => null);
+    if (spend) out.out(spendText(spend));
   }
   return exitCode;
 }

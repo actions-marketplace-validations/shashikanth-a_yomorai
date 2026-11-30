@@ -290,8 +290,12 @@ Further facts from the same pages:
 - **Free allocation.** 10,000 neurons per day at no charge; above that, $0.011 per 1,000 neurons. The price table notes the allocation but does not subtract it.
 - **Usage reporting.** The response schemas report `usage` (`prompt_tokens`, `completion_tokens`, `total_tokens`, cached and reasoning token details). No neuron counts appear in any response, so the ledger prices tokens at the per-model dollar rates, which the pricing page states are equivalent to its neuron rates.
 
+**Measured output limits (task 4.7).** `verification/evals/capture-replay.ts` reviewed every golden variant on 2026-12-01 and recorded every model request the engine sent with its reply. The 95th percentile of output tokens per call site: intent 159 (8 calls), classification 709 (5 calls; the other three variants send no classification call because the gate fixes all their outcomes). Limits: 1.5 × p95 rounded up to 64 tokens: intent 256, classification, repair and fallback 1,088. Vision, drafting and judging are not exercised by the golden variants and keep 2,000, 2,000 and 1,024 until measured. The replies measured are the golden variants' recorded fixture replies (output tokens estimated at four characters per token); replies of a reasoning model that counts reasoning tokens as output can be longer, and the bake-off's live run measures them. A cut-off reply is repaired once with double the limit (MODEL-009).
+
+**Live check (task 4.8).** No Workers AI credentials were available when this was implemented (neither `CLOUDFLARE_ACCOUNT_ID` nor `CLOUDFLARE_API_TOKEN` in the environment or the repository's `.env`), so no live call was made: what each model accepts (reasoning parameter, `json_schema`, image input, output limit) is as documented above and is checked by the bake-off's live part (`verification/evals/nightly.ts --bakeoff`) when credentials exist. First-try `json_schema` validity per model is therefore not measured yet.
+
 **Not established by the documentation.** Each is settled by a task:
-- **`@cf/thinkingmachines/inkling-2-small`** was not checked. It is an alternative judge only, and task 4.8 verifies it before it can be configured.
+- **`@cf/thinkingmachines/inkling-2-small`** was not checked; it is listed as unverified, and configuration validation refuses it until its page is checked. It is an alternative judge only, and task 4.8 verifies it before it can be configured.
 - **`json_schema` enforcement.** The JSON-mode page lists none of these models, although their schemas accept `response_format: json_schema`. That page also warns the schema is not guaranteed and can fail with "JSON Mode couldn't be met". Output stays validated (MODEL-003), and task 4.8 measures the first-try validity per model.
 - **Maximum output tokens.** Not stated for any of these models. The profile limits come from measurement.
 - **Free neurons.** Whether they cover the models that require paid billing (glm-5.3, deepseek-v4.1-flash-1017) is not stated. These are therefore Paid-plan defaults only.
@@ -303,7 +307,7 @@ Further facts from the same pages:
 - Columns: review, stage, purpose, provider, model, effort, tokens (input, cached, output, reasoning), latency, status, cached flag, `costMicros`, `priceTableVersion`.
 
 **Pricing.**
-- `costMicros` is computed per component as `ceil(units × pricePerUnitMicros / unitSize)`, in integer arithmetic only.
+- `costMicros` is the exact sum of an entry's components (`units × pricePerUnitMicros / unitSize`), rounded up once per entry (BUDGET-007), in integer arithmetic only.
 - The price table is a versioned JSON file with a date and its source URLs.
 - An operation with no price is refused before it starts (`unpriced_operation`), so the budget can never be bypassed by an unknown model.
 
@@ -313,7 +317,8 @@ Further facts from the same pages:
 
 **Views.**
 - Aggregations come from queries over the ledger: per review by category, model and stage; per repository and installation by day and month.
-- They are exposed through API endpoints, the dashboard (a Spend page and a review cost panel listing model calls), the CLI (a summary after `yomorai review`, and `yomorai spend`), the MCP server, and an optional comment footer (off by default).
+- They are exposed through API endpoints, the dashboard (a Spend page and a review cost panel listing model calls), the CLI (a summary after `yomorai review`, and `yomorai spend`), the MCP server (`get_review_status` carries the review's spend, so the tool list of MCP-001 is unchanged), and an optional comment footer (off by default).
+- The comment's existing one-line cost in its run details stays: GH-002 requires the comment to summarise cost. The BUDGET-008 scenario "the pull-request comment contains no cost information" is read as "no cost footer": the footer (breakdown, price table date and estimate notice) appears only when `report.costFooter` is on. The two requirements conflict as written; the spec should be reconciled.
 - Each view names the price table date and states that the amounts are estimates and that the provider's billing is authoritative.
 - Each model call's Langfuse generation carries its token counts and cost.
 

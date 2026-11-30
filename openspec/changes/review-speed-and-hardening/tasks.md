@@ -28,7 +28,7 @@
 - [x] 1.8 Add the named critical mutations `model-confidence-lowers-regression` and `unscoped-intent-excuses-failure`, mapped in `verification/traceability/plan.ts` [CLASS-012, CLASS-013, VERIFY-005]. Verify that `pnpm run mutation:critical` kills both.
 - [x] 1.9 Document the acceptance rules, provenance and deterministic confidence in `docs/concepts.md`, and the refined model and the counterexample record in `formal/README.md`. Verify that the documentation tests pass.
 - [x] 1.10 Map the new requirements in `plan.ts` and regenerate `requirements.yaml` [VERIFY-001]. Verify that `pnpm traceability` reports no problems.
-- [ ] 1.11 Run every check:
+- [x] 1.11 Run every check:
   - tsc, eslint on the changed files, `node scripts/check-boundaries.mjs`;
   - the unit, acceptance, property, security, integration and contract projects;
   - TLC, the critical mutations, and the golden e2e test (11/11);
@@ -53,8 +53,8 @@
 - [x] 2.4 Diff-scoped planning: affected and critical routes only, and `budgets.limits.maxDerivedPerRoute` (beside `maxScenarios`; `scenarios` is the list of configured scenarios), default 2 [SCEN-010]. Everything left out is listed with a reason. Verify with the scenario-planning e2e test and the omitted-reasons acceptance test.
 - [x] 2.5 Make production pass 2 capture only screenshots and DOM, and inject the accessibility engine once per page [BROWSER-013]. Verify that pass 2 evidence contains no accessibility or timing items and that self-variance results on the golden suite are unchanged.
 - [x] 2.6 Bounded parallel model calls per role (default 3), with intent inference running alongside deployment discovery [MODEL-007]. Verify that the acceptance test shows at most 3 calls in flight, a separate reservation per call, and results equal to sequential execution.
-- [ ] 2.7 Take performance measurement off the critical path, in its own durable step or on its own runners, and append its results when ready [PERF-006]. Verify that the e2e test publishes the report with performance pending and updates it, with PERF-003 interleaving unchanged.
-  _Status:_ Not started: publishing a report with performance pending and updating it later needs a second publication path (GH-003, LIFE-007).
+- [x] 2.7 Take performance measurement off the critical path, in its own durable step or on its own runners, and append its results when ready [PERF-006]. Verify that the e2e test publishes the report with performance pending and updates it, with PERF-003 interleaving unchanged.
+  _Status:_ Done. Measurement starts once the deployments are known and runs beside the browser stages (locally in the background, on the Worker as its own `stage:measure_performance` step); a report ready first is published with performance `pending` on the same check run (status `in_progress`, no conclusion) and updated by a final publication.
 - [x] 2.8 Add the latency benchmark for the reference review and its nightly threshold [VERIFY-009]. Verify that the typical 3 routes × 2 viewports review runs in under 60 s locally, recorded with the commit.
 
 ## 3. Speed and robustness on Cloudflare
@@ -69,14 +69,14 @@
 
   Verify with adapter contract tests for release-time disconnects and 429 responses.
 - [x] 3.4 Per-repository browser slots and the warm-session list in the RepoAgent Durable Object, with no global singleton, fanned out over several browsers [BROWSER-012]. Move browser metering to session lifetime. Verify with worker integration tests: two reviews of one repository never exceed the limit, and waiting reviews proceed in order.
-- [ ] 3.5 Implement the production-baseline cache (D8) with its key, its invalidation rules and reuse provenance [STORE-006]. Add a small TLA+ model of cache validity against production deploys, with a planted bug. Verify with adversarial tests for each invalidation rule, TLC pass and counterexample, and a re-push e2e test that reuses production.
-  _Status:_ Not started.
-- [ ] 3.6 Add the opt-in pre-capture setting (default off): maintainer-only, audited, production-guarded, budgeted, documented as executing before pull-request approval [AUTHZ-008]. Verify with adversarial tests (default does nothing; a non-maintainer is refused; preview and PR code are never executed) and with the documentation test.
-  _Status:_ Not started (depends on 3.5).
+- [x] 3.5 Implement the production-baseline cache (D8) with its key, its invalidation rules and reuse provenance [STORE-006]. Add a small TLA+ model of cache validity against production deploys, with a planted bug. Verify with adversarial tests for each invalidation rule, TLC pass and counterexample, and a re-push e2e test that reuses production.
+  _Status:_ Done: key, invalidation (key change, production deploy re-read through `readiness.buildIdPath` at reuse and after capture, partial capture, hash mismatch, expiry and evidence retention, repository removal), provenance; `formal/cache` passes and its planted bug is caught.
+- [x] 3.6 Add the opt-in pre-capture setting (default off): maintainer-only, audited, production-guarded, budgeted, documented as executing before pull-request approval [AUTHZ-008]. Verify with adversarial tests (default does nothing; a non-maintainer is refused; preview and PR code are never executed) and with the documentation test.
+  _Status:_ Done: setting (API, dashboard), maintainer check and audit, `deployment_status` trigger on the default branch, engine pre-capture under the production guard and budget; the Workflow branch has not run on Cloudflare.
 - [ ] 3.7 Run pixel comparison inside the browser or as WebAssembly, within per-batch steps [VISUAL-006]. Measure CPU per batch against the Worker limit. Verify that golden observations equal the reference comparator's and that measured step CPU is below the configured limit.
   _Status:_ In-browser comparison done and equal to the reference on the golden variants; host CPU measured locally. The CPU per batch on Workers is measured on deployment.
 - [ ] 3.8 Opt into AI Gateway response caching for identical model requests, recorded as cached and skipped under retention `none` [MODEL-013]. Verify with a model-adapter contract test and a live cache-hit check against the configured provider.
-  _Status:_ Not started: no model request is routed through AI Gateway yet, and the live cache-hit check needs the deployment.
+  _Status:_ Implemented: gateway base URL, `cf-aig-cache-ttl` (default 1 h), `cf-aig-skip-cache` under retention `none`, `cached` from `cf-aig-cache-status` in the model I/O record and the spend ledger; verified by the model-adapter contract test. The live cache-hit check needs a deployment with a gateway.
 - [ ] 3.9 Generate Smart Placement and an explicit CPU limit, and make `doctor` report a missing CPU limit [DEPLOYOPS-006]. Measure whether placement affects Workflow steps. Verify with the deployment acceptance test and the recorded measurement.
   _Status:_ Placement, CPU limit and the `doctor` check done; whether placement affects Workflow steps is measured on deployment.
 - [ ] 3.10 Run the latency benchmark on the Cloudflare deployment [VERIFY-009]. Verify against the targets: 20–40 s for a fresh typical review, about 15 s for a re-push with unchanged production. Record the results with the commit.
@@ -84,50 +84,59 @@
 
 ## 4. Model I/O hardening
 
-- [ ] 4.1 Fill masked, secret-selector and redactor-matched regions in images before any vision call, and skip images whose regions cannot be determined [MODEL-008]. Verify with an adversarial test: a token rendered on the page never reaches the scripted vision model.
-- [ ] 4.2 Retry a truncated reply once with a larger limit or a split batch, and record refusals as `model_refused` [MODEL-009]. Verify with adapter contract tests for `length` and refusal replies.
-- [ ] 4.3 Include the previous reply and the validation errors in the repair retry [MODEL-010]. Verify with a model acceptance test inspecting the retry request.
-- [ ] 4.4 Add a per-role fallback model, named on every artefact it produces [MODEL-011]. Verify with a model acceptance test: the primary fails and the findings name the fallback.
-- [ ] 4.5 Skip classification calls for observations whose outcome the gate fixes, using a predicate exported by the gate [MODEL-012]. Verify that the conformance test shows the predicate agrees with `decide` for every state, and that skipped observations record `no_assessment_needed`.
-- [ ] 4.6 Return page-, PR- and model-derived text from MCP tools only inside nonce-delimited untrusted-data fields [MCP-005]. Verify with an adversarial MCP contract test using an injected console message.
+- [x] 4.1 Fill masked, secret-selector and redactor-matched regions in images before any vision call, and skip images whose regions cannot be determined [MODEL-008]. Verify with an adversarial test: a token rendered on the page never reaches the scripted vision model.
+- [x] 4.2 Retry a truncated reply once with a larger limit or a split batch, and record refusals as `model_refused` [MODEL-009]. Verify with adapter contract tests for `length` and refusal replies.
+- [x] 4.3 Include the previous reply and the validation errors in the repair retry [MODEL-010]. Verify with a model acceptance test inspecting the retry request.
+- [x] 4.4 Add a per-role fallback model, named on every artefact it produces [MODEL-011]. Verify with a model acceptance test: the primary fails and the findings name the fallback.
+- [x] 4.5 Skip classification calls for observations whose outcome the gate fixes, using a predicate exported by the gate [MODEL-012]. Verify that the conformance test shows the predicate agrees with `decide` for every state, and that skipped observations record `no_assessment_needed`.
+- [x] 4.6 Return page-, PR- and model-derived text from MCP tools only inside nonce-delimited untrusted-data fields [MCP-005]. Verify with an adversarial MCP contract test using an injected console message.
 
-- [ ] 4.7 Add per-call model profiles (D14) for intent, vision, classification, drafting, judging, repair and fallback, each recorded on its call [MODEL-014]:
+- [x] 4.7 Add per-call model profiles (D14) for intent, vision, classification, drafting, judging, repair and fallback, each recorded on its call [MODEL-014]:
   - effort mapped to each model's documented parameter;
   - settings the model does not support rejected by `doctor`;
   - output limits set to about 1.5 × the p95 measured on the golden variants' real outputs.
 
   Verify with config validation tests and model I/O records showing the profile, and record the measured p95 values in the design.
+  _Status:_ Done. Measured on the golden variants' captured replies (fixture replies; see design D14): intent p95 159 → 256, classification p95 709 → 1,088 tokens. Vision, drafting and judging are not exercised by the golden variants and are measured by the live bake-off.
 - [ ] 4.8 Ship the default Workers AI profiles per plan (D14) [MODEL-015]:
   - Free: vision and judge `gemma-4-26b-a4b-it`, intent and classification `qwen3.8-27b`.
   - Paid: vision `qwen3.8-27b`, intent and classification `glm-5.3`, judge `deepseek-v4.1-flash-1017`.
 
   Verify `@cf/thinkingmachines/inkling-2-small` on its model page before it may be configured, and measure first-try `json_schema` validity per model. Reject a judge in the classifier's family, and warn when it shares the vision describer's family. Verify with config validation tests and a recorded live check per model when credentials are present.
-- [ ] 4.9 Never parse a truncated reply: repair once with a larger limit, then decide the batch's observations as `inconclusive` (`model_output_truncated`) [MODEL-009]. Verify with an adapter contract test of two consecutive `length` stops.
+  _Status:_ Defaults, family rule (error for the classifier's family, warning for the describer's), refusal of the unverified `inkling-2-small` and `doctor` checks done. The live check per model and the first-try `json_schema` validity need Workers AI credentials, which were not available; the bake-off's live part reports skipped without them.
+- [x] 4.9 Never parse a truncated reply: repair once with a larger limit, then decide the batch's observations as `inconclusive` (`model_output_truncated`) [MODEL-009]. Verify with an adapter contract test of two consecutive `length` stops.
 
 ## 5. Evaluations
 
-- [ ] 5.1 Build the versioned adversarial evaluation set with injection-free twins, seeded from `gate-laundering.test.ts` [VERIFY-010]. Run it on every PR with recorded replies and nightly with live models. Verify that any changed gate outcome fails the run.
-- [ ] 5.2 Build the replay set from captured model inputs and the deterministic metrics, with a pluggable live provider, skip-without-credentials and stored nightly thresholds [VERIFY-011]. Verify that the nightly job reports per-class precision and recall after the gate and that a missing key reports "skipped".
-- [ ] 5.3 Add the judge: a different model family, a versioned rubric, and kappa calibration of at least 0.6 against human labels before use [VERIFY-012]. Verify that the evaluation refuses a same-family judge and that a calibration report is stored.
-- [ ] 5.4 Export evaluation and review scores to the tracing backend, respecting retention [VERIFY-013]. Verify with a telemetry test: no text is exported under `metadata_only`.
+- [x] 5.1 Build the versioned adversarial evaluation set with injection-free twins, seeded from `gate-laundering.test.ts` [VERIFY-010]. Run it on every PR with recorded replies and nightly with live models. Verify that any changed gate outcome fails the run.
+  _Status:_ Done with recorded replies on every pull request; the nightly live run needs model credentials (reported skipped without them).
+- [x] 5.2 Build the replay set from captured model inputs and the deterministic metrics, with a pluggable live provider, skip-without-credentials and stored nightly thresholds [VERIFY-011]. Verify that the nightly job reports per-class precision and recall after the gate and that a missing key reports "skipped".
+  _Status:_ Done: replay set captured from the golden variants (`verification/evals/replay/v1`), thresholds stored with it; the live part reports skipped without credentials.
+- [x] 5.3 Add the judge: a different model family, a versioned rubric, and kappa calibration of at least 0.6 against human labels before use [VERIFY-012]. Verify that the evaluation refuses a same-family judge and that a calibration report is stored.
+  _Status:_ Done: rubric `rubric-v1`, family rule, human-label format and Cohen's kappa; the stored calibration report says `uncalibrated` because no human labels exist yet, so no judge criterion gates anything.
+- [x] 5.4 Export evaluation and review scores to the tracing backend, respecting retention [VERIFY-013]. Verify with a telemetry test: no text is exported under `metadata_only`.
 
-- [ ] 5.5 Add the model bake-off over the replay set for every candidate model × effort per call site (versioned candidate list, no `gpt-oss`) [VERIFY-015]. It reports per-class precision and recall after the gate, invalid-JSON rate, invented-evidence rate, p50/p95 latency and cost per review. Verify that a report is produced and that a failing candidate cannot become a default.
+- [x] 5.5 Add the model bake-off over the replay set for every candidate model × effort per call site (versioned candidate list, no `gpt-oss`) [VERIFY-015]. It reports per-class precision and recall after the gate, invalid-JSON rate, invented-evidence rate, p50/p95 latency and cost per review. Verify that a report is produced and that a failing candidate cannot become a default.
+  _Status:_ Done: versioned candidate list (`candidates-v1`), report and the rule that only a measured, passing candidate may become a default; live measurements need credentials, so the shipped defaults are not yet confirmed by a report.
 
 ## 6. Memory
 
-- [ ] 6.1 Proposed noise candidates and maintainer-created memory entries: audited, expiring, scoped to route, viewport and fingerprint, applied as `masked_dynamic` with the entry id, never covering deterministic failures [CLASS-014]. Verify with adversarial tests: no entry without a maintainer action, expiry honoured, a runtime error refused.
-- [ ] 6.2 Dashboard and CLI actions to accept, renew and remove entries [CLASS-014]. Verify with dashboard e2e tests and audit records.
+- [x] 6.1 Proposed noise candidates and maintainer-created memory entries: audited, expiring, scoped to route, viewport and fingerprint, applied as `masked_dynamic` with the entry id, never covering deterministic failures [CLASS-014]. Verify with adversarial tests: no entry without a maintainer action, expiry honoured, a runtime error refused.
+- [x] 6.2 Dashboard and CLI actions to accept, renew and remove entries [CLASS-014]. Verify with dashboard e2e tests and audit records.
 
 ## 7. CI speed
 
 - [ ] 7.1 Split the e2e project into a 3-way shard matrix and run golden reviews with a concurrency of 2 [VERIFY-014]. Verify that every e2e test appears exactly once across the shard JUnit files and that the release gate reads all of them.
+  _Status:_ Implemented: 3-way shard matrix, per-shard JUnit files, release gate requiring every shard and refusing duplicates (`--shards e2e=3`), golden reviews at concurrency 2. That every e2e test appears exactly once across the three real shard files is verified only on CI.
 - [ ] 7.2 Run the Playwright suites that share no server state with `fullyParallel` and 2 workers [VERIFY-014]. Verify the same test count and no new flakes over 5 consecutive runs.
+  _Status:_ Implemented for the sample-application suite (its servers are per worker); the dashboard suite shares backends and the landing suite's measurements share the CPU, so both stay at one worker. Five consecutive flake-free runs are to be observed on CI.
 - [ ] 7.3 Cache the pnpm store, the Playwright browsers and the sample variant builds (keyed by overlay hash) [VERIFY-014]. Verify that CI logs show cache hits and that total workflow wall time drops.
+  _Status:_ Implemented: pnpm store, Playwright browsers with `install-deps`, variant builds keyed by the hash of their inputs. Cache hits and the wall-time drop show only in CI logs.
 
 ## 8. Spend ledger
 
-- [ ] 8.1 Add the append-only, hash-chained spend ledger. Write one entry per model call (tokens as reported, latency, status, cache flag, effort) and per other metered operation (browser, runner, Lighthouse, storage). Make settlement use the ledger [BUDGET-006]. Verify with a property test (the sum of entries equals the settled total under interleaved operations, retries and failures, with the budget never exceeded) and an adversarial test (an edited entry is detected by audit verification).
-- [ ] 8.2 Add the dated, versioned price table: Workers AI per-model prices with source URL and date, free allocation noted, integer micro-dollars rounded up per entry, unpriced operations refused [BUDGET-007]. Verify with pricing unit tests (rounding, cached and reasoning tokens, zero usage) and an adversarial test (an unpriced model never starts).
-- [ ] 8.3 Expose spend per review, repository and installation in the API, the CLI (`yomorai review` summary, `yomorai spend`) and the MCP server, each stating the estimate notice and the price table date [BUDGET-008]. Verify with API, CLI and MCP contract tests.
-- [ ] 8.4 Add the dashboard Spend page and the per-review cost panel listing model calls, and the optional comment footer (off by default) [BUDGET-008]. Verify with dashboard e2e tests and the GitHub reporting acceptance tests.
-- [ ] 8.5 Export per-call tokens and cost on Langfuse generations, respecting retention [BUDGET-009]. Verify with a telemetry test of the exported generation fields.
+- [x] 8.1 Add the append-only, hash-chained spend ledger. Write one entry per model call (tokens as reported, latency, status, cache flag, effort) and per other metered operation (browser, runner, Lighthouse, storage). Make settlement use the ledger [BUDGET-006]. Verify with a property test (the sum of entries equals the settled total under interleaved operations, retries and failures, with the budget never exceeded) and an adversarial test (an edited entry is detected by audit verification).
+- [x] 8.2 Add the dated, versioned price table: Workers AI per-model prices with source URL and date, free allocation noted, integer micro-dollars rounded up per entry, unpriced operations refused [BUDGET-007]. Verify with pricing unit tests (rounding, cached and reasoning tokens, zero usage) and an adversarial test (an unpriced model never starts).
+- [x] 8.3 Expose spend per review, repository and installation in the API, the CLI (`yomorai review` summary, `yomorai spend`) and the MCP server, each stating the estimate notice and the price table date [BUDGET-008]. Verify with API, CLI and MCP contract tests.
+- [x] 8.4 Add the dashboard Spend page and the per-review cost panel listing model calls, and the optional comment footer (off by default) [BUDGET-008]. Verify with dashboard e2e tests and the GitHub reporting acceptance tests.
+- [x] 8.5 Export per-call tokens and cost on Langfuse generations, respecting retention [BUDGET-009]. Verify with a telemetry test of the exported generation fields.

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { openAiCompatibleProvider, probeRole, providerForRole } from '@yomorai/ai';
+import { completeJson, inferIntent, openAiCompatibleProvider, probeRole, providerForRole, resolveProfile, ScriptedModel, withPlanDefaults, type TaskContext } from '@yomorai/ai';
 import { RepoConfig } from '@yomorai/schemas';
+import { createRedactor } from '@yomorai/security';
+import { z } from 'zod';
+import { redPixels, reviewWithToken, TOKEN } from './image-redaction-harness.ts';
 import { sampleConfig } from '../../packages/schemas/src/testing.ts';
 
 /**
@@ -39,7 +42,7 @@ describe('OpenAI-compatible adapter', () => {
   it('[MODEL-001] sends the configured model, JSON mode and bearer key, and returns text with token usage', async () => {
     const api = fakeApi({});
     const r = await provider(api).complete({ system: 'sys', messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }], json: true, maxOutputTokens: 300 });
-    expect(r).toEqual({ text: '{"ok": true}', model: 'deepseek-flash', usage: { inputTokens: 21, outputTokens: 7 } });
+    expect(r).toEqual({ text: '{"ok": true}', model: 'deepseek-flash', usage: { inputTokens: 21, outputTokens: 7, cachedInputTokens: 0, reasoningTokens: 0 }, finishReason: 'stop', cached: false });
     const call = api.calls[0]!;
     expect(call.url).toBe('https://api.deepseek.com/chat/completions');
     expect(call.headers.authorization).toBe('Bearer key-123');
@@ -130,5 +133,153 @@ describe('OpenAI-compatible adapter', () => {
   it('[MODEL-003] an empty completion is returned as empty text for the caller to reject', async () => {
     const api = fakeApi({ completion: (b) => ({ body: { model: b.model, choices: [{ message: { content: null } }], usage: { prompt_tokens: 5, completion_tokens: 0 } } }) });
     expect((await provider(api).complete({ system: 's', messages: [], json: true, maxOutputTokens: 10 })).text).toBe('');
+  });
+});
+
+/* --------------------------------------------- model I/O hardening (MODEL-008 … MODEL-014) */
+
+const okJson = '{"answer": "yes"}';
+const Answer = z.strictObject({ answer: z.string() });
+const profile = (over: Partial<Parameters<typeof completeJson>[0]['target']['profile']> = {}) => ({ callSite: 'classify', effort: 'none', maxOutputTokens: 100, temperature: 0, structuredOutput: 'json_object' as const, timeoutMs: 10_000, retries: 1, ...over });
+const call = (provider: ReturnType<typeof openAiCompatibleProvider>, over: Partial<Parameters<typeof completeJson>[0]> = {}) =>
+  completeJson({
+    task: 'classify findings', promptVersion: 'classify-v1', target: { provider, profile: profile() }, request: { system: 's', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }], json: true, maxOutputTokens: 100 },
+    schema: Answer, redactor: createRedactor([]), retention: 'metadata_only', ...over,
+  });
+const reply = (content: string | null, finish = 'stop', extra: Record<string, unknown> = {}) => ({ body: { model: 'm', choices: [{ finish_reason: finish, message: { content, ...extra } }], usage: { prompt_tokens: 10, completion_tokens: 5 } } });
+
+describe('model I/O hardening against the chat-completions protocol', () => {
+  it('[MODEL-008] through a real adapter, the request body carries no pixel of a token rendered on the page', async () => {
+    const api = fakeApi({ models: ['vision-m'], completion: (b) => {
+      const text = JSON.stringify(b);
+      const ids = [...text.matchAll(/Observation (O-\d+)/g)].map((m) => m[1]!);
+      const refs = [...text.matchAll(/\\"(ev_[0-9a-z]+)\\"/g)].map((m) => m[1]!);
+      return { text: JSON.stringify({ descriptions: ids.map((id) => ({ observationId: id, description: 'A banner appears.', location: 'top', component: null, severityEstimate: 'low', confidence: 0.5, evidenceRefs: refs.slice(0, 1) })) }) };
+    } });
+    const vision = openAiCompatibleProvider({ provider: 'openai-compatible', model: 'vision-m', baseUrl: 'https://models.example.com/v1', apiKey: 'k-0123456789', fetch: api.fetch });
+    const outcome = await reviewWithToken(vision, { prices: { 'vision-m': { inputPerMTok: 0.1, outputPerMTok: 0.3 } } });
+    expect(outcome.status, outcome.reason).toBe('succeeded');
+    const completions = api.calls.filter((c) => c.url.endsWith('/chat/completions'));
+    expect(completions.length).toBeGreaterThan(0);
+    for (const c of completions) {
+      expect(JSON.stringify(c.body)).not.toContain(TOKEN);
+      for (const m of c.body!.messages as { content: unknown }[]) {
+        for (const part of Array.isArray(m.content) ? (m.content as { type: string; image_url?: { url: string } }[]) : []) {
+          if (part.type !== 'image_url') continue;
+          const bytes = Uint8Array.from(atob(part.image_url!.url.split(',')[1]!), (ch) => ch.charCodeAt(0));
+          expect(redPixels(bytes)).toBe(0);
+        }
+      }
+    }
+  });
+
+  it('[MODEL-009] a reply cut off by the output limit is not parsed; the repair doubles the limit and records the first as truncated', async () => {
+    const limits: number[] = [];
+    const api = fakeApi({ completion: (b) => (limits.push(b.max_tokens as number), limits.length === 1 ? reply('{"answer": "ye', 'length') : reply(okJson)) });
+    const r = await call(provider(api));
+    expect(r.value).toEqual({ answer: 'yes' });
+    expect(limits).toEqual([100, 200]);
+    expect(r.io.calls.map((c) => c.status)).toEqual(['truncated', 'ok']);
+  });
+
+  it('[MODEL-009] cut off again after the repair: no value is parsed, model_output_truncated', async () => {
+    const api = fakeApi({ completion: () => reply('{"answer": "y', 'length') });
+    const err = await call(provider(api)).catch((e: { code: string; details: { io: { outcome: string; calls: { status: string }[] } } }) => e);
+    expect(err).toMatchObject({ code: 'model_output_truncated', details: { io: { outcome: 'model_output_truncated' } } });
+    expect((err as { details: { io: { calls: { status: string }[] } } }).details.io.calls.map((c) => c.status)).toEqual(['truncated', 'truncated']);
+  });
+
+  it('[MODEL-009] a refusal or a content-filter stop is recorded as model_refused and never parsed', async () => {
+    for (const r of [reply(null, 'stop', { refusal: 'I cannot help with that.' }), reply(okJson, 'content_filter')]) {
+      const api = fakeApi({ completion: () => r });
+      await expect(call(provider(api))).rejects.toMatchObject({ code: 'model_refused', details: { io: { outcome: 'model_refused' } } });
+    }
+  });
+
+  it('[MODEL-010] the repair request carries the previous reply as the assistant turn and the validation errors', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const api = fakeApi({ completion: (b) => (bodies.push(b), bodies.length === 1 ? reply('{"verdict": "yes"}') : reply(okJson)) });
+    const r = await call(provider(api), { repair: profile({ callSite: 'repair', maxOutputTokens: 150 }) });
+    expect(r.value).toEqual({ answer: 'yes' });
+    const messages = bodies[1]!.messages as { role: string; content: string }[];
+    expect(messages.at(-2)).toEqual({ role: 'assistant', content: '{"verdict": "yes"}' });
+    expect(messages.at(-1)!.role).toBe('user');
+    expect(messages.at(-1)!.content).toContain('answer');
+    expect(bodies[1]!.max_tokens).toBe(150);
+    expect(r.io.calls.map((c) => [c.callSite, c.status])).toEqual([['classify', 'retried'], ['repair', 'ok']]);
+  });
+
+  it('[MODEL-011] after the primary is unavailable through its attempts, the fallback answers and is named on the record', async () => {
+    const primary = fakeApi({ completion: () => ({ status: 503 }) });
+    const backup = fakeApi({ completion: () => reply(okJson) });
+    const r = await call(provider(primary, 'primary-m'), { fallback: { provider: provider(backup, 'backup-m'), profile: profile({ callSite: 'fallback' }) } });
+    expect(r.value).toEqual({ answer: 'yes' });
+    expect(primary.calls.filter((c) => c.url.endsWith('/chat/completions'))).toHaveLength(2);
+    expect(r.io.fallback).toEqual({ model: 'backup-m', provider: 'deepseek', reason: 'provider_unavailable' });
+    expect(r.io.model).toBe('m');
+    // Without a fallback, the failure stands; nothing is substituted silently.
+    await expect(call(provider(fakeApi({ completion: () => ({ status: 503 }) }), 'primary-m'))).rejects.toMatchObject({ code: 'provider_unavailable' });
+  });
+
+  it('[MODEL-013] through the gateway, requests opt into caching with the time to live, skip it under retention none, and a hit is recorded', async () => {
+    const seen: Record<string, string>[] = [];
+    const f = (async (_url: string, init: RequestInit = {}) => {
+      seen.push(init.headers as Record<string, string>);
+      return new Response(JSON.stringify(reply(okJson).body), { headers: { 'content-type': 'application/json', 'cf-aig-cache-status': seen.length === 2 ? 'HIT' : 'MISS' } });
+    }) as unknown as typeof fetch;
+    const gateway = await providerForRole({ provider: 'workers-ai', model: '@cf/qwen/qwen3.8-27b' }, { secrets: { get: async () => 'cf-token-0123456789' }, fetch: f, cloudflareAccountId: 'acct', gateway: { id: 'yomorai', cacheTtlSeconds: 3600 } });
+    const target = { provider: gateway, profile: profile({ effort: 'low' }) };
+    const first = await call(gateway as ReturnType<typeof openAiCompatibleProvider>, { target, cacheTtlSeconds: 3600 });
+    const second = await call(gateway as ReturnType<typeof openAiCompatibleProvider>, { target, cacheTtlSeconds: 3600 });
+    expect(seen[0]!['cf-aig-cache-ttl']).toBe('3600');
+    expect([first.io.cached, second.io.cached]).toEqual([false, true]);
+    await call(gateway as ReturnType<typeof openAiCompatibleProvider>, { target, cacheTtlSeconds: 3600, retention: 'none' });
+    expect(seen[2]!['cf-aig-skip-cache']).toBe('true');
+    expect(seen[2]!['cf-aig-cache-ttl']).toBeUndefined();
+  });
+
+  it('[MODEL-014] effort maps to the parameter each model documents; json_schema sends the schema; an undocumented effort is refused before sending', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const api = fakeApi({ completion: (b) => (bodies.push(b), reply(okJson)) });
+    const mk = (model: string) => openAiCompatibleProvider({ provider: 'workers-ai', model, baseUrl: 'https://api.example.com/ai/v1', apiKey: 'k-0123456789', fetch: api.fetch });
+    await call(mk('@cf/qwen/qwen3.8-27b'), { target: { provider: mk('@cf/qwen/qwen3.8-27b'), profile: profile({ effort: 'low', structuredOutput: 'json_schema' }) } });
+    expect(bodies[0]).toMatchObject({ reasoning_effort: 'low', response_format: { type: 'json_schema', json_schema: { name: 'classify_findings', strict: true } } });
+    await call(mk('@cf/google/gemma-4-26b-a4b-it'), { target: { provider: mk('@cf/google/gemma-4-26b-a4b-it'), profile: profile({ effort: 'none' }) } });
+    expect(bodies[1]).toMatchObject({ chat_template_kwargs: { enable_thinking: false } });
+    expect(bodies[1]).not.toHaveProperty('reasoning_effort');
+    const before = bodies.length;
+    await expect(call(mk('@cf/zai-org/glm-5.3'), { target: { provider: mk('@cf/zai-org/glm-5.3'), profile: profile({ effort: 'none' }) } })).rejects.toMatchObject({ code: 'invalid_config' });
+    await expect(call(mk('some-undocumented-model'), { target: { provider: mk('some-undocumented-model'), profile: profile({ effort: 'low' }) } })).rejects.toMatchObject({ code: 'invalid_config' });
+    expect(bodies.length).toBe(before);
+  });
+
+  it('[MODEL-014] every call records the profile it used on its model I/O record', async () => {
+    const config = RepoConfig.parse({ ...sampleConfig(), models: { reasoning: { provider: 'workers-ai', model: '@cf/qwen/qwen3.8-27b' }, profiles: { intent: { maxOutputTokens: 900 } } } });
+    const p = resolveProfile(config.models, 'intent', '@cf/qwen/qwen3.8-27b');
+    expect(p).toEqual({ callSite: 'intent', effort: 'low', maxOutputTokens: 900, temperature: 0, structuredOutput: 'json_schema', timeoutMs: 90_000, retries: 1 });
+    const model = new ScriptedModel('@cf/qwen/qwen3.8-27b', [JSON.stringify({ summary: 's', items: [], uncertainty: { level: 'low', reasons: [] } })]);
+    const ctx: TaskContext = { provider: model, redactor: createRedactor([]), maxRetries: 1, retention: 'metadata_only', maxOutputTokens: 100, profile: p };
+    const r = await inferIntent(ctx, { pr: { repository: 'a/b', number: 1, title: 't', body: 'b', labels: [], author: 'x', baseRef: 'main', baseSha: 'a'.repeat(40), headSha: 'b'.repeat(40), isFork: false, isDraft: false, files: [] }, knownRoutes: [], directRoutes: [] });
+    expect(r.io.profile).toEqual(p);
+    expect(model.requests[0]).toMatchObject({ effort: 'low', maxOutputTokens: 900, temperature: 0, structuredOutput: 'json_schema' });
+  });
+
+  it('[MODEL-015] each plan default, with its default profile, is called with the parameters its documentation lists, and each call records the model id', async () => {
+    for (const plan of ['free', 'paid'] as const) {
+      const models = withPlanDefaults(RepoConfig.parse(sampleConfig()).models, plan);
+      for (const [site, role] of [['visual', models.visual!], ['classify', models.reasoning!], ['intent', models.reasoning!]] as const) {
+        const bodies: Record<string, unknown>[] = [];
+        const api = fakeApi({ completion: (b) => (bodies.push(b), reply(okJson)) });
+        const p = await providerForRole(role, { secrets: { get: async () => 'cf-token-0123456789' }, fetch: api.fetch, cloudflareAccountId: 'acct' });
+        const prof = resolveProfile(models, site, role.model);
+        const r = await call(p as ReturnType<typeof openAiCompatibleProvider>, { target: { provider: p, profile: prof } });
+        expect(bodies[0]!.model, plan + ' ' + site).toBe(role.model);
+        expect(bodies[0]!.response_format).toMatchObject({ type: 'json_schema' });
+        if (role.model.includes('gemma')) expect(bodies[0]!.chat_template_kwargs).toEqual({ enable_thinking: false });
+        else expect(bodies[0]!.reasoning_effort).toBe(prof.effort);
+        expect(r.io.calls[0]!.model).toBe('m');
+        expect(r.io.profile.effort).toBe(prof.effort);
+      }
+    }
   });
 });

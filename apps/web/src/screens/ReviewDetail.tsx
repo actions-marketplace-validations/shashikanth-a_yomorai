@@ -4,9 +4,10 @@ import { Link, useNavigate, useParams } from 'react-router';
 import type { EvidenceView, Finding, ReviewDetail, ReviewEvent, Scenario, StageRecord, StartReviewResponse } from '@yomorai/schemas';
 import { getBlob, isApiFailure, repoPath, sendJson } from '../api/client.ts';
 import { subscribeReviewEvents } from '../api/events.ts';
-import { keys, useEvidenceImage, useFindings, useRepo, useReview, useReviewEvidence } from '../api/queries.ts';
+import { keys, useEvidenceImage, useFindings, useRepo, useReview, useReviewEvidence, useReviewSpend } from '../api/queries.ts';
+import { Amount, Breakdown, ModelCalls, SPEND_CATEGORIES, SpendNotice } from '../components/Spend.tsx';
 import { Cls, Dialog, ErrorPanel, Notice, ReviewState, Sha, SkeletonRows, severityTone, useAnnouncer, useNow } from '../components/ui.tsx';
-import { CATEGORY_LABEL, CLASSIFICATIONS, CLASS_META, SEVERITIES, STAGE_LABEL, TERMINAL, age, dateTime, downloadBlob, duration, pct, sentence, sha7, usd } from '../lib/format.ts';
+import { CATEGORY_LABEL, CLASSIFICATIONS, CLASS_META, SEVERITIES, STAGE_LABEL, TERMINAL, age, dateOnly, dateTime, downloadBlob, duration, pct, sentence, sha7, usd, usdMicros } from '../lib/format.ts';
 import { pick, supportedBy, viewportWidth } from '../lib/evidence.ts';
 import { useRepoName, useRights } from '../lib/repo.ts';
 import { ApproveButton } from './ReviewList.tsx';
@@ -398,6 +399,11 @@ function FindingRow({ f, base, evidence, index }: { f: Finding; base: string; ev
           <span title="Confidence">conf {pct(f.confidence)}</span>
           <span title="Evidence completeness">evid {pct(f.evidenceCompleteness)}</span>
           {supported === false && <span className="tag signal">unsupported</span>}
+          {f.memory && (
+            <span className="tag" data-testid="memory-tag" title={'Matched memory entry ' + f.memory.id + ', created by ' + f.memory.createdBy + ', expires ' + dateOnly(f.memory.expiresAt)}>
+              memory {f.memory.id} · {f.memory.createdBy} · until {dateOnly(f.memory.expiresAt)}
+            </span>
+          )}
           {f.assessment ? <span className="tag">AI</span> : null}
         </span>
         <Thumb f={f} evidence={evidence} />
@@ -477,6 +483,51 @@ function Findings({ detail, findings, base }: { detail: ReviewDetail; findings: 
           ))}
         </div>
       ))}
+    </section>
+  );
+}
+
+/** BUDGET-008: what this review cost, by category, model and stage, and every model call it made. */
+function CostPanel({ reviewId, terminal }: { reviewId: string; terminal: boolean }) {
+  const spend = useReviewSpend(reviewId, terminal ? false : 5_000);
+  const v = spend.data;
+  return (
+    <section aria-labelledby="cost-h" className="cost-panel" id="cost" data-testid="cost-panel">
+      <h2 id="cost-h" className="section-title">
+        <span>Cost {terminal ? '' : 'so far'}</span>
+        {v && <Amount micros={v.totals.totalMicros} verified={v.verified} testId="cost-panel-total" />}
+      </h2>
+      {spend.isPending && <SkeletonRows rows={3} label="Loading cost" />}
+      {spend.error && <ErrorPanel error={spend.error} retry={() => void spend.refetch()} />}
+      {v && (
+        <>
+          <SpendNotice view={v} />
+          <dl className="cost-cats" data-testid="cost-categories">
+            {SPEND_CATEGORIES.map((c) => {
+              const micros = v.totals.byCategory[c.id] ?? 0;
+              return (
+                <div key={c.id} className={micros === 0 ? 'zero' : undefined} data-category={c.id}>
+                  <dt>{c.label}</dt>
+                  <dd>{usdMicros(micros)}</dd>
+                </div>
+              );
+            })}
+            <div data-category="total">
+              <dt>Total</dt>
+              <dd>{usdMicros(v.totals.totalMicros)}</dd>
+            </div>
+          </dl>
+          <div className="spend-grid">
+            <Breakdown title="By model" kind="model" values={v.totals.byModel} total={v.totals.totalMicros} testId="review-by-model" empty="No model was called." />
+            <Breakdown title="By stage" kind="stage" values={v.totals.byStage} total={v.totals.totalMicros} testId="review-by-stage" empty="Nothing was spent yet." />
+          </div>
+          <h3 className="section-title">
+            <span>Model calls</span>
+            <span className="mono">{v.modelCalls.length}</span>
+          </h3>
+          <ModelCalls calls={v.modelCalls} />
+        </>
+      )}
     </section>
   );
 }
@@ -798,6 +849,7 @@ export function ReviewDetailScreen() {
               {d.report.ignoredRuntimeEvents.length > 0 && ' · ' + d.report.ignoredRuntimeEvents.length + ' runtime event(s) ignored by rule'}
             </p>
           )}
+          <CostPanel reviewId={d.review.id} terminal={terminal} />
         </div>
       </div>
     </div>

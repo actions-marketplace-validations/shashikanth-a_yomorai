@@ -1,4 +1,5 @@
-import type { Finding, Review, ReviewReport } from '@yomorai/schemas';
+import { formatMicros } from '@yomorai/core';
+import type { Finding, Review, ReviewReport, SpendView } from '@yomorai/schemas';
 import { loadReporting } from './optional.ts';
 
 /** Printable single-line text: page-controlled strings cannot move the cursor or recolour the terminal. */
@@ -70,5 +71,24 @@ export function statusText(review: Review, report: ReviewReport | null, findings
   const counts = Object.entries(countByClassification(findings));
   lines.push('Findings: ' + (counts.length ? counts.map(([k, n]) => n + ' ' + k).join(', ') : 'none'));
   lines.push('Stages: ' + review.stages.map((s) => s.stage + '=' + s.status).join(' '));
+  return lines.join('\n');
+}
+
+/** BUDGET-008: a spend view as text, with the price table date and the estimate notice. */
+export function spendText(view: SpendView): string {
+  const money = (m: number) => formatMicros(m);
+  const lines: string[] = [];
+  lines.push('Cost (' + view.scope.kind + ' ' + view.scope.id + (view.scope.period ? ', ' + view.scope.period : '') + '): ' + money(view.totals.totalMicros));
+  const section = (title: string, rows: Record<string, number>) => {
+    const entries = Object.entries(rows).sort((a, b) => b[1] - a[1]);
+    if (entries.length) lines.push('  ' + title + ': ' + entries.map(([k, v]) => k + ' ' + money(v)).join(', '));
+  };
+  section('by category', view.totals.byCategory);
+  section('by model', view.totals.byModel);
+  if (view.scope.kind === 'review') section('by stage', view.totals.byStage);
+  else section('by day', view.byDay);
+  if (view.modelCalls.length) lines.push('  model calls: ' + view.modelCalls.length + ' (' + view.modelCalls.filter((c) => c.status !== 'ok').length + ' not ok, ' + view.modelCalls.filter((c) => c.cached).length + ' cached)');
+  if (!view.verified) lines.push('  WARNING: the spend ledger failed its integrity check; these totals cannot be trusted.');
+  lines.push('  Price table ' + view.priceTable.version + ' (' + view.priceTable.date + '). ' + view.notice);
   return lines.join('\n');
 }

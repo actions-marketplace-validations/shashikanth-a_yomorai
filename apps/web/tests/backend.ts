@@ -13,9 +13,10 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import type { PullRequestInfo, RepoConfigInput } from '@yomorai/schemas';
+import type { Finding, PullRequestInfo, RepoConfigInput, SpendEntryInput } from '@yomorai/schemas';
 import { createLocalEngine, type LocalEngine } from '../../../packages/adapters-node/src/local.ts';
 import { startLocalServer, type LocalServer } from '../../../packages/adapters-node/src/server.ts';
+import { observationFingerprint, rememberFinding, removeMemoryEntry } from '../../../packages/engine/src/memory.ts';
 import { fixtureModel } from '../../../verification/e2e/fixture-model.ts';
 import { reviewVariant, sampleConfig, SHA_BASE, SHA_HEAD } from '../../../verification/e2e/review.ts';
 import { serveVariant } from '../../../verification/e2e/sample.ts';
@@ -32,6 +33,8 @@ export interface BackendInfo {
 }
 export interface BackendManifest {
   control: string;
+  /** What was seeded beyond the reviews themselves (CLASS-014 memory, BUDGET-008 spend). */
+  seeded: Seeded;
   backends: Record<'functional' | 'a11y' | 'visual' | 'tests' | 'empty' | 'live', BackendInfo>;
 }
 
@@ -111,6 +114,87 @@ async function lowerBudget(r: Running): Promise<void> {
   engine.ledger.releaseAll('budget-change');
 }
 
+export interface Seeded {
+  /** Memory of the visual backend: an active accepted difference by ana, an expired mask by ben, a removed entry, three proposals. */
+  memory: { active: string; expired: string; removed: string; candidates: [string, string, string] };
+  /** The live backend remembers the visual review's order-summary shift, so its review reports the match. */
+  liveMatch: { entryId: string; createdBy: string; findingKind: string; summaryIncludes: string };
+  /** Spend of another repository in the visual backend's installation, and of the repository in the previous month. */
+  spend: { otherRepository: string; otherMicros: number; previousMonth: string; previousMonthMicros: number };
+}
+
+const DAY_MS = 86_400_000;
+const isOrderSummaryShift = (f: Finding) => f.observation.kind === 'layout_shift' && f.observation.summary.includes('Order summary');
+
+/**
+ * CLASS-014: what a repository remembers, created the way maintainers create it (the same engine actions
+ * the API calls, each audited), at earlier times so that one entry has expired. Proposals are recorded as
+ * the history scan records them; each names a real finding of the review.
+ */
+async function seedMemory(visual: Running, live: Running): Promise<Pick<Seeded, 'memory' | 'liveMatch'>> {
+  const { store } = visual.engine;
+  const repository = visual.info.repository;
+  const reviewId = visual.info.reviewId!;
+  const now = visual.engine.deps.clock.now();
+  const findings = await store.listFindings(reviewId);
+  const target = findings.find(isOrderSummaryShift);
+  if (!target) throw new Error('the visual review has no order-summary layout shift to remember');
+  // Distinct fingerprints of findings that are not deterministic failures, other than the one tests remember.
+  const soft: { finding: Finding; fingerprint: string }[] = [];
+  for (const f of findings) {
+    if (f.observation.deterministicFailure || f === target) continue;
+    const fingerprint = await observationFingerprint(f.observation);
+    if (!soft.some((x) => x.fingerprint === fingerprint)) soft.push({ finding: f, fingerprint });
+  }
+  if (soft.length < 2) throw new Error('the visual review has ' + soft.length + ' rememberable findings besides the order summary; 2 are needed');
+  const maintainer = (login: string) => ({ login, maintainer: true });
+  const active = await rememberFinding(store, { repository, finding: soft[0]!.finding, kind: 'accepted_baseline', actor: maintainer('ana'), days: 30, nowMs: now - 2 * DAY_MS, id: 'mem_ana_accepted' });
+  const expired = await rememberFinding(store, { repository, finding: soft[0]!.finding, kind: 'noise_mask', actor: maintainer('ben'), days: 30, nowMs: now - 45 * DAY_MS, id: 'mem_ben_expired' });
+  const removed = await rememberFinding(store, { repository, finding: soft[1]!.finding, kind: 'noise_mask', actor: maintainer('ana'), days: 60, nowMs: now - 10 * DAY_MS, id: 'mem_ana_removed' });
+  await removeMemoryEntry(store, { repository, id: removed.id, actor: maintainer('cy'), nowMs: now - 3 * DAY_MS });
+  const candidates: string[] = [];
+  for (const [i, s] of [soft[0]!, soft[1]!, { finding: target, fingerprint: await observationFingerprint(target.observation) }].entries()) {
+    const f = s.finding;
+    const id = 'nc_' + (i + 1) + '_' + s.fingerprint.slice(0, 8);
+    await store.putNoiseCandidate({
+      id, repository, route: f.route, viewport: f.viewport, fingerprint: s.fingerprint,
+      description: 'region varying by itself: ' + f.observation.kind + ' on ' + f.route + ' (' + f.viewport + ')',
+      seenIn: 5, outOf: 6, reviewIds: [reviewId], proposedAt: new Date(now - DAY_MS).toISOString(), state: 'proposed',
+    });
+    candidates.push(id);
+  }
+  // The live backend reviews the same variant and route, so the same observation recurs there.
+  const liveEntry = await rememberFinding(live.engine.store, { repository: live.info.repository, finding: target, kind: 'accepted_baseline', actor: maintainer('ana'), days: 30, nowMs: live.engine.deps.clock.now(), id: 'mem_ana_order_summary' });
+  return {
+    memory: { active: active.id, expired: expired.id, removed: removed.id, candidates: [candidates[0]!, candidates[1]!, candidates[2]!] },
+    liveMatch: { entryId: liveEntry.id, createdBy: 'ana', findingKind: 'layout_shift', summaryIncludes: 'Order summary' },
+  };
+}
+
+/**
+ * BUDGET-008: the visual review's own ledger entries are real; to these are added what an installation
+ * with a second repository and a previous month would hold: evidence storage of another repository this
+ * month, and of this repository last month, priced at the same table.
+ */
+async function seedSpend(visual: Running): Promise<Seeded['spend']> {
+  const { store } = visual.engine;
+  const own = await store.listSpend({ reviewId: visual.info.reviewId! });
+  if (own.length === 0) throw new Error('the visual review wrote no spend entries');
+  const { installationId, priceTableVersion } = own[0]!;
+  const now = new Date(visual.engine.deps.clock.now());
+  const previous = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 12, 9, 30));
+  const storage = (repository: string, bytes: number, costMicros: number, at: Date, opId: string): SpendEntryInput => ({
+    reviewId: null, repository, installationId, opId, category: 'storage', stage: null, purpose: 'storage_bytes', provider: 'local', model: null, effort: null,
+    tokens: null, quantity: { unit: 'bytes', amount: bytes }, latencyMs: null, status: 'ok', cached: false, costMicros, priceTableVersion, profile: null, at: at.toISOString(),
+  });
+  const otherRepository = 'larkspur/blog';
+  await store.appendSpend([
+    storage(otherRepository, 48_000_000, 1_250, now, 'seed-storage-blog'),
+    storage(visual.info.repository, 12_500_000, 340, previous, 'seed-storage-previous'),
+  ]);
+  return { otherRepository, otherMicros: 1_250, previousMonth: previous.toISOString().slice(0, 7), previousMonthMicros: 340 };
+}
+
 type BlobMap = Map<string, { bytes: Uint8Array; contentType: string }>;
 const blobsOf = (engine: LocalEngine): BlobMap => (engine.deps.blobs as unknown as { objects: BlobMap }).objects;
 
@@ -125,6 +209,7 @@ async function main(): Promise<void> {
     live('visual-regression', '/checkout'),
   ]);
   await lowerBudget(a11y);
+  const seeded: Seeded = { ...(await seedMemory(visual, running)), spend: await seedSpend(visual) };
   const all = { functional, a11y, visual, tests, empty: none, live: running };
   const saved = new Map<string, Uint8Array>();
 
@@ -138,6 +223,24 @@ async function main(): Promise<void> {
       res.end(JSON.stringify(body));
     };
     if (req.method !== 'POST' || !target) return done(404, { ok: false });
+    // BUDGET-006: someone with database access changes, then restores, the filed cost of the first ledger
+    // entry, getting past the append-only trigger the way such a person would; the hash chain breaks.
+    if (url.pathname === '/spend/tamper' || url.pathname === '/spend/restore') {
+      const db = (target.engine.store as unknown as { db: { run: (sql: string, params?: unknown[]) => Promise<{ changes: number }> } }).db;
+      const sign = url.pathname === '/spend/tamper' ? '+' : '-';
+      void (async () => {
+        await db.run('DROP TRIGGER IF EXISTS spend_no_update');
+        try {
+          return await db.run('UPDATE spend_entries SET cost_micros = cost_micros ' + sign + ' 1000 WHERE seq = 1');
+        } finally {
+          await db.run("CREATE TRIGGER spend_no_update BEFORE UPDATE ON spend_entries BEGIN SELECT RAISE(ABORT, 'the spend ledger is append-only'); END");
+        }
+      })().then(
+        (r) => done(r.changes === 1 ? 200 : 404, { ok: r.changes === 1 }),
+        (e: unknown) => done(500, { ok: false, reason: String(e) }),
+      );
+      return;
+    }
     const blobs = blobsOf(target.engine);
     const object = blobs.get(sha);
     if (!object) return done(404, { ok: false, reason: 'no such blob' });
@@ -161,6 +264,7 @@ async function main(): Promise<void> {
 
   const manifest: BackendManifest = {
     control: 'http://127.0.0.1:' + (control.address() as AddressInfo).port,
+    seeded,
     backends: { functional: functional.info, a11y: a11y.info, visual: visual.info, tests: tests.info, empty: none.info, live: running.info },
   };
   process.stdout.write(JSON.stringify(manifest) + '\n');

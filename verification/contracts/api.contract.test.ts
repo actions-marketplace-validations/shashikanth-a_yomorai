@@ -11,8 +11,7 @@ import {
   type ApiTokenView, type ApproveResponse, type AuditRecord, type AuthProfileView, type ConfigResponse, type CreateTokenResponse,
   type EvidenceView, type Finding, type FindingDetail, type MeResponse, type Page, type Permission, type RepoConfigInput,
   type RepositoryDetail, type RepositorySummary, type Review, type ReviewDetail, type ReviewEvent, type ReviewSummary,
-  type StartReviewResponse, type TestCandidate, type TestExportResponse, type UsageResponse,
-} from '@yomorai/schemas';
+  type StartReviewResponse, type TestCandidate, type TestExportResponse, type UsageResponse, MemoryEntry, SPEND_NOTICE, SpendView } from '@yomorai/schemas';
 import { generateKeyHex, sha256Hex } from '@yomorai/security';
 import { MemoryBlobStore, MIGRATIONS, putVerified, readTar, SqlMetadataStore, type MemoryBlobObject } from '@yomorai/storage';
 import { noopLogger } from '@yomorai/telemetry';
@@ -232,7 +231,7 @@ describe('API contract: reading', () => {
     const { finding } = await withResults(w);
 
     const health = await json<{ ok: boolean; schema: { current: number; expected: number; upToDate: boolean } }>(await w.call(null, 'GET', '/healthz'));
-    expect(health).toEqual({ ok: true, schema: { current: 1, expected: 1, upToDate: true } });
+    expect(health).toEqual({ ok: true, schema: { current: MIGRATIONS.length, expected: MIGRATIONS.length, upToDate: true } });
 
     const me = await json<MeResponse>(await w.call('maint-mia', 'GET', '/api/me'));
     expect(me.user).toEqual({ login: 'maint-mia', avatarUrl: 'https://avatars.example/maint-mia' });
@@ -683,6 +682,63 @@ describe('API contract: usage', () => {
   });
 });
 
+
+describe('API contract: spend, settings and memory', () => {
+  const spendEntry = (reviewId: string, over: Record<string, unknown> = {}) => ({
+    reviewId, repository: REPO, installationId: 'local', opId: reviewId + ':model:classify:b0:1', category: 'model' as const, stage: 'classify', purpose: 'classify', provider: 'workers-ai',
+    model: '@cf/qwen/qwen3.8-27b', effort: 'low', tokens: { input: 1000, cachedInput: 0, output: 100, reasoning: 0 }, quantity: null, latencyMs: 900, status: 'ok' as const, cached: false,
+    costMicros: 770, priceTableVersion: '2026-12-01.1', profile: null, at: iso(w.clock.now()), ...over,
+  });
+
+  it('[BUDGET-008] spend per review lists model calls, and per repository and installation by day and month, each with the price table date and the estimate notice', async () => {
+    await w.store.appendSpend([spendEntry(w.reviewId), spendEntry(w.reviewId, { category: 'browser', model: null, effort: null, tokens: null, quantity: { unit: 'ms', amount: 2000 }, purpose: 'browser_seconds', provider: 'scripted', costMicros: 50 })]);
+    const review = SpendView.parse(await json(await w.call('reader-rae', 'GET', '/api/reviews/' + w.reviewId + '/spend')));
+    expect(review.totals).toMatchObject({ totalMicros: 820, byCategory: { model: 770, browser: 50 }, byModel: { '@cf/qwen/qwen3.8-27b': 770 } });
+    expect(review.modelCalls).toHaveLength(1);
+    expect(review.notice).toBe(SPEND_NOTICE);
+    expect(review.priceTable).toEqual({ version: '2026-12-01.1', date: '2026-12-01' });
+    const month = iso(w.clock.now()).slice(0, 7);
+    const repo = SpendView.parse(await json(await w.call('reader-rae', 'GET', '/api/repos/acme/shop/spend?period=' + month)));
+    expect(repo.byMonth).toEqual({ [month]: 820 });
+    expect(Object.values(repo.byDay).reduce((a, b) => a + b, 0)).toBe(820);
+    const inst = SpendView.parse(await json(await w.call('reader-rae', 'GET', '/api/repos/acme/shop/spend?scope=installation&period=' + month)));
+    expect(inst.scope.kind).toBe('installation');
+    expect((await w.call('reader-rae', 'GET', '/api/repos/acme/shop/spend?period=2026')).status).toBe(422);
+    expect((await w.call(null, 'GET', '/api/reviews/' + w.reviewId + '/spend')).status).toBe(401);
+  });
+
+  it('[AUTHZ-008] pre-capture is off by default; a maintainer turns it on, a writer is refused, and both are audited', async () => {
+    expect(await json(await w.call('writer-wes', 'GET', '/api/repos/acme/shop/settings'))).toEqual({ precapture: { enabled: false, changedBy: null, changedAt: null } });
+    const refused = await w.call('writer-wes', 'PUT', '/api/repos/acme/shop/settings/precapture', { enabled: true });
+    expect(refused.status).toBe(403);
+    const on = await w.call('maint-mia', 'PUT', '/api/repos/acme/shop/settings/precapture', { enabled: true });
+    expect(on.status).toBe(200);
+    expect(await json(on)).toMatchObject({ precapture: { enabled: true, changedBy: 'maint-mia' } });
+    const audit = (await auditOf(w)).filter((a) => a.action === 'precapture_setting_changed');
+    expect(audit.map((a) => [a.actor.id, a.outcome])).toEqual(expect.arrayContaining([['writer-wes', 'denied'], ['maint-mia', 'success']]));
+  });
+
+  it('[CLASS-014] memory is created, renewed and removed by maintainers only; a deterministic failure is refused; every action is audited', async () => {
+    const { finding } = await withResults(w);
+    const create = await w.call('maint-mia', 'POST', '/api/repos/acme/shop/memory', { reviewId: w.reviewId, findingId: finding.id, kind: 'accepted_baseline' });
+    expect(create.status).toBe(201);
+    const entry = MemoryEntry.parse(await json(create));
+    expect(entry).toMatchObject({ createdBy: 'maint-mia', route: finding.route, viewport: finding.viewport });
+    expect((await w.call('writer-wes', 'POST', '/api/repos/acme/shop/memory/' + entry.id + '/renew', {})).status).toBe(403);
+    expect((await w.call('maint-mia', 'POST', '/api/repos/acme/shop/memory/' + entry.id + '/renew', { days: 90 })).status).toBe(200);
+    const listed = await json<{ entries: { id: string; active: boolean }[] }>(await w.call('reader-rae', 'GET', '/api/repos/acme/shop/memory'));
+    expect(listed.entries).toEqual([expect.objectContaining({ id: entry.id, active: true })]);
+    expect((await w.call('maint-mia', 'DELETE', '/api/repos/acme/shop/memory/' + entry.id)).status).toBe(200);
+    // A runtime error is never remembered.
+    await w.store.saveFindings(w.reviewId, [finding, { ...finding, id: 'F-002', category: 'runtime', observation: { ...finding.observation, category: 'runtime', kind: 'introduced_page_error', deterministicFailure: true } }]);
+    const refused = await w.call('maint-mia', 'POST', '/api/repos/acme/shop/memory', { reviewId: w.reviewId, findingId: 'F-002', kind: 'accepted_baseline' });
+    expect(refused.status).toBe(422);
+    expect((await errorOf(refused)).code).toBe('deterministic_failure_not_acceptable');
+    const actions = (await auditOf(w)).map((a) => a.action + ':' + a.outcome);
+    expect(actions).toEqual(expect.arrayContaining(['memory_entry_created:success', 'memory_entry_renewed:success', 'memory_entry_removed:success', 'memory_entry_refused:denied']));
+  });
+});
+
 describe('API contract: operations', () => {
   it('[DEPLOYOPS-005] with the schema one migration behind, API routes and webhooks answer 503 while /healthz answers', async () => {
     await closeWorld(w);
@@ -693,13 +749,13 @@ describe('API contract: operations', () => {
       const res = await w.call(user, method, path, method === 'POST' ? { sha: sha(1) } : undefined);
       expect(res.status, path).toBe(503);
       const error = await errorOf(res);
-      expect(error).toMatchObject({ code: 'schema_out_of_date', retryable: true, details: { current: 1, expected: 2 } });
+      expect(error).toMatchObject({ code: 'schema_out_of_date', retryable: true, details: { current: MIGRATIONS.length, expected: MIGRATIONS.length + 1 } });
     }
     expect(webhooks).toBe(0);
     expect(w.coordinator.getReview(w.reviewId)!.state).toBe('pending_approval');
     const health = await w.call(null, 'GET', '/healthz');
     expect(health.status).toBe(200);
-    expect(await health.json()).toEqual({ ok: true, schema: { current: 1, expected: 2, upToDate: false } });
+    expect(await health.json()).toEqual({ ok: true, schema: { current: MIGRATIONS.length, expected: MIGRATIONS.length + 1, upToDate: false } });
   });
 
   it('[LIFE-009] webhooks go to the host with the body exactly as received; a host without intake answers 404', async () => {

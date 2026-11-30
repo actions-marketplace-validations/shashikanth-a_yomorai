@@ -1,5 +1,5 @@
-import type { ModelCapabilities, ModelContent, ModelProvider, ModelRequest, ModelResponse, SecretStore } from '@yomorai/core';
-import { YomoraiError, type ModelRole } from '@yomorai/schemas';
+import type { FinishReason, ModelCapabilities, ModelContent, ModelProvider, ModelRequest, ModelResponse, SecretStore } from '@yomorai/core';
+import { DOCUMENTED_MODELS, effortsFor, YomoraiError, type ModelRole, type RepoConfig } from '@yomorai/schemas';
 
 /**
  * Model adapters (MODEL-001, MODEL-002). All three supported providers speak
@@ -20,6 +20,62 @@ export interface OpenAiCompatibleOptions {
   timeoutMs?: number;
   /** Extra body fields some hosts need. */
   extraBody?: Record<string, unknown>;
+  /** MODEL-013: requests go through an AI Gateway, which honours the cache headers. */
+  gateway?: boolean;
+}
+
+/**
+ * MODEL-014: the request fields a reasoning effort maps to, from the model's documentation. An effort the
+ * model does not document is refused before anything is sent; `none` on a model without reasoning control
+ * sends nothing.
+ */
+export function effortParameters(model: string, effort: string | undefined): Record<string, unknown> {
+  // No effort asked for (a capability probe): nothing is sent and the model's default applies.
+  if (effort === undefined) return {};
+  const e = effort;
+  if (!effortsFor(model).includes(e)) {
+    throw new YomoraiError('invalid_config', 'Model "' + model + '" documents no reasoning effort "' + e + '" (accepted: ' + effortsFor(model).join(', ') + ').');
+  }
+  const control = DOCUMENTED_MODELS[model]?.reasoning;
+  if (!control) return {};
+  if (control.parameter === 'chat_template_kwargs.enable_thinking') return { chat_template_kwargs: { enable_thinking: e !== 'none' } };
+  return { reasoning_effort: e };
+}
+
+/** MODEL-014: the response format for a structured-output mode. */
+export function responseFormat(request: Pick<ModelRequest, 'json' | 'structuredOutput' | 'jsonSchema'>): Record<string, unknown> {
+  const mode = request.structuredOutput ?? (request.json ? 'json_object' : 'none');
+  if (mode === 'none') return {};
+  if (mode === 'json_schema' && request.jsonSchema) return { response_format: { type: 'json_schema', json_schema: { name: request.jsonSchema.name, schema: request.jsonSchema.schema, strict: true } } };
+  return { response_format: { type: 'json_object' } };
+}
+
+/** MODEL-009: the finish reason as the chat-completions protocol reports it. */
+export function finishReasonOf(choice: { finish_reason?: string | null; message?: { refusal?: string | null } } | undefined): FinishReason {
+  if (choice?.message?.refusal) return 'refusal';
+  switch (choice?.finish_reason) {
+    case 'stop':
+    case 'tool_calls':
+    case undefined:
+    case null:
+      return 'stop';
+    case 'length':
+    case 'max_tokens':
+      return 'length';
+    case 'content_filter':
+      return 'content_filter';
+    case 'refusal':
+      return 'refusal';
+    default:
+      return 'other';
+  }
+}
+
+/** MODEL-013: the AI Gateway cache headers of a request. */
+export function cacheHeaders(cache: ModelRequest['cache']): Record<string, string> {
+  if (!cache) return {};
+  if ('skip' in cache) return { 'cf-aig-skip-cache': 'true' };
+  return { 'cf-aig-cache-ttl': String(Math.max(60, Math.floor(cache.ttlSeconds))) };
 }
 
 const toBase64 = (bytes: Uint8Array): string => {
@@ -43,11 +99,11 @@ export function openAiCompatibleProvider(o: OpenAiCompatibleOptions): ModelProvi
   const base = o.baseUrl.replace(/\/+$/, '');
   const headers = { 'content-type': 'application/json', authorization: 'Bearer ' + o.apiKey };
 
-  async function call(path: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
-    const timeout = AbortSignal.timeout(o.timeoutMs ?? 120_000);
+  async function call(path: string, init: RequestInit, signal?: AbortSignal, extra: { timeoutMs?: number; headers?: Record<string, string> } = {}): Promise<Response> {
+    const timeout = AbortSignal.timeout(extra.timeoutMs ?? o.timeoutMs ?? 120_000);
     let res: Response;
     try {
-      res = await doFetch(base + path, { ...init, headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+      res = await doFetch(base + path, { ...init, headers: { ...headers, ...(extra.headers ?? {}) }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
     } catch (error) {
       throw new YomoraiError('provider_unavailable', o.provider + ' request failed: ' + (error instanceof Error ? error.name : 'network error'), { retryable: true });
     }
@@ -68,19 +124,29 @@ export function openAiCompatibleProvider(o: OpenAiCompatibleOptions): ModelProvi
       messages: [{ role: 'system', content: request.system }, ...request.messages.map((m) => ({ role: m.role, content: toApiContent(m.content) }))],
       max_tokens: request.maxOutputTokens,
       temperature: request.temperature ?? 0,
-      ...(request.json ? { response_format: { type: 'json_object' } } : {}),
+      ...responseFormat(request),
+      ...effortParameters(o.model, request.effort),
       ...(o.extraBody ?? {}),
     };
-    const res = await call('/chat/completions', { method: 'POST', body: JSON.stringify(body) }, request.signal);
+    // MODEL-013: only a gateway reads these headers; a request under retention `none` asks it not to cache.
+    const res = await call('/chat/completions', { method: 'POST', body: JSON.stringify(body) }, request.signal, { ...(request.timeoutMs ? { timeoutMs: request.timeoutMs } : {}), headers: o.gateway ? cacheHeaders(request.cache) : {} });
     const data = (await res.json()) as {
       model?: string;
-      choices?: { message?: { content?: string | null } }[];
-      usage?: { prompt_tokens?: number; completion_tokens?: number };
+      choices?: { finish_reason?: string | null; message?: { content?: string | null; refusal?: string | null } }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number }; completion_tokens_details?: { reasoning_tokens?: number } };
     };
+    const choice = data.choices?.[0];
     return {
-      text: data.choices?.[0]?.message?.content ?? '',
+      text: choice?.message?.content ?? '',
       model: data.model ?? o.model,
-      usage: { inputTokens: data.usage?.prompt_tokens ?? 0, outputTokens: data.usage?.completion_tokens ?? 0 },
+      usage: {
+        inputTokens: data.usage?.prompt_tokens ?? 0,
+        outputTokens: data.usage?.completion_tokens ?? 0,
+        cachedInputTokens: data.usage?.prompt_tokens_details?.cached_tokens ?? 0,
+        reasoningTokens: data.usage?.completion_tokens_details?.reasoning_tokens ?? 0,
+      },
+      finishReason: finishReasonOf(choice),
+      cached: o.gateway === true && (res.headers.get('cf-aig-cache-status') ?? '').toUpperCase() === 'HIT',
     };
   }
 
@@ -153,7 +219,7 @@ export interface ProviderEnvironment {
  * Build the provider for a configured role (MODEL-001). The role's model id,
  * endpoint and key name all come from configuration.
  */
-export async function providerForRole(role: ModelRole, env: ProviderEnvironment): Promise<ModelProvider> {
+export async function providerForRole(role: Pick<ModelRole, 'provider' | 'model' | 'endpoint' | 'apiKeySecret'>, env: ProviderEnvironment & { gateway?: RepoConfig['models']['gateway'] }): Promise<ModelProvider> {
   const keyName = role.apiKeySecret ?? (role.provider === 'deepseek' ? 'DEEPSEEK_API_KEY' : role.provider === 'workers-ai' ? 'CLOUDFLARE_API_TOKEN' : 'MODEL_API_KEY');
   const apiKey = await env.secrets.get(keyName);
   if (!apiKey) throw new YomoraiError('invalid_config', 'Secret ' + keyName + ' is not set; it is needed for the ' + role.provider + ' model "' + role.model + '".');
@@ -162,10 +228,13 @@ export async function providerForRole(role: ModelRole, env: ProviderEnvironment)
     if (role.provider === 'deepseek') baseUrl = DEFAULT_ENDPOINTS.deepseek;
     else if (role.provider === 'workers-ai') {
       if (!env.cloudflareAccountId) throw new YomoraiError('invalid_config', 'The workers-ai provider needs a Cloudflare account id or an explicit endpoint.');
-      baseUrl = 'https://api.cloudflare.com/client/v4/accounts/' + env.cloudflareAccountId + '/ai/v1';
+      // MODEL-013: through the configured AI Gateway when there is one, so identical requests can be cached.
+      baseUrl = env.gateway
+        ? 'https://gateway.ai.cloudflare.com/v1/' + env.cloudflareAccountId + '/' + env.gateway.id + '/workers-ai/v1'
+        : 'https://api.cloudflare.com/client/v4/accounts/' + env.cloudflareAccountId + '/ai/v1';
     } else throw new YomoraiError('invalid_config', 'The openai-compatible provider needs an endpoint.');
   }
-  return openAiCompatibleProvider({ provider: role.provider, model: role.model, baseUrl, apiKey, fetch: env.fetch });
+  return openAiCompatibleProvider({ provider: role.provider, model: role.model, baseUrl, apiKey, fetch: env.fetch, ...(env.gateway && role.provider === 'workers-ai' && !role.endpoint ? { gateway: true } : {}) });
 }
 
 /** What each role must be able to do (MODEL-002). */

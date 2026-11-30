@@ -138,12 +138,11 @@ export function guardRequest(request: ModelRequest, redactor: Redactor): GuardRe
     if (out !== t) redactions += out.split('[REDACTED]').length - 1;
     return out;
   };
-  return {
-    redactions,
-    request: {
-      ...request,
-      system: clean(request.system),
-      messages: request.messages.map((m) => ({ role: m.role, content: m.content.map((c) => (c.type === 'text' ? { ...c, text: clean(c.text) } : c)) })),
-    },
+  // The request is built first: the count is complete only after every part was cleaned.
+  const cleaned: ModelRequest = {
+    ...request,
+    system: clean(request.system),
+    messages: request.messages.map((m) => ({ role: m.role, content: m.content.map((c) => (c.type === 'text' ? { ...c, text: clean(c.text) } : c)) })),
   };
+  return { redactions, request: cleaned };
 }

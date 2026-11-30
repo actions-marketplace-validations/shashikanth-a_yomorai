@@ -15,7 +15,7 @@ mkdir -p .tools ../verification/reports
 [ -f "$JAR" ] || curl -sSL -o "$JAR" "$URL"
 echo "$SHA  $JAR" | shasum -a 256 -c - >/dev/null || { echo "tla2tools.jar checksum mismatch"; exit 2; }
 
-MODELS="${TLC_MODELS:-approval:Approval execution:Execution budget:Budget isolation:Isolation classification:Classification}"
+MODELS="${TLC_MODELS:-approval:Approval execution:Execution budget:Budget isolation:Isolation classification:Classification cache:Cache}"
 fail=0
 first=1
 printf '[' > "$REPORT"

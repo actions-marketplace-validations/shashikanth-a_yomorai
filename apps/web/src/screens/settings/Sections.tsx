@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { ApiTokenView, AuthProfileView, CreateTokenResponse, RepoConfig } from '@yomorai/schemas';
+import type { ApiTokenView, AuthProfileView, CreateTokenResponse, RepoConfig, RepoSettings } from '@yomorai/schemas';
 import { isApiFailure, repoPath, sendJson } from '../../api/client.ts';
-import { keys, useAuthProfiles, useTokens } from '../../api/queries.ts';
-import { CopyButton, ErrorPanel, SkeletonRows } from '../../components/ui.tsx';
+import { keys, useAuthProfiles, useRepoSettings, useTokens } from '../../api/queries.ts';
+import { CopyButton, Dialog, ErrorPanel, SkeletonRows } from '../../components/ui.tsx';
 import { dateOnly, dateTime } from '../../lib/format.ts';
 import { CheckField, MultiCheck, NumberField, ObjectList, SelectField, StringList, TextField, useForm } from './fields.tsx';
 
@@ -461,6 +461,95 @@ export function Tokens({ repository, enabled }: { repository: string; enabled: b
           </table>
         </div>
       )}
+    </fieldset>
+  );
+}
+
+/** The statement the setting carries wherever it is offered (AUTHZ-008). */
+export const PRECAPTURE_STATEMENT = 'Pre-capture executes against production before and independently of pull-request approval.';
+
+/**
+ * AUTHZ-008: capture production baselines when the default branch deploys. Off by default; turning it on or
+ * off needs maintainer permission and is audited. Held by the deployment, not the configuration file.
+ */
+export function Precapture({ repository, enabled: canChange, reason }: { repository: string; enabled: boolean; reason: string }) {
+  const client = useQueryClient();
+  const settings = useRepoSettings(repository);
+  const [confirm, setConfirm] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const change = useMutation({
+    mutationFn: (enabled: boolean) => sendJson<RepoSettings>('PUT', repoPath(repository) + '/settings/precapture', { enabled }),
+    onSuccess: (r) => {
+      setError(null);
+      setConfirm(false);
+      client.setQueryData(keys.repoSettings(repository), r);
+      void client.invalidateQueries({ queryKey: keys.audit(repository) });
+    },
+    onError: (e) => {
+      setConfirm(false);
+      setError(isApiFailure(e) ? e.message + ' (HTTP ' + e.status + ' · ' + e.code + ')' : 'The setting could not be changed.');
+    },
+  });
+  const p = settings.data?.precapture;
+  return (
+    <fieldset data-testid="precapture">
+      <legend>Production pre-capture</legend>
+      <div className="precapture-statement" data-testid="precapture-statement">
+        <p>
+          <strong>{PRECAPTURE_STATEMENT}</strong>
+        </p>
+        <p className="small muted">
+          When on, each deploy of the default branch runs the configured production scenarios at the deployed commit, under the production guard and within the budget, so a later review whose production is that commit can reuse those captures. It never runs preview deployments or pull-request code. Off by default; turning it on or off needs maintainer permission and is recorded in the audit log.
+        </p>
+      </div>
+      {settings.isPending && <SkeletonRows rows={1} label="Loading the pre-capture setting" />}
+      {settings.error && <ErrorPanel error={settings.error} retry={() => void settings.refetch()} title={isApiFailure(settings.error) && settings.error.forbidden ? 'You are not authorised to see this setting' : undefined} />}
+      {p && (
+        <div className="field">
+          <label className="check">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={p.enabled}
+              disabled={!canChange || change.isPending}
+              aria-describedby="precapture-state"
+              onChange={(e) => (e.target.checked ? setConfirm(true) : change.mutate(false))}
+              data-testid="precapture-toggle"
+            />
+            <span>Capture production when the default branch deploys</span>
+          </label>
+          <span className="hint" id="precapture-state" data-testid="precapture-state">
+            {p.enabled ? 'On' : 'Off'}
+            {p.changedBy && p.changedAt ? ' · last changed by ' + p.changedBy + ' on ' + dateTime(p.changedAt) : ' · never changed (off by default)'}
+          </span>
+          {!canChange && <span className="hint">{reason}</span>}
+        </div>
+      )}
+      {error && (
+        <p className="err" role="alert" data-testid="precapture-error">
+          {error}
+        </p>
+      )}
+      <Dialog
+        open={confirm}
+        onClose={() => setConfirm(false)}
+        title="Turn on production pre-capture"
+        footer={
+          <>
+            <button type="button" className="btn" onClick={() => setConfirm(false)}>
+              Keep it off
+            </button>
+            <button type="button" className="btn primary" disabled={change.isPending} onClick={() => change.mutate(true)}>
+              Turn on pre-capture
+            </button>
+          </>
+        }
+      >
+        <p>
+          <strong>{PRECAPTURE_STATEMENT}</strong>
+        </p>
+        <p className="small muted">From the next deploy of the default branch, configured production scenarios run at the deployed commit without anyone approving a pull request. The change is recorded in the audit log under your name.</p>
+      </Dialog>
     </fieldset>
   );
 }

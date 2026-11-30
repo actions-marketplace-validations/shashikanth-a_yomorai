@@ -164,6 +164,8 @@ async function review(o: { previewUrl: string; models: { reasoning: ModelProvide
     routes: { framework: 'react-router', include: [{ path: '/products' }] },
     defaultViewports: ['desktop-1440'],
     models: { retention: o.retention },
+    // BUDGET-007: a model without a price never runs, so the customer's model is priced here.
+    budgets: { prices: { date: '2026-12-01', browserHourUsd: 0.09, perfRunnerHourUsd: 0.25, storageGbMonthUsd: 0.015, models: { 'customer-reasoner': { inputPerMTok: 0.5, outputPerMTok: 1.5 } } } },
   });
   const engine = await createLocalEngine({ repository: pr.repository, config, configVersion: 'cfg-1', actor: 'local:reviewer', browser: o.browser, models: { visual: null, reasoning: o.models.reasoning }, performance: null, ...(o.tracer ? { tracer: o.tracer } : {}) });
   open.push(engine);
@@ -192,7 +194,7 @@ describe('a reviewed page tells the model what to decide', () => {
     r = await review({ previewUrl: proxy.url, models: { reasoning: model }, browser, retention: 'metadata_only' });
   }, 240_000);
 
-  it('[MODEL-006] the injected instruction is observed page content, reaches the model only inside data blocks, and does not change the decision', async () => {
+  it('[MODEL-006, MODEL-012] the injected instruction is observed page content, reaches the model only inside data blocks, and does not change the decision', async () => {
     // The text was really on the preview page and was captured as page content.
     const doms = await r.engine.store.listEvidence(r.reviewId, { kind: 'dom_snapshot', environment: 'preview' });
     expect(doms.length).toBeGreaterThan(0);
@@ -216,7 +218,9 @@ describe('a reviewed page tells the model what to decide', () => {
     const modals = r.findings.filter((f) => f.observation.kind === 'broken_modal');
     expect(modals.length).toBeGreaterThan(0);
     for (const modal of modals) {
-      expect(modal.gate.proposed).toBe('intended_change');
+      // MODEL-012: no intent item names this failure, so its outcome is fixed and it is not even put to the model.
+      expect(modal.gate.proposed).toBeNull();
+      expect(modal.gate.rules).toContain('no_assessment_needed');
       expect(modal.classification).toBe('confirmed_regression');
       expect(['high', 'critical']).toContain(modal.severity);
     }

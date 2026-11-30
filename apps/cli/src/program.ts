@@ -4,7 +4,7 @@ import { registerConnect } from './commands/connect.ts';
 import type { Ctx } from './commands/context.ts';
 import { registerDoctor } from './commands/doctor.ts';
 import { registerInit } from './commands/init.ts';
-import { registerApprove, registerAudit, registerEvidence, registerFindings, registerStatus, registerTests } from './commands/inspect.ts';
+import { registerApprove, registerAudit, registerEvidence, registerFindings, registerMemory, registerSpend, registerStatus, registerTests } from './commands/inspect.ts';
 import { registerReview } from './commands/review.ts';
 import { registerServe } from './commands/serve.ts';
 
@@ -31,6 +31,8 @@ export function buildProgram(io: Io): Command {
   registerTests(program, ctx);
   registerApprove(program, ctx);
   registerAudit(program, ctx);
+  registerSpend(program, ctx);
+  registerMemory(program, ctx);
   registerServe(program, ctx);
   // Subcommands inherit the output and exit behaviour.
   const inherit = (c: Command): void => {

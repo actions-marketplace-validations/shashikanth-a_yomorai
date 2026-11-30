@@ -1,7 +1,7 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import type {
   ApiTokenView, AuditRecord, AuditVerifyResponse, AuthProfileView, ConfigResponse, EvidenceView, Finding, FindingDetail, MeResponse, Page,
-  RepositoryDetail, RepositorySummary, ReviewDetail, ReviewSummary, TestCandidate, UsageResponse,
+  MemoryEntry, NoiseCandidate, RepoSettings, RepositoryDetail, RepositorySummary, ReviewDetail, ReviewSummary, SpendView, TestCandidate, UsageResponse,
 } from '@yomorai/schemas';
 import { getBlob, getJson, isApiFailure, repoPath } from './client.ts';
 
@@ -23,7 +23,18 @@ export const keys = {
   auditVerify: ['audit-verify'] as const,
   authProfiles: (r: string) => ['auth-profiles', r] as const,
   tokens: (r: string) => ['tokens', r] as const,
+  reviewSpend: (id: string) => ['review-spend', id] as const,
+  spend: (r: string, period: string, scope: SpendScope) => ['spend', r, period, scope] as const,
+  repoSettings: (r: string) => ['repo-settings', r] as const,
+  memory: (r: string) => ['memory', r] as const,
 };
+
+export type SpendScope = 'repository' | 'installation';
+/** `GET /api/repos/:owner/:repo/memory`: entries with whether each applies now, and proposals awaiting a maintainer (CLASS-014). */
+export interface MemoryResponse {
+  entries: (MemoryEntry & { active: boolean })[];
+  candidates: NoiseCandidate[];
+}
 
 export const useMe = (): UseQueryResult<MeResponse> => useQuery({ queryKey: keys.me, queryFn: ({ signal }) => getJson<MeResponse>('/api/me', signal) });
 export const useRepos = (): UseQueryResult<RepositorySummary[]> => useQuery({ queryKey: keys.repos, queryFn: ({ signal }) => getJson<RepositorySummary[]>('/api/repos', signal) });
@@ -51,6 +62,15 @@ export const useAuthProfiles = (r: string): UseQueryResult<AuthProfileView[]> =>
   useQuery({ queryKey: keys.authProfiles(r), queryFn: ({ signal }) => getJson<AuthProfileView[]>(repoPath(r) + '/auth-profiles', signal) });
 export const useTokens = (r: string, enabled: boolean): UseQueryResult<ApiTokenView[]> =>
   useQuery({ queryKey: keys.tokens(r), queryFn: ({ signal }) => getJson<ApiTokenView[]>(repoPath(r) + '/tokens', signal), enabled });
+
+/** BUDGET-008: spend from the ledger, per review and per repository or installation. */
+export const useReviewSpend = (id: string, refetchMs: number | false = false): UseQueryResult<SpendView> =>
+  useQuery({ queryKey: keys.reviewSpend(id), queryFn: ({ signal }) => getJson<SpendView>('/api/reviews/' + enc(id) + '/spend', signal), refetchInterval: refetchMs });
+export const useSpend = (r: string, period: string, scope: SpendScope): UseQueryResult<SpendView> =>
+  useQuery({ queryKey: keys.spend(r, period, scope), queryFn: ({ signal }) => getJson<SpendView>(repoPath(r) + '/spend?period=' + enc(period) + '&scope=' + scope, signal) });
+export const useRepoSettings = (r: string): UseQueryResult<RepoSettings> =>
+  useQuery({ queryKey: keys.repoSettings(r), queryFn: ({ signal }) => getJson<RepoSettings>(repoPath(r) + '/settings', signal) });
+export const useMemory = (r: string): UseQueryResult<MemoryResponse> => useQuery({ queryKey: keys.memory(r), queryFn: ({ signal }) => getJson<MemoryResponse>(repoPath(r) + '/memory', signal) });
 
 /** Evidence bytes are immutable for a given id, so they are fetched once. A failure (integrity, expiry) is not retried. */
 const contentOptions = { staleTime: Infinity, gcTime: 10 * 60_000, retry: false as const, refetchOnWindowFocus: false as const };

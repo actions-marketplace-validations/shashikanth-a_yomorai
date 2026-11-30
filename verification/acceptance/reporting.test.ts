@@ -159,3 +159,31 @@ describe('dom-accessibility-analysis in reports', () => {
     }
   });
 });
+
+describe('cost footer', () => {
+  const spend = {
+    scope: { kind: 'review' as const, id: 'rev_1', period: null },
+    totals: { totalMicros: 12_345, byCategory: { model: 10_000, browser: 2_345 }, byModel: { '@cf/qwen/qwen3.8-27b': 10_000 }, byStage: { classify: 10_000 }, entries: 4 },
+    byDay: {}, byMonth: {}, modelCalls: [], priceTable: { version: '2026-12-01.1', date: '2026-12-01' }, verified: true,
+    notice: "Estimated cost at the dated price table; the provider's billing is authoritative.",
+  };
+
+  it('[BUDGET-008] off by default: the published comment carries no cost footer, no price table and no estimate notice', async () => {
+    const github = new FakeGitHub();
+    await publisher(github)({ report: sampleReport(), reviewId: 'rev_1', target: sampleReport().target, partial: false });
+    const body = github.commentsOn(sampleReport().target.repository, sampleReport().target.prNumber).at(-1)!.body;
+    expect(body).not.toContain('Estimated cost');
+    expect(body).not.toContain('price table');
+    expect(body).not.toContain('billing is authoritative');
+  });
+
+  it('[BUDGET-008] when a repository enables it, one footer line gives the estimate by category, the price table date and the notice', async () => {
+    const github = new FakeGitHub();
+    await publisher(github)({ report: sampleReport(), reviewId: 'rev_1', target: sampleReport().target, partial: false, spend });
+    // Markdown escapes removed, as a reader sees it.
+    const body = github.commentsOn(sampleReport().target.repository, sampleReport().target.prNumber).at(-1)!.body.replace(/\\(.)/g, '$1');
+    expect(body).toContain('Estimated cost $0.0123 (model $0.0100, browser $0.0023) at price table 2026-12-01.1 (2026-12-01)');
+    expect(body).toContain("the provider's billing is authoritative");
+    expect(activeMarkup(renderComment(sampleReport(), { spend }))).toEqual(activeMarkup(renderComment(sampleReport())));
+  });
+});

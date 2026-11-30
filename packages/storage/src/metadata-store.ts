@@ -1,8 +1,8 @@
-import { PART_NAME, type ApiTokenRecord, type MetadataStore, type Page, type StoredAuthProfile, type UsageSummary } from '@yomorai/core';
+import { PART_NAME, type ApiTokenRecord, type MetadataStore, type Page, type SpendFilter, type StoredAuthProfile, type UsageSummary } from '@yomorai/core';
 import {
-  AuditRecord, Deployment, Environment, EvidenceGap, EvidenceItem, Finding, IntentRecord, RepoConfig, Review, ReviewReport,
-  Scenario, StageName, TestCandidate, UsageEvent, YomoraiError,
-  type AuditInput, type EvidenceKind,
+  AuditRecord, BaselineCacheEntry, DEFAULT_REPO_SETTINGS, Deployment, Environment, EvidenceGap, EvidenceItem, Finding, IntentRecord, MemoryEntry,
+  NoiseCandidate, RepoConfig, RepoSettings, Review, ReviewReport, Scenario, SpendEntry, StageName, TestCandidate, UsageEvent, YomoraiError,
+  type AuditInput, type EvidenceKind, type SpendEntryInput,
 } from '@yomorai/schemas';
 import { canonicalJson, sha256Hex } from '@yomorai/security';
 import { applyMigrations, MIGRATIONS, schemaStatus, type Migration, type SchemaStatus } from './migrations.ts';
@@ -127,6 +127,7 @@ const AUDIT_BACKOFF_CAP_MS = 250;
 const AUDIT_VERIFY_PAGE = 500;
 
 const auditHash = (record: Omit<AuditRecord, 'hash'>): Promise<string> => sha256Hex(record.prevHash + canonicalJson(record));
+const spendHash = (entry: Omit<SpendEntry, 'hash'>): Promise<string> => sha256Hex(entry.prevHash + canonicalJson(entry));
 
 /**
  * Structured metadata over SQLite (STORE-001). Every record is validated with
@@ -140,6 +141,8 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
   private readonly sleep: (ms: number) => Promise<void>;
   /** Serialises audit appends made through this instance. */
   private auditQueue: Promise<unknown> = Promise.resolve();
+  /** Serialises spend appends made through this instance. */
+  private spendQueue: Promise<unknown> = Promise.resolve();
 
   constructor(driver: SqlDriver, options: SqlMetadataStoreOptions) {
     this.db = driver;
@@ -710,6 +713,211 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
 
   async touchApiToken(id: string, atIso: string): Promise<void> {
     await this.db.run('UPDATE api_tokens SET last_used_at = ? WHERE id = ?', [atIso, id]);
+  }
+
+  /* --------------------------------------------------------- spend ledger */
+
+  /**
+   * BUDGET-006: append priced entries, in order, to the hash-chained ledger in one transaction. Like the
+   * audit log, a writer that lost a race for the head retries; the chain never forks.
+   */
+  appendSpend(entries: SpendEntryInput[]): Promise<SpendEntry[]> {
+    if (entries.length === 0) return Promise.resolve([]);
+    const result = this.spendQueue.then(() => this.appendSpendNow(entries));
+    this.spendQueue = result.catch(() => undefined);
+    return result;
+  }
+
+  private async appendSpendNow(inputs: SpendEntryInput[]): Promise<SpendEntry[]> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < AUDIT_APPEND_ATTEMPTS; attempt++) {
+      if (attempt > 0) await this.sleep(Math.min(AUDIT_BACKOFF_CAP_MS, 2 ** (attempt - 1)) * (0.5 + Math.random()));
+      const head = (await this.db.all<{ seq: number; hash: string }>('SELECT seq, hash FROM spend_head WHERE id = 1'))[0];
+      if (!head) throw new YomoraiError('internal', 'spend ledger is not initialised; apply migrations first');
+      let seq = Number(head.seq);
+      let prevHash = head.hash;
+      const entries: SpendEntry[] = [];
+      for (const input of inputs) {
+        const { at, ...rest } = input;
+        seq++;
+        const draft = checkWrite(SpendEntry, { ...rest, seq, id: 'sp_' + seq, at: normIso(at ?? this.nowIso(), 'spend time'), prevHash, hash: '' }, 'spend entry');
+        const { hash: _placeholder, ...body } = draft;
+        const entry: SpendEntry = { ...body, hash: await spendHash(body) };
+        entries.push(entry);
+        prevHash = entry.hash;
+      }
+      const last = entries.at(-1)!;
+      try {
+        const results = await this.db.batch([
+          { sql: 'UPDATE spend_head SET seq = ?, hash = ? WHERE id = 1 AND seq = ? AND hash = ?', params: [last.seq, last.hash, head.seq, head.hash] },
+          ...entries.map((e) => ({
+            sql: `INSERT INTO spend_entries (seq, id, review_id, repository, installation_id, op_id, category, stage, model, cost_micros, at, day, month, doc, prev_hash, hash)
+                  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM spend_head WHERE id = 1 AND seq = ? AND hash = ?)`,
+            params: [e.seq, e.id, e.reviewId, e.repository, e.installationId, e.opId, e.category, e.stage, e.model, e.costMicros, e.at, e.at.slice(0, 10), e.at.slice(0, 7), JSON.stringify(e), e.prevHash, e.hash, last.seq, last.hash],
+          })),
+        ]);
+        if (results[0]?.changes === 1 && results.slice(1).every((r) => r.changes === 1)) return entries;
+        if (results.some((r) => r.changes === 1)) throw new YomoraiError('internal', 'spend ledger head and entries disagree');
+      } catch (error) {
+        if (error instanceof YomoraiError) throw error;
+        lastError = error;
+      }
+    }
+    throw new YomoraiError('internal', 'could not append to the spend ledger: too many concurrent writers', { retryable: true, cause: lastError });
+  }
+
+  /** Entries in ledger order, filtered by review, repository, installation, operation or period (YYYY-MM or YYYY-MM-DD). */
+  async listSpend(filter: SpendFilter): Promise<SpendEntry[]> {
+    const where: string[] = [];
+    const params: SqlValue[] = [];
+    const add = (sql: string, v: SqlValue) => {
+      where.push(sql);
+      params.push(v);
+    };
+    if (filter.reviewId !== undefined) add('review_id = ?', filter.reviewId);
+    if (filter.repository !== undefined) add('repository = ?', filter.repository);
+    if (filter.installationId !== undefined) add('installation_id = ?', filter.installationId);
+    if (filter.opId !== undefined) add('op_id = ?', filter.opId);
+    if (filter.period !== undefined) {
+      if (/^\d{4}-\d{2}$/.test(filter.period)) add('month = ?', filter.period);
+      else if (/^\d{4}-\d{2}-\d{2}$/.test(filter.period)) add('day = ?', filter.period);
+      else throw new YomoraiError('invalid_input', 'period must be YYYY-MM or YYYY-MM-DD');
+    }
+    const rows = await this.db.all<{ doc: string }>(`SELECT doc FROM spend_entries${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY seq LIMIT ?`, [...params, clamp(filter.limit ?? 10_000, 1, 100_000)]);
+    return rows.map((r) => readDoc(SpendEntry, r.doc, 'spend entry'));
+  }
+
+  /** BUDGET-006: recompute the whole chain; a changed, removed or inserted entry breaks it. */
+  async verifySpend(): Promise<{ ok: true; entries: number } | { ok: false; brokenAtSeq: number; reason: string }> {
+    let expected = 1;
+    let prevHash = '';
+    for (;;) {
+      const rows = await this.db.all<{ seq: number; doc: string; prev_hash: string; hash: string; cost_micros: number; review_id: string | null; repository: string; op_id: string }>(
+        'SELECT seq, doc, prev_hash, hash, cost_micros, review_id, repository, op_id FROM spend_entries WHERE seq >= ? ORDER BY seq LIMIT ?', [expected, AUDIT_VERIFY_PAGE]);
+      for (const row of rows) {
+        const seq = Number(row.seq);
+        if (seq !== expected) return { ok: false, brokenAtSeq: expected, reason: `entry ${expected} is missing: deleted` };
+        if (row.prev_hash !== prevHash) return { ok: false, brokenAtSeq: seq, reason: `entry ${seq} does not link to the entry before it` };
+        let doc: unknown;
+        try {
+          doc = JSON.parse(row.doc);
+        } catch {
+          return { ok: false, brokenAtSeq: seq, reason: `entry ${seq} is not valid JSON: modified` };
+        }
+        const parsed = SpendEntry.safeParse(doc);
+        if (!parsed.success) return { ok: false, brokenAtSeq: seq, reason: `entry ${seq} does not match its schema: modified` };
+        const { hash, ...body } = parsed.data;
+        if (hash !== row.hash || (await spendHash(body)) !== hash) return { ok: false, brokenAtSeq: seq, reason: `entry ${seq} does not match its hash: modified` };
+        // The queried columns are copies of the hashed document; a copy that disagrees changes totals.
+        if (Number(row.cost_micros) !== body.costMicros || row.review_id !== body.reviewId || row.repository !== body.repository || row.op_id !== body.opId) {
+          return { ok: false, brokenAtSeq: seq, reason: `entry ${seq} is filed with other values than it holds: modified` };
+        }
+        prevHash = hash;
+        expected++;
+      }
+      if (rows.length < AUDIT_VERIFY_PAGE) break;
+    }
+    const head = (await this.db.all<{ seq: number; hash: string }>('SELECT seq, hash FROM spend_head WHERE id = 1'))[0];
+    if (!head) return { ok: false, brokenAtSeq: expected, reason: 'the spend head is missing: deleted' };
+    if (Number(head.seq) !== expected - 1 || head.hash !== prevHash) return { ok: false, brokenAtSeq: Math.max(1, expected - 1), reason: 'the spend head does not match the newest entry: entries were removed or modified' };
+    return { ok: true, entries: expected - 1 };
+  }
+
+  /* -------------------------------------------------------- baseline cache */
+
+  async putBaselineCache(entry: BaselineCacheEntry): Promise<void> {
+    const e = checkWrite(BaselineCacheEntry, entry, 'baseline cache entry');
+    await this.db.run(
+      `INSERT INTO baseline_cache (key, repository, production_commit, scenario_id, origin_review_id, created_at, expires_at, invalidated_at, doc)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
+       ON CONFLICT (key) DO UPDATE SET production_commit = excluded.production_commit, scenario_id = excluded.scenario_id, origin_review_id = excluded.origin_review_id,
+         created_at = excluded.created_at, expires_at = excluded.expires_at, invalidated_at = NULL, doc = excluded.doc`,
+      [e.key, e.repository, e.productionCommit, e.scenarioId, e.originReviewId, normIso(e.createdAt, 'time'), normIso(e.expiresAt, 'time'), JSON.stringify(e)],
+    );
+  }
+
+  async getBaselineCache(key: string): Promise<BaselineCacheEntry | null> {
+    const rows = await this.db.all<{ doc: string }>('SELECT doc FROM baseline_cache WHERE key = ?', [key]);
+    return rows[0] ? readDoc(BaselineCacheEntry, rows[0].doc, 'baseline cache entry') : null;
+  }
+
+  async invalidateBaselineCache(filter: { key?: string; repository?: string; productionCommitNot?: string; originReviewId?: string }, reason: string): Promise<number> {
+    const where: string[] = ['invalidated_at IS NULL'];
+    const params: SqlValue[] = [];
+    const add = (sql: string, v: SqlValue) => {
+      where.push(sql);
+      params.push(v);
+    };
+    if (filter.key !== undefined) add('key = ?', filter.key);
+    if (filter.repository !== undefined) add('repository = ?', filter.repository);
+    if (filter.productionCommitNot !== undefined) add('production_commit <> ?', filter.productionCommitNot);
+    if (filter.originReviewId !== undefined) add('origin_review_id = ?', filter.originReviewId);
+    if (params.length === 0) throw new YomoraiError('internal', 'refusing to invalidate every cache entry of every repository');
+    const rows = await this.db.all<{ key: string; doc: string }>(`SELECT key, doc FROM baseline_cache WHERE ${where.join(' AND ')}`, params);
+    const at = this.nowIso();
+    for (const row of rows) {
+      const e = readDoc(BaselineCacheEntry, row.doc, 'baseline cache entry');
+      await this.db.run('UPDATE baseline_cache SET invalidated_at = ?, doc = ? WHERE key = ?', [at, JSON.stringify({ ...e, invalidatedAt: at, invalidatedReason: reason }), row.key]);
+    }
+    return rows.length;
+  }
+
+  /** Repository deletion removes its cache entries outright (STORE-006). */
+  async deleteBaselineCache(repository: string): Promise<number> {
+    return (await this.db.run('DELETE FROM baseline_cache WHERE repository = ?', [repository])).changes;
+  }
+
+  /* ---------------------------------------------------------------- memory */
+
+  async putMemoryEntry(entry: MemoryEntry): Promise<void> {
+    const e = checkWrite(MemoryEntry, entry, 'memory entry');
+    await this.db.run(
+      `INSERT INTO memory_entries (id, repository, route, viewport, fingerprint, expires_at, removed_at, doc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET expires_at = excluded.expires_at, removed_at = excluded.removed_at, doc = excluded.doc`,
+      [e.id, e.repository, e.route, e.viewport, e.fingerprint, normIso(e.expiresAt, 'time'), e.removedAt ? normIso(e.removedAt, 'time') : null, JSON.stringify(e)],
+    );
+  }
+
+  async getMemoryEntry(id: string): Promise<MemoryEntry | null> {
+    const rows = await this.db.all<{ doc: string }>('SELECT doc FROM memory_entries WHERE id = ?', [id]);
+    return rows[0] ? readDoc(MemoryEntry, rows[0].doc, 'memory entry') : null;
+  }
+
+  /** Entries of a repository; `activeAt` keeps only those neither removed nor expired at that time. */
+  async listMemoryEntries(repository: string, opts: { activeAt?: string } = {}): Promise<MemoryEntry[]> {
+    const rows = opts.activeAt
+      ? await this.db.all<{ doc: string }>('SELECT doc FROM memory_entries WHERE repository = ? AND removed_at IS NULL AND expires_at > ? ORDER BY id', [repository, normIso(opts.activeAt, 'time')])
+      : await this.db.all<{ doc: string }>('SELECT doc FROM memory_entries WHERE repository = ? ORDER BY id', [repository]);
+    return rows.map((r) => readDoc(MemoryEntry, r.doc, 'memory entry'));
+  }
+
+  async putNoiseCandidate(candidate: NoiseCandidate): Promise<void> {
+    const c = checkWrite(NoiseCandidate, candidate, 'noise candidate');
+    await this.db.run(
+      `INSERT INTO noise_candidates (id, repository, fingerprint, state, doc) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (repository, fingerprint) DO UPDATE SET state = excluded.state, doc = excluded.doc`,
+      [c.id, c.repository, c.fingerprint, c.state, JSON.stringify(c)],
+    );
+  }
+
+  async listNoiseCandidates(repository: string): Promise<NoiseCandidate[]> {
+    const rows = await this.db.all<{ doc: string }>('SELECT doc FROM noise_candidates WHERE repository = ? ORDER BY id', [repository]);
+    return rows.map((r) => readDoc(NoiseCandidate, r.doc, 'noise candidate'));
+  }
+
+  /* --------------------------------------------------- repository settings */
+
+  async getRepoSettings(repository: string): Promise<RepoSettings> {
+    const rows = await this.db.all<{ doc: string }>('SELECT doc FROM repo_settings WHERE repository = ?', [repository]);
+    return rows[0] ? readDoc(RepoSettings, rows[0].doc, 'repository settings') : structuredClone(DEFAULT_REPO_SETTINGS);
+  }
+
+  async putRepoSettings(repository: string, settings: RepoSettings): Promise<void> {
+    const doc = checkWrite(RepoSettings, settings, 'repository settings');
+    await this.db.run(
+      'INSERT INTO repo_settings (repository, doc, updated_at) VALUES (?, ?, ?) ON CONFLICT (repository) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at',
+      [repository, JSON.stringify(doc), this.nowIso()],
+    );
   }
 
   /* --------------------------------------------- host state and stages */

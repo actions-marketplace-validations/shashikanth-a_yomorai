@@ -11,6 +11,9 @@ export function usd(value: number | null | undefined): string {
   return '$' + value.toFixed(digits);
 }
 
+/** Integer micro-dollars (the spend ledger's unit) as US dollars. */
+export const usdMicros = (micros: number | null | undefined): string => (micros === null || micros === undefined ? '—' : usd(micros / 1_000_000));
+
 export const pct = (ratio: number | null | undefined): string => (ratio === null || ratio === undefined ? '—' : Math.round(ratio * 100) + '%');
 
 export function age(iso: string, now: number = Date.now()): string {

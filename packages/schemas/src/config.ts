@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { Id, Origin, Permission, Severity } from './common.ts';
 import { ScenarioStep, ViewportProfile, BUILTIN_VIEWPORTS } from './scenario.ts';
+import { DOCUMENTED_MODELS, effortsFor, modelFamily, structuredModesFor } from './models.ts';
 
 const Glob = z.string().min(1);
 
@@ -163,24 +164,76 @@ export const AnalysisConfig = z.object({
   ]),
 });
 
-export const ModelRole = z.object({
+const ModelRef = {
   provider: z.enum(['workers-ai', 'deepseek', 'openai-compatible']),
   /** Provider model identifier. No default: availability is verified, never assumed (MODEL-002). */
   model: z.string().min(1),
   endpoint: z.url().optional(),
   /** Name of the secret holding the API key. Never the key itself. */
   apiKeySecret: z.string().regex(/^[A-Z][A-Z0-9_]*$/).optional(),
-  maxOutputTokens: z.number().int().min(64).max(32000).default(2000),
+};
+
+/** MODEL-011: a model used only after the role's own model is unavailable or exhausts its retries. */
+export const FallbackModel = z.strictObject(ModelRef);
+export type FallbackModel = z.infer<typeof FallbackModel>;
+
+export const ModelRole = z.object({
+  ...ModelRef,
+  /** Output limit for this role's calls; a call profile's limit takes precedence. */
+  maxOutputTokens: z.number().int().min(64).max(32000).optional(),
+  fallback: FallbackModel.optional(),
 });
 export type ModelRole = z.infer<typeof ModelRole>;
+
+/** MODEL-014: the places a model is called. */
+export const CallSite = z.enum(['intent', 'visual', 'classify', 'draft', 'judge', 'repair', 'fallback']);
+export type CallSite = z.infer<typeof CallSite>;
+
+export const StructuredOutputMode = z.enum(['json_schema', 'json_object', 'none']);
+
+/**
+ * MODEL-014: how one call site calls its model. Every field is optional; what is left out comes from the
+ * defaults, which favour speed (the lowest documented effort, measured output limits).
+ */
+export const CallProfileConfig = z.strictObject({
+  /** Reasoning effort as the model documents it (`none` where it has no reasoning control). */
+  effort: z.string().regex(/^[a-z]+$/).optional(),
+  maxOutputTokens: z.number().int().min(64).max(32000).optional(),
+  temperature: z.number().min(0).max(2).optional(),
+  timeoutMs: z.number().int().min(1000).max(600_000).optional(),
+  /** Attempts after the first for invalid output (MODEL-003) and for an unavailable provider. */
+  retries: z.number().int().min(0).max(3).optional(),
+  structuredOutput: StructuredOutputMode.optional(),
+});
+export type CallProfileConfig = z.infer<typeof CallProfileConfig>;
 
 export const ModelsConfig = z.object({
   visual: ModelRole.optional(),
   reasoning: ModelRole.optional(),
+  /** VERIFY-012: the evaluation judge. Its family must differ from the reasoning model's. */
+  judge: z.strictObject(ModelRef).optional(),
   retention: z.enum(['full', 'metadata_only', 'none']).default('metadata_only'),
   maxRetries: z.number().int().min(0).max(3).default(1),
   /** MODEL-007: independent calls of one role in flight at once. */
   maxConcurrentCalls: z.number().int().min(1).max(8).default(3),
+  /** MODEL-014: per-call-site settings. */
+  profiles: z.partialRecord(CallSite, CallProfileConfig).default({}),
+  /** MODEL-008: what is filled in an image before any vision call, besides configured masks. */
+  redaction: z.strictObject({
+    /** Elements whose pixels are never sent to a model. */
+    selectors: z.array(z.string().min(1)).default(['input[type=password]']),
+    /** Further sensitive patterns (regular expressions) for page text, beside the secret detectors. */
+    patterns: z.array(z.string().min(1)).default([]),
+  }).default({ selectors: ['input[type=password]'], patterns: [] }),
+  /**
+   * MODEL-013: route model requests through this AI Gateway and cache identical requests (Cloudflare).
+   * Requests under retention `none` skip the cache.
+   */
+  gateway: z.strictObject({
+    id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+    /** Seconds; the gateway's minimum is 60. */
+    cacheTtlSeconds: z.number().int().min(60).max(2_592_000).default(3600),
+  }).optional(),
 });
 
 export const RetentionConfig = z.object({
@@ -226,6 +279,14 @@ export const ReportConfig = z.object({
   /** CLASS-005 */
   minCompletenessForHigh: z.number().min(0).max(1).default(0.9),
   minConfidenceForHigh: z.number().min(0).max(1).default(0.7),
+  /** BUDGET-008: add one line with the review's estimated cost to the pull-request comment. Off by default. */
+  costFooter: z.boolean().default(false),
+});
+
+/** STORE-006: reuse of production captures across reviews. */
+export const CacheConfig = z.strictObject({
+  /** Minutes a production capture may be reused while production still reports its commit; 0 turns reuse off. */
+  productionTtlMinutes: z.number().int().min(0).max(240).default(30),
 });
 
 export const RepoConfig = z.strictObject({
@@ -243,6 +304,7 @@ export const RepoConfig = z.strictObject({
   report: ReportConfig.default(ReportConfig.parse({})),
   retention: RetentionConfig.default(RetentionConfig.parse({})),
   budgets: BudgetConfig.default(BudgetConfig.parse({})),
+  cache: CacheConfig.default({ productionTtlMinutes: 30 }),
 }).superRefine((cfg, ctx) => {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: 'custom', path, message });
   const viewports = new Set([...Object.keys(BUILTIN_VIEWPORTS), ...Object.keys(cfg.viewports)]);
@@ -276,6 +338,7 @@ export const RepoConfig = z.strictObject({
     checkRef(['scenarios', i, 'authProfile'], s.authProfile);
     s.viewports?.forEach((v, j) => viewports.has(v) || issue(['scenarios', i, 'viewports', j], `unknown viewport profile "${v}"`));
   });
+  for (const issueOf of modelProfileIssues(cfg.models)) issue(issueOf.path, issueOf.message);
   for (const env of ['production', 'preview'] as const) {
     cfg.environments[env].discovery.forEach((d, i) => {
       if (d.type === 'static' && !cfg.environments[env].origins.includes(new URL(d.url).origin)) {
@@ -286,6 +349,64 @@ export const RepoConfig = z.strictObject({
 });
 export type RepoConfig = z.infer<typeof RepoConfig>;
 export type RepoConfigInput = z.input<typeof RepoConfig>;
+
+type ModelsInput = z.infer<typeof ModelsConfig>;
+
+/** The model a call site uses, or null when none is configured. */
+export function modelForCallSite(models: ModelsInput, site: CallSite): { provider: string; model: string } | null {
+  switch (site) {
+    case 'visual':
+      return models.visual ?? null;
+    case 'judge':
+      return models.judge ?? null;
+    case 'fallback':
+      return models.reasoning?.fallback ?? models.visual?.fallback ?? null;
+    default:
+      return models.reasoning ?? null;
+  }
+}
+
+/**
+ * MODEL-014, MODEL-015, VERIFY-012: settings a model's documentation does not list are errors, never sent
+ * silently; an unverified model may not be configured; the judge's family must differ from the classifier's.
+ */
+export function modelProfileIssues(models: ModelsInput): { path: (string | number)[]; message: string }[] {
+  const out: { path: (string | number)[]; message: string }[] = [];
+  const roles: [string, { model: string } | undefined][] = [
+    ['visual', models.visual], ['reasoning', models.reasoning], ['judge', models.judge],
+    ['visual.fallback', models.visual?.fallback], ['reasoning.fallback', models.reasoning?.fallback],
+  ];
+  for (const [name, role] of roles) {
+    if (!role) continue;
+    const documented = DOCUMENTED_MODELS[role.model];
+    if (documented?.unverified) out.push({ path: ['models', ...name.split('.'), 'model'], message: `model "${role.model}" has not been verified against its documentation and may not be configured yet` });
+    if (name.startsWith('visual') && documented && documented.imageInput !== true) out.push({ path: ['models', ...name.split('.'), 'model'], message: `model "${role.model}" is not documented to accept images` });
+  }
+  for (const site of CallSite.options) {
+    const profile = models.profiles[site];
+    const target = modelForCallSite(models, site);
+    if (!profile || !target) continue;
+    if (profile.effort !== undefined && !effortsFor(target.model).includes(profile.effort)) {
+      out.push({ path: ['models', 'profiles', site, 'effort'], message: `model "${target.model}" documents no reasoning effort "${profile.effort}" (accepted: ${effortsFor(target.model).join(', ')})` });
+    }
+    if (profile.structuredOutput !== undefined && !structuredModesFor(target.model).includes(profile.structuredOutput)) {
+      out.push({ path: ['models', 'profiles', site, 'structuredOutput'], message: `model "${target.model}" documents no structured output "${profile.structuredOutput}"` });
+    }
+  }
+  if (models.judge && models.reasoning && modelFamily(models.judge.model) === modelFamily(models.reasoning.model)) {
+    out.push({ path: ['models', 'judge', 'model'], message: `the judge ("${models.judge.model}") must not be of the classifier's model family (${modelFamily(models.reasoning.model)})` });
+  }
+  return out;
+}
+
+/** Warnings that do not invalidate a configuration; `doctor` and review start report them. */
+export function modelProfileWarnings(models: ModelsInput): string[] {
+  const out: string[] = [];
+  if (models.judge && models.visual && modelFamily(models.judge.model) === modelFamily(models.visual.model)) {
+    out.push(`the judge ("${models.judge.model}") shares the vision describer's model family (${modelFamily(models.visual.model)}); its scores on visual descriptions are advisory only`);
+  }
+  return out;
+}
 
 export interface ConfigIssue {
   path: string;

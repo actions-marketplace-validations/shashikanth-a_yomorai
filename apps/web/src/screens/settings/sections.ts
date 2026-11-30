@@ -1,6 +1,7 @@
 export const SETTINGS_SECTIONS = [
   { id: 'general', title: 'General and triggers', keys: ['triggers', 'report'] },
   { id: 'trust', title: 'Trust and approval', keys: ['trust'] },
+  { id: 'precapture', title: 'Production pre-capture', keys: [] },
   { id: 'environments', title: 'Environments and allowlists', keys: ['environments'] },
   { id: 'routes', title: 'Routes and scenarios', keys: ['routes', 'scenarios', 'viewports', 'defaultViewports'] },
   { id: 'auth', title: 'Authentication profiles', keys: ['authProfiles'] },

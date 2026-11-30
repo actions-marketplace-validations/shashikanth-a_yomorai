@@ -79,7 +79,10 @@ function check(report: ReviewReport, expected: Expected) {
   }
 }
 
-describe('golden evaluation of the sample application', () => {
+// Each review has its own engine, store and pair of servers, so the reviews are
+// independent; they share only the browser provider. They run two at a time
+// (maxConcurrency of the e2e project, VERIFY-014).
+describe.concurrent('golden evaluation of the sample application', () => {
   it('[CLASS-003, INTENT-001, VISUAL-003] an intended visual change is recognised as intended, with its intent reference', async () => {
     const { r, report, expected } = await review('intended-visual');
     check(report, expected);
@@ -146,7 +149,9 @@ describe('golden evaluation of the sample application', () => {
     const f = report.findings.find((x) => x.observation.kind === 'form_submission_failure')!;
     expect(f.observation.previewOnly).toBe(true);
     expect(f.productionEvidence).toEqual([]);
-    expect(f.gate).toMatchObject({ proposed: 'confirmed_regression', decided: 'inconclusive' });
+    // MODEL-012: incomplete evidence fixes the outcome, so the observation is not put to the model at all.
+    expect(f.gate).toMatchObject({ proposed: null, decided: 'inconclusive' });
+    expect(f.gate.rules).toContain('no_assessment_needed');
     expect(f.gate.rules).toContain('preview_only_no_baseline');
     expect(r.production.requests().filter((x) => x.method !== 'GET')).toEqual([]);
     expect(r.preview.requests().some((x) => x.method === 'POST' && x.path === '/api/orders')).toBe(true);

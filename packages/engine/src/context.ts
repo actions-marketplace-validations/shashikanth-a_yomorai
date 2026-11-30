@@ -2,12 +2,13 @@ import type {
   BlobStore, BrowserProvider, Clock, CoordinatorPort, DeploymentProvider, GitHubPort, IdGenerator, MetadataStore, ModelProvider, OpResult,
   PerformanceProvider, ReserveResult, ScopeLimit, SecretStore,
 } from '@yomorai/core';
-import type { Deployment, Environment, PullRequestInfo, RepoConfig, ReviewReport, ReviewTarget, Scenario, Category } from '@yomorai/schemas';
-import type { Logger, Metrics, Tracer } from '@yomorai/telemetry';
+import type { Deployment, Environment, PullRequestInfo, RepoConfig, ReviewReport, ReviewTarget, Scenario, Category, SpendView } from '@yomorai/schemas';
+import type { Logger, Metrics, ScoreExporter, Tracer } from '@yomorai/telemetry';
 
 /** The coordinator as the engine uses it; calls may cross a process boundary. */
 export interface EngineCoordinator extends CoordinatorPort {
-  authorizePublication(reviewId: string): Promise<{ ok: true; sha: string } | { ok: false; reason: string }>;
+  /** `interim`: the report is published while performance measurement still runs (PERF-006); the review is not complete. */
+  authorizePublication(reviewId: string, opts?: { interim?: boolean }): Promise<{ ok: true; sha: string } | { ok: false; reason: string }>;
   complete(reviewId: string, opts?: { partial?: boolean }): Promise<OpResult>;
   setPartial(reviewId: string): Promise<void>;
   awaitHumanAuth(reviewId: string): Promise<OpResult>;
@@ -32,7 +33,11 @@ export interface AuthResolver {
 }
 
 /** Publishes the finished report. GitHub for the Worker; the terminal for the CLI. */
-export type Publisher = (input: { report: ReviewReport; reviewId: string; target: ReviewTarget; partial: boolean }) => Promise<void>;
+/**
+ * `interim`: published while performance measurement is still running (PERF-006). The same check run and
+ * comment are updated by the final publication; an interim publication never concludes the check.
+ */
+export type Publisher = (input: { report: ReviewReport; reviewId: string; target: ReviewTarget; partial: boolean; interim?: boolean; spend?: SpendView }) => Promise<void>;
 
 export interface EngineDeps {
   store: MetadataStore;
@@ -41,7 +46,8 @@ export interface EngineDeps {
   github: GitHubPort | null;
   browser: BrowserProvider;
   performance: PerformanceProvider | null;
-  models: { visual: ModelProvider | null; reasoning: ModelProvider | null };
+  /** MODEL-011: `*Fallback` answer only after the role's own model is unavailable through all its attempts. */
+  models: { visual: ModelProvider | null; reasoning: ModelProvider | null; visualFallback?: ModelProvider | null; reasoningFallback?: ModelProvider | null };
   coordinator: EngineCoordinator;
   ledger: LedgerPort;
   auth: AuthResolver | null;
@@ -53,6 +59,8 @@ export interface EngineDeps {
   logger: Logger;
   metrics?: Metrics;
   tracer?: Tracer;
+  /** VERIFY-013: where a finished review's scores go (the tracing backend), when configured. */
+  scores?: ScoreExporter | null;
   deploymentProviders?: Record<string, DeploymentProvider>;
   installationId: string;
   /** Every configured secret value, for redaction. */
@@ -96,6 +104,8 @@ export interface RunRef {
   stoppedBefore: number | null;
   authChallenge: string | null;
   navigationFailed: boolean;
+  /** STORE-006: this production execution was reused from an earlier capture. */
+  reusedFrom?: { reviewId: string; executionId: string } | null;
 }
 
 export interface ScenarioRuns {

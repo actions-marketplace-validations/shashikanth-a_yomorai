@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest';
+import { completeJson, PLAN_DEFAULTS, resolveProfile, ScriptedModel, withPlanDefaults } from '@yomorai/ai';
+import { decide, gateFixesOutcome } from '@yomorai/core';
+import { modelProfileWarnings, parseRepoConfig, YomoraiError, type RepoConfigInput } from '@yomorai/schemas';
+import { createRedactor } from '@yomorai/security';
+import { z } from 'zod';
+import { redPixels, reviewWithToken } from '../contracts/image-redaction-harness.ts';
+import { classifier, configWith, scriptedReview } from './scripted-review.ts';
+
+const base: RepoConfigInput = {
+  version: 1,
+  environments: {
+    production: { origins: ['https://app.example.com'], discovery: [{ type: 'static', url: 'https://app.example.com' }] },
+    preview: { origins: ['https://preview.example.com'], discovery: [{ type: 'static', url: 'https://preview.example.com' }] },
+  },
+};
+const issuesOf = (models: RepoConfigInput['models']) => {
+  const r = parseRepoConfig({ ...base, models });
+  return r.ok ? [] : r.issues.map((i) => i.path + ': ' + i.message);
+};
+
+describe('model I/O hardening', () => {
+  it('[MODEL-008] crops for visual description have every secret-bearing region filled', async () => {
+    const vision = new ScriptedModel('vision', [(r) => {
+      const text = r.messages.flatMap((m) => m.content).map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+      const ids = [...text.matchAll(/Observation (O-\d+)/g)].map((m) => m[1]!);
+      const refs = [...text.matchAll(/"(ev_[0-9a-z]+)"/g)].map((m) => m[1]!);
+      return JSON.stringify({ descriptions: ids.map((id) => ({ observationId: id, description: 'A banner.', location: 'top', component: null, severityEstimate: 'low', confidence: 0.5, evidenceRefs: refs.slice(0, 1) })) });
+    }]);
+    const outcome = await reviewWithToken(vision);
+    expect(outcome.status).toBe('succeeded');
+    const images = vision.requests.flatMap((r) => r.messages.flatMap((m) => m.content.filter((c) => c.type === 'image')));
+    expect(images.length).toBeGreaterThan(0);
+    for (const i of images) expect(redPixels((i as { data: Uint8Array }).data)).toBe(0);
+  });
+
+  it('[MODEL-009] a classification batch cut off twice is decided without a proposal, recorded as model_output_truncated', async () => {
+    const truncated = { ...classifier(), model: { ...classifier().model, complete: async () => ({ text: '{"proposals": [', model: 'm', usage: { inputTokens: 10, outputTokens: 100 }, finishReason: 'length' as const }) } };
+    const intentOk = new ScriptedModel('m', [JSON.stringify({ summary: 's', items: [], uncertainty: { level: 'low', reasons: [] } })]);
+    const model = { provider: 'scripted', model: 'm', probe: intentOk.probe.bind(intentOk), complete: async (r: Parameters<typeof intentOk.complete>[0]) => (r.system.includes('state what this pull request intends') ? intentOk.complete(r) : truncated.model.complete()) };
+    const { outcome, engine } = await scriptedReview({ models: { reasoning: model } });
+    expect(outcome.status, outcome.reason).toBe('succeeded');
+    const f = outcome.report!.findings.find((x) => x.observation.kind === 'added_control')!;
+    expect(f.classification).toBe('inconclusive');
+    expect(f.gate.rules).toContain('model_output_truncated');
+    const spend = await engine.store.listSpend({ reviewId: outcome.reviewId });
+    expect(spend.filter((e) => e.purpose === 'classify').map((e) => e.status)).toEqual(['truncated', 'truncated']);
+  });
+
+  it('[MODEL-010] a repair retry carries the previous reply and the validation errors, and both calls are recorded', async () => {
+    const m = new ScriptedModel('m', ['{"answer": 1}', '{"answer": "yes"}']);
+    const r = await completeJson({ task: 'classify findings', promptVersion: 'classify-v1', target: { provider: m, profile: { callSite: 'classify', effort: 'none', maxOutputTokens: 100, temperature: 0, structuredOutput: 'json_object', timeoutMs: 1000, retries: 1 } }, request: { system: 's', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }], json: true, maxOutputTokens: 100 }, schema: z.strictObject({ answer: z.string() }), redactor: createRedactor([]), retention: 'metadata_only' });
+    expect(r.value.answer).toBe('yes');
+    const retry = m.requests[1]!.messages;
+    expect(retry.at(-2)).toEqual({ role: 'assistant', content: [{ type: 'text', text: '{"answer": 1}' }] });
+    expect(JSON.stringify(retry.at(-1))).toContain('answer');
+    expect(r.io.attempts).toBe(2);
+  });
+
+  it('[MODEL-011] with the primary unavailable, the fallback answers and the findings and intent name it', async () => {
+    const down = { provider: 'scripted', model: 'primary-m', complete: async (): Promise<never> => { throw new YomoraiError('provider_unavailable', 'down', { retryable: true }); }, probe: async () => ({ reachable: false, modelFound: false, imageInput: false, jsonOutput: false, detail: '' }) };
+    const backup = classifier('backup-m');
+    const { outcome } = await scriptedReview({ models: { reasoning: down }, fallback: backup.model });
+    expect(outcome.status, outcome.reason).toBe('succeeded');
+    expect(outcome.report!.intent!.inferredBy.model).toBe('backup-m');
+    const f = outcome.report!.findings.find((x) => x.observation.kind === 'added_control')!;
+    expect(f.assessment?.model).toBe('backup-m');
+    expect(f.gate.proposed).toBe('unintended_change');
+  });
+
+  it('[MODEL-012] observations whose outcome the gate fixes are not sent, and record no_assessment_needed', async () => {
+    const c = classifier();
+    const { outcome } = await scriptedReview({ models: { reasoning: c.model }, pageError: true });
+    const error = outcome.report!.findings.find((f) => f.observation.deterministicFailure)!;
+    expect(error.classification).toBe('confirmed_regression');
+    expect(error.gate.rules).toContain('no_assessment_needed');
+    expect(c.sent().join('\n')).not.toContain('TypeError: cart is undefined');
+    // The difference a model judges was sent.
+    expect(outcome.report!.findings.find((f) => f.observation.kind === 'added_control')!.gate.proposed).toBe('unintended_change');
+    expect(gateFixesOutcome({ observation: error.observation, intent: outcome.report!.intent, baseline: 'matches_base' })).toBe(true);
+    expect(decide({ observation: error.observation, proposal: null, intent: outcome.report!.intent, evidenceIds: new Set(), baseline: 'matches_base', thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 } }).classification).toBe('confirmed_regression');
+  });
+
+  it('[MODEL-013] calls under a gateway ask for caching with the configured time to live, and none under retention none', async () => {
+    const seen: (object | undefined)[] = [];
+    const m = new ScriptedModel('m', [(r) => (seen.push(r.cache), '{"answer": "yes"}')]);
+    const go = (retention: 'metadata_only' | 'none') => completeJson({ task: 't', promptVersion: 'v', target: { provider: m, profile: { callSite: 'classify', effort: 'none', maxOutputTokens: 50, temperature: 0, structuredOutput: 'json_object', timeoutMs: 1000, retries: 0 } }, request: { system: 's', messages: [], json: true, maxOutputTokens: 50 }, schema: z.strictObject({ answer: z.string() }), redactor: createRedactor([]), retention, cacheTtlSeconds: 3600 });
+    await go('metadata_only');
+    await go('none');
+    expect(seen).toEqual([{ ttlSeconds: 3600 }, { skip: true }]);
+    const r = parseRepoConfig({ ...base, models: { gateway: { id: 'yomorai' } } });
+    expect(r.ok && r.config.models.gateway).toEqual({ id: 'yomorai', cacheTtlSeconds: 3600 });
+    expect(parseRepoConfig({ ...base, models: { gateway: { id: 'yomorai', cacheTtlSeconds: 30 } } }).ok).toBe(false);
+  });
+
+  it('[MODEL-014] a profile setting the model does not document is a configuration error, never sent; defaults favour speed', () => {
+    expect(issuesOf({ reasoning: { provider: 'workers-ai', model: '@cf/zai-org/glm-5.3' }, profiles: { classify: { effort: 'none' } } }).join()).toContain('documents no reasoning effort "none"');
+    expect(issuesOf({ reasoning: { provider: 'deepseek', model: 'deepseek-flash' }, profiles: { intent: { effort: 'high' } } }).join()).toContain('documents no reasoning effort "high"');
+    expect(issuesOf({ reasoning: { provider: 'deepseek', model: 'deepseek-flash' }, profiles: { intent: { structuredOutput: 'json_schema' } } }).join()).toContain('documents no structured output');
+    expect(issuesOf({ reasoning: { provider: 'workers-ai', model: '@cf/zai-org/glm-5.3' }, profiles: { classify: { effort: 'low' } } })).toEqual([]);
+    const r = parseRepoConfig({ ...base, models: { reasoning: { provider: 'workers-ai', model: '@cf/zai-org/glm-5.3' } } });
+    if (!r.ok) throw new Error('invalid');
+    // The lowest documented effort, temperature 0, the schema-constrained format.
+    expect(resolveProfile(r.config.models, 'classify', '@cf/zai-org/glm-5.3')).toMatchObject({ effort: 'low', temperature: 0, structuredOutput: 'json_schema' });
+    expect(resolveProfile(r.config.models, 'visual', '@cf/google/gemma-4-26b-a4b-it')).toMatchObject({ effort: 'none' });
+  });
+
+  it('[MODEL-015] plan defaults: free and paid models per call site, used only when the repository configures none; no gpt-oss', () => {
+    const none = configWith().models;
+    expect(withPlanDefaults(none, 'paid')).toMatchObject({ visual: { model: '@cf/qwen/qwen3.8-27b' }, reasoning: { model: '@cf/zai-org/glm-5.3' }, judge: { model: '@cf/deepseek-ai/deepseek-v4.1-flash-1017' } });
+    expect(withPlanDefaults(none, 'free')).toMatchObject({ visual: { model: '@cf/google/gemma-4-26b-a4b-it' }, reasoning: { model: '@cf/qwen/qwen3.8-27b' }, judge: { model: '@cf/google/gemma-4-26b-a4b-it' } });
+    const own = configWith({ models: { reasoning: { provider: 'deepseek', model: 'deepseek-flash' } } }).models;
+    expect(withPlanDefaults(own, 'paid')).toBe(own);
+    expect(withPlanDefaults(none, null)).toBe(none);
+    expect(JSON.stringify(PLAN_DEFAULTS)).not.toMatch(/gpt-oss/i);
+    // Every default is documented and accepts what its call site needs.
+    for (const plan of ['free', 'paid'] as const) expect(issuesOf(withPlanDefaults(none, plan))).toEqual([]);
+  });
+
+  it("[MODEL-015] a judge of the classifier's family is rejected; the describer's family is accepted with a warning; an unverified model is refused", () => {
+    expect(issuesOf({ reasoning: { provider: 'workers-ai', model: '@cf/qwen/qwen3.8-27b' }, judge: { provider: 'workers-ai', model: '@cf/qwen/qwen3.8-27b' } }).join()).toContain("must not be of the classifier's model family");
+    const free = withPlanDefaults(configWith().models, 'free');
+    expect(issuesOf(free)).toEqual([]);
+    expect(modelProfileWarnings(free).join()).toContain('advisory only');
+    expect(issuesOf({ judge: { provider: 'workers-ai', model: '@cf/thinkingmachines/inkling-2-small' } }).join()).toContain('has not been verified');
+  });
+});

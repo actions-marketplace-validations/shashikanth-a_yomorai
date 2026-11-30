@@ -57,7 +57,7 @@ export interface CoordinatorState {
   /** Delivery ids already processed, with the outcome returned for them. */
   deliveries: Record<string, { at: number; outcome: string }>;
   /** History of publication permits: the SHA published and the PR head at that moment. */
-  publications: { reviewId: string; sha: string; headAtPublication: string; at: string }[];
+  publications: { reviewId: string; sha: string; headAtPublication: string; at: string; interim?: boolean }[];
   /** Transitions that were refused (LIFE-002). */
   rejectedTransitions: { reviewId: string; from: ReviewState; to: ReviewState; at: string; why: string }[];
 }
@@ -568,7 +568,7 @@ export class Coordinator {
    * request's current head. The permit is recorded; only then may the
    * orchestrator call GitHub.
    */
-  authorizePublication(reviewId: string): { ok: true; sha: string } | { ok: false; reason: string } {
+  authorizePublication(reviewId: string, opts: { interim?: boolean } = {}): { ok: true; sha: string } | { ok: false; reason: string } {
     const review = this.state.reviews[reviewId];
     if (!review) return { ok: false, reason: 'not_found' };
     const refuse = (reason: string) => {
@@ -583,7 +583,9 @@ export class Coordinator {
     };
     if (review.state !== 'running') return refuse('review_' + review.state);
     // CLASS-007: nothing is published as a result unless every earlier stage ran or was explicitly skipped.
-    if (review.stages.some((st) => st.stage !== 'publish' && st.status !== 'succeeded' && st.status !== 'skipped')) return refuse('stages_incomplete');
+    // PERF-006: an interim publication may precede the end of performance measurement, and only that.
+    const waiting = (st: Review['stages'][number]) => opts.interim === true && st.stage === 'measure_performance' && (st.status === 'running' || st.status === 'pending');
+    if (review.stages.some((st) => st.stage !== 'publish' && st.status !== 'succeeded' && st.status !== 'skipped' && !waiting(st))) return refuse('stages_incomplete');
     const pr = this.state.prs[String(review.target.prNumber)]!;
     if (pr.headSha !== review.target.headSha) {
       // Defence in depth: supersession normally got here first.
@@ -596,13 +598,13 @@ export class Coordinator {
       this.changed();
       return refuse('not_authorized');
     }
-    this.state.publications.push({ reviewId, sha: review.target.headSha, headAtPublication: pr.headSha, at: iso(this.clock.now()) });
+    this.state.publications.push({ reviewId, sha: review.target.headSha, headAtPublication: pr.headSha, at: iso(this.clock.now()), ...(opts.interim ? { interim: true } : {}) });
     this.audit({
       actor: { type: 'system', id: 'orchestrator' },
       action: 'result_published',
       target: { repository: this.state.repository, prNumber: review.target.prNumber, sha: review.target.headSha, reviewId },
       outcome: 'success',
-      reason: 'publication_authorized',
+      reason: opts.interim ? 'interim_publication_authorized' : 'publication_authorized',
     });
     this.changed();
     return { ok: true, sha: review.target.headSha };
@@ -612,7 +614,8 @@ export class Coordinator {
   complete(reviewId: string, opts: { partial?: boolean } = {}): OpResult {
     const review = this.state.reviews[reviewId];
     if (!review) return { ok: false, reason: 'not_found' };
-    if (!this.state.publications.some((p) => p.reviewId === reviewId)) return { ok: false, reason: 'not_published' };
+    // An interim publication (PERF-006) does not finish a review; only the final one does.
+    if (!this.state.publications.some((p) => p.reviewId === reviewId && !p.interim)) return { ok: false, reason: 'not_published' };
     if (!this.transition(review, 'succeeded', 'completed')) return { ok: false, reason: 'illegal_transition' };
     review.partial = opts.partial ?? review.partial;
     this.audit({

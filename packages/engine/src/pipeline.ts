@@ -1,12 +1,12 @@
-import { describeVisual, inferIntent, proposeClassifications, type CallHooks, type ModelIoRecord, type TaskContext, type VisualItem } from '@yomorai/ai';
+import { describeVisual, inferIntent, MEASURED_OUTPUT_TOKENS, proposeClassifications, resolveProfile, type CallHooks, type ModelIoRecord, type TaskContext, type VisualItem } from '@yomorai/ai';
 import { compareAxe, compareAxTree, compareDom, compareFocusOrder, matchNodes } from '@yomorai/analysis-dom';
 import { comparePerformance } from '@yomorai/analysis-perf';
 import { compareRuntime, compareSteps } from '@yomorai/analysis-runtime';
 import { collectMasks, compareVisual, compareVisualWith, type CompareVisualInput } from '@yomorai/analysis-visual';
 import { persistExecution } from '@yomorai/browser';
 import {
-  buildFinding, conclude, costOf, decide, DEFAULT_PRICES, runStage, scopesFor, skipStage, usageEvents, validVisualDescriptions, type StageHost,
-  type UsageLine,
+  assertPriced, buildFinding, conclude, decide, DEFAULT_PRICES, gateFixesOutcome, meterMicros, modelCallEstimateMicros, modelCallMicros, priceBook, readSpendView, runStage, settleOperation, scopesFor, skipStage,
+  usageEvents, validVisualDescriptions, type StageHost, type StageResult, type UsageLine,
 } from '@yomorai/core';
 import { discoverDeployment } from '@yomorai/deployments';
 import { analyzePullRequest, matchRoutePath, routesFromSitemap } from '@yomorai/intent';
@@ -14,16 +14,19 @@ import { applyGuardedStep, countsAsPartial, deriveFromPage, equivalence, limitDe
 import {
   AxeResult, AxTree, DomSnapshot, FocusOrder, RuntimeEvents, StepOutcomes, YomoraiError, type ClassificationProposal, type Deployment,
   type Environment, type EvidenceGap, type EvidenceKind, type Finding, type IntentRecord, type Observation, type PerfComparison,
-  type PerfMeasurement, type ReviewReport, type Scenario, type StageName, type VisualDescription, type Category,
+  type PerfMeasurement, type ReviewReport, type Scenario, type SpendEntry, type SpendEntryInput, type SpendStatus, type StageName, type VisualDescription, type Category,
 } from '@yomorai/schemas';
 import { createRedactor, sha256Hex, utf8 } from '@yomorai/security';
 import { expiryFor, readVerified } from '@yomorai/storage';
-import { noopTracer, stableSpanId, type Span } from '@yomorai/telemetry';
+import { noopTracer, scoreRecords, stableSpanId, type Score, type Span } from '@yomorai/telemetry';
 import { ALL_CATEGORIES, DEFAULT_EXECUTION_POOL, type EngineDeps, type ReviewInput, type RunRef, type ScenarioRuns } from './context.ts';
 import { chooseDerived, derivationPlan } from './derive.ts';
 import { derivedIds, Semaphore } from './pool.ts';
 import { aggregateObservations } from './aggregate.ts';
+import { matchMemory, proposeNoiseCandidates } from './memory.ts';
+import { baselineCacheKey, cacheEntryFor, productionCommitNow, reuseBaseline } from './baseline-cache.ts';
 import { cropPng } from './crop.ts';
+import { sensitiveBoxes } from './redact-image.ts';
 import { attemptMeasurement, performanceStatus, type PerfStageSummary } from './perf.ts';
 
 /**
@@ -53,6 +56,11 @@ export interface ReviewOutcome {
 export interface RunOptions {
   until?: StageName;
   batch?: { scenarios: Scenario[]; generation: string };
+  /**
+   * PERF-006: run only the performance measurement (after the deployments are known), as its own durable
+   * step beside the browser work. Without this, a whole-review run starts it in the background.
+   */
+  performance?: true;
 }
 
 interface DeploymentsResult {
@@ -64,6 +72,8 @@ interface DeploymentsResult {
 const dec = new TextDecoder();
 const MAX_VISUAL_ITEMS = 8;
 const EXECUTION_BUDGET_SECONDS = 90;
+/** Evidence one execution may store, for its reservation. */
+const EXECUTION_STORAGE_BYTES = 50_000_000;
 
 export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunOptions = {}): Promise<ReviewOutcome> {
   const { config, reviewId, target } = input;
@@ -100,60 +110,101 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
   /* --------------------------------------------------------------- budget */
 
   const scopes = () => scopesFor({ reviewId, repository: target.repository, installationId: deps.installationId, nowMs: deps.clock.now(), budgets: config.budgets });
+  /** BUDGET-007: the dated price table every cost of this review is computed from. */
+  const book = priceBook(config.budgets.prices ?? null);
+  const entryBase = { reviewId, repository: target.repository, installationId: deps.installationId, priceTableVersion: book.version };
+  const reserveMicros = async (opId: string, micros: number, what: string) => {
+    const r = await deps.ledger.reserve({ opId, reviewId, amountUsd: Math.max(1, micros) / 1_000_000, scopes: scopes() });
+    if (!r.ok) throw new YomoraiError('budget_exhausted', 'The ' + r.scope.split(':')[0] + ' budget cannot cover ' + what + ' (needs up to $' + r.requestedUsd.toFixed(4) + ', $' + r.remainingUsd.toFixed(4) + ' left).');
+  };
+  /** BUDGET-006: the ledger entries of an operation, then its settlement with exactly their sum. */
+  const settleWith = (opId: string, entries: SpendEntryInput[]): Promise<number> => settleOperation(deps, opId, entries);
+  const METER_CATEGORY = { browser_seconds: 'browser', perf_runner_seconds: 'performance_runner', storage_bytes: 'storage' } as const;
+  /** A metered non-model quantity as a priced ledger entry (BUDGET-006, BUDGET-007). */
+  const meterEntry = (opId: string, stage: StageName | null, line: UsageLine, status: SpendStatus): SpendEntryInput => {
+    const category = METER_CATEGORY[line.meter as keyof typeof METER_CATEGORY];
+    const quantity = line.meter === 'storage_bytes' ? { unit: 'bytes' as const, amount: Math.round(line.quantity) } : { unit: 'ms' as const, amount: Math.round(line.quantity * 1000) };
+    return {
+      ...entryBase, opId, category, stage, purpose: line.meter, provider: line.subject, model: null, effort: null, tokens: null, quantity,
+      latencyMs: quantity.unit === 'ms' ? quantity.amount : null, status, cached: false, costMicros: meterMicros(book, category, quantity.amount), profile: null,
+    };
+  };
   /**
-   * BUDGET-002/003: reserve the estimated maximum, run, settle with what was used.
+   * BUDGET-002/003/006: reserve the estimated maximum, run, record what was used in the spend ledger and
+   * settle with exactly the sum of those entries.
    * LIFE-014: an operation is keyed by stable identifiers (review, stage, scenario, environment, pass,
    * batch), never by a counter, so a retried stage reserves and settles each operation under the key its
    * first attempt used: a reservation the first attempt left open is settled by the retry, not held twice.
    */
-  async function metered<T>(name: string, estimateUsd: number, run: () => Promise<{ value: T; lines: UsageLine[] }>): Promise<T> {
+  async function metered<T>(name: string, stage: StageName | null, estimateMicros: number, run: () => Promise<{ value: T; lines: UsageLine[] }>): Promise<T> {
     const opId = reviewId + ':' + name;
-    const reserved = await deps.ledger.reserve({ opId, reviewId, amountUsd: estimateUsd, scopes: scopes() });
-    if (!reserved.ok) {
-      throw new YomoraiError('budget_exhausted', 'The ' + reserved.scope.split(':')[0] + ' budget cannot cover ' + name + ' (needs up to $' + reserved.requestedUsd.toFixed(4) + ', $' + reserved.remainingUsd.toFixed(4) + ' left).');
-    }
+    await reserveMicros(opId, estimateMicros, name);
+    let outcome: { value: T; lines: UsageLine[] };
     try {
-      const { value, lines } = await run();
-      await addUsage(lines);
-      await deps.ledger.settle(opId, lines.reduce((sum, l) => sum + costOf(prices, l.meter, l.subject, l.quantity), 0));
-      return value;
+      outcome = await run();
     } catch (error) {
-      await deps.ledger.settle(opId, 0);
+      // What a failed operation used is not known here; it is recorded at zero, with its status.
+      await settleWith(opId, [{ ...entryBase, opId, category: name.startsWith('perf:') ? 'performance_runner' : 'browser', stage, purpose: name.split(':')[0]!, provider: 'unknown', model: null, effort: null, tokens: null, quantity: null, latencyMs: null, status: 'error', cached: false, costMicros: 0, profile: null }]);
       throw error;
     }
+    const lines = outcome.lines.filter((l) => l.quantity > 0);
+    await addUsage(lines);
+    await settleWith(opId, lines.map((l) => meterEntry(opId, stage, l, 'ok')));
+    return outcome.value;
   }
-  /** Hooks for one model operation (`intent`, `classify:b2`, ...); each try of the call (MODEL-003) is reserved on its own. */
-  const modelHooks = (name: string): CallHooks => {
+  /** Stored evidence written outside a browser execution is metered on its own (BUDGET-006). */
+  const meterStorage = (key: string, stage: StageName | null, bytes: number) =>
+    metered('storage:' + key, stage, meterMicros(book, 'storage', bytes), async () => ({ value: undefined, lines: [{ meter: 'storage_bytes' as const, subject: 'evidence', quantity: bytes }] }));
+
+  /**
+   * Hooks for one model operation (`intent`, `classify:b2`, ...); each attempt (MODEL-003, MODEL-009) is
+   * reserved on its own, priced from the table, and recorded as a ledger entry with its tokens, profile,
+   * latency, status and cache use. An unpriced model is refused before any call (BUDGET-007).
+   */
+  const modelHooks = (name: string, stage: StageName): CallHooks => {
     let tries = 0;
     return {
       reserve: async (e) => {
         const opId = reviewId + ':model:' + name + ':' + ++tries;
-        const amountUsd = costOf(prices, 'model_input_tokens', e.model, e.inputTokens) + costOf(prices, 'model_output_tokens', e.model, e.outputTokens);
-        const r = await deps.ledger.reserve({ opId, reviewId, amountUsd, scopes: scopes() });
-        if (!r.ok) throw new YomoraiError('budget_exhausted', 'The ' + r.scope.split(':')[0] + ' budget cannot cover a model call.');
+        await reserveMicros(opId, modelCallEstimateMicros(book, e.provider, e.model, e.inputTokens, e.outputTokens), 'a model call');
         return opId;
       },
       settle: async (opId, u) => {
         if (!opId) return;
-        await addUsage([{ meter: 'model_input_tokens', subject: u.model, quantity: u.inputTokens }, { meter: 'model_output_tokens', subject: u.model, quantity: u.outputTokens }]);
-        await deps.ledger.settle(opId, costOf(prices, 'model_input_tokens', u.model, u.inputTokens) + costOf(prices, 'model_output_tokens', u.model, u.outputTokens));
+        const tokens = { input: u.usage.inputTokens, cachedInput: u.usage.cachedInputTokens, output: u.usage.outputTokens, reasoning: u.usage.reasoningTokens };
+        await addUsage([{ meter: 'model_input_tokens', subject: u.model, quantity: u.usage.inputTokens }, { meter: 'model_output_tokens', subject: u.model, quantity: u.usage.outputTokens }]);
+        return settleWith(opId, [{
+          ...entryBase, opId, category: 'model', stage, purpose: u.callSite, provider: u.provider, model: u.model, effort: u.profile.effort, tokens, quantity: null,
+          latencyMs: u.latencyMs, status: u.status, cached: u.cached, costMicros: modelCallMicros(assertPriced(book, u.provider, u.model), tokens), profile: u.profile,
+        }]);
       },
     };
   };
-  const taskContext = (provider: NonNullable<EngineDeps['models']['reasoning']>, role: 'visual' | 'reasoning', name: string, span?: Span): TaskContext => ({
-    provider,
-    redactor,
-    maxRetries: config.models.maxRetries,
-    retention: config.models.retention,
-    maxOutputTokens: config.models[role]?.maxOutputTokens ?? 2000,
-    hooks: modelHooks(name),
-    span,
-  });
+  /** MODEL-014: the profile of a call site; MODEL-011: the role's fallback model, if any. */
+  const taskContext = (provider: NonNullable<EngineDeps['models']['reasoning']>, site: 'intent' | 'visual' | 'classify', name: string, stage: StageName, span?: Span): TaskContext => {
+    const role = site === 'visual' ? config.models.visual : config.models.reasoning;
+    const fallback = site === 'visual' ? deps.models.visualFallback : deps.models.reasoningFallback;
+    return {
+      provider,
+      redactor,
+      maxRetries: config.models.maxRetries,
+      retention: config.models.retention,
+      maxOutputTokens: role?.maxOutputTokens ?? MEASURED_OUTPUT_TOKENS[site].limit,
+      profile: resolveProfile(config.models, site, provider.model, role),
+      repair: resolveProfile(config.models, 'repair', provider.model, role),
+      fallback: fallback ? { provider: fallback, profile: resolveProfile(config.models, 'fallback', fallback.model, null) } : null,
+      ...(config.models.gateway ? { cacheTtlSeconds: config.models.gateway.cacheTtlSeconds } : {}),
+      hooks: modelHooks(name, stage),
+      span,
+    };
+  };
 
   /* ------------------------------------------------------------- evidence */
 
   const expiresAt = (kind: EvidenceKind) => expiryFor(kind, config.retention, deps.clock.now());
-  const evidenceIds = async () => new Set((await deps.store.listEvidence(reviewId)).map((e) => e.id));
+  /** STORE-006: evidence of reused production captures belongs to the originating review but counts here too. */
+  const reusedEvidence = new Set<string>();
+  const evidenceIds = async () => new Set([...(await deps.store.listEvidence(reviewId)).map((e) => e.id), ...reusedEvidence]);
   const bytesOf = async (evidenceId: string | undefined): Promise<Uint8Array | null> => {
     if (!evidenceId) return null;
     const item = await deps.store.getEvidence(evidenceId);
@@ -163,6 +214,14 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
   const jsonOf = async <T>(evidenceId: string | undefined, parse: (v: unknown) => T): Promise<T | null> => {
     const b = await bytesOf(evidenceId);
     return b ? parse(JSON.parse(dec.decode(b))) : null;
+  };
+  /** The DOM snapshot among an observation's evidence ids, if it has one. */
+  const domOf = async (evidence: string[]): Promise<DomSnapshot | null> => {
+    for (const id of evidence) {
+      const item = await deps.store.getEvidence(id);
+      if (item?.kind === 'dom_snapshot') return jsonOf(id, (v) => DomSnapshot.parse(v));
+    }
+    return null;
   };
   async function storeJson(kind: EvidenceKind, value: unknown, meta: { environment: Environment; route: string; viewport: string; scenarioId: string; checkpoint: string; deployment: Deployment; contentType?: string; bytes?: Uint8Array; ids?: { next(prefix: string): string } }): Promise<string> {
     const data = meta.bytes ?? utf8(JSON.stringify(redactor.redactValue(value)));
@@ -195,7 +254,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       },
       expiresAt: expiresAt(kind),
     });
-    await addUsage([{ meter: 'storage_bytes', subject: 'evidence', quantity: data.byteLength }]);
+    await meterStorage(id, kind === 'diff_mask' ? 'compare' : kind === 'lighthouse' ? 'measure_performance' : null, data.byteLength);
     return id;
   }
   const saveModelIo = async (io: ModelIoRecord[], d: DeploymentsResult) => {
@@ -227,9 +286,10 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     const profileId = profileFor(scenario, environment, config);
     const auth = profileId && deps.auth ? await deps.auth.stateFor({ reviewId, repository: target.repository, environment, profileId, baseUrl: deployment.url, executionId }) : null;
     const span = opts.span?.child('browser: ' + scenario.name + ' (' + environment + ')', { type: 'tool', input: { scenario: scenario.id, viewport: scenario.viewport, environment, pass: opts.pass } });
-    const estimate = costOf(prices, 'browser_seconds', deps.browser.name, EXECUTION_BUDGET_SECONDS);
+    // The reservation covers the browser time and the evidence the execution stores.
+    const estimate = meterMicros(book, 'browser', EXECUTION_BUDGET_SECONDS * 1000) + meterMicros(book, 'storage', EXECUTION_STORAGE_BYTES);
     try {
-      const result = await metered('browser:' + opts.key, estimate, async () => {
+      const { result, persisted } = await metered('browser:' + opts.key, environment === 'preview' ? 'execute_preview' : 'execute_production', estimate, async () => {
         const r = await deps.browser.execute({
           executionId,
           environment,
@@ -250,18 +310,20 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           signal: opts.signal,
           span,
         });
-        return { value: r, lines: [{ meter: 'browser_seconds' as const, subject: r.browserProvider, quantity: r.browserSeconds }] };
+        const stored = await persistExecution({
+          result: r,
+          provenance: { reviewId, repository: target.repository, prNumber: target.prNumber, commitSha: deployment.sha ?? (environment === 'preview' ? target.headSha : target.baseSha), deploymentId: deployment.deploymentId, route: scenario.route, viewport: scenario.viewport, pass: opts.pass, attempt: opts.attempt },
+          blobs: deps.blobs,
+          store: deps.store,
+          ids,
+          redactor,
+          expiresAt,
+        });
+        return {
+          value: { result: r, persisted: stored },
+          lines: [{ meter: 'browser_seconds' as const, subject: r.browserProvider, quantity: r.browserSeconds }, { meter: 'storage_bytes' as const, subject: 'evidence', quantity: stored.bytes }],
+        };
       });
-      const persisted = await persistExecution({
-        result,
-        provenance: { reviewId, repository: target.repository, prNumber: target.prNumber, commitSha: deployment.sha ?? (environment === 'preview' ? target.headSha : target.baseSha), deploymentId: deployment.deploymentId, route: scenario.route, viewport: scenario.viewport, pass: opts.pass, attempt: opts.attempt },
-        blobs: deps.blobs,
-        store: deps.store,
-        ids,
-        redactor,
-        expiresAt,
-      });
-      await addUsage([{ meter: 'storage_bytes', subject: 'evidence', quantity: persisted.bytes }]);
       for (const b of result.blocked) {
         await deps.store.appendAudit({
           actor: { type: 'system', id: 'browser' },
@@ -394,11 +456,27 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       const can = runnableIn(run.scenario, 'production', config, { isFork: input.isFork });
       if (!can.run) return { run: { ...run, scenario: { ...run.scenario, status: can.status, notes: [...run.scenario.notes, can.reason] }, skipped: { ...run.skipped, production: { status: can.status, reason: can.reason } } }, gaps: [] };
       const stopBefore = run.scenario.productionStopBefore;
+      // STORE-006: the two passes are reused, or remembered, as a pair: pass 2 is reused only after pass 1
+      // was, and remembered only after pass 1 was, so self-variance always compares one capture's passes.
+      let pairCached = false;
       const pass = (n: number) => {
         const key = execKey(run.scenario, 'production', n);
-        return launch('execute_production', key, ctx, (seed, signal) => execute(run.scenario, 'production', d, { pass: n, attempt: ctx.attempt, stopBefore, guardPreview: false, key, seed, signal, span: ctx.span }));
+        return launch('execute_production', key, ctx, async (seed, signal) => {
+          // STORE-006: an identical capture of the same production commit may be reused; anything else runs.
+          const cacheKey = n === 1 || pairCached ? await productionCacheKey(run, n, d) : null;
+          const reused = cacheKey && (n === 1 || firstReused) ? await reuseProduction(cacheKey, d, n) : null;
+          if (reused) {
+            pairCached = true;
+            return reused;
+          }
+          const out = await execute(run.scenario, 'production', d, { pass: n, attempt: ctx.attempt, stopBefore, guardPreview: false, key, seed, signal, span: ctx.span });
+          if (cacheKey) pairCached = await rememberProduction(cacheKey, run, n, d, out);
+          return out;
+        });
       };
+      let firstReused = false;
       const first = await pass(1);
+      firstReused = Boolean(first.ref.reusedFrom);
       let second: RunRef | null = null;
       if (wants('visual') && !first.ref.navigationFailed) second = (await pass(2)).ref;
       const same = equivalence(
@@ -407,12 +485,70 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       );
       // SCEN-002: a route that only exists in preview, or runs that are not equivalent, are not compared.
       const status: Scenario['status'] = first.ref.navigationFailed || !same.comparable ? 'preview_only' : run.scenario.status === 'planned' ? 'compared' : run.scenario.status;
-      const notes = !same.comparable ? [...run.scenario.notes, 'not compared: ' + same.reason] : first.ref.navigationFailed ? [...run.scenario.notes, 'not compared: the route could not be opened in production'] : run.scenario.notes;
+      const reusedNote = first.ref.reusedFrom ? ['production reused from review ' + first.ref.reusedFrom.reviewId + ' (execution ' + first.ref.reusedFrom.executionId + ')'] : [];
+      const notes = !same.comparable ? [...run.scenario.notes, 'not compared: ' + same.reason] : first.ref.navigationFailed ? [...run.scenario.notes, 'not compared: the route could not be opened in production'] : [...run.scenario.notes, ...reusedNote];
       return { run: { ...run, scenario: { ...run.scenario, status, notes }, production: status === 'preview_only' ? null : first.ref, productionSecond: status === 'preview_only' ? null : second }, gaps: first.gaps };
     })();
     productions.set(run.scenario.id, promise);
     promise.catch(() => productions.delete(run.scenario.id));
     return promise;
+  }
+
+  /* ------------------------------------------------------ baseline cache */
+
+  const cacheTtlMs = config.cache.productionTtlMinutes * 60_000;
+  /** STORE-006: the cache key of a production pass, or null when reuse cannot apply. */
+  async function productionCacheKey(run: ScenarioRuns, pass: number, d: DeploymentsResult): Promise<string | null> {
+    if (cacheTtlMs <= 0 || !d.production.sha || !run.preview) return null;
+    const profileId = profileFor(run.scenario, 'production', config);
+    let authProfile = 'none';
+    if (profileId) {
+      const stored = await deps.store.getAuthProfile(target.repository, 'production', profileId);
+      authProfile = profileId + '@' + (stored ? stored.keyVersion + ':' + stored.updatedAt : 'missing');
+    }
+    return baselineCacheKey({
+      repository: target.repository,
+      productionCommit: d.production.sha,
+      scenario: run.scenario,
+      viewport: profiles[run.scenario.viewport]!,
+      browserVersion: run.preview.browserVersion,
+      authProfile,
+      analysis: config.analysis,
+      pass,
+    });
+  }
+  /** A verified cache hit as this review's execution of the pass, recorded with where it came from. */
+  async function reuseProduction(key: string, d: DeploymentsResult, pass: number): Promise<ExecOut | null> {
+    const r = await reuseBaseline({ store: deps.store, blobs: deps.blobs, fetch: deps.fetch, nowMs: deps.clock.now(), repository: target.repository, production: d.production, buildIdPath: config.environments.production.readiness.buildIdPath }, key);
+    if ('miss' in r) {
+      if (r.miss !== 'not_found') log.info('baseline_cache_miss', { reason: r.miss, pass });
+      return null;
+    }
+    const out = r.hit.run as unknown as ExecOut;
+    await deps.store.appendAudit({
+      actor: { type: 'system', id: 'orchestrator' },
+      action: 'production_baseline_reused',
+      target: { repository: target.repository, prNumber: target.prNumber, sha: target.headSha, reviewId, executionId: r.hit.originExecutionId, subject: 'from review ' + r.hit.originReviewId + ' at production ' + r.hit.productionCommit },
+      outcome: 'success',
+      reason: 'cache_hit',
+    });
+    return { ...out, ref: { ...out.ref, reusedFrom: { reviewId: r.hit.originReviewId, executionId: r.hit.originExecutionId } } };
+  }
+  /**
+   * A complete capture becomes reusable, if production still reports the commit it was discovered at (a
+   * deploy during the capture would file it under the wrong commit); a partial one invalidates whatever the
+   * key held. Returns whether it was remembered.
+   */
+  async function rememberProduction(key: string, run: ScenarioRuns, pass: number, d: DeploymentsResult, out: ExecOut): Promise<boolean> {
+    const { dom: _inMemory, ...record } = out;
+    const entry = await cacheEntryFor({ store: deps.store, key, repository: target.repository, productionCommit: d.production.sha!, scenarioId: run.scenario.id, pass, originReviewId: reviewId, run: record as never, nowMs: deps.clock.now(), ttlMs: cacheTtlMs });
+    const still = entry ? (await productionCommitNow(deps.fetch, d.production.url, config.environments.production.readiness.buildIdPath)) === d.production.sha : false;
+    if (entry && still) {
+      await deps.store.putBaselineCache(entry);
+      return true;
+    }
+    await deps.store.invalidateBaselineCache({ key }, entry ? 'production_changed_during_capture' : 'partial_capture');
+    return false;
   }
 
   /** One scenario's deterministic comparison (stage 6's result for it). */
@@ -588,16 +724,267 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     });
   }
 
+  /* ---------------------------------------------------------- performance */
+
+  const perfRoutes = config.routes.include.filter((r) => r.performance).slice(0, config.budgets.limits.maxPerformanceRoutes);
+  const perfSkipReason = !wants('performance') ? 'not requested' : perfRoutes.length === 0 ? 'no routes are configured for performance measurement' : !deps.performance ? 'no performance provider is configured' : null;
+  type PerfResult = { comparisons: PerfComparison[]; observations: Observation[]; failed: string | null; okRuns?: number; errors?: string[] };
+  type PerfStop = { stopped: { status: 'stopped'; reason: string } | { status: 'failed'; code: string; message: string } };
+  let perfTask: Promise<StageResult<PerfResult>> | null = null;
+  let perfSettled: StageResult<PerfResult> | null = null;
+
+  /**
+   * PERF-005/PERF-006: Lighthouse through its own provider, in its own stage, which may run beside the
+   * browser stages. PERF-003 is unchanged: within each route and form factor, runs alternate between the
+   * environments.
+   */
+  function measurePerformance(d: DeploymentsResult): Promise<StageResult<PerfResult>> {
+    perfTask ??= runStage<PerfResult>(host, reviewId, 'measure_performance', async ({ span }) => {
+      const provider = deps.performance!;
+      const comparisons: PerfComparison[] = [];
+      const perfObservations: Observation[] = [];
+      const summary: PerfStageSummary = { okRuns: 0, errors: [] };
+      const runsPerEnv = config.analysis.performance.runs;
+      for (const route of perfRoutes) {
+        for (const formFactor of ['desktop', 'mobile'] as const) {
+          const measured: Record<Environment, PerfMeasurement | null> = { production: null, preview: null };
+          const tool = span?.child('lighthouse ' + route.path + ' (' + formFactor + ')', { type: 'tool', input: { route: route.path, formFactor, runs: runsPerEnv } });
+          // PERF-003: runs alternate between the environments so that drift affects both alike.
+          for (let i = 0; i < runsPerEnv; i++) {
+            for (const environment of ['production', 'preview'] as const) {
+              const url = d[environment].url.replace(/\/+$/, '') + route.path;
+              const one = await metered('perf:' + route.path + ':' + formFactor + ':' + environment + ':' + i, 'measure_performance', meterMicros(book, 'performance_runner', 90_000), async () => {
+                const t0 = deps.clock.now();
+                const tried = await attemptMeasurement(provider, { url, formFactor, runs: 1, ...(route.interactionForInp ? { interaction: route.interactionForInp } : {}), signal: halted.signal });
+                summary.okRuns += tried.okRuns;
+                summary.errors.push(...tried.errors);
+                for (const message of tried.errors) log.warn('performance_run_failed', { route: route.path, environment, message });
+                return { value: tried.measurement, lines: [{ meter: 'perf_runner_seconds' as const, subject: provider.name, quantity: (deps.clock.now() - t0) / 1000 }] };
+              });
+              if (one) measured[environment] = measured[environment] ? { ...measured[environment]!, runs: [...measured[environment]!.runs, ...one.runs.map((r) => ({ ...r, index: i }))] } : { ...one, runs: one.runs.map((r) => ({ ...r, index: i })) };
+            }
+          }
+          const meta = { route: route.path, viewport: formFactor, scenarioId: 'perf', checkpoint: 'lighthouse-' + formFactor };
+          const ids = {
+            productionEvidence: measured.production ? [await storeJson('lighthouse', measured.production, { ...meta, environment: 'production', deployment: d.production })] : [],
+            previewEvidence: measured.preview ? [await storeJson('lighthouse', measured.preview, { ...meta, environment: 'preview', deployment: d.preview })] : [],
+          };
+          const r = comparePerformance({ production: measured.production, preview: measured.preview, route: route.path, thresholds: config.analysis.performance.thresholds, context: meta, evidence: ids, idPrefix: 'obs-perf-' + route.path.replace(/[^a-z0-9]+/gi, '-') + '-' + formFactor });
+          tool?.end({ output: { verdicts: r.comparison.metrics.map((m) => m.metric + ':' + m.verdict) } });
+          comparisons.push(r.comparison);
+          perfObservations.push(...r.observations.filter((o) => o.kind !== 'perf_improvement'));
+        }
+      }
+      const status = performanceStatus(provider.name, summary);
+      return { comparisons, observations: perfObservations.map((o, i) => ({ ...o, id: 'OP-' + String(i + 1).padStart(3, '0') })), failed: status.status === 'failed' ? status.reason ?? null : null, okRuns: summary.okRuns, errors: summary.errors };
+    });
+    perfTask.then((r) => void (perfSettled = r), () => {});
+    return perfTask;
+  }
+  const noPerformance: PerfResult = { comparisons: [], observations: [], failed: null };
+
+  /** The performance result if it is ready, null while it is still running (PERF-006). */
+  async function performanceNow(d: DeploymentsResult): Promise<PerfResult | PerfStop | null> {
+    if (perfSkipReason) {
+      await skipStage(host, reviewId, 'measure_performance', perfSkipReason);
+      return noPerformance;
+    }
+    const stored = await deps.store.get(reviewId, 'measure_performance');
+    if (stored) return (stored.value as { skipped?: boolean }).skipped ? noPerformance : (stored.value as PerfResult);
+    // A host that runs one stage per call measures here when asked to; otherwise its own step does.
+    if (opts.until === 'measure_performance' && !perfTask) measurePerformance(d);
+    if (opts.until === 'measure_performance' && perfTask) perfSettled = await perfTask;
+    if (!perfSettled) return null;
+    return perfSettled.status === 'succeeded' ? perfSettled.value : { stopped: perfSettled };
+  }
+
+  /** Waits for the measurement started by this call; a step-per-stage host finds it stored, or not yet. */
+  async function performanceArrival(d: DeploymentsResult): Promise<PerfResult | PerfStop | null> {
+    if (perfTask) await perfTask;
+    return performanceNow(d);
+  }
+
+  /* -------------------------------------------------------- classification */
+
+  /**
+   * A model proposes, the gate decides (CLASS-003). Findings are numbered from `firstId`, so performance
+   * findings that arrive after the others continue the same sequence.
+   */
+  async function classifyObservations(list: Observation[], ctx: { name: string; firstId: number; span?: Span; intent: IntentRecord; descriptions: VisualDescription[]; baseline: ReviewReport['baseline']; d: DeploymentsResult }): Promise<{ findings: Finding[]; unassessed: number }> {
+    const proposals = new Map<string, ClassificationProposal>();
+    const reasons = new Map<string, NonNullable<Parameters<typeof decide>[0]['noAssessmentReason']>>();
+    let source: { model: string; promptVersion: string } | null = null;
+    let unassessed = 0;
+    // CLASS-014: maintainer-created memory that applies to these observations.
+    const memory = await memoryMatches(list);
+    // MODEL-012: observations whose outcome the gate fixes whatever a model says are not sent.
+    const ask = list.filter((o) => {
+      const fixed = gateFixesOutcome({ observation: o, intent: ctx.intent, baseline: ctx.baseline, memory: memory.get(o.id) ?? null });
+      if (fixed) reasons.set(o.id, 'no_assessment_needed');
+      return !fixed;
+    });
+    if (deps.models.reasoning && ask.length) {
+      try {
+        // MODEL-007: batches run concurrently up to the per-role bound, each reserved and recorded on its own.
+        const r = await proposeClassifications(taskContext(deps.models.reasoning, 'classify', ctx.name, 'classify', ctx.span), { observations: ask, intent: ctx.intent, visual: ctx.descriptions }, { concurrency: config.models.maxConcurrentCalls, hooksFor: (batch) => modelHooks(ctx.name + ':b' + batch, 'classify') });
+        await saveModelIo(r.io, ctx.d);
+        for (const p of r.proposals) proposals.set(p.observationId, p);
+        for (const [id, reason] of Object.entries(r.failures)) reasons.set(id, reason);
+        unassessed = r.failedObservationIds.length;
+        const last = r.io.at(-1);
+        source = last ? { model: last.model, promptVersion: last.promptVersion } : { model: deps.models.reasoning.model, promptVersion: 'classify-v1' };
+      } catch (error) {
+        if (!(error instanceof YomoraiError) || error.code !== 'model_unavailable') throw error;
+        unassessed = ask.length;
+      }
+    } else if (!deps.models.reasoning) unassessed = ask.length;
+
+    const known = await evidenceIds();
+    const observationIds = new Set(list.map((o) => o.id));
+    const byObservation = new Map(ctx.descriptions.map((v) => [v.observationId, v]));
+    const findings = list.map((observation, i) => {
+      const proposal = proposals.get(observation.id) ?? null;
+      const reason = reasons.get(observation.id);
+      const decision = decide({ observation, proposal, intent: ctx.intent, evidenceIds: known, observationIds, baseline: ctx.baseline, thresholds: config.report, pullRequest: input.pr, ...(reason ? { noAssessmentReason: reason } : {}), memory: memory.get(observation.id) ?? null });
+      const gate = ctx.span?.child('gate ' + observation.id, { type: 'guardrail', input: { proposed: proposal?.classification ?? null, kind: observation.kind } });
+      gate?.end({ output: { decided: decision.classification, severity: decision.severity, rules: decision.rules } });
+      return buildFinding({ id: 'F-' + String(ctx.firstId + i).padStart(3, '0'), observation, decision, originalProposal: proposal, visualDescription: byObservation.get(observation.id) ?? null, source: source ?? (byObservation.has(observation.id) && deps.models.visual ? { model: deps.models.visual.model, promptVersion: 'visual-v1' } : null) });
+    });
+    return { findings, unassessed };
+  }
+
+  /** CLASS-014: active memory entries matching observations, by observation id. */
+  async function memoryMatches(list: Observation[]): Promise<Map<string, { id: string; createdBy: string; expiresAt: string }>> {
+    return matchMemory(await deps.store.listMemoryEntries(target.repository, { activeAt: new Date(deps.clock.now()).toISOString() }), list);
+  }
+
+  /** CLASS-014: proposals from the repository's last six finished reviews (this one included). */
+  async function proposeFromHistory(): Promise<void> {
+    const recent = (await deps.store.listReviews({ repository: target.repository, limit: 12 })).items.filter((r) => r.state === 'succeeded' || r.id === reviewId).slice(0, 6);
+    const withFindings = await Promise.all(recent.map(async (r) => ({ reviewId: r.id, findings: await deps.store.listFindings(r.id) })));
+    await proposeNoiseCandidates(deps.store, { repository: target.repository, recent: withFindings, nowMs: deps.clock.now(), idFor: (fp) => 'nc_' + fp.slice(0, 16) });
+  }
+
+  /** Performance findings, classified once and recorded, whenever the measurement arrives (PERF-006). */
+  async function performanceFindings(perf: PerfResult, before: number, d: DeploymentsResult): Promise<{ findings: Finding[]; unassessed: number }> {
+    if (!perf.observations.length) return { findings: [], unassessed: 0 };
+    const stored = await deps.store.getPart?.(reviewId, 'classify', 'performance');
+    if (stored) return stored.value as { findings: Finding[]; unassessed: number };
+    const intent = (await deps.store.get(reviewId, 'analyze_intent'))?.value as { intent: IntentRecord } | undefined;
+    const r = await classifyObservations(perf.observations, { name: 'classify:perf', firstId: before + 1, intent: intent!.intent, descriptions: [], baseline: d.baseline, d });
+    await deps.store.putPart?.(reviewId, 'classify', 'performance', r);
+    return r;
+  }
+
+  /* --------------------------------------------------------------- report */
+
+  interface ReportInput {
+    d: DeploymentsResult;
+    intent: IntentRecord;
+    runs: ScenarioRuns[];
+    omitted: Scenario[];
+    gaps: EvidenceGap[];
+    ignored: ReviewReport['ignoredRuntimeEvents'];
+    masked: ReviewReport['maskedRegions'];
+    findings: Finding[];
+    unassessed: number;
+    notes: (string | null)[];
+    testCandidates: number;
+  }
+
+  /** The report, with performance pending (null) or measured; stored as the review's current report. */
+  async function buildReport(r: ReportInput, perf: PerfResult | null, perfPart: { findings: Finding[]; unassessed: number } | null): Promise<ReviewReport> {
+    const findings = [...r.findings, ...(perfPart?.findings ?? [])];
+    const unassessed = r.unassessed + (perfPart?.unassessed ?? 0);
+    // SCEN-010: routes the pull request does not affect, and derived scenarios beyond the per-route limit, are
+    // listed with their reason; they are scoping by design and do not make the review partial. Scenarios
+    // left out by the scenario limit do.
+    const leftOut = r.omitted.filter(countsAsPartial);
+    const skippedScenarios = r.runs.filter((x) => !x.preview || !x.production).length + leftOut.length;
+    const gapCount = r.gaps.length;
+    const partialReasons: string[] = r.notes.filter((n): n is string => Boolean(n));
+    if (unassessed && deps.models.reasoning) partialReasons.push(unassessed + ' difference(s) were decided without a model assessment');
+    const notCompared = r.runs.filter((x) => !x.preview || !x.production).length;
+    if (notCompared) partialReasons.push(notCompared + ' scenario(s) did not run in both environments');
+    // Source files of the application changed, yet nothing was compared: that is not a clean result.
+    if (!r.runs.some((x) => x.preview && x.production) && r.intent.affectedComponents.length > 0) partialReasons.push('application files changed but no scenario could be compared; configure routes or scenarios for them');
+    const partial = partialReasons.length > 0 || gapCount > 0 || skippedScenarios > 0;
+    if (gapCount) partialReasons.push(gapCount + ' piece(s) of evidence could not be captured');
+    if (leftOut.length) partialReasons.push(leftOut.length + ' scenario(s) were left out by the scenario limit');
+    // BUDGET-006: the review's cost is the sum of its ledger entries (an estimate at the dated price table).
+    const spent = (await deps.store.listSpend({ reviewId })).reduce((n, e) => n + e.costMicros, 0) / 1_000_000;
+    const categories: ReviewReport['categories'] = {};
+    for (const c of ALL_CATEGORIES) {
+      if (!wants(c)) categories[c] = { status: 'not_requested' };
+      else if (c === 'performance') categories[c] = perfSkipReason ? { status: 'skipped', reason: !deps.performance ? 'no performance provider is configured' : perfSkipReason } : perf === null ? { status: 'pending', reason: 'performance measurement is still running' } : performanceStatus(deps.performance!.name, { okRuns: perf.okRuns ?? 0, errors: perf.errors ?? [] });
+      else categories[c] = { status: r.runs.some((x) => x.preview && x.production) ? (gapCount ? 'partial' : 'completed') : 'partial', ...(r.runs.some((x) => x.preview && x.production) ? {} : { reason: 'no scenario ran in both environments' }) };
+    }
+    const report: ReviewReport = {
+      reviewId,
+      target,
+      generatedAt: new Date(deps.clock.now()).toISOString(),
+      deployments: [r.d.production, r.d.preview],
+      baseline: r.d.baseline,
+      intent: r.intent,
+      scenarios: [...r.runs.map((x) => x.scenario), ...r.omitted],
+      findings,
+      evidenceGaps: r.gaps,
+      performance: perf?.comparisons ?? [],
+      categories,
+      ignoredRuntimeEvents: r.ignored,
+      maskedRegions: r.masked,
+      testCandidates: r.testCandidates,
+      partial,
+      partialReasons: [...new Set(partialReasons)],
+      conclusion: conclude(findings, { failOn: config.report.failOn, partial }),
+      costUsd: spent,
+    };
+    if (perfPart?.findings.length) await deps.store.saveFindings(reviewId, findings);
+    await deps.store.saveGaps(reviewId, report.evidenceGaps);
+    await deps.store.saveReport(report);
+    if (partial) await deps.coordinator.setPartial(reviewId);
+    return report;
+  }
+
+  /** Publishes with the coordinator's permit (LIFE-007, GH-003). Returns why it did not, or null. */
+  async function publishReport(report: ReviewReport, interim: boolean): Promise<{ status: 'stopped'; reason: string } | null> {
+    const cp = await deps.coordinator.checkpoint(reviewId);
+    if (cp.action !== 'continue') return { status: 'stopped', reason: cp.reason };
+    const started = await deps.coordinator.stageStarted(reviewId, 'publish');
+    if (!started.run && started.reason !== 'already_completed') return { status: 'stopped', reason: started.reason };
+    const permit = await deps.coordinator.authorizePublication(reviewId, interim ? { interim: true } : undefined);
+    if (!permit.ok) {
+      await deps.coordinator.stageFinished(reviewId, 'publish', { status: 'skipped', message: 'not published: ' + permit.reason });
+      return { status: 'stopped', reason: permit.reason };
+    }
+    // BUDGET-008: the comment's cost footer, only when the repository turned it on.
+    const spend = config.report.costFooter ? await readSpendView(deps.store, { kind: 'review', id: reviewId, period: null }, book) : null;
+    await deps.publish({ report, reviewId, target, partial: report.partial, ...(interim ? { interim: true } : {}), ...(spend ? { spend } : {}) });
+    return null;
+  }
+
   /* =============================================================== stages */
 
   try {
+    // BUDGET-007: a configured model without a price never runs; the review says so before anything starts.
+    for (const m of [deps.models.visual, deps.models.reasoning, deps.models.visualFallback, deps.models.reasoningFallback]) {
+      if (!m) continue;
+      try {
+        assertPriced(book, m.provider, m.model);
+      } catch (error) {
+        const e = error as YomoraiError;
+        log.warn('unpriced_operation', { model: m.model });
+        await deps.coordinator.fail(reviewId, { code: e.code, message: e.message, stage: null });
+        return finish({ status: 'failed', code: e.code, message: e.message });
+      }
+    }
     // MODEL-007: intent inference needs only the pull request and the known routes, so it starts beside
     // deployment discovery. With sitemap discovery the known routes come from the preview, so it waits.
     type IntentCall = { ok: true; r: Awaited<ReturnType<typeof inferIntent>> } | { ok: false; error: unknown };
     let earlyIntent: Promise<IntentCall> | null = null;
     if (deps.models.reasoning && !config.routes.discover.includes('sitemap') && opts.until !== 'discover_deployments' && !opts.batch && !(await deps.store.get(reviewId, 'analyze_intent'))) {
       const first = analyzePullRequest({ pr: input.pr, files: input.files, routesConfig: config.routes });
-      earlyIntent = inferIntent(taskContext(deps.models.reasoning, 'reasoning', 'intent', root), {
+      earlyIntent = inferIntent(taskContext(deps.models.reasoning, 'intent', 'intent', 'analyze_intent', root), {
         pr: input.pr,
         knownRoutes: knownRoutes(config, first.routes.map((r) => r.path)).map((k) => k.path),
         directRoutes: first.intent.affectedRoutes.filter((x) => x.impact === 'direct').map((x) => x.path),
@@ -625,8 +1012,19 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       return result;
     });
     if (s1.status !== 'succeeded') return finish(s1);
+    if (opts.performance) {
+      // PERF-006: the performance step of a host that runs stages as separate steps.
+      if (perfSkipReason) {
+        await skipStage(host, reviewId, 'measure_performance', perfSkipReason);
+        return pause();
+      }
+      const r = await measurePerformance(s1.value);
+      return r.status === 'succeeded' ? pause() : finish(r);
+    }
     if (opts.until === 'discover_deployments') return pause();
     const d = s1.value;
+    // PERF-006: measurement starts as soon as both deployments are known and runs beside the browser stages.
+    if (!perfSkipReason && !opts.until && !opts.batch) void measurePerformance(d);
     if (input.deployments) await deps.store.saveDeployments(reviewId, [d.production, d.preview]);
 
     // 2. Intent
@@ -649,7 +1047,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           const early = earlyIntent ? await earlyIntent : null;
           earlyIntent = null;
           if (early && !early.ok) throw early.error;
-          const r = early?.ok ? early.r : await inferIntent(taskContext(deps.models.reasoning, 'reasoning', 'intent', span), {
+          const r = early?.ok ? early.r : await inferIntent(taskContext(deps.models.reasoning, 'intent', 'intent', 'analyze_intent', span), {
             pr: input.pr,
             knownRoutes: known.map((k) => k.path),
             directRoutes: first.intent.affectedRoutes.filter((x) => x.impact === 'direct').map((x) => x.path),
@@ -658,7 +1056,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           analysis = analyzePullRequest({ pr: input.pr, files: input.files, routesConfig: config.routes, modelOutput: r.value, model: { model: r.io.model, promptVersion: r.io.promptVersion }, ...(sitemapPaths ? { sitemapPaths } : {}) });
         } catch (error) {
           // MODEL-003: an unusable reply leaves the deterministic record, with its higher uncertainty.
-          if (!(error instanceof YomoraiError) || (error.code !== 'invalid_model_output' && error.code !== 'model_unavailable')) throw error;
+          if (!(error instanceof YomoraiError) || !['invalid_model_output', 'model_unavailable', 'model_output_truncated', 'model_refused'].includes(error.code)) throw error;
           note = 'intent was not assessed by a model: ' + error.code;
         }
       }
@@ -749,6 +1147,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     if (s5.status !== 'succeeded') return finish(s5);
     if (opts.until === 'execute_production') return pause();
     const runs = s5.value.runs;
+    for (const r of runs) for (const ref of [r.production, r.productionSecond]) if (ref?.reusedFrom) for (const id of Object.values(ref.index)) reusedEvidence.add(id);
 
     // 6. Deterministic comparison, assembled in scenario order whatever order the comparisons finished in.
     const s6 = await runStage<{ observations: Observation[]; gaps: EvidenceGap[]; ignored: ReviewReport['ignoredRuntimeEvents']; masked: ReviewReport['maskedRegions']; diffMasks: Record<string, string> }>(host, reviewId, 'compare', async () => {
@@ -765,58 +1164,13 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     if (s6.status !== 'succeeded') return finish(s6);
     if (opts.until === 'compare') return pause();
 
-    // 7. Performance (separate provider, PERF-005)
-    const perfRoutes = config.routes.include.filter((r) => r.performance).slice(0, config.budgets.limits.maxPerformanceRoutes);
-    let perf: { comparisons: PerfComparison[]; observations: Observation[]; failed: string | null; okRuns?: number; errors?: string[] } = { comparisons: [], observations: [], failed: null };
-    if (!wants('performance') || perfRoutes.length === 0 || !deps.performance) {
-      await skipStage(host, reviewId, 'measure_performance', !wants('performance') ? 'not requested' : perfRoutes.length === 0 ? 'no routes are configured for performance measurement' : 'no performance provider is configured');
-    } else {
-      const provider = deps.performance;
-      const s7 = await runStage<typeof perf>(host, reviewId, 'measure_performance', async ({ span }) => {
-        const comparisons: PerfComparison[] = [];
-        const observations: Observation[] = [];
-        const summary: PerfStageSummary = { okRuns: 0, errors: [] };
-        const runsPerEnv = config.analysis.performance.runs;
-        for (const route of perfRoutes) {
-          for (const formFactor of ['desktop', 'mobile'] as const) {
-            const measured: Record<Environment, PerfMeasurement | null> = { production: null, preview: null };
-            const tool = span?.child('lighthouse ' + route.path + ' (' + formFactor + ')', { type: 'tool', input: { route: route.path, formFactor, runs: runsPerEnv } });
-            // PERF-003: runs alternate between the environments so that drift affects both alike.
-            for (let i = 0; i < runsPerEnv; i++) {
-              for (const environment of ['production', 'preview'] as const) {
-                const url = d[environment].url.replace(/\/+$/, '') + route.path;
-                const one = await metered('perf:' + route.path + ':' + formFactor + ':' + environment + ':' + i, costOf(prices, 'perf_runner_seconds', provider.name, 90), async () => {
-                  const t0 = deps.clock.now();
-                  const tried = await attemptMeasurement(provider, { url, formFactor, runs: 1, ...(route.interactionForInp ? { interaction: route.interactionForInp } : {}) });
-                  summary.okRuns += tried.okRuns;
-                  summary.errors.push(...tried.errors);
-                  for (const message of tried.errors) log.warn('performance_run_failed', { route: route.path, environment, message });
-                  const m = tried.measurement;
-                  return { value: m, lines: [{ meter: 'perf_runner_seconds' as const, subject: provider.name, quantity: (deps.clock.now() - t0) / 1000 }] };
-                });
-                if (one) measured[environment] = measured[environment] ? { ...measured[environment]!, runs: [...measured[environment]!.runs, ...one.runs.map((r) => ({ ...r, index: i }))] } : { ...one, runs: one.runs.map((r) => ({ ...r, index: i })) };
-              }
-            }
-            const meta = { route: route.path, viewport: formFactor, scenarioId: 'perf', checkpoint: 'lighthouse-' + formFactor };
-            const ids = {
-              productionEvidence: measured.production ? [await storeJson('lighthouse', measured.production, { ...meta, environment: 'production', deployment: d.production })] : [],
-              previewEvidence: measured.preview ? [await storeJson('lighthouse', measured.preview, { ...meta, environment: 'preview', deployment: d.preview })] : [],
-            };
-            const r = comparePerformance({ production: measured.production, preview: measured.preview, route: route.path, thresholds: config.analysis.performance.thresholds, context: meta, evidence: ids, idPrefix: 'obs-perf-' + route.path.replace(/[^a-z0-9]+/gi, '-') + '-' + formFactor });
-            tool?.end({ output: { verdicts: r.comparison.metrics.map((m) => m.metric + ':' + m.verdict) } });
-            comparisons.push(r.comparison);
-            observations.push(...r.observations.filter((o) => o.kind !== 'perf_improvement'));
-          }
-        }
-        const status = performanceStatus(provider.name, summary);
-        return { comparisons, observations: observations.map((o, i) => ({ ...o, id: 'OP-' + String(i + 1).padStart(3, '0') })), failed: status.status === 'failed' ? status.reason ?? null : null, okRuns: summary.okRuns, errors: summary.errors };
-      });
-      if (s7.status === 'succeeded') perf = s7.value;
-      else if (s7.status === 'stopped') return finish(s7);
-      else return finish(s7);
-    }
+    // 7. Performance. It started beside the browser stages (PERF-006); a result that is not ready yet is
+    //    published as pending, and the report is updated when it arrives.
+    const perfNow = await performanceNow(d);
+    if (perfNow && 'stopped' in perfNow) return finish(perfNow.stopped);
+    let perf: PerfResult | null = perfNow;
     if (opts.until === 'measure_performance') return pause();
-    const observations = [...s6.value.observations, ...perf.observations];
+    const observations = s6.value.observations;
 
     // 8. Visual description (a model describes; it does not judge, VISUAL-004)
     let descriptions: VisualDescription[] = [];
@@ -828,29 +1182,41 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       const model = deps.models.visual;
       const s8 = await runStage<{ descriptions: VisualDescription[]; rejected: number; note: string | null }>(host, reviewId, 'describe_visual', async ({ span }) => {
         const items: VisualItem[] = [];
+        const notRedactable: string[] = [];
         for (const o of visualObs) {
           const [prodId, prevId] = [o.productionEvidence[0], o.previewEvidence[0]];
           const prevPng = await bytesOf(prevId);
           if (!prevId || !prevPng) continue;
           const prodPng = await bytesOf(prodId);
           const scale = profiles[o.viewport]?.deviceScaleFactor ?? 1;
+          // MODEL-008: masked, selector-matched and secret-bearing regions are filled before any pixel is
+          // sent; an image whose regions cannot be determined from its own DOM snapshot is not sent.
+          const fills = async (evidence: string[]) => sensitiveBoxes(await domOf(evidence), config, redactor);
+          const prevFill = await fills(o.previewEvidence);
+          const prodFill = prodId && prodPng ? await fills(o.productionEvidence) : [];
+          if (prevFill === null || prodFill === null) {
+            notRedactable.push(o.id);
+            log.warn('image_not_redactable', { observationId: o.id });
+            continue;
+          }
           items.push({
             observation: o,
-            production: prodId && prodPng ? { evidenceId: prodId, png: cropPng(prodPng, o.region!, scale) } : null,
-            preview: { evidenceId: prevId, png: cropPng(prevPng, o.region!, scale) },
+            production: prodId && prodPng ? { evidenceId: prodId, png: cropPng(prodPng, o.region!, scale, { fill: prodFill }) } : null,
+            preview: { evidenceId: prevId, png: cropPng(prevPng, o.region!, scale, { fill: prevFill }) },
             diff: null,
           });
         }
-        if (!items.length) return { descriptions: [], rejected: 0, note: null };
+        const skippedNote = notRedactable.length ? notRedactable.length + ' visual difference(s) were not described: image_not_redactable' : null;
+        if (!items.length) return { descriptions: [], rejected: 0, note: skippedNote };
         try {
-          const r = await describeVisual(taskContext(model, 'visual', 'visual', span), items);
+          const r = await describeVisual(taskContext(model, 'visual', 'visual', 'describe_visual', span), items);
           await saveModelIo([r.io], d);
           // VISUAL-005: a description may cite only evidence that exists for this review.
           const checked = validVisualDescriptions(r.value, new Set(items.map((i) => i.observation.id)), await evidenceIds());
           for (const x of checked.rejected) log.warn('invalid_model_output', { stage: 'describe_visual', reason: x.reason, observationId: x.description.observationId });
-          return { descriptions: checked.valid, rejected: checked.rejected.length, note: null };
+          return { descriptions: checked.valid, rejected: checked.rejected.length, note: skippedNote };
         } catch (error) {
-          if (!(error instanceof YomoraiError) || (error.code !== 'invalid_model_output' && error.code !== 'model_unavailable')) throw error;
+          if (!(error instanceof YomoraiError) || !['invalid_model_output', 'model_unavailable', 'model_output_truncated', 'model_refused'].includes(error.code)) throw error;
           // The deterministic visual results stand on their own (MODEL-002).
           return { descriptions: [], rejected: 0, note: 'visual differences were not described by a model: ' + error.code };
         }
@@ -864,36 +1230,9 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
 
     // 9. Classification: a model proposes, the gate decides (CLASS-003)
     const s9 = await runStage<{ findings: Finding[]; unassessed: number }>(host, reviewId, 'classify', async ({ span }) => {
-      const proposals = new Map<string, ClassificationProposal>();
-      let source: { model: string; promptVersion: string } | null = null;
-      let unassessed = 0;
-      if (deps.models.reasoning && observations.length) {
-        try {
-          // MODEL-007: batches run concurrently up to the per-role bound, each reserved and recorded on its own.
-          const r = await proposeClassifications(taskContext(deps.models.reasoning, 'reasoning', 'classify', span), { observations, intent, visual: descriptions }, { concurrency: config.models.maxConcurrentCalls, hooksFor: (batch) => modelHooks('classify:b' + batch) });
-          await saveModelIo(r.io, d);
-          for (const p of r.proposals) proposals.set(p.observationId, p);
-          unassessed = r.failedObservationIds.length;
-          const last = r.io.at(-1);
-          source = last ? { model: last.model, promptVersion: last.promptVersion } : { model: deps.models.reasoning.model, promptVersion: 'classify-v1' };
-        } catch (error) {
-          if (!(error instanceof YomoraiError) || error.code !== 'model_unavailable') throw error;
-          unassessed = observations.length;
-        }
-      } else unassessed = observations.length;
-
-      const known = await evidenceIds();
-      const observationIds = new Set(observations.map((o) => o.id));
-      const byObservation = new Map(descriptions.map((v) => [v.observationId, v]));
-      const findings = observations.map((observation, i) => {
-        const proposal = proposals.get(observation.id) ?? null;
-        const decision = decide({ observation, proposal, intent, evidenceIds: known, observationIds, baseline: d.baseline, thresholds: config.report, pullRequest: input.pr });
-        const gate = span?.child('gate ' + observation.id, { type: 'guardrail', input: { proposed: proposal?.classification ?? null, kind: observation.kind } });
-        gate?.end({ output: { decided: decision.classification, severity: decision.severity, rules: decision.rules } });
-        return buildFinding({ id: 'F-' + String(i + 1).padStart(3, '0'), observation, decision, originalProposal: proposal, visualDescription: byObservation.get(observation.id) ?? null, source: source ?? (byObservation.has(observation.id) && deps.models.visual ? { model: deps.models.visual.model, promptVersion: 'visual-v1' } : null) });
-      });
-      await deps.store.saveFindings(reviewId, findings);
-      return { findings, unassessed };
+      const r = await classifyObservations(observations, { name: 'classify', firstId: 1, span, intent, descriptions, baseline: d.baseline, d });
+      await deps.store.saveFindings(reviewId, r.findings);
+      return r;
     });
     if (s9.status !== 'succeeded') return finish(s9);
     if (opts.until === 'classify') return pause();
@@ -917,75 +1256,44 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     if (opts.until === 'generate_tests') return pause();
 
     // 11. Report
+    const reportInput = { d, intent, runs, omitted: s4.value.omitted, gaps: s6.value.gaps, ignored: s6.value.ignored, masked: s6.value.masked, findings, unassessed: s9.value.unassessed, notes: [s2.value.note, visualNote], testCandidates };
     const s11 = await runStage<ReviewReport>(host, reviewId, 'report', async () => {
-      // SCEN-010: routes the pull request does not affect, and derived scenarios beyond the per-route limit, are
-      // listed with their reason; they are scoping by design and do not make the review partial. Scenarios
-      // left out by the scenario limit do.
-      const leftOut = s4.value.omitted.filter(countsAsPartial);
-      const skippedScenarios = runs.filter((r) => !r.preview || !r.production).length + leftOut.length;
-      const gapCount = s6.value.gaps.length;
-      const partialReasons: string[] = [];
-      if (s2.value.note) partialReasons.push(s2.value.note);
-      if (visualNote) partialReasons.push(visualNote);
-      if (s9.value.unassessed && deps.models.reasoning) partialReasons.push(s9.value.unassessed + ' difference(s) were decided without a model assessment');
-      const notCompared = runs.filter((r) => !r.preview || !r.production).length;
-      if (notCompared) partialReasons.push(notCompared + ' scenario(s) did not run in both environments');
-      // Source files of the application changed, yet nothing was compared: that is not a clean result.
-      if (!runs.some((r) => r.preview && r.production) && intent.affectedComponents.length > 0) partialReasons.push('application files changed but no scenario could be compared; configure routes or scenarios for them');
-      const partial = partialReasons.length > 0 || gapCount > 0 || skippedScenarios > 0;
-      if (gapCount) partialReasons.push(gapCount + ' piece(s) of evidence could not be captured');
-      if (leftOut.length) partialReasons.push(leftOut.length + ' scenario(s) were left out by the scenario limit');
-      const spent = (await deps.store.usageSummary(target.repository, new Date(deps.clock.now()).toISOString().slice(0, 7))).byReview.find((r) => r.reviewId === reviewId)?.costUsd ?? 0;
-      const categories: ReviewReport['categories'] = {};
-      for (const c of ALL_CATEGORIES) {
-        if (!wants(c)) categories[c] = { status: 'not_requested' };
-        else if (c === 'performance') categories[c] = !deps.performance ? { status: 'skipped', reason: 'no performance provider is configured' } : perfRoutes.length === 0 ? { status: 'skipped', reason: 'no routes are configured for performance measurement' } : performanceStatus(deps.performance.name, { okRuns: perf.okRuns ?? 0, errors: perf.errors ?? [] });
-        else categories[c] = { status: runs.some((r) => r.preview && r.production) ? (gapCount ? 'partial' : 'completed') : 'partial', ...(runs.some((r) => r.preview && r.production) ? {} : { reason: 'no scenario ran in both environments' }) };
-      }
-      const report: ReviewReport = {
-        reviewId,
-        target,
-        generatedAt: new Date(deps.clock.now()).toISOString(),
-        deployments: [d.production, d.preview],
-        baseline: d.baseline,
-        intent,
-        scenarios: [...runs.map((r) => r.scenario), ...s4.value.omitted],
-        findings,
-        evidenceGaps: s6.value.gaps,
-        performance: perf.comparisons,
-        categories,
-        ignoredRuntimeEvents: s6.value.ignored,
-        maskedRegions: s6.value.masked,
-        testCandidates,
-        partial,
-        partialReasons: [...new Set(partialReasons)],
-        conclusion: conclude(findings, { failOn: config.report.failOn, partial }),
-        costUsd: spent,
-      };
-      await deps.store.saveGaps(reviewId, report.evidenceGaps);
-      await deps.store.saveReport(report);
-      if (partial) await deps.coordinator.setPartial(reviewId);
-      return report;
+      const perfPart = perf ? await performanceFindings(perf, findings.length, d) : null;
+      return buildReport(reportInput, perf, perfPart);
     });
     if (s11.status !== 'succeeded') return finish(s11);
     if (opts.until === 'report') return pause();
-    const report = s11.value;
 
     // 12. Publication: only with the coordinator's permit, and only from here (LIFE-007, GH-003).
-    const cp = await deps.coordinator.checkpoint(reviewId);
-    if (cp.action !== 'continue') return finish({ status: 'stopped', reason: cp.reason });
-    const started = await deps.coordinator.stageStarted(reviewId, 'publish');
-    if (!started.run && started.reason !== 'already_completed') return finish({ status: 'stopped', reason: started.reason });
-    const permit = await deps.coordinator.authorizePublication(reviewId);
-    if (!permit.ok) {
-      await deps.coordinator.stageFinished(reviewId, 'publish', { status: 'skipped', message: 'not published: ' + permit.reason });
-      return finish({ status: 'stopped', reason: permit.reason });
+    let report = s11.value;
+    if (report.categories.performance?.status === 'pending') {
+      // PERF-006: everything else is ready, so the results so far are published now, on the same check run
+      // and comment, without a conclusion. The final publication below replaces them.
+      if (!(await deps.store.getPart?.(reviewId, 'publish', 'interim'))) {
+        const published = await publishReport(report, true);
+        if (published) return finish(published);
+        await deps.store.putPart?.(reviewId, 'publish', 'interim', { at: new Date(deps.clock.now()).toISOString() });
+      }
+      const arrived = await performanceArrival(d);
+      if (arrived === null) return pause();
+      if ('stopped' in arrived) return finish(arrived.stopped);
+      perf = arrived;
+      report = await buildReport(reportInput, perf, await performanceFindings(perf, findings.length, d));
     }
-    await deps.publish({ report, reviewId, target, partial: report.partial });
+    const published = await publishReport(report, false);
+    if (published) return finish(published);
     await deps.coordinator.stageFinished(reviewId, 'publish', { status: 'succeeded' });
     await deps.coordinator.complete(reviewId, { partial: report.partial });
+    // CLASS-014: regions that keep varying by themselves are proposed as noise masks; nothing applies until
+    // a maintainer accepts one.
+    await proposeFromHistory().catch((error: unknown) => log.warn('noise_candidates_failed', { error: error instanceof Error ? error.message : String(error) }));
+    // VERIFY-013: the review's scores on its trace; scores and identifiers only, unless retention is full.
+    if (deps.scores) {
+      const records = scoreRecords(input.traceId, reviewScores(report, await deps.store.listSpend({ reviewId })), config.models.retention, { reviewId, repository: target.repository });
+      await deps.scores.export(records).catch((error: unknown) => log.warn('score_export_failed', { error: error instanceof Error ? error.message : String(error) }));
+    }
     if (deadlineTimer) clearTimeout(deadlineTimer);
-    root.end({ output: { conclusion: report.conclusion, findings: findings.length, partial: report.partial, costUsd: report.costUsd } });
+    root.end({ output: { conclusion: report.conclusion, findings: report.findings.length, partial: report.partial, costUsd: report.costUsd } });
     await tracer.flush();
     return { status: 'succeeded', report };
   } catch (error) {
@@ -1043,4 +1351,19 @@ function dedupeMasked(masked: ReviewReport['maskedRegions']): ReviewReport['mask
     const k = [m.route, m.viewport, m.selector].join('|');
     return seen.has(k) ? false : Boolean(seen.add(k));
   });
+}
+
+/**
+ * VERIFY-013: a finished review's scores: how often the gate overrode a model's proposal, how many findings
+ * stayed inconclusive, and how many model calls returned valid output on the first try.
+ */
+export function reviewScores(report: ReviewReport, spend: readonly SpendEntry[]): Score[] {
+  const proposed = report.findings.filter((f) => f.gate.proposed !== null);
+  const calls = spend.filter((e) => e.category === 'model');
+  return [
+    { name: 'gate_override_rate', value: proposed.length ? proposed.filter((f) => f.gate.proposed !== f.gate.decided).length / proposed.length : 0 },
+    { name: 'inconclusive_rate', value: report.findings.length ? report.findings.filter((f) => f.classification === 'inconclusive').length / report.findings.length : 0 },
+    { name: 'schema_validity', value: calls.length ? calls.filter((e) => e.status === 'ok').length / calls.length : 1, comment: calls.length + ' model call(s)' },
+    { name: 'cost_micros', value: spend.reduce((n, e) => n + e.costMicros, 0) },
+  ];
 }

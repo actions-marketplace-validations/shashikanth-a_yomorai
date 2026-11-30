@@ -174,7 +174,7 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
     const again = reopen();
     expect(await again.schemaStatus()).toEqual({ current: EXPECTED_SCHEMA_VERSION, expected: EXPECTED_SCHEMA_VERSION, upToDate: true });
     await expect(assertSchemaCurrent(again)).resolves.toBeUndefined();
-    expect(await raw.all('SELECT version, applied_at FROM schema_version')).toEqual([{ version: 1, applied_at: T0 }]);
+    expect(await raw.all('SELECT version, applied_at FROM schema_version')).toEqual(MIGRATIONS.map((m) => ({ version: m.version, applied_at: T0 })));
   });
 
   it('[DEPLOYOPS-005] a database one migration behind is not up to date until the migration is applied', async () => {
@@ -612,6 +612,78 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
     expect(result).toMatchObject({ ok: false, brokenAtSeq: 2 });
     expect(result.ok === false && result.reason).toMatch(/reordered/);
   });
+
+  /* --------------------------------------------- baseline cache, spend ledger */
+
+  const cacheEntry = (over: Record<string, unknown> = {}) => ({
+    key: 'a'.repeat(64), repository: 'acme/shop', productionCommit: 'c'.repeat(40), scenarioId: 'sc-1', pass: 1, originReviewId: 'rev-1', originExecutionId: 'ex_1',
+    createdAt: T0, expiresAt: new Date(T0_MS + 30 * 60_000).toISOString(), run: { ref: { executionId: 'ex_1' } }, evidence: { 'ev-1': '1'.repeat(64) },
+    invalidatedAt: null, invalidatedReason: null, ...over,
+  });
+
+  it('[STORE-006] cache metadata is stored durably, invalidated with its reason, and removed with its repository', async () => {
+    const store = await migrated();
+    await store.putBaselineCache(cacheEntry());
+    await store.putBaselineCache(cacheEntry({ key: 'b'.repeat(64), productionCommit: 'd'.repeat(40) }));
+    await store.putBaselineCache(cacheEntry({ key: 'e'.repeat(64), repository: 'acme/other' }));
+    const again = reopen();
+    expect(await again.getBaselineCache('a'.repeat(64))).toMatchObject({ repository: 'acme/shop', originReviewId: 'rev-1', evidence: { 'ev-1': '1'.repeat(64) } });
+    // A production deploy invalidates every entry of another commit, and only of this repository.
+    expect(await again.invalidateBaselineCache({ repository: 'acme/shop', productionCommitNot: 'c'.repeat(40) }, 'production_deployed')).toBe(1);
+    expect(await again.getBaselineCache('b'.repeat(64))).toMatchObject({ invalidatedReason: 'production_deployed' });
+    expect((await again.getBaselineCache('a'.repeat(64)))!.invalidatedAt).toBeNull();
+    // Invalidating everything everywhere is refused.
+    await expect(again.invalidateBaselineCache({}, 'x')).rejects.toThrow(/refusing/);
+    expect(await again.deleteBaselineCache('acme/shop')).toBe(2);
+    expect(await again.getBaselineCache('a'.repeat(64))).toBeNull();
+    expect(await again.getBaselineCache('e'.repeat(64))).not.toBeNull();
+  });
+
+  const spendInput = (over: Record<string, unknown> = {}) => ({
+    reviewId: 'rev-1', repository: 'acme/shop', installationId: '42', opId: 'rev-1:model:classify:b0:1', category: 'model' as const, stage: 'classify', purpose: 'classify',
+    provider: 'workers-ai', model: '@cf/qwen/qwen3.8-27b', effort: 'low', tokens: { input: 1234, cachedInput: 0, output: 200, reasoning: 0 }, quantity: null, latencyMs: 900,
+    status: 'ok' as const, cached: false, costMicros: 1196, priceTableVersion: '2026-12-01.1', profile: null, ...over,
+  });
+
+  it('[BUDGET-006] spend entries are appended in order, chained by hash, and verify after reopening', async () => {
+    const store = await migrated();
+    const written = await store.appendSpend([spendInput(), spendInput({ status: 'truncated', costMicros: 10 })]);
+    expect(written.map((e) => e.seq)).toEqual([1, 2]);
+    expect(written[1]!.prevHash).toBe(written[0]!.hash);
+    // Concurrent writers, also through a separate store instance, form one chain.
+    const two = new SqlMetadataStore(raw, { clock });
+    await Promise.all([store.appendSpend([spendInput({ reviewId: 'rev-2' })]), two.appendSpend([spendInput({ reviewId: 'rev-3' })])]);
+    const again = reopen();
+    expect(await again.verifySpend()).toEqual({ ok: true, entries: 4 });
+    expect((await again.listSpend({ reviewId: 'rev-1' })).map((e) => e.status)).toEqual(['ok', 'truncated']);
+    expect((await again.listSpend({ repository: 'acme/shop', period: T0.slice(0, 7) })).length).toBe(4);
+  });
+
+  it('[BUDGET-006] the spend ledger is append-only: the database refuses updates and deletes, and a changed copy is detected', async () => {
+    const store = await migrated();
+    await store.appendSpend([spendInput(), spendInput()]);
+    await expect(raw.run('UPDATE spend_entries SET cost_micros = 0 WHERE seq = 1')).rejects.toThrow(/append-only/);
+    await expect(raw.run('DELETE FROM spend_entries WHERE seq = 2')).rejects.toThrow(/append-only/);
+    // With the trigger bypassed (someone with database access), the chain still tells.
+    await raw.run('DROP TRIGGER spend_no_update');
+    await raw.run('UPDATE spend_entries SET cost_micros = 0 WHERE seq = 1');
+    expect(await store.verifySpend()).toMatchObject({ ok: false, brokenAtSeq: 1 });
+  });
+
+  it('[CLASS-014] memory entries and noise candidates are stored per repository, and expired or removed entries are not active', async () => {
+    const store = await migrated();
+    const entry = { id: 'mem-1', repository: 'acme/shop', kind: 'noise_mask' as const, route: '/', viewport: 'desktop-1440', fingerprint: 'f'.repeat(64), description: 'carousel', createdBy: 'ana', createdAt: T0, renewedBy: null, renewedAt: null, expiresAt: new Date(T0_MS + 30 * DAY_MS).toISOString(), removedBy: null, removedAt: null, fromCandidate: null };
+    await store.putMemoryEntry(entry);
+    await store.putMemoryEntry({ ...entry, id: 'mem-2', expiresAt: new Date(T0_MS + DAY_MS).toISOString() });
+    await store.putMemoryEntry({ ...entry, id: 'mem-3', removedBy: 'ana', removedAt: T0 });
+    const at = new Date(T0_MS + 2 * DAY_MS).toISOString();
+    const again = reopen();
+    expect((await again.listMemoryEntries('acme/shop', { activeAt: at })).map((e) => e.id)).toEqual(['mem-1']);
+    expect((await again.listMemoryEntries('acme/shop')).length).toBe(3);
+    await again.putNoiseCandidate({ id: 'nc-1', repository: 'acme/shop', route: '/', viewport: 'desktop-1440', fingerprint: 'f'.repeat(64), description: 'carousel', seenIn: 5, outOf: 6, reviewIds: ['r1'], proposedAt: T0, state: 'proposed' });
+    expect((await again.listNoiseCandidates('acme/shop')).map((c) => c.state)).toEqual(['proposed']);
+  });
+
 });
 
 /* ------------------------------------------------------ blob backends */

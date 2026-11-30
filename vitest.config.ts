@@ -32,7 +32,8 @@ export default defineConfig({
       project('property', ['verification/model-based/**/*.test.ts'], { testTimeout: 120_000 }),
       project('integration', ['verification/conformance/**/*.test.ts'], { testTimeout: 120_000 }),
       project('security', ['verification/adversarial/**/*.test.ts']),
-      project('e2e', ['verification/e2e/**/*.test.ts'], { testTimeout: 180_000, hookTimeout: 240_000, fileParallelism: false }),
+      // CI splits this project three ways (--shard=<n>/3, VERIFY-014); concurrent tests (the golden reviews) run two at a time.
+      project('e2e', ['verification/e2e/**/*.test.ts'], { testTimeout: 180_000, hookTimeout: 240_000, fileParallelism: false, maxConcurrency: 2 }),
     ],
   },
 });

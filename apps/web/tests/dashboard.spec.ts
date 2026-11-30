@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test as base, expect, type Page } from '@playwright/test';
-import type { CreateTokenResponse, Finding, FindingDetail, Page as ApiPage, ReviewDetail, ReviewSummary, TestCandidate, UsageResponse } from '@yomorai/schemas';
+import type { AuditRecord, CreateTokenResponse, Finding, FindingDetail, MeResponse, MemoryEntry, NoiseCandidate, Page as ApiPage, RepoSettings, ReviewDetail, ReviewSummary, SpendView, StartReviewResponse, TestCandidate, UsageResponse } from '@yomorai/schemas';
 import type { BackendInfo, BackendManifest } from './backend.ts';
 import { MANIFEST } from './global-setup.ts';
 
@@ -50,6 +50,12 @@ const orderSummaryShift = () => findingWhere('visual', 'a layout-shift finding f
 const assessedFinding = () =>
   findingWhere('visual', 'a finding with an AI assessment whose proposal the gate changed', (x) => x.assessment !== null && x.gate.proposed !== null && (x.gate.proposed !== x.gate.decided || x.gate.proposedSeverity !== x.gate.decidedSeverity));
 const buttonNameViolation = () => findingWhere('a11y', 'a new button-name axe violation', (x) => x.observation.kind === 'axe_violation' && x.observation.summary.startsWith('New accessibility violation button-name'));
+/** Integer micro-dollars as the dashboard shows them. */
+const usdMicros = (micros: number) => (micros === 0 ? '$0.00' : usd(micros / 1_000_000));
+/** The signed-in caller of a backend, as the API names it (the local server's actor). */
+const actorOf = async (name: Name): Promise<string> => (await api<MeResponse>(name, '/api/me')).body.user.login;
+const thisMonth = () => new Date().toISOString().slice(0, 7);
+type MemoryView = { entries: (MemoryEntry & { active: boolean })[]; candidates: NoiseCandidate[] };
 const brokenDialog = () => findingWhere('functional', 'a broken-dialog finding', (x) => x.observation.kind === 'broken_modal' && x.observation.summary.includes('leaves a dialog open in production and no dialog in preview'));
 
 /** Every test also checks that no request left the dashboard's origin. */
@@ -434,6 +440,361 @@ test.describe('permissions and settings', () => {
   });
 });
 
+test.describe('spend', () => {
+  test('[BUDGET-008] the Spend page shows totals by category and model with the price table date and the estimate notice', async ({ page }) => {
+    const { body: v } = await api<SpendView>('visual', '/api/repos/larkspur/shop/spend?period=' + thisMonth() + '&scope=repository');
+    expect(v.totals.entries).toBeGreaterThan(0);
+    expect(Object.keys(v.totals.byModel).length).toBeGreaterThan(0);
+    // Reached from the repository navigation, like the other pages.
+    await open(page, 'visual', R + '/reviews');
+    await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Spend' }).click();
+    await expect(page).toHaveURL(/\/larkspur\/shop\/spend$/);
+    await expect(page.getByTestId('spend-notice')).toContainText(v.notice);
+    await expect(page.getByTestId('spend-notice')).toContainText(v.priceTable.version);
+    await expect(page.getByTestId('price-table-date')).toHaveText(v.priceTable.date);
+    await expect(page.getByTestId('spend-unverified')).toHaveCount(0);
+    await expect(page.getByTestId('spend-total-amount')).toHaveText(usdMicros(v.totals.totalMicros));
+    for (const [category, label] of [['model', 'Models'], ['browser', 'Browsers'], ['performance_runner', 'Performance runner'], ['storage', 'Storage']] as const) {
+      const row = page.getByTestId('by-category').locator('tr[data-key="' + category + '"]');
+      await expect(row).toContainText(label);
+      await expect(row.locator('td').last()).toHaveText(usdMicros(v.totals.byCategory[category] ?? 0));
+    }
+    await expect(page.getByTestId('by-model').locator('tbody tr')).toHaveCount(Object.keys(v.totals.byModel).length);
+    for (const [model, micros] of Object.entries(v.totals.byModel)) {
+      const row = page.getByTestId('by-model').locator('tr[data-key="' + model + '"]');
+      await expect(row).toContainText(model);
+      await expect(row.locator('td').last()).toHaveText(usdMicros(micros));
+    }
+    await expect(page.getByTestId('by-stage').locator('tbody tr')).toHaveCount(Object.keys(v.totals.byStage).length);
+    for (const [day, micros] of Object.entries(v.byDay)) await expect(page.getByTestId('by-day').locator('tr[data-key="' + day + '"] td').last()).toHaveText(usdMicros(micros));
+    for (const [month, micros] of Object.entries(v.byMonth)) await expect(page.getByTestId('by-month').locator('tr[data-key="' + month + '"] td').last()).toHaveText(usdMicros(micros));
+  });
+
+  test('[BUDGET-008] the Spend page switches between the repository and its installation, and between a month and a day', async ({ page }) => {
+    const seeded = manifest().seeded.spend;
+    const month = thisMonth();
+    const repo = (await api<SpendView>('visual', '/api/repos/larkspur/shop/spend?period=' + month + '&scope=repository')).body;
+    const inst = (await api<SpendView>('visual', '/api/repos/larkspur/shop/spend?period=' + month + '&scope=installation')).body;
+    // The installation also holds another repository's spend.
+    expect(inst.totals.totalMicros).toBe(repo.totals.totalMicros + seeded.otherMicros);
+    await open(page, 'visual', R + '/spend');
+    await expect(page.getByTestId('spend-total-amount')).toHaveText(usdMicros(repo.totals.totalMicros));
+    await page.getByTestId('scope-installation').click();
+    await expect(page.getByTestId('scope-installation')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('spend-total-amount')).toHaveText(usdMicros(inst.totals.totalMicros));
+    await expect(page.locator('.page-meta')).toContainText('Installation ' + inst.scope.id);
+    await expect(page.getByTestId('price-table-date')).toHaveText(inst.priceTable.date);
+    // An earlier month.
+    await page.getByTestId('scope-repository').click();
+    await page.getByLabel('Month', { exact: true }).fill(seeded.previousMonth);
+    await expect(page.getByTestId('spend-total-amount')).toHaveText(usdMicros(seeded.previousMonthMicros));
+    await expect(page.getByTestId('by-category').locator('tr[data-key="storage"] td').last()).toHaveText(usdMicros(seeded.previousMonthMicros));
+    await expect(page.getByTestId('by-model')).toContainText('No model was called.');
+    // One day.
+    const day = new Date().toISOString().slice(0, 10);
+    const ofDay = (await api<SpendView>('visual', '/api/repos/larkspur/shop/spend?period=' + day + '&scope=repository')).body;
+    await page.getByRole('radio', { name: 'Day' }).click();
+    await page.getByLabel('Day', { exact: true }).fill(day);
+    await expect(page.locator('.page-meta')).toContainText('day ' + day);
+    await expect(page.getByTestId('spend-total-amount')).toHaveText(usdMicros(ofDay.totals.totalMicros));
+    await expect(page.getByTestId('by-day').locator('tbody tr')).toHaveCount(Object.keys(ofDay.byDay).length);
+    await expect(page.getByTestId('spend-notice')).toContainText(ofDay.notice);
+  });
+
+  test('[BUDGET-008] the review cost panel lists each model call with its stage, purpose, model, effort, tokens, latency, status and cost, and the per-category totals', async ({ page }) => {
+    const b = be('visual');
+    const { body: v } = await api<SpendView>('visual', '/api/reviews/' + b.reviewId + '/spend');
+    expect(v.scope).toEqual({ kind: 'review', id: b.reviewId, period: null });
+    expect(v.modelCalls.length).toBeGreaterThan(0);
+    await open(page, 'visual', R + '/reviews/' + b.reviewId);
+    const panel = page.getByTestId('cost-panel');
+    await expect(panel.getByTestId('spend-notice')).toContainText(v.notice);
+    await expect(panel.getByTestId('price-table-date')).toHaveText(v.priceTable.date);
+    await expect(panel.getByTestId('cost-panel-total')).toHaveText(usdMicros(v.totals.totalMicros));
+    for (const category of ['model', 'browser', 'performance_runner', 'storage']) {
+      await expect(panel.locator('[data-category="' + category + '"] dd')).toHaveText(usdMicros(v.totals.byCategory[category] ?? 0));
+    }
+    await expect(panel.locator('[data-category="total"] dd')).toHaveText(usdMicros(v.totals.totalMicros));
+    const rows = panel.getByTestId('model-call');
+    await expect(rows).toHaveCount(v.modelCalls.length);
+    for (const c of v.modelCalls) {
+      const cells = panel.locator('[data-call="' + c.id + '"] td');
+      await expect(cells.nth(1)).toHaveText(c.purpose);
+      await expect(cells.nth(2)).toContainText(c.model ?? '—');
+      await expect(cells.nth(2)).toContainText(c.provider);
+      await expect(cells.nth(3)).toHaveText(c.effort ?? '—');
+      if (c.tokens) {
+        await expect(cells.nth(4)).toContainText('in ' + c.tokens.input.toLocaleString('en-US'));
+        await expect(cells.nth(4)).toContainText('out ' + c.tokens.output.toLocaleString('en-US'));
+      }
+      await expect(cells.nth(5)).not.toHaveText('');
+      await expect(cells.nth(6)).toHaveText(c.status);
+      await expect(cells.nth(7)).toHaveText(c.cached ? 'cached' : 'no');
+      await expect(cells.nth(8)).toHaveText(usdMicros(c.costMicros));
+    }
+    for (const [model, micros] of Object.entries(v.totals.byModel)) await expect(panel.getByTestId('review-by-model').locator('tr[data-key="' + model + '"] td').last()).toHaveText(usdMicros(micros));
+  });
+
+  test('[BUDGET-008] when the ledger fails its hash-chain check, the Spend page and the review cost panel say the totals cannot be verified', async ({ page }) => {
+    const b = be('visual');
+    const control = manifest().control;
+    expect((await fetch(control + '/spend/tamper?backend=visual', { method: 'POST' })).status).toBe(200);
+    try {
+      const { body: v } = await api<SpendView>('visual', '/api/repos/larkspur/shop/spend?period=' + thisMonth());
+      expect(v.verified).toBe(false);
+      await open(page, 'visual', R + '/spend');
+      await expect(page.getByTestId('spend-unverified')).toContainText('Totals cannot be verified');
+      await expect(page.getByTestId('spend-total')).toContainText('unverified');
+      await expect(page.getByTestId('spend-notice')).toContainText(v.notice);
+      await open(page, 'visual', R + '/reviews/' + b.reviewId);
+      await expect(page.getByTestId('cost-panel').getByTestId('spend-unverified')).toBeVisible();
+      await expect(page.getByTestId('cost-panel').locator('.section-title').first()).toContainText('unverified');
+    } finally {
+      await fetch(control + '/spend/restore?backend=visual', { method: 'POST' });
+    }
+    expect((await api<SpendView>('visual', '/api/reviews/' + b.reviewId + '/spend')).body.verified).toBe(true);
+  });
+});
+
+test.describe('memory', () => {
+  const rowOf = (page: Page, id: string) => page.locator('[data-entry="' + id + '"]');
+  const day = (iso: string) => iso.slice(0, 10);
+
+  test('[CLASS-014] the Memory page lists entries as active, expired or removed with who created them and when they expire, and the proposed noise masks', async ({ page }) => {
+    const seeded = manifest().seeded.memory;
+    const { body: m } = await api<MemoryView>('visual', '/api/repos/larkspur/shop/memory');
+    await open(page, 'visual', R + '/reviews');
+    await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Memory' }).click();
+    await expect(page).toHaveURL(/\/larkspur\/shop\/memory$/);
+    await expect(page.getByTestId('memory-row')).toHaveCount(m.entries.length);
+    const active = m.entries.find((e) => e.id === seeded.active)!;
+    await expect(rowOf(page, seeded.active)).toHaveAttribute('data-state', 'active');
+    await expect(rowOf(page, seeded.active)).toContainText('ana');
+    await expect(rowOf(page, seeded.active)).toContainText('accepted difference');
+    await expect(rowOf(page, seeded.active)).toContainText(day(active.expiresAt));
+    await expect(rowOf(page, seeded.active)).toContainText(active.route + ' · ' + active.viewport);
+    await expect(rowOf(page, seeded.expired)).toHaveAttribute('data-state', 'expired');
+    await expect(rowOf(page, seeded.expired)).toContainText('ben');
+    await expect(rowOf(page, seeded.removed)).toHaveAttribute('data-state', 'removed');
+    await expect(rowOf(page, seeded.removed)).toContainText('by cy');
+    await expect(rowOf(page, seeded.removed).getByRole('button')).toHaveCount(0);
+    await expect(page.getByTestId('candidate-row')).toHaveCount(m.candidates.length);
+    for (const c of m.candidates) {
+      await expect(page.locator('[data-candidate="' + c.id + '"]')).toContainText(c.seenIn + ' of the last ' + c.outOf + ' reviews');
+      await expect(page.locator('[data-candidate="' + c.id + '"]').getByRole('button', { name: 'Accept' })).toBeEnabled();
+    }
+    // Filter by state.
+    await page.getByRole('radio', { name: /^Expired/ }).click();
+    await expect(page.getByTestId('memory-row')).toHaveCount(m.entries.filter((e) => !e.removedAt && !e.active).length);
+  });
+
+  test('[CLASS-014] an error from a memory action is shown: accepting a proposal another maintainer dismissed meanwhile', async ({ page }) => {
+    const id = manifest().seeded.memory.candidates[2];
+    await open(page, 'visual', R + '/memory');
+    const row = page.locator('[data-candidate="' + id + '"]');
+    await expect(row).toBeVisible();
+    expect((await api('visual', '/api/repos/larkspur/shop/memory/candidates/' + id + '/dismiss', { method: 'POST' })).status).toBe(200);
+    await row.getByRole('button', { name: 'Accept' }).click();
+    await expect(page.getByTestId('memory-error')).toContainText('HTTP 404 · not_found');
+    await expect(page.getByTestId('memory-error')).toContainText(id);
+    await expect(row).toHaveCount(0);
+    expect((await api<MemoryView>('visual', '/api/repos/larkspur/shop/memory')).body.entries.some((e) => e.fromCandidate === id)).toBe(false);
+  });
+
+  test('[CLASS-014] a maintainer accepts one proposed noise mask and dismisses another, and both actions are audited', async ({ page }) => {
+    const [accept, dismiss] = manifest().seeded.memory.candidates;
+    const me = await actorOf('visual');
+    await open(page, 'visual', R + '/memory');
+    await page.getByLabel('Expires after (days)').fill('45');
+    await page.locator('[data-candidate="' + accept + '"]').getByRole('button', { name: 'Accept' }).click();
+    await expect(page.getByTestId('memory-done')).toContainText('Accepted as noise mask');
+    await expect(page.locator('[data-candidate="' + accept + '"]')).toHaveCount(0);
+    const { body: m } = await api<MemoryView>('visual', '/api/repos/larkspur/shop/memory');
+    const created = m.entries.find((e) => e.fromCandidate === accept)!;
+    expect(created.kind).toBe('noise_mask');
+    expect(created.createdBy).toBe(me);
+    expect(Date.parse(created.expiresAt) - Date.parse(created.createdAt)).toBe(45 * 86_400_000);
+    await expect(rowOf(page, created.id)).toHaveAttribute('data-state', 'active');
+    await expect(rowOf(page, created.id)).toContainText('from proposal ' + accept);
+    await page.locator('[data-candidate="' + dismiss + '"]').getByRole('button', { name: 'Dismiss' }).click();
+    await expect(page.locator('[data-candidate="' + dismiss + '"]')).toHaveCount(0);
+    expect((await api<MemoryView>('visual', '/api/repos/larkspur/shop/memory')).body.candidates.map((c) => c.id)).not.toContain(dismiss);
+    await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Audit' }).click();
+    await expect(page.getByTestId('audit-row').filter({ hasText: 'memory entry created' }).filter({ hasText: created.id })).toHaveCount(1);
+    await expect(page.getByTestId('audit-row').filter({ hasText: 'noise candidate dismissed' }).filter({ hasText: dismiss })).toHaveCount(1);
+  });
+
+  test('[CLASS-014] a maintainer renews an entry and removes another from the Memory page', async ({ page }) => {
+    const seeded = manifest().seeded.memory;
+    const me = await actorOf('visual');
+    await open(page, 'visual', R + '/memory');
+    await page.getByLabel('Expires after (days)').fill('90');
+    const before = Date.now();
+    await page.getByRole('button', { name: 'Renew ' + seeded.active }).click();
+    await expect(page.getByTestId('memory-done')).toContainText('Renewed ' + seeded.active);
+    const renewed = (await api<MemoryView>('visual', '/api/repos/larkspur/shop/memory')).body.entries.find((e) => e.id === seeded.active)!;
+    expect(renewed.renewedBy).toBe(me);
+    expect(Date.parse(renewed.expiresAt)).toBeGreaterThanOrEqual(before + 90 * 86_400_000 - 5_000);
+    await expect(rowOf(page, seeded.active)).toContainText('renewed by ' + me);
+    await expect(rowOf(page, seeded.active)).toContainText(day(renewed.expiresAt));
+    // An expired entry can be removed (or renewed); a removed one offers neither.
+    await page.getByRole('button', { name: 'Remove ' + seeded.expired }).click();
+    await expect(rowOf(page, seeded.expired)).toHaveAttribute('data-state', 'removed');
+    await expect(rowOf(page, seeded.expired)).toContainText('by ' + me);
+    await expect(rowOf(page, seeded.expired).getByRole('button')).toHaveCount(0);
+    const removed = (await api<MemoryView>('visual', '/api/repos/larkspur/shop/memory')).body.entries.find((e) => e.id === seeded.expired)!;
+    expect(removed.removedBy).toBe(me);
+    expect(removed.active).toBe(false);
+    const { body: audit } = await api<AuditRecord[]>('visual', '/api/repos/larkspur/shop/audit?limit=100');
+    expect(audit.some((r) => r.action === 'memory_entry_renewed' && r.target.subject === seeded.active && r.actor.id === me)).toBe(true);
+    expect(audit.some((r) => r.action === 'memory_entry_removed' && r.target.subject === seeded.expired && r.actor.id === me)).toBe(true);
+  });
+
+  test('[CLASS-014] a maintainer remembers a finding as an accepted difference from its evidence viewer, scoped to its route and viewport', async ({ page }) => {
+    const b = be('visual');
+    const fid = await orderSummaryShift();
+    const { body: fd } = await api<FindingDetail>('visual', '/api/reviews/' + b.reviewId + '/findings/' + fid);
+    expect(fd.finding.observation.deterministicFailure).toBe(false);
+    const me = await actorOf('visual');
+    await open(page, 'visual', R + '/reviews/' + b.reviewId + '/findings/' + fid);
+    await page.getByRole('button', { name: 'Remember…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Remember ' + fid });
+    await expect(dialog.getByRole('radio', { name: /Accepted difference/ })).toBeChecked();
+    await dialog.getByLabel('Expires after (days)').fill('14');
+    await expect(dialog.getByTestId('remember-scope')).toContainText(fd.finding.route);
+    await expect(dialog.getByTestId('remember-scope')).toContainText(fd.finding.viewport);
+    await dialog.getByRole('button', { name: 'Remember', exact: true }).click();
+    await expect(dialog.getByTestId('remember-result')).toContainText('accepted difference');
+    await expect(dialog.getByTestId('remember-result')).toContainText(me);
+    const { body: m } = await api<MemoryView>('visual', '/api/repos/larkspur/shop/memory');
+    const entry = m.entries.filter((e) => e.kind === 'accepted_baseline' && e.route === fd.finding.route && e.viewport === fd.finding.viewport && e.createdBy === me).at(-1)!;
+    expect(entry).toBeDefined();
+    expect(entry.active).toBe(true);
+    expect(Date.parse(entry.expiresAt) - Date.parse(entry.createdAt)).toBe(14 * 86_400_000);
+    await expect(dialog.getByTestId('remember-result')).toContainText(entry.id);
+    await dialog.getByRole('link', { name: 'Open Memory' }).click();
+    await expect(rowOf(page, entry.id)).toHaveAttribute('data-state', 'active');
+  });
+
+  test('[CLASS-014] remembering a deterministic failure is refused with deterministic_failure_not_acceptable, and the refusal is audited', async ({ page }) => {
+    const b = be('a11y');
+    const fid = await buttonNameViolation();
+    const { body: fd } = await api<FindingDetail>('a11y', '/api/reviews/' + b.reviewId + '/findings/' + fid);
+    expect(fd.finding.observation.deterministicFailure).toBe(true);
+    await open(page, 'a11y', R + '/reviews/' + b.reviewId + '/findings/' + fid);
+    await expect(page.getByRole('button', { name: 'Remember…' })).toBeDisabled();
+    await expect(page.getByTestId('remember-why')).toContainText('deterministic_failure_not_acceptable');
+    // The server refuses it whatever the interface offers.
+    const forced = await page.evaluate(
+      async ({ reviewId, findingId, token }) => {
+        const res = await fetch('/api/repos/larkspur/shop/memory', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify({ reviewId, findingId, kind: 'accepted_baseline' }) });
+        return { status: res.status, body: (await res.json()) as { code: string } };
+      },
+      { reviewId: b.reviewId!, findingId: fid, token: b.token },
+    );
+    expect(forced).toEqual({ status: 422, body: expect.objectContaining({ code: 'deterministic_failure_not_acceptable' }) as unknown });
+    expect((await api<MemoryView>('a11y', '/api/repos/larkspur/shop/memory')).body.entries).toEqual([]);
+    await open(page, 'a11y', R + '/audit');
+    await expect(page.getByTestId('audit-row').filter({ hasText: 'memory entry refused' }).filter({ hasText: 'deterministic failure not acceptable' })).toHaveCount(1);
+  });
+
+  test('[CLASS-014] a read-only caller sees memory with every action disabled, and a forced change is refused with 403', async ({ page }) => {
+    const created = await api<CreateTokenResponse>('visual', '/api/repos/larkspur/shop/tokens', { method: 'POST', body: JSON.stringify({ name: 'memory viewer', scopes: ['read'] }) });
+    expect(created.status).toBe(201);
+    const token = created.body.secret;
+    const { body: m } = await api<MemoryView>('visual', '/api/repos/larkspur/shop/memory', {}, token);
+    await open(page, 'visual', R + '/memory', token);
+    await expect(page.getByTestId('memory-read-only')).toContainText('you have read');
+    await expect(page.getByTestId('memory-row')).toHaveCount(m.entries.length);
+    for (const button of await page.getByRole('button', { name: /^(Renew|Remove|Accept|Dismiss)/ }).all()) await expect(button).toBeDisabled();
+    await open(page, 'visual', R + '/reviews/' + be('visual').reviewId + '/findings/' + (await orderSummaryShift()), token);
+    await expect(page.getByRole('button', { name: 'Remember…' })).toBeDisabled();
+    const live = m.entries.find((e) => !e.removedAt)!;
+    expect((await api('visual', '/api/repos/larkspur/shop/memory/' + live.id + '/renew', { method: 'POST', body: '{}' }, token)).status).toBe(403);
+    expect((await api('visual', '/api/repos/larkspur/shop/memory/' + live.id, { method: 'DELETE' }, token)).status).toBe(403);
+  });
+
+  test('[CLASS-014] a finding that matches a remembered entry is shown as environmental with the entry id, its creator and its expiry, never hidden', async ({ page }) => {
+    test.setTimeout(300_000);
+    const match = manifest().seeded.liveMatch;
+    const started = await api<StartReviewResponse>('live', '/api/repos/larkspur/shop/reviews', { method: 'POST', body: JSON.stringify({ prNumber: be('live').prNumber }) });
+    expect(started.status).toBe(200);
+    const id = started.body.reviewId;
+    await expect.poll(async () => (await api<ReviewDetail>('live', '/api/reviews/' + id)).body.review.state, { timeout: 240_000, intervals: [1_000] }).toMatch(/^(succeeded|failed|cancelled|budget_exhausted)$/);
+    const { body: findings } = await api<Finding[]>('live', '/api/reviews/' + id + '/findings');
+    const f = findings.find((x) => x.observation.kind === match.findingKind && x.observation.summary.includes(match.summaryIncludes));
+    expect(f, 'the live review observed the order-summary shift again').toBeDefined();
+    expect(f!.memory?.id).toBe(match.entryId);
+    expect(f!.memory?.createdBy).toBe(match.createdBy);
+    expect(f!.classification).toBe('environmental_difference');
+    expect(f!.environmentalCause).toBe('masked_dynamic');
+    await open(page, 'live', R + '/reviews/' + id);
+    await expect(page.getByTestId('finding-row')).toHaveCount(findings.length);
+    const row = page.locator('[data-finding="' + f!.id + '"]');
+    await expect(row).toContainText('Environmental');
+    await expect(row.getByTestId('memory-tag')).toContainText(match.entryId);
+    await expect(row.getByTestId('memory-tag')).toContainText(match.createdBy);
+    await expect(row.getByTestId('memory-tag')).toContainText(f!.memory!.expiresAt.slice(0, 10));
+    await row.getByRole('link').click();
+    const shown = page.getByTestId('finding-memory');
+    await expect(shown).toContainText(match.entryId);
+    await expect(shown).toContainText('created by ' + match.createdBy);
+    await expect(shown).toContainText('expires ' + f!.memory!.expiresAt.slice(0, 10));
+    await expect(shown).toContainText('cause masked dynamic');
+  });
+});
+
+test.describe('pre-capture', () => {
+  test('[AUTHZ-008] pre-capture is off by default; a maintainer turns it on and off after a statement that it executes against production before and independently of pull-request approval, and each change is audited', async ({ page }) => {
+    const statement = 'Pre-capture executes against production before and independently of pull-request approval.';
+    const me = await actorOf('empty');
+    expect((await api<RepoSettings>('empty', '/api/repos/larkspur/shop/settings')).body.precapture).toEqual({ enabled: false, changedBy: null, changedAt: null });
+    await open(page, 'empty', R + '/settings/general');
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Production pre-capture' }).click();
+    await expect(page.getByTestId('precapture-statement')).toContainText(statement);
+    const toggle = page.getByRole('switch', { name: 'Capture production when the default branch deploys' });
+    await expect(toggle).not.toBeChecked();
+    await expect(page.getByTestId('precapture-state')).toContainText('never changed (off by default)');
+    await toggle.click();
+    const dialog = page.getByRole('dialog', { name: 'Turn on production pre-capture' });
+    await expect(dialog).toContainText(statement);
+    // Declining changes nothing.
+    await dialog.getByRole('button', { name: 'Keep it off' }).click();
+    await expect(toggle).not.toBeChecked();
+    expect((await api<RepoSettings>('empty', '/api/repos/larkspur/shop/settings')).body.precapture.enabled).toBe(false);
+    await toggle.click();
+    await page.getByRole('dialog', { name: 'Turn on production pre-capture' }).getByRole('button', { name: 'Turn on pre-capture' }).click();
+    await expect(toggle).toBeChecked();
+    await expect(page.getByTestId('precapture-state')).toContainText('On · last changed by ' + me);
+    const on = (await api<RepoSettings>('empty', '/api/repos/larkspur/shop/settings')).body.precapture;
+    expect(on.enabled).toBe(true);
+    expect(on.changedBy).toBe(me);
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    await expect(page.getByTestId('precapture-state')).toContainText('Off · last changed by ' + me);
+    expect((await api<RepoSettings>('empty', '/api/repos/larkspur/shop/settings')).body.precapture.enabled).toBe(false);
+    await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Audit' }).click();
+    const changes = page.getByTestId('audit-row').filter({ hasText: 'precapture setting changed' });
+    await expect(changes.filter({ hasText: 'precapture:on' })).toHaveCount(1);
+    await expect(changes.filter({ hasText: 'precapture:on' })).toContainText(me);
+    await expect(changes.filter({ hasText: 'precapture:off' })).toHaveCount(1);
+  });
+
+  test('[AUTHZ-008] a caller who may not change settings cannot turn pre-capture on, and a forced change is refused with 403', async ({ page }) => {
+    const created = await api<CreateTokenResponse>('empty', '/api/repos/larkspur/shop/tokens', { method: 'POST', body: JSON.stringify({ name: 'precapture viewer', scopes: ['read', 'approve'] }) });
+    expect(created.status).toBe(201);
+    const token = created.body.secret;
+    await open(page, 'empty', R + '/settings/precapture', token);
+    await expect(page.getByTestId('precapture-statement')).toContainText('executes against production before and independently of pull-request approval');
+    await expect(page.getByTestId('precapture').getByRole('alert')).toContainText('API tokens cannot manage repository settings.');
+    await expect(page.getByRole('switch')).toHaveCount(0);
+    const before = (await api<RepoSettings>('empty', '/api/repos/larkspur/shop/settings')).body.precapture;
+    const forced = await api('empty', '/api/repos/larkspur/shop/settings/precapture', { method: 'PUT', body: JSON.stringify({ enabled: true }) }, token);
+    expect(forced.status).toBe(403);
+    expect((await api<RepoSettings>('empty', '/api/repos/larkspur/shop/settings')).body.precapture).toEqual(before);
+  });
+});
+
 test.describe('design specification (docs/design/dashboard.md)', () => {
   test('[DASH-009] review detail: header band, run timeline with intent and coverage, and findings grouped by severity with a summary bar (§3.3)', async ({ page }) => {
     const b = be('visual');
@@ -539,6 +900,9 @@ test.describe('shell', () => {
     ['evidence viewer, diff', 'visual', async () => R + '/reviews/' + be('visual').reviewId + '/findings/' + (await orderSummaryShift()), (p) => p.getByTestId('mode-diff').click()],
     ['tests', 'tests', () => R + '/tests'],
     ['usage', 'a11y', () => R + '/usage'],
+    ['spend', 'visual', () => R + '/spend'],
+    ['memory', 'visual', () => R + '/memory'],
+    ['settings, pre-capture', 'visual', () => R + '/settings/precapture'],
     ['audit', 'visual', () => R + '/audit'],
     ['settings', 'visual', () => R + '/settings/environments'],
     ['settings, tokens', 'visual', () => R + '/settings/tokens'],

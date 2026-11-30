@@ -24,6 +24,8 @@ export interface Env {
   LANGFUSE_BASE_URL?: string;
   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT?: string;
   YOMORAI_PROFILE_KEY_VERSION?: string;
+  /** MODEL-015: the account plan whose default models apply to repositories that configure none (free or paid). */
+  YOMORAI_PLAN?: string;
   /** BROWSER-012: remote browsers one repository may hold at once (default 2). */
   BROWSERS_PER_REPOSITORY?: string;
   /** The account's documented Browser Run concurrency (Free 3, Paid 200); the per-repository limit never exceeds it. */

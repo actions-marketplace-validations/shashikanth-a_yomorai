@@ -1,0 +1,17 @@
+{
+  "version": "candidates-v1",
+  "dataset": "replay-v1",
+  "note": "Models and efforts tried per call site by the bake-off. Every model is documented in packages/schemas/src/models.ts and priced in packages/core/src/pricing.ts. No gpt-oss model is a candidate.",
+  "callSites": {
+    "classify": [
+      { "model": "@cf/qwen/qwen3.8-27b", "efforts": ["low", "medium"] },
+      { "model": "@cf/zai-org/glm-5.3", "efforts": ["low", "high"] },
+      { "model": "@cf/deepseek-ai/deepseek-v4.1-flash-1017", "efforts": ["none", "low"] },
+      { "model": "@cf/google/gemma-4-26b-a4b-it", "efforts": ["none", "on"] }
+    ],
+    "intent": [
+      { "model": "@cf/qwen/qwen3.8-27b", "efforts": ["low"] },
+      { "model": "@cf/zai-org/glm-5.3", "efforts": ["low"] }
+    ]
+  }
+}

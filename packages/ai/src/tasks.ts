@@ -6,7 +6,8 @@ import {
 import type { Redactor } from '@yomorai/security';
 import type { Span } from '@yomorai/telemetry';
 import { delimit, projectIntent, projectObservation, projectPullRequest, UNTRUSTED_PREAMBLE } from './privacy.ts';
-import { completeJson, type CallHooks, type ModelIoRecord, type Retention } from './structured.ts';
+import type { CallProfileRecord, CallSite } from '@yomorai/schemas';
+import { completeJson, type CallHooks, type CallTarget, type CompleteJsonOptions, type ModelIoRecord, type Retention } from './structured.ts';
 
 /**
  * The three places a model is used. Each is bounded: fixed instructions,
@@ -24,6 +25,33 @@ export interface TaskContext {
   maxOutputTokens: number;
   hooks?: CallHooks;
   span?: Span;
+  /** MODEL-014: the call site's profile; without it one is built from `maxRetries` and `maxOutputTokens`. */
+  profile?: CallProfileRecord;
+  /** MODEL-010: the profile of repair retries. */
+  repair?: CallProfileRecord;
+  /** MODEL-011: the fallback model and its profile. */
+  fallback?: CallTarget | null;
+  /** MODEL-013: gateway cache time to live in seconds. */
+  cacheTtlSeconds?: number;
+}
+
+/** The profile a task context implies when it names none: JSON mode, no reasoning parameter. */
+export function contextProfile(ctx: TaskContext, site: CallSite): CallProfileRecord {
+  return ctx.profile ?? { callSite: site, effort: 'none', maxOutputTokens: ctx.maxOutputTokens, temperature: 0, structuredOutput: 'json_object', timeoutMs: 120_000, retries: ctx.maxRetries };
+}
+
+/** The options every structured call of a task shares. */
+function callOptions(ctx: TaskContext, site: CallSite): Pick<CompleteJsonOptions<unknown>, 'target' | 'repair' | 'fallback' | 'redactor' | 'retention' | 'hooks' | 'span'> & { cacheTtlSeconds?: number } {
+  return {
+    target: { provider: ctx.provider, profile: contextProfile(ctx, site) },
+    ...(ctx.repair ? { repair: ctx.repair } : {}),
+    fallback: ctx.fallback ?? null,
+    redactor: ctx.redactor,
+    retention: ctx.retention,
+    ...(ctx.hooks ? { hooks: ctx.hooks } : {}),
+    ...(ctx.span ? { span: ctx.span } : {}),
+    ...(ctx.cacheTtlSeconds ? { cacheTtlSeconds: ctx.cacheTtlSeconds } : {}),
+  };
 }
 
 export interface TaskResult<T> {
@@ -65,16 +93,11 @@ export function intentRequest(input: { pr: PullRequestInfo; knownRoutes: string[
 
 export async function inferIntent(ctx: TaskContext, input: { pr: PullRequestInfo; knownRoutes: string[]; directRoutes: string[] }): Promise<TaskResult<IntentModelOutput>> {
   return completeJson({
+    ...callOptions(ctx, 'intent'),
     task: 'infer intent',
     promptVersion: PROMPT_VERSIONS.intent,
-    provider: ctx.provider,
-    request: intentRequest(input, ctx.maxOutputTokens),
+    request: intentRequest(input, contextProfile(ctx, 'intent').maxOutputTokens),
     schema: IntentModelOutput,
-    redactor: ctx.redactor,
-    maxRetries: ctx.maxRetries,
-    retention: ctx.retention,
-    hooks: ctx.hooks,
-    span: ctx.span,
   });
 }
 
@@ -138,17 +161,12 @@ export function sanitizeVisualOutput(raw: unknown): unknown {
 
 export async function describeVisual(ctx: TaskContext, items: VisualItem[]): Promise<TaskResult<VisualDescription[]>> {
   const r = await completeJson({
+    ...callOptions(ctx, 'visual'),
     task: 'describe visual differences',
     promptVersion: PROMPT_VERSIONS.visual,
-    provider: ctx.provider,
-    request: visualRequest(items, ctx.maxOutputTokens),
+    request: visualRequest(items, contextProfile(ctx, 'visual').maxOutputTokens),
     schema: VisualModelOutput,
     sanitize: sanitizeVisualOutput,
-    redactor: ctx.redactor,
-    maxRetries: ctx.maxRetries,
-    retention: ctx.retention,
-    hooks: ctx.hooks,
-    span: ctx.span,
   });
   return { value: r.value.descriptions, io: r.io };
 }
@@ -199,23 +217,19 @@ export async function proposeClassifications(
     /** Budget hooks for one batch, so each batch is reserved and recorded under its own stable key. */
     hooksFor?: (batch: number) => CallHooks;
   } = {},
-): Promise<{ proposals: ClassificationProposal[]; io: ModelIoRecord[]; failedObservationIds: string[] }> {
+): Promise<{ proposals: ClassificationProposal[]; io: ModelIoRecord[]; failedObservationIds: string[]; failures: Record<string, FailedReason> }> {
   const batches: Observation[][] = [];
   for (let i = 0; i < input.observations.length; i += CLASSIFY_BATCH) batches.push(input.observations.slice(i, i + CLASSIFY_BATCH));
-  type BatchResult = { proposals: ClassificationProposal[]; io: ModelIoRecord | null; failed: string[] };
+  type BatchResult = { proposals: ClassificationProposal[]; io: ModelIoRecord | null; failed: string[]; reason?: FailedReason };
   const one = async (batch: Observation[], index: number): Promise<BatchResult> => {
     try {
       const r = await completeJson({
+        ...callOptions(ctx, 'classify'),
         task: 'classify findings',
         promptVersion: PROMPT_VERSIONS.classify,
-        provider: ctx.provider,
-        request: classifyRequest({ ...input, observations: batch }, ctx.maxOutputTokens),
+        request: classifyRequest({ ...input, observations: batch }, contextProfile(ctx, 'classify').maxOutputTokens),
         schema: ClassificationModelOutput,
-        redactor: ctx.redactor,
-        maxRetries: ctx.maxRetries,
-        retention: ctx.retention,
-        hooks: opts.hooksFor ? opts.hooksFor(index) : ctx.hooks,
-        span: ctx.span,
+        ...(opts.hooksFor ? { hooks: opts.hooksFor(index) } : {}),
       });
       const ids = new Set(batch.map((o) => o.id));
       const seen = new Set<string>();
@@ -229,9 +243,11 @@ export async function proposeClassifications(
       return { proposals, io: r.io, failed: [] };
     } catch (error) {
       const record = (error as { details?: { io?: ModelIoRecord } }).details?.io;
-      if ((error as { code?: string }).code !== 'invalid_model_output') throw error;
-      // MODEL-003: no result is fabricated; these observations are decided without an assessment.
-      return { proposals: [], io: record ?? null, failed: batch.map((o) => o.id) };
+      const code = (error as { code?: string }).code;
+      if (code !== 'invalid_model_output' && code !== 'model_output_truncated' && code !== 'model_refused') throw error;
+      // MODEL-003, MODEL-009: no result is fabricated; these observations are decided without an assessment,
+      // and the reason is recorded on them.
+      return { proposals: [], io: record ?? null, failed: batch.map((o) => o.id), reason: code };
     }
   };
   // Batches are independent: they run up to the bound at once, and their results are assembled in batch
@@ -256,5 +272,9 @@ export async function proposeClassifications(
     proposals: results.flatMap((r) => r.proposals),
     io: results.flatMap((r) => (r.io ? [r.io] : [])),
     failedObservationIds: results.flatMap((r) => r.failed),
+    failures: Object.fromEntries(results.flatMap((r) => r.failed.map((id) => [id, r.reason ?? 'invalid_model_output'] as const))),
   };
 }
+
+/** Why a batch's observations were decided without an assessment. */
+export type FailedReason = 'invalid_model_output' | 'model_output_truncated' | 'model_refused';

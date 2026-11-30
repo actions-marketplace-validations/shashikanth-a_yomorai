@@ -14,6 +14,8 @@ export interface ReviewWorkflowParams {
   reviewId: string;
   repository: string;
   installationId: string;
+  /** AUTHZ-008: this instance is a production-baseline pre-capture, not a review. */
+  precapture?: { sha: string; url: string; ref: string; defaultBranch: string };
 }
 
 type Core = InstanceType<typeof RepoCore>;
@@ -62,6 +64,13 @@ export class RepoAgent extends Agent<Env> {
     }));
   }
 
+  /** AUTHZ-008: one pre-capture per deployed commit (the instance id makes a second start a no-op). */
+  async startPrecapture(input: { repository: string; installationId: string; sha: string; url: string; ref: string; defaultBranch: string }): Promise<void> {
+    const id = 'pre-' + input.sha.slice(0, 20) + '-' + input.repository.replace(/[^A-Za-z0-9]+/g, '-').slice(0, 60);
+    const params: ReviewWorkflowParams = { reviewId: id, repository: input.repository, installationId: input.installationId, precapture: { sha: input.sha, url: input.url, ref: input.ref, defaultBranch: input.defaultBranch } };
+    await this.runWorkflow('REVIEW_WORKFLOW', params, { id, metadata: { repository: input.repository, precapture: true } });
+  }
+
   /** Finish mirroring anything a previous lifetime of this object left in its outbox. */
   override async onStart(): Promise<void> {
     await this.core.flush();
@@ -102,7 +111,7 @@ export class RepoAgent extends Agent<Env> {
   stageStarted(reviewId: string, stage: StageName) { return this.core.stageStarted(reviewId, stage); }
   stageFinished(reviewId: string, stage: StageName, outcome: Parameters<Core['stageFinished']>[2]) { return this.core.stageFinished(reviewId, stage, outcome); }
   failReview(reviewId: string, failure: { code: ErrorCode; message: string; stage: StageName | null }) { return this.core.fail(reviewId, failure); }
-  authorizePublication(reviewId: string) { return this.core.authorizePublication(reviewId); }
+  authorizePublication(reviewId: string, opts?: { interim?: boolean }) { return this.core.authorizePublication(reviewId, opts); }
   completeReview(reviewId: string, opts?: { partial?: boolean }) { return this.core.complete(reviewId, opts); }
   setPartial(reviewId: string) { return this.core.setPartial(reviewId); }
   awaitHumanAuth(reviewId: string) { return this.core.awaitHumanAuth(reviewId); }

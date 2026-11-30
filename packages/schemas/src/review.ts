@@ -124,7 +124,8 @@ export const PerfComparison = z.strictObject({
 });
 export type PerfComparison = z.infer<typeof PerfComparison>;
 
-export const AnalysisStatus = z.enum(['completed', 'partial', 'failed', 'not_requested', 'skipped']);
+/** `pending`: still running when the report was first published; the report is updated when it finishes (PERF-006). */
+export const AnalysisStatus = z.enum(['completed', 'partial', 'failed', 'not_requested', 'skipped', 'pending']);
 
 /** The consolidated result of a review (GH-002, DASH-003). */
 export const ReviewReport = z.strictObject({

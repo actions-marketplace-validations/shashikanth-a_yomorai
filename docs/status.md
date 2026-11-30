@@ -1,11 +1,14 @@
 # Status and known limitations
 
-Release 0.0.1, as of 2026-11-30. Derived from the code, the test suites under
+Release 0.0.1 with the review-speed-and-hardening change, as of 2026-12-01. Derived from the code, the test suites under
 `verification/`, and the caveats in the applications' own READMEs. "Tested
 locally" means: run by the test suites on a developer machine (and on CI) in
 Node with real Chromium where a browser is involved. The last committed
-verification report shows the release gate **blocked**: many critical
-requirements are partially verified or unverified ([Verification](verification.md)).
+verification report shows the release gate **passing** (all 68 critical
+requirements verified); some non-critical requirements of the speed groups
+are partially verified ([Verification](verification.md)). The typical review
+(3 routes × 2 viewports, sample application, fixture models) takes about
+32 s locally.
 
 ## Implemented and tested locally
 
@@ -23,7 +26,13 @@ requirements are partially verified or unverified ([Verification](verification.m
 | Storage, evidence export, audit chain, migrations on SQLite | `verification/contracts/storage.contract.test.ts` |
 | HTTP API (`packages/api`), as served by `yomorai serve` | `verification/contracts/api.contract.test.ts` |
 | GitHub Action scripts and workflow checker | `verification/acceptance/github-action.test.ts`; both modes also run by hand with `node src/run.ts` |
-| TLA+ models | `pnpm tlc`, all five pass and all five planted bugs are caught |
+| TLA+ models | `pnpm tlc`: all six models (approval, execution, budget, isolation, classification, cache) pass and every planted bug is caught |
+| Performance measurement beside the browser stages, report published with performance pending and updated | `verification/acceptance/performance-offpath.test.ts`, `verification/e2e/perf-offpath.e2e.test.ts` |
+| Production-baseline cache and opt-in pre-capture | `verification/adversarial/baseline-cache.test.ts`, `verification/adversarial/precapture.test.ts`, `verification/model-based/cache.conformance.test.ts`, `verification/e2e/baseline-cache.e2e.test.ts` |
+| Model I/O hardening (image redaction, truncation, refusal, repair, fallback, skipping, per-call profiles) | `verification/contracts/model-adapters.contract.test.ts`, `verification/acceptance/model-hardening.test.ts`, `verification/adversarial/model-image-redaction.test.ts` |
+| Spend ledger and dated price table; spend in API, CLI, MCP, dashboard, comment footer and traces | `verification/model-based/spend.property.test.ts`, `verification/adversarial/spend-ledger.test.ts`, `verification/acceptance/spend.test.ts`, API, CLI and MCP contract tests, `apps/web/tests` |
+| Repository memory (maintainer-created, expiring, audited) | `verification/adversarial/memory.test.ts`, API contract tests, `apps/web/tests` |
+| Evaluations: adversarial set, replay set, judge calibration tooling, bake-off (recorded replies) | `verification/adversarial/adversarial-eval.test.ts`, `verification/acceptance/evals.test.ts` |
 
 ## Implemented but not yet run in the Cloudflare runtime
 
@@ -48,11 +57,22 @@ test:
 
 Model adapters (`packages/ai`, `packages/adapters-cloudflare/src/ai.ts`) are
 tested against recorded response shapes, and the pipeline with scripted fake
-models. No test calls Workers AI, DeepSeek or another live model. Unsettled:
-Gemma's image input format and JSON-mode reliability on Workers AI; DeepSeek
-schema-constrained output. Model output quality — whether intent inference and
-classification proposals are good — has not been evaluated against live
-models.
+models. No test calls Workers AI, DeepSeek or another live model, and no live
+call was made for this change (no credentials were available). Unsettled:
+
+- whether each default model accepts its reasoning parameter, `json_schema`
+  response format and image input as its documentation says, and its
+  first-try JSON validity (the bake-off measures this; its live part reports
+  skipped without credentials);
+- output limits: the defaults are 1.5 × the 95th percentile of the golden
+  variants' recorded fixture replies (intent 256, classification 1,088
+  tokens); replies of reasoning models that count reasoning tokens as output
+  may need more, which the bake-off will show (a cut-off reply is repaired
+  once with double the limit);
+- the default models per plan are not yet confirmed by a bake-off report;
+- the judge is uncalibrated: no human labels exist, so no judge criterion
+  gates anything;
+- AI Gateway caching has not been checked against a live gateway.
 
 ## Known limitations
 
@@ -90,7 +110,17 @@ models.
   The CLI and MCP server write no structured logs.
 - Reported cost covers metered browser, runner, storage and model usage at a
   dated price table; it ignores free allowances, Browser Run concurrency
-  charges and platform fees.
+  charges and platform fees. It is an estimate; the provider's billing is
+  authoritative.
+- Pre-capture and the baseline cache, the Workflow's performance step and
+  the per-batch steps have not run on Cloudflare; Browser Run throughput at
+  4, 6 and 8 contexts, per-batch CPU on Workers, Smart Placement's effect on
+  Workflow steps and the Cloudflare latency targets are measured only on a
+  deployment.
+- The pull-request comment keeps its one-line cost in the run details
+  (GH-002); the optional cost footer (`report.costFooter`, off by default)
+  adds the breakdown, the price table date and the estimate notice.
+- CI sharding and caches have not run on GitHub-hosted runners yet.
 - `retention.auditDays` is validated but audit records are never deleted.
 - Dashboard event streams poll D1 (about two-second updates). A configuration
   saved in the dashboard is replaced by the default-branch file at the next

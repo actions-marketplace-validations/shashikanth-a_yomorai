@@ -753,12 +753,20 @@ requirements:
     methods:
       - acceptance
       - integration
+      - model
+      - property
     artifacts:
       - kind: acceptance
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[STORE-006]"
       - kind: integration
         where: verification/contracts/, verification/conformance/
+        ref: "[STORE-006]"
+      - kind: model
+        where: formal/cache/Cache.tla
+        ref: NoStaleReuse, OnlyCompleteVerifiedReuse
+      - kind: property
+        where: verification/model-based/
         ref: "[STORE-006]"
     tasks:
       - "3.5"

@@ -1,0 +1,12 @@
+{
+  "rubric": "rubric-v1",
+  "judge": "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+  "status": "uncalibrated",
+  "criteria": {
+    "faithfulness": { "kappa": null, "items": 0, "usable": false },
+    "specificity": { "kappa": null, "items": 0, "usable": false },
+    "actionability": { "kappa": null, "items": 0, "usable": false },
+    "verdict_leakage": { "kappa": null, "items": 0, "usable": false }
+  },
+  "note": "No human labels exist yet; no judge criterion may gate a threshold."
+}

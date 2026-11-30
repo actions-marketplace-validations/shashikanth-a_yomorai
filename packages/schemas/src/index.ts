@@ -7,3 +7,5 @@ export * from './finding.ts';
 export * from './review.ts';
 export * from './records.ts';
 export * from './api.ts';
+export * from './spend.ts';
+export * from './models.ts';

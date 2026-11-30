@@ -310,7 +310,7 @@ describe('dashboard: design specification', () => {
     expect(headers(u).slice(0, 2)).toEqual(['Meter', 'Subject']);
     expect(u).toContain('Browser time');
     expect(SETTINGS_SECTIONS.map((x) => x.title)).toEqual([
-      'General and triggers', 'Trust and approval', 'Environments and allowlists', 'Routes and scenarios', 'Authentication profiles',
+      'General and triggers', 'Trust and approval', 'Production pre-capture', 'Environments and allowlists', 'Routes and scenarios', 'Authentication profiles',
       'Analysis thresholds and masks', 'Models', 'Retention', 'Budgets and limits', 'API tokens',
     ]);
     const settings = await render(REPO, `/${REPO}/settings/general`, '/:owner/:repo/settings/:section', () => createElement(Settings), config(REPO));
