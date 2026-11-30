@@ -1,0 +1,238 @@
+/**
+ * TypeScript transcriptions of the `Next` relations of the TLA+ models in
+ * formal/. Each `step` function returns the successor state, or null when the
+ * action is not enabled in that state.
+ *
+ * The conformance tests apply the same generated action to a transcription
+ * and to the real implementation, and require the implementation's abstract
+ * state to equal the model's after every step. When a model changes, its
+ * transcription must change with it, and the tests then show whether the
+ * implementation still conforms.
+ */
+
+/* ------------------------------------------------- formal/approval/Approval.tla */
+
+export interface ApprovalConstants {
+  maxSha: number;
+  maintainers: string[];
+  author: string;
+  selfApprove: boolean;
+}
+
+export interface ApprovalState {
+  head: number;
+  state: 'pending_approval' | 'queued' | 'running' | 'done';
+  approvals: string[]; // "sha:user", sorted
+  executed: number[];
+  everOk: number[];
+}
+
+export type ApprovalAction =
+  | { type: 'push' }
+  | { type: 'approve'; user: string; sha: number }
+  | { type: 'revoke' }
+  | { type: 'start' }
+  | { type: 'finish' };
+
+export const approvalInit = (): ApprovalState => ({ head: 1, state: 'pending_approval', approvals: [], executed: [], everOk: [] });
+
+const uniq = <T>(xs: T[]): T[] => [...new Set(xs)].sort();
+
+export function approvalStep(k: ApprovalConstants, s: ApprovalState, a: ApprovalAction): ApprovalState | null {
+  const canApprove = (u: string) => k.maintainers.includes(u) && (u !== k.author || k.selfApprove);
+  switch (a.type) {
+    case 'push':
+      if (s.head >= k.maxSha) return null;
+      return { ...s, head: s.head + 1, state: 'pending_approval', approvals: [] };
+    case 'approve':
+      if (s.state !== 'pending_approval' || !canApprove(a.user) || a.sha !== s.head) return null;
+      return { ...s, approvals: uniq([...s.approvals, a.sha + ':' + a.user]), everOk: uniq([...s.everOk, a.sha]), state: 'queued' };
+    case 'revoke':
+      if (s.state !== 'queued') return null;
+      return { ...s, approvals: [], state: 'pending_approval' };
+    case 'start':
+      if (s.state !== 'queued' || !s.approvals.some((x) => x.startsWith(s.head + ':'))) return null;
+      return { ...s, state: 'running', executed: uniq([...s.executed, s.head]) };
+    case 'finish':
+      if (s.state !== 'running') return null;
+      return { ...s, state: 'done' };
+  }
+}
+
+export const approvalInvariants: Record<string, (k: ApprovalConstants, s: ApprovalState) => boolean> = {
+  ExecImpliesApprovedSha: (_k, s) => s.executed.every((x) => s.everOk.includes(x)),
+  ApprovalsOnlyForHead: (_k, s) => s.approvals.every((x) => x.startsWith(s.head + ':')),
+  ApproverHadPermission: (k, s) =>
+    s.approvals.every((x) => {
+      const u = x.slice(x.indexOf(':') + 1);
+      return k.maintainers.includes(u) && (u !== k.author || k.selfApprove);
+    }),
+  NoExecOnStaleApproval: (_k, s) => s.state !== 'running' || s.approvals.some((x) => x.startsWith(s.head + ':')),
+};
+
+/* ----------------------------------------------- formal/execution/Execution.tla */
+
+export interface ExecutionConstants {
+  maxSha: number;
+  nStages: number;
+  maxRetry: number;
+}
+
+export type ExecReview = 'none' | 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'superseded';
+export const EXEC_TERMINAL: ExecReview[] = ['succeeded', 'failed', 'cancelled', 'superseded'];
+
+export interface ExecutionState {
+  head: number;
+  inbox: string[]; // "sha:k"
+  seen: string[];
+  known: number;
+  review: Record<number, ExecReview>;
+  stage: Record<number, number>;
+  attempts: Record<number, number>;
+  runs: Record<number, number>;
+  doneCnt: Record<number, number[]>;
+  pubLog: string[]; // "sha:knownAtPublication"
+}
+
+export type ExecutionAction =
+  | { type: 'push' }
+  | { type: 'deliver'; sha: number; k: 1 | 2 }
+  | { type: 'start' | 'stageOk' | 'stageRetry' | 'stageFail' | 'restart' | 'cancel' | 'publish'; sha: number };
+
+export function executionInit(k: ExecutionConstants): ExecutionState {
+  const shas = Array.from({ length: k.maxSha }, (_, i) => i + 1);
+  const rec = <T>(v: () => T) => Object.fromEntries(shas.map((s) => [s, v()])) as Record<number, T>;
+  return {
+    head: 1,
+    inbox: ['1:1', '1:2'],
+    seen: [],
+    known: 0,
+    review: rec<ExecReview>(() => 'none'),
+    stage: rec(() => 0),
+    attempts: rec(() => 0),
+    runs: rec(() => 0),
+    doneCnt: rec(() => Array.from({ length: k.nStages }, () => 0)),
+    pubLog: [],
+  };
+}
+
+export function executionStep(k: ExecutionConstants, s: ExecutionState, a: ExecutionAction): ExecutionState | null {
+  const n = structuredClone(s);
+  switch (a.type) {
+    case 'push':
+      if (s.head >= k.maxSha) return null;
+      n.head = s.head + 1;
+      n.inbox = uniq([...s.inbox, n.head + ':1', n.head + ':2']);
+      return n;
+    case 'deliver': {
+      const d = a.sha + ':' + a.k;
+      if (!s.inbox.includes(d) || s.seen.includes(d)) return null;
+      n.seen = uniq([...s.seen, d]);
+      if (a.sha < s.known || s.review[a.sha] !== 'none') return n;
+      n.known = a.sha;
+      for (const key of Object.keys(s.review)) {
+        const sha = Number(key);
+        if (sha === a.sha) n.review[sha] = 'queued';
+        else if (sha < a.sha && (s.review[sha] === 'queued' || s.review[sha] === 'running')) n.review[sha] = 'superseded';
+      }
+      return n;
+    }
+    case 'start':
+      if (s.review[a.sha] !== 'queued') return null;
+      n.review[a.sha] = 'running';
+      n.runs[a.sha] = s.runs[a.sha]! + 1;
+      return n;
+    case 'stageOk':
+      if (s.review[a.sha] !== 'running' || s.stage[a.sha]! >= k.nStages) return null;
+      n.doneCnt[a.sha]![s.stage[a.sha]!]! += 1;
+      n.stage[a.sha] = s.stage[a.sha]! + 1;
+      n.attempts[a.sha] = 0;
+      return n;
+    case 'stageRetry':
+      if (s.review[a.sha] !== 'running' || s.stage[a.sha]! >= k.nStages || s.attempts[a.sha]! >= k.maxRetry) return null;
+      n.attempts[a.sha] = s.attempts[a.sha]! + 1;
+      return n;
+    case 'stageFail':
+      if (s.review[a.sha] !== 'running' || s.stage[a.sha]! >= k.nStages) return null;
+      n.review[a.sha] = 'failed';
+      return n;
+    case 'restart':
+      if (s.review[a.sha] !== 'running' || s.attempts[a.sha]! === 0) return null;
+      n.attempts[a.sha] = 0;
+      return n;
+    case 'cancel':
+      if (s.review[a.sha] !== 'queued' && s.review[a.sha] !== 'running') return null;
+      n.review[a.sha] = 'cancelled';
+      return n;
+    case 'publish':
+      if (s.review[a.sha] !== 'running' || s.stage[a.sha] !== k.nStages || a.sha !== s.known) return null;
+      n.review[a.sha] = 'succeeded';
+      n.pubLog = uniq([...s.pubLog, a.sha + ':' + s.known]);
+      return n;
+  }
+}
+
+export const executionInvariants: Record<string, (s: ExecutionState) => boolean> = {
+  AtMostOneExecPerTarget: (s) => Object.values(s.runs).every((r) => r <= 1),
+  CompletedStageNotReRun: (s) => Object.values(s.doneCnt).every((c) => c.every((x) => x <= 1)),
+  NoPublishWhenStale: (s) => s.pubLog.every((p) => p.split(':')[0] === p.split(':')[1]),
+  AtMostOneLive: (s) => Object.values(s.review).filter((r) => r === 'queued' || r === 'running').length <= 1,
+};
+
+/* ----------------------------------------------------- formal/budget/Budget.tla */
+
+export interface BudgetConstants {
+  limit: number;
+  reviews: string[];
+  maxCost: number;
+  maxOps: number;
+}
+
+export interface BudgetModelState {
+  committed: number;
+  reserved: Record<string, number>;
+  phase: Record<string, 'idle' | 'running' | 'exhausted'>;
+  ops: Record<string, number>;
+}
+
+export type BudgetAction = { type: 'reserve'; review: string; cost: number } | { type: 'deny'; review: string } | { type: 'settle'; review: string; actual: number };
+
+export const budgetInit = (k: BudgetConstants): BudgetModelState => ({
+  committed: 0,
+  reserved: Object.fromEntries(k.reviews.map((r) => [r, 0])),
+  phase: Object.fromEntries(k.reviews.map((r) => [r, 'idle' as const])),
+  ops: Object.fromEntries(k.reviews.map((r) => [r, 0])),
+});
+
+const totalReserved = (s: BudgetModelState) => Object.values(s.reserved).reduce((a, b) => a + b, 0);
+export const budgetFits = (k: BudgetConstants, s: BudgetModelState, c: number) => s.committed + totalReserved(s) + c <= k.limit;
+
+export function budgetStep(k: BudgetConstants, s: BudgetModelState, a: BudgetAction): BudgetModelState | null {
+  const n = structuredClone(s);
+  switch (a.type) {
+    case 'reserve':
+      if (s.phase[a.review] !== 'idle' || s.ops[a.review]! >= k.maxOps || !budgetFits(k, s, a.cost)) return null;
+      n.reserved[a.review] = a.cost;
+      n.phase[a.review] = 'running';
+      return n;
+    case 'deny': {
+      const someDoesNotFit = Array.from({ length: k.maxCost }, (_, i) => i + 1).some((c) => !budgetFits(k, s, c));
+      if (s.phase[a.review] !== 'idle' || s.ops[a.review]! >= k.maxOps || !someDoesNotFit) return null;
+      n.phase[a.review] = 'exhausted';
+      return n;
+    }
+    case 'settle':
+      if (s.phase[a.review] !== 'running' || a.actual > s.reserved[a.review]!) return null;
+      n.committed = s.committed + a.actual;
+      n.reserved[a.review] = 0;
+      n.phase[a.review] = 'idle';
+      n.ops[a.review] = s.ops[a.review]! + 1;
+      return n;
+  }
+}
+
+export const budgetInvariants: Record<string, (k: BudgetConstants, s: BudgetModelState) => boolean> = {
+  WithinBudget: (k, s) => s.committed + totalReserved(s) <= k.limit,
+  NoOpWithoutReservation: (_k, s) => Object.keys(s.phase).every((r) => s.phase[r] !== 'running' || s.reserved[r]! > 0),
+  IdleHoldsNothing: (_k, s) => Object.keys(s.phase).every((r) => s.phase[r] === 'running' || s.reserved[r] === 0),
+};

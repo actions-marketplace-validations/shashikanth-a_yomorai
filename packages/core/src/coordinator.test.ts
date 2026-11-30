@@ -1,0 +1,350 @@
+import { describe, expect, it } from 'vitest';
+import { STAGES, TERMINAL_STATES, type ReviewState } from '@yomorai/schemas';
+import { Coordinator } from './coordinator.ts';
+import { canTransition, TRANSITIONS } from './lifecycle.ts';
+import { SequentialIds } from './ports.ts';
+import { basePolicy, finishStages, harness, sha } from './testing.ts';
+import { evaluateTrigger } from './triggers.ts';
+
+const running = () => {
+  const h = harness();
+  const r = h.deliver('d1', 'opened', h.pr(7, 1));
+  h.approve(7, 1);
+  h.c.startExecution(r.reviewId!);
+  return { h, id: r.reviewId! };
+};
+
+describe('review target and state machine', () => {
+  it('[LIFE-001] binds a review to repository, PR, base and head, and a new head creates a new review', () => {
+    const h = harness();
+    const a = h.deliver('d1', 'opened', h.pr(7, 1));
+    const before = h.c.getReview(a.reviewId!)!.target;
+    const b = h.deliver('d2', 'synchronize', h.pr(7, 2));
+    expect(b.outcome).toBe('created');
+    expect(b.reviewId).not.toBe(a.reviewId);
+    expect(b.superseded).toEqual([a.reviewId]);
+    const old = h.c.getReview(a.reviewId!)!;
+    expect(old.target).toEqual(before);
+    expect(old.state).toBe('superseded');
+    expect(old.supersededBy).toBe(b.reviewId);
+    expect(h.c.getReview(b.reviewId!)!.target).toMatchObject({ repository: 'acme/shop', prNumber: 7, headSha: sha(2), baseSha: sha(0) });
+  });
+
+  it('[LIFE-002] permits exactly the transitions in the published table, and terminal states are final', () => {
+    const states = Object.keys(TRANSITIONS) as ReviewState[];
+    expect(states).toHaveLength(9);
+    for (const t of TERMINAL_STATES) expect(TRANSITIONS[t]).toEqual([]);
+    for (const from of states) for (const to of states) expect(canTransition(from, to)).toBe(TRANSITIONS[from].includes(to));
+    expect(canTransition('pending_approval', 'running')).toBe(false);
+    expect(canTransition('queued', 'succeeded')).toBe(false);
+  });
+
+  it('[LIFE-002] rejects an illegal transition, leaves the state unchanged and records the attempt', () => {
+    const { h, id } = running();
+    h.c.cancel({ reviewId: id, reason: 'manual', actor: { type: 'user', id: 'maint-mia' } });
+    expect(h.c.transition(id, 'running', 'test')).toBe(false);
+    expect(h.c.getReview(id)!.state).toBe('cancelled');
+    expect(h.c.snapshot().rejectedTransitions).toEqual([expect.objectContaining({ reviewId: id, from: 'cancelled', to: 'running' })]);
+    expect(h.c.startExecution(id).ok).toBe(false);
+    expect(h.c.complete(id).ok).toBe(false);
+    expect(h.c.getReview(id)!.state).toBe('cancelled');
+  });
+
+  it('[LIFE-003] records per-stage status, attempts, times and error code, and skips downstream stages after a failure', () => {
+    const { h, id } = running();
+    expect(h.c.getReview(id)!.stages.map((s) => s.stage)).toEqual([...STAGES]);
+    expect(h.c.stageStarted(id, 'discover_deployments')).toEqual({ run: true, attempt: 1 });
+    h.clock.advance(500);
+    expect(h.c.stageStarted(id, 'discover_deployments')).toEqual({ run: true, attempt: 2 });
+    h.c.stageFinished(id, 'discover_deployments', { status: 'failed', errorCode: 'preview_not_found_for_sha', message: 'no preview' });
+    h.c.fail(id, { code: 'preview_not_found_for_sha', message: 'no preview', stage: 'discover_deployments' });
+    const r = h.c.getReview(id)!;
+    expect(r.state).toBe('failed');
+    expect(r.failure).toMatchObject({ code: 'preview_not_found_for_sha', stage: 'discover_deployments' });
+    expect(r.stages[0]).toMatchObject({ status: 'failed', attempts: 2, errorCode: 'preview_not_found_for_sha' });
+    expect(r.stages[0]!.startedAt).not.toBeNull();
+    expect(r.stages[0]!.endedAt).not.toBeNull();
+    expect(r.stages.slice(1).every((s) => s.status === 'skipped')).toBe(true);
+  });
+});
+
+describe('event intake', () => {
+  it('[LIFE-004] processes a duplicate delivery once', () => {
+    const h = harness();
+    const snap = h.pr(7, 1);
+    expect(h.deliver('d1', 'opened', snap).outcome).toBe('created');
+    expect(h.deliver('d1', 'opened', snap).outcome).toBe('duplicate');
+    expect(h.c.listReviews()).toHaveLength(1);
+  });
+
+  it('[LIFE-004] two different events for the same head yield one review', () => {
+    const h = harness();
+    const a = h.deliver('d1', 'opened', h.pr(7, 1));
+    const b = h.deliver('d2', 'synchronize', h.pr(7, 1));
+    expect(b).toMatchObject({ outcome: 'existing', reviewId: a.reviewId });
+    expect(h.c.listReviews()).toHaveLength(1);
+  });
+
+  it('[LIFE-004] ignores an event for an older head that arrives after a newer one', () => {
+    const h = harness();
+    const older = h.pr(7, 1);
+    const newer = h.pr(7, 2);
+    h.deliver('d-new', 'synchronize', newer);
+    expect(h.deliver('d-old', 'opened', older).outcome).toBe('stale');
+    expect(h.c.listReviews().map((r) => r.target.headSha)).toEqual([sha(2)]);
+  });
+
+  it('[LIFE-004] starts at most one execution per target however often it is asked', () => {
+    const { h, id } = running();
+    expect(h.c.startExecution(id).ok).toBe(false);
+    expect(h.audit.filter((a) => a.action === 'execution_started')).toHaveLength(1);
+  });
+
+  it('[LIFE-010] applies event, base-branch, draft, label and path filters', () => {
+    const t = basePolicy({ triggers: { baseBranches: ['main', 'release/*'], labels: ['review-me'], paths: ['apps/web/**'] } }).triggers;
+    const ok = { action: 'opened', baseRef: 'main', isDraft: false, labels: ['review-me'], changedPaths: ['apps/web/src/a.tsx'] };
+    expect(evaluateTrigger(t, ok)).toEqual({ create: true });
+    expect(evaluateTrigger(t, { ...ok, action: 'labeled' })).toEqual({ create: false, reason: 'event_not_enabled' });
+    expect(evaluateTrigger(t, { ...ok, baseRef: 'develop' })).toEqual({ create: false, reason: 'base_branch' });
+    expect(evaluateTrigger(t, { ...ok, baseRef: 'release/1.2' })).toEqual({ create: true });
+    expect(evaluateTrigger(t, { ...ok, isDraft: true })).toEqual({ create: false, reason: 'draft' });
+    expect(evaluateTrigger(t, { ...ok, labels: [] })).toEqual({ create: false, reason: 'labels' });
+    expect(evaluateTrigger(t, { ...ok, changedPaths: ['docs/readme.md'] })).toEqual({ create: false, reason: 'paths' });
+    expect(evaluateTrigger(t, { ...ok, changedPaths: undefined })).toEqual({ create: false, reason: 'paths_unknown' });
+  });
+
+  it('[LIFE-010] creates no review for a PR outside the path filter or in draft, and one when it is marked ready', () => {
+    const h = harness({ policy: basePolicy({ triggers: { paths: ['apps/web/**'] } }) });
+    expect(h.deliver('d1', 'opened', h.pr(7, 1), ['docs/guide.md'])).toMatchObject({ outcome: 'not_triggered', reason: 'paths' });
+    expect(h.c.listReviews()).toHaveLength(0);
+
+    const g = harness();
+    expect(g.deliver('d1', 'opened', g.pr(8, 1, { isDraft: true }))).toMatchObject({ outcome: 'not_triggered', reason: 'draft' });
+    expect(g.deliver('d2', 'ready_for_review', g.pr(8, 1)).outcome).toBe('created');
+  });
+
+  it('[LIFE-010] a maintainer can request a review explicitly; it still waits for approval', () => {
+    const h = harness({ policy: basePolicy({ triggers: { events: [] } }) });
+    expect(h.deliver('d1', 'opened', h.pr(7, 1)).outcome).toBe('not_triggered');
+    expect(h.c.requestReview({ pr: h.pr(7, 1), actor: 'someone', permission: 'read', trigger: 'command' })).toEqual({ ok: false, reason: 'insufficient_permission' });
+    const r = h.c.requestReview({ pr: h.pr(7, 1), actor: 'maint-mia', permission: 'maintain', trigger: 'command' });
+    expect(r).toMatchObject({ ok: true, created: true });
+    expect(h.c.currentReview(7)!.state).toBe('pending_approval');
+  });
+});
+
+describe('approval', () => {
+  it('[AUTHZ-001] a review waits in pending_approval until a maintainer approves; no author is exempt', () => {
+    const h = harness();
+    const r = h.deliver('d1', 'opened', h.pr(7, 1, { author: 'admin-al' }));
+    expect(h.c.getReview(r.reviewId!)!.state).toBe('pending_approval');
+    expect(h.c.startExecution(r.reviewId!)).toEqual({ ok: false, reason: 'not_queued:pending_approval' });
+    // An admin's own pull request still needs someone's approval.
+    expect(h.approve(7, 1, 'admin-al', 'admin')).toMatchObject({ ok: false, reason: 'self_approval_not_allowed' });
+    expect(h.c.getReview(r.reviewId!)!.state).toBe('pending_approval');
+  });
+
+  it('[AUTHZ-002] records approver, time and the full 40-character head SHA', () => {
+    const h = harness();
+    h.deliver('d1', 'opened', h.pr(7, 1));
+    const a = h.c.approve({ prNumber: 7, sha: sha(1).slice(0, 7), actor: 'maint-mia', permission: 'maintain', channel: 'comment' });
+    expect(a).toMatchObject({ ok: true });
+    if (a.ok) {
+      expect(a.approval.headSha).toBe(sha(1));
+      expect(a.approval.headSha).toHaveLength(40);
+      expect(a.approval).toMatchObject({ approver: 'maint-mia', channel: 'comment', permission: 'maintain' });
+      expect(a.approval.approvedAt).toMatch(/^2026-/);
+    }
+  });
+
+  it('[AUTHZ-002] rejects an approval that names a different SHA, naming both', () => {
+    const h = harness();
+    h.deliver('d1', 'opened', h.pr(7, 1));
+    h.deliver('d2', 'synchronize', h.pr(7, 2));
+    const a = h.approve(7, 1);
+    expect(a).toMatchObject({ ok: false, reason: 'sha_mismatch' });
+    if (!a.ok) {
+      expect(a.message).toContain(sha(1));
+      expect(a.message).toContain(sha(2));
+    }
+    expect(h.c.currentReview(7)!.state).toBe('pending_approval');
+    expect(h.c.approve({ prNumber: 7, sha: 'abc', actor: 'maint-mia', permission: 'maintain', channel: 'cli' })).toMatchObject({ ok: false, reason: 'sha_too_short' });
+  });
+
+  it('[AUTHZ-003] a new head commit invalidates the approval of the previous head', () => {
+    const h = harness();
+    const a = h.deliver('d1', 'opened', h.pr(7, 1));
+    h.approve(7, 1);
+    const b = h.deliver('d2', 'synchronize', h.pr(7, 2));
+    expect(h.c.getReview(a.reviewId!)!.state).toBe('superseded');
+    expect(h.c.startExecution(a.reviewId!).ok).toBe(false);
+    expect(h.c.getReview(b.reviewId!)).toMatchObject({ state: 'pending_approval', approval: null });
+    expect(h.c.startExecution(b.reviewId!).ok).toBe(false);
+    expect(h.audit.some((x) => x.action === 'approval_invalidated' && x.target.sha === sha(1))).toBe(true);
+  });
+
+  it('[AUTHZ-003] invalidates approvals even when the new head triggers no review', () => {
+    const h = harness({ policy: basePolicy({ triggers: { events: ['opened'] } }) });
+    const a = h.deliver('d1', 'opened', h.pr(7, 1));
+    h.approve(7, 1);
+    expect(h.deliver('d2', 'synchronize', h.pr(7, 2)).outcome).toBe('not_triggered');
+    expect(h.c.getReview(a.reviewId!)!.state).toBe('superseded');
+    expect(h.c.startExecution(a.reviewId!).ok).toBe(false);
+  });
+
+  it('[AUTHZ-004] rejects an approver below the minimum permission and audits the denial', () => {
+    const h = harness();
+    h.deliver('d1', 'opened', h.pr(7, 1));
+    expect(h.approve(7, 1, 'tri-tom', 'triage')).toMatchObject({ ok: false, reason: 'insufficient_permission' });
+    expect(h.approve(7, 1, 'wri-wes', 'write')).toMatchObject({ ok: false, reason: 'insufficient_permission' });
+    expect(h.audit.filter((a) => a.action === 'approval_denied')).toEqual([
+      expect.objectContaining({ actor: { type: 'user', id: 'tri-tom' }, outcome: 'denied', reason: 'insufficient_permission', target: expect.objectContaining({ prNumber: 7, sha: sha(1) }) }),
+      expect.objectContaining({ actor: { type: 'user', id: 'wri-wes' } }),
+    ]);
+  });
+
+  it('[AUTHZ-004] defaults to maintain on organization repositories and admin on user-owned ones; configurable down to write', () => {
+    expect(harness({ isOrgRepo: true }).c.minApproverPermission()).toBe('maintain');
+    const user = harness({ isOrgRepo: false });
+    expect(user.c.minApproverPermission()).toBe('admin');
+    user.deliver('d1', 'opened', user.pr(7, 1));
+    expect(user.approve(7, 1, 'wri-wes', 'write')).toMatchObject({ ok: false, reason: 'insufficient_permission' });
+    expect(user.approve(7, 1, 'owner-olga', 'admin')).toMatchObject({ ok: true });
+
+    const lowered = harness({ policy: basePolicy({ trust: { minApproverPermission: 'write' } }) });
+    lowered.deliver('d1', 'opened', lowered.pr(7, 1));
+    expect(lowered.approve(7, 1, 'wri-wes', 'write')).toMatchObject({ ok: true });
+  });
+
+  it('[AUTHZ-004] the author may approve only when the policy allows it', () => {
+    const h = harness({ policy: basePolicy({ trust: { allowSelfApproval: true } }) });
+    h.deliver('d1', 'opened', h.pr(7, 1, { author: 'maint-mia' }));
+    expect(h.approve(7, 1, 'maint-mia', 'maintain')).toMatchObject({ ok: true });
+  });
+
+  it('[AUTHZ-005] refuses fork pull requests when the trust policy excludes them', () => {
+    const h = harness({ policy: basePolicy({ trust: { forks: { allow: false, allowAuthenticatedProfiles: false } } }) });
+    h.deliver('d1', 'opened', h.pr(7, 1, { isFork: true }));
+    expect(h.approve(7, 1)).toMatchObject({ ok: false, reason: 'forks_not_allowed' });
+    const open = harness();
+    const r = open.deliver('d1', 'opened', open.pr(7, 1, { isFork: true }));
+    expect(open.approve(7, 1)).toMatchObject({ ok: true });
+    expect(open.c.getReview(r.reviewId!)!.isFork).toBe(true);
+  });
+
+  it('[AUTHZ-006] every channel goes through the same validation', () => {
+    for (const channel of ['comment', 'check_run', 'dashboard', 'cli', 'api'] as const) {
+      const h = harness();
+      h.deliver('d1', 'opened', h.pr(7, 1));
+      expect(h.c.approve({ prNumber: 7, sha: sha(1), actor: 'tri-tom', permission: 'triage', channel })).toMatchObject({ ok: false, reason: 'insufficient_permission' });
+      expect(h.c.approve({ prNumber: 7, sha: sha(9), actor: 'maint-mia', permission: 'maintain', channel })).toMatchObject({ ok: false, reason: 'sha_mismatch' });
+      expect(h.c.approve({ prNumber: 7, sha: sha(1), actor: 'maint-mia', permission: 'maintain', channel })).toMatchObject({ ok: true });
+      expect(h.audit.filter((a) => a.action === 'approval_granted')).toHaveLength(1);
+    }
+  });
+
+  it('[AUTHZ-007] a revoked approval sends a queued review back to pending_approval', () => {
+    const h = harness();
+    const r = h.deliver('d1', 'opened', h.pr(7, 1));
+    h.approve(7, 1);
+    expect(h.c.revoke({ reviewId: r.reviewId!, actor: 'tri-tom', permission: 'triage' })).toEqual({ ok: false, reason: 'insufficient_permission' });
+    expect(h.c.revoke({ reviewId: r.reviewId!, actor: 'maint-mia', permission: 'maintain' })).toEqual({ ok: true });
+    expect(h.c.getReview(r.reviewId!)!.state).toBe('pending_approval');
+    expect(h.c.startExecution(r.reviewId!).ok).toBe(false);
+  });
+
+  it('[AUTHZ-007] authorization is re-checked at every checkpoint and before publication', () => {
+    const { h, id } = running();
+    expect(h.c.checkpoint(id)).toEqual({ action: 'continue' });
+    h.c.revoke({ reviewId: id, actor: 'maint-mia', permission: 'maintain' });
+    expect(h.c.checkpoint(id)).toMatchObject({ action: 'stop', state: 'cancelled' });
+    expect(h.c.authorizePublication(id)).toMatchObject({ ok: false });
+    expect(h.c.snapshot().publications).toEqual([]);
+  });
+});
+
+describe('cancellation, supersession and publication', () => {
+  it('[LIFE-006] closing the PR cancels the review; no stage starts and nothing is published as completed', () => {
+    const { h, id } = running();
+    h.c.stageStarted(id, 'discover_deployments');
+    const closed = h.deliver('d-close', 'closed', h.pr(7, 1));
+    expect(closed).toMatchObject({ outcome: 'closed', cancelled: [id] });
+    expect(h.c.getReview(id)).toMatchObject({ state: 'cancelled', cancelReason: 'pr_closed' });
+    expect(h.c.checkpoint(id)).toMatchObject({ action: 'stop', reason: 'pr_closed' });
+    expect(h.c.stageStarted(id, 'analyze_intent')).toEqual({ run: false, reason: 'review_cancelled' });
+    expect(h.c.stageFinished(id, 'discover_deployments', { status: 'succeeded' }).ok).toBe(false);
+    expect(h.c.authorizePublication(id).ok).toBe(false);
+    expect(h.c.complete(id).ok).toBe(false);
+    expect(h.audit.some((a) => a.action === 'review_cancelled' && a.reason === 'pr_closed')).toBe(true);
+  });
+
+  it('[LIFE-006] a maintainer can cancel, and budget exhaustion stops the review as partial', () => {
+    const a = running();
+    expect(a.h.c.cancel({ reviewId: a.id, reason: 'manual', actor: { type: 'user', id: 'maint-mia' } })).toEqual({ ok: true });
+    expect(a.h.c.checkpoint(a.id).action).toBe('stop');
+    const b = running();
+    b.h.c.fail(b.id, { code: 'budget_exhausted', message: 'repository budget reached', stage: 'classify' });
+    expect(b.h.c.getReview(b.id)).toMatchObject({ state: 'budget_exhausted', partial: true });
+    expect(b.h.c.checkpoint(b.id).action).toBe('stop');
+  });
+
+  it('[LIFE-007] publishes only for the current head of a running, authorized review', () => {
+    const { h, id } = running();
+    expect(h.c.authorizePublication(id)).toEqual({ ok: false, reason: 'stages_incomplete' });
+    finishStages(h.c, id);
+    expect(h.c.authorizePublication(id)).toEqual({ ok: true, sha: sha(1) });
+    expect(h.c.complete(id)).toEqual({ ok: true });
+    expect(h.c.getReview(id)!.state).toBe('succeeded');
+    expect(h.c.snapshot().publications).toEqual([expect.objectContaining({ reviewId: id, sha: sha(1), headAtPublication: sha(1) })]);
+  });
+
+  it('[LIFE-007] a result for a head that has moved is never published', () => {
+    const { h, id } = running();
+    h.deliver('d2', 'synchronize', h.pr(7, 2));
+    expect(h.c.getReview(id)!.state).toBe('superseded');
+    expect(h.c.authorizePublication(id)).toEqual({ ok: false, reason: 'review_superseded' });
+    expect(h.c.complete(id).ok).toBe(false);
+    expect(h.c.snapshot().publications).toEqual([]);
+    expect(h.audit.some((a) => a.action === 'publication_skipped' && a.target.reviewId === id)).toBe(true);
+  });
+
+  it('[LIFE-007] cannot be completed without a publication permit', () => {
+    const { h, id } = running();
+    expect(h.c.complete(id)).toEqual({ ok: false, reason: 'not_published' });
+    expect(h.c.getReview(id)!.state).toBe('running');
+  });
+
+  it('[LIFE-008] a completed stage is not started again, and state survives a restart', () => {
+    const { h, id } = running();
+    h.c.stageStarted(id, 'discover_deployments');
+    h.c.stageFinished(id, 'discover_deployments', { status: 'succeeded' });
+    expect(h.c.stageStarted(id, 'discover_deployments')).toEqual({ run: false, reason: 'already_completed' });
+
+    // Restart: a new coordinator over the persisted state.
+    const restored = new Coordinator(h.persisted()!, basePolicy(), { clock: h.clock, ids: new SequentialIds() });
+    expect(restored.getReview(id)!.stages[0]).toMatchObject({ status: 'succeeded', attempts: 1 });
+    expect(restored.stageStarted(id, 'discover_deployments')).toEqual({ run: false, reason: 'already_completed' });
+    expect(restored.stageStarted(id, 'analyze_intent')).toEqual({ run: true, attempt: 1 });
+  });
+
+  it('[AUTH-002] pauses for human login and resumes, or stops', () => {
+    const { h, id } = running();
+    expect(h.c.awaitHumanAuth(id)).toEqual({ ok: true });
+    expect(h.c.getReview(id)!.state).toBe('awaiting_human_auth');
+    expect(h.c.checkpoint(id).action).toBe('stop');
+    expect(h.c.resumeFromHumanAuth(id, 'maint-mia')).toEqual({ ok: true });
+    expect(h.c.checkpoint(id)).toEqual({ action: 'continue' });
+    h.c.awaitHumanAuth(id);
+    h.c.fail(id, { code: 'human_auth_timeout', message: 'nobody completed the login', stage: 'execute_preview' });
+    expect(h.c.getReview(id)!.state).toBe('failed');
+  });
+
+  it('[AUDIT-001] audits approval, execution, cancellation and publication without secrets', () => {
+    const { h, id } = running();
+    finishStages(h.c, id);
+    h.c.authorizePublication(id);
+    h.c.complete(id);
+    expect(h.audit.map((a) => a.action)).toEqual(['approval_granted', 'execution_started', 'result_published', 'execution_completed']);
+    for (const a of h.audit) expect(a.target).toMatchObject({ repository: 'acme/shop', prNumber: 7, sha: sha(1) });
+  });
+});

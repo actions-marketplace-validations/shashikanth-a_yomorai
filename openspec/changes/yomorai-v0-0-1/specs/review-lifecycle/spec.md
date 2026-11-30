@@ -92,7 +92,7 @@ ID LIFE-011. Every stage SHALL emit structured log events carrying review ID, st
 - **THEN** events from intake through the failing stage are returned in order, each with stage, attempt and error code
 
 ### Requirement: Optional trace export
-ID LIFE-012. When the operator configures a trace destination (Langfuse or any OTLP endpoint), each review SHALL be exported as one trace: the review as the root observation, each stage as a child span, and browser executions, gate decisions and model generations (with model, token usage and cost) nested under the stage that ran them. Exported content SHALL pass through secret redaction and the model I/O retention policy. With no destination configured nothing SHALL be exported, and an export failure SHALL NOT fail a review.
+ID LIFE-012. When the operator configures a trace destination (Langfuse or any OTLP endpoint), each review SHALL be exported as one trace: the review as root, each stage as a child span, and browser executions, gate decisions and model generations nested under their stage. Exported content SHALL be redacted. With no destination configured nothing SHALL be exported, and an export failure SHALL NOT fail a review.
 
 #### Scenario: Review trace in Langfuse
 - **WHEN** a review completes with Langfuse keys configured

@@ -1,0 +1,681 @@
+import {
+  permissionAtLeast, type Approval, type ErrorCode, type Permission, type RepoConfig, type Review, type ReviewState,
+  type StageName,
+} from '@yomorai/schemas';
+import { canTransition, initialStages, isTerminal, LIVE_STATES } from './lifecycle.ts';
+import { iso, newTraceId, type AuditSink, type Clock, type IdGenerator } from './ports.ts';
+import { evaluateTrigger } from './triggers.ts';
+
+/**
+ * The review coordinator: the single writer of review state, approvals and
+ * publication decisions for one repository.
+ *
+ * Every method is synchronous and runs to completion, so a host that calls it
+ * from one place at a time (a Durable Object, or the CLI process) gets atomic
+ * transitions without locks. That property is what the formal models assume:
+ *
+ *   formal/approval   AUTHZ-001..004, AUTHZ-007
+ *   formal/execution  LIFE-001, LIFE-002, LIFE-004..LIFE-008
+ *
+ * verification/model-based drives this class and the models side by side.
+ */
+
+export interface PullRequestSnapshot {
+  number: number;
+  headSha: string;
+  baseSha: string;
+  baseRef: string;
+  author: string;
+  isFork: boolean;
+  isDraft: boolean;
+  labels: string[];
+  /**
+   * Orders events for one pull request (GitHub's `updated_at` in milliseconds).
+   * An event with a lower value than one already accepted is stale.
+   */
+  seq: number;
+}
+
+export interface PullRequestEvent {
+  deliveryId: string;
+  action: 'opened' | 'reopened' | 'ready_for_review' | 'synchronize' | 'closed' | 'edited' | 'labeled' | 'unlabeled' | 'converted_to_draft';
+  pr: PullRequestSnapshot;
+  changedPaths?: string[];
+}
+
+export interface PrState extends PullRequestSnapshot {
+  open: boolean;
+}
+
+export interface CoordinatorState {
+  repository: string;
+  isOrgRepo: boolean;
+  prs: Record<string, PrState>;
+  reviews: Record<string, Review>;
+  /** `${prNumber}:${headSha}` -> review id (one review per target, LIFE-001/004). */
+  byTarget: Record<string, string>;
+  /** Delivery ids already processed, with the outcome returned for them. */
+  deliveries: Record<string, { at: number; outcome: string }>;
+  /** History of publication permits: the SHA published and the PR head at that moment. */
+  publications: { reviewId: string; sha: string; headAtPublication: string; at: string }[];
+  /** Transitions that were refused (LIFE-002). */
+  rejectedTransitions: { reviewId: string; from: ReviewState; to: ReviewState; at: string; why: string }[];
+}
+
+export type Policy = Pick<RepoConfig, 'triggers' | 'trust'>;
+
+export type DeliveryOutcome =
+  | 'duplicate'
+  | 'stale'
+  | 'created'
+  | 'existing'
+  | 'not_triggered'
+  | 'closed'
+  | 'ignored';
+
+export interface DeliveryResult {
+  outcome: DeliveryOutcome;
+  reviewId: string | null;
+  superseded: string[];
+  cancelled: string[];
+  reason?: string;
+}
+
+export type ApprovalDenial =
+  | 'pr_not_found'
+  | 'pr_closed'
+  | 'sha_too_short'
+  | 'sha_mismatch'
+  | 'insufficient_permission'
+  | 'self_approval_not_allowed'
+  | 'forks_not_allowed'
+  | 'already_approved'
+  | 'review_finished';
+
+export type ApproveResult =
+  | { ok: true; reviewId: string; approval: Approval }
+  | { ok: false; reason: ApprovalDenial; message: string };
+
+export type Checkpoint = { action: 'continue' } | { action: 'stop'; reason: string; state: ReviewState };
+
+export type OpResult = { ok: true } | { ok: false; reason: string };
+
+export interface CoordinatorOptions {
+  clock: Clock;
+  ids: IdGenerator;
+  audit?: AuditSink;
+  /** Called after every state change, with nothing else running, so a host can persist. */
+  onChange?: (state: CoordinatorState) => void;
+  configVersion?: string;
+  /** Maximum number of delivery ids remembered for deduplication. */
+  deliveryMemory?: number;
+}
+
+export const emptyState = (repository: string, isOrgRepo: boolean): CoordinatorState => ({
+  repository,
+  isOrgRepo,
+  prs: {},
+  reviews: {},
+  byTarget: {},
+  deliveries: {},
+  publications: [],
+  rejectedTransitions: [],
+});
+
+export class Coordinator {
+  private state: CoordinatorState;
+  private policy: Policy;
+  private readonly clock: Clock;
+  private readonly ids: IdGenerator;
+  private readonly audit: AuditSink;
+  private readonly onChange: (state: CoordinatorState) => void;
+  private configVersion: string;
+  private readonly deliveryMemory: number;
+
+  constructor(state: CoordinatorState, policy: Policy, opts: CoordinatorOptions) {
+    this.state = state;
+    this.policy = policy;
+    this.clock = opts.clock;
+    this.ids = opts.ids;
+    this.audit = opts.audit ?? (() => {});
+    this.onChange = opts.onChange ?? (() => {});
+    this.configVersion = opts.configVersion ?? 'unversioned';
+    this.deliveryMemory = opts.deliveryMemory ?? 5000;
+  }
+
+  /* --------------------------------------------------------------- reads */
+
+  snapshot(): CoordinatorState {
+    return structuredClone(this.state);
+  }
+
+  getReview(reviewId: string): Review | null {
+    const r = this.state.reviews[reviewId];
+    return r ? structuredClone(r) : null;
+  }
+
+  listReviews(prNumber?: number): Review[] {
+    return Object.values(this.state.reviews)
+      .filter((r) => prNumber === undefined || r.target.prNumber === prNumber)
+      .map((r) => structuredClone(r));
+  }
+
+  getPr(prNumber: number): PrState | null {
+    const pr = this.state.prs[String(prNumber)];
+    return pr ? { ...pr } : null;
+  }
+
+  /** The review for the pull request's current head, if any. */
+  currentReview(prNumber: number): Review | null {
+    const pr = this.state.prs[String(prNumber)];
+    if (!pr) return null;
+    const id = this.state.byTarget[targetKey(prNumber, pr.headSha)];
+    return id ? this.getReview(id) : null;
+  }
+
+  setPolicy(policy: Policy, configVersion: string): void {
+    this.policy = policy;
+    this.configVersion = configVersion;
+  }
+
+  /** AUTHZ-004: default minimum is `maintain` on organization repositories, `admin` on user-owned ones. */
+  minApproverPermission(): Permission {
+    return this.policy.trust.minApproverPermission ?? (this.state.isOrgRepo ? 'maintain' : 'admin');
+  }
+
+  /* ----------------------------------------------------------- deliveries */
+
+  /**
+   * LIFE-004: handle a pull-request webhook. The caller has already verified
+   * the delivery's signature (LIFE-009).
+   */
+  handlePullRequestEvent(event: PullRequestEvent): DeliveryResult {
+    const seen = this.state.deliveries[event.deliveryId];
+    if (seen) return { outcome: 'duplicate', reviewId: null, superseded: [], cancelled: [] };
+
+    const result = this.applyPullRequestEvent(event);
+    this.state.deliveries[event.deliveryId] = { at: this.clock.now(), outcome: result.outcome };
+    this.pruneDeliveries();
+    this.changed();
+    return result;
+  }
+
+  private applyPullRequestEvent(event: PullRequestEvent): DeliveryResult {
+    const key = String(event.pr.number);
+    const known = this.state.prs[key];
+    const none = { reviewId: null, superseded: [], cancelled: [] };
+
+    // Out-of-order delivery: a newer event for this pull request was already accepted.
+    if (known && event.pr.seq < known.seq) return { outcome: 'stale', ...none, reason: 'older_than_known_head' };
+
+    if (event.action === 'closed') {
+      this.state.prs[key] = { ...(known ?? event.pr), ...event.pr, open: false };
+      const cancelled = this.liveReviews(event.pr.number).map((r) => {
+        this.cancelInternal(r, 'pr_closed', { type: 'github_app', id: 'webhook' });
+        return r.id;
+      });
+      return { outcome: 'closed', reviewId: null, superseded: [], cancelled };
+    }
+
+    const headChanged = !known || known.headSha !== event.pr.headSha;
+    this.state.prs[key] = { ...event.pr, open: true };
+
+    // AUTHZ-003 / LIFE-001: a new head supersedes every live review of an older head,
+    // and with them their approvals. This happens whether or not a new review is triggered.
+    const superseded: string[] = [];
+    if (headChanged) {
+      for (const r of this.liveReviews(event.pr.number)) {
+        if (r.target.headSha === event.pr.headSha) continue;
+        this.supersede(r);
+        superseded.push(r.id);
+      }
+    }
+
+    const existingId = this.state.byTarget[targetKey(event.pr.number, event.pr.headSha)];
+    if (existingId) return { outcome: 'existing', reviewId: existingId, superseded, cancelled: [] };
+
+    const decision = evaluateTrigger(this.policy.triggers, {
+      action: event.action,
+      baseRef: event.pr.baseRef,
+      isDraft: event.pr.isDraft,
+      labels: event.pr.labels,
+      changedPaths: event.changedPaths,
+    });
+    if (!decision.create) return { outcome: 'not_triggered', reviewId: null, superseded, cancelled: [], reason: decision.reason };
+
+    const review = this.createReview(event.pr, 'pull_request');
+    for (const id of superseded) this.state.reviews[id]!.supersededBy = review.id;
+    return { outcome: 'created', reviewId: review.id, superseded, cancelled: [] };
+  }
+
+  /**
+   * LIFE-010: a maintainer asks for a review explicitly (`/yomorai review`, CLI, MCP, API).
+   * Creates the review for the current head if there is none. It still needs approval.
+   */
+  requestReview(input: { pr: PullRequestSnapshot; actor: string; permission: Permission; trigger: Review['trigger'] }): { ok: true; reviewId: string; created: boolean } | { ok: false; reason: string } {
+    if (!permissionAtLeast(input.permission, 'write')) return { ok: false, reason: 'insufficient_permission' };
+    const key = String(input.pr.number);
+    const known = this.state.prs[key];
+    if (known && input.pr.seq < known.seq) return { ok: false, reason: 'stale' };
+    if (known && !known.open) return { ok: false, reason: 'pr_closed' };
+    if (!known || known.headSha !== input.pr.headSha) {
+      for (const r of this.liveReviews(input.pr.number)) if (r.target.headSha !== input.pr.headSha) this.supersede(r);
+    }
+    this.state.prs[key] = { ...input.pr, open: true };
+    const existing = this.state.byTarget[targetKey(input.pr.number, input.pr.headSha)];
+    if (existing) {
+      this.changed();
+      return { ok: true, reviewId: existing, created: false };
+    }
+    const review = this.createReview(input.pr, input.trigger);
+    this.changed();
+    return { ok: true, reviewId: review.id, created: true };
+  }
+
+  private createReview(pr: PullRequestSnapshot, trigger: Review['trigger']): Review {
+    const now = iso(this.clock.now());
+    const review: Review = {
+      id: this.ids.next('rev'),
+      target: { repository: this.state.repository, prNumber: pr.number, baseSha: pr.baseSha, headSha: pr.headSha },
+      state: 'pending_approval',
+      trigger,
+      createdAt: now,
+      updatedAt: now,
+      stages: initialStages(),
+      approval: null,
+      supersededBy: null,
+      cancelReason: null,
+      failure: null,
+      configVersion: this.configVersion,
+      traceId: newTraceId(),
+      isFork: pr.isFork,
+      author: pr.author,
+      partial: false,
+    };
+    this.state.reviews[review.id] = review;
+    this.state.byTarget[targetKey(pr.number, pr.headSha)] = review.id;
+    return review;
+  }
+
+  /* ------------------------------------------------------------- approval */
+
+  /**
+   * AUTHZ-001..006: the one validator behind every approval channel.
+   * `permission` is the approver's live repository permission, fetched by the caller at this moment.
+   */
+  approve(input: { prNumber: number; sha: string; actor: string; permission: Permission; channel: Approval['channel'] }): ApproveResult {
+    const deny = (reason: ApprovalDenial, message: string, sha?: string): ApproveResult => {
+      this.audit({
+        actor: { type: 'user', id: input.actor },
+        action: 'approval_denied',
+        target: { repository: this.state.repository, prNumber: input.prNumber, sha: sha ?? input.sha },
+        outcome: 'denied',
+        reason,
+      });
+      return { ok: false, reason, message };
+    };
+
+    const pr = this.state.prs[String(input.prNumber)];
+    if (!pr) return deny('pr_not_found', 'No pull request #' + input.prNumber + ' is known for this repository.');
+    if (!pr.open) return deny('pr_closed', 'Pull request #' + input.prNumber + ' is closed.');
+
+    // AUTHZ-002: the approval must name the current head. A prefix is accepted only against that head.
+    const sha = input.sha.trim().toLowerCase();
+    if (!/^[0-9a-f]{7,40}$/.test(sha)) return deny('sha_too_short', 'Name the commit to approve with at least 7 hexadecimal characters.');
+    if (!pr.headSha.startsWith(sha)) {
+      return deny('sha_mismatch', 'Approval names ' + sha + ' but the pull request head is ' + pr.headSha + '. Approve the current head instead.');
+    }
+
+    if (pr.isFork && !this.policy.trust.forks.allow) return deny('forks_not_allowed', 'This repository does not run reviews for pull requests from forks.', pr.headSha);
+
+    const min = this.minApproverPermission();
+    if (!permissionAtLeast(input.permission, min)) {
+      return deny('insufficient_permission', 'Approving a review needs ' + min + ' permission; ' + input.actor + ' has ' + input.permission + '.', pr.headSha);
+    }
+    if (input.actor === pr.author && !this.policy.trust.allowSelfApproval) {
+      return deny('self_approval_not_allowed', 'Authors cannot approve reviews of their own pull requests in this repository.', pr.headSha);
+    }
+
+    let review = this.reviewFor(pr.number, pr.headSha);
+    if (review && isTerminal(review.state)) return deny('review_finished', 'The review of ' + pr.headSha + ' has already finished (' + review.state + ').', pr.headSha);
+    if (review && review.state !== 'pending_approval') return deny('already_approved', 'The review of ' + pr.headSha + ' is already approved.', pr.headSha);
+    if (!review) review = this.createReview(pr, 'command');
+
+    const approval: Approval = {
+      id: this.ids.next('apr'),
+      headSha: pr.headSha,
+      approver: input.actor,
+      permission: input.permission,
+      channel: input.channel,
+      approvedAt: iso(this.clock.now()),
+      revokedAt: null,
+    };
+    review.approval = approval;
+    this.transition(review, 'queued', 'approved');
+    this.audit({
+      actor: { type: 'user', id: input.actor },
+      action: 'approval_granted',
+      target: { repository: this.state.repository, prNumber: pr.number, sha: pr.headSha, reviewId: review.id },
+      outcome: 'success',
+      reason: 'channel:' + input.channel,
+    });
+    this.changed();
+    return { ok: true, reviewId: review.id, approval: { ...approval } };
+  }
+
+  revoke(input: { reviewId: string; actor: string; permission: Permission }): OpResult {
+    const review = this.state.reviews[input.reviewId];
+    if (!review) return { ok: false, reason: 'not_found' };
+    if (!permissionAtLeast(input.permission, this.minApproverPermission())) return { ok: false, reason: 'insufficient_permission' };
+    if (!review.approval || review.approval.revokedAt) return { ok: false, reason: 'not_approved' };
+    if (isTerminal(review.state)) return { ok: false, reason: 'review_finished' };
+    review.approval.revokedAt = iso(this.clock.now());
+    this.audit({
+      actor: { type: 'user', id: input.actor },
+      action: 'approval_revoked',
+      target: { repository: this.state.repository, prNumber: review.target.prNumber, sha: review.target.headSha, reviewId: review.id },
+      outcome: 'success',
+      reason: 'revoked',
+    });
+    if (review.state === 'queued') this.transition(review, 'pending_approval', 'approval_revoked');
+    else this.cancelInternal(review, 'approval_revoked', { type: 'user', id: input.actor });
+    this.changed();
+    return { ok: true };
+  }
+
+  /** True when the review holds an unrevoked approval for its own head, and that head is still the PR head. */
+  private authorized(review: Review): boolean {
+    const pr = this.state.prs[String(review.target.prNumber)];
+    return Boolean(
+      pr && pr.open && pr.headSha === review.target.headSha && review.approval && !review.approval.revokedAt && review.approval.headSha === review.target.headSha,
+    );
+  }
+
+  /* ------------------------------------------------------------ execution */
+
+  /** AUTHZ-007: authorization is validated again at the moment execution starts. */
+  startExecution(reviewId: string): OpResult {
+    const review = this.state.reviews[reviewId];
+    if (!review) return { ok: false, reason: 'not_found' };
+    if (review.state !== 'queued') return { ok: false, reason: 'not_queued:' + review.state };
+    if (!this.authorized(review)) {
+      this.transition(review, 'pending_approval', 'authorization_no_longer_valid');
+      this.changed();
+      return { ok: false, reason: 'not_authorized' };
+    }
+    this.transition(review, 'running', 'execution_started');
+    this.audit({
+      actor: { type: 'system', id: 'orchestrator' },
+      action: 'execution_started',
+      target: { repository: this.state.repository, prNumber: review.target.prNumber, sha: review.target.headSha, reviewId },
+      outcome: 'success',
+      reason: 'approved_by:' + review.approval!.approver,
+    });
+    this.changed();
+    return { ok: true };
+  }
+
+  /**
+   * LIFE-006 / AUTHZ-007: called at every stage boundary. Anything other than
+   * `continue` means no further stage may start.
+   */
+  checkpoint(reviewId: string): Checkpoint {
+    const review = this.state.reviews[reviewId];
+    if (!review) return { action: 'stop', reason: 'not_found', state: 'failed' };
+    if (review.state !== 'running') return { action: 'stop', reason: review.cancelReason ?? review.state, state: review.state };
+    if (!this.authorized(review)) {
+      this.cancelInternal(review, 'authorization_no_longer_valid', { type: 'system', id: 'orchestrator' });
+      this.changed();
+      return { action: 'stop', reason: 'authorization_no_longer_valid', state: review.state };
+    }
+    return { action: 'continue' };
+  }
+
+  /** LIFE-003 / LIFE-008: record that a stage attempt starts. Refused once the stage has completed or the review stopped. */
+  stageStarted(reviewId: string, stage: StageName): { run: true; attempt: number } | { run: false; reason: string } {
+    const review = this.state.reviews[reviewId];
+    if (!review) return { run: false, reason: 'not_found' };
+    if (review.state !== 'running') return { run: false, reason: 'review_' + review.state };
+    const rec = review.stages.find((s) => s.stage === stage)!;
+    if (rec.status === 'succeeded' || rec.status === 'skipped') return { run: false, reason: 'already_completed' };
+    rec.status = 'running';
+    rec.attempts += 1;
+    rec.startedAt ??= iso(this.clock.now());
+    rec.endedAt = null;
+    rec.errorCode = null;
+    rec.message = null;
+    this.touch(review);
+    this.changed();
+    return { run: true, attempt: rec.attempts };
+  }
+
+  stageFinished(reviewId: string, stage: StageName, outcome: { status: 'succeeded' } | { status: 'skipped'; message: string } | { status: 'failed'; errorCode: ErrorCode; message: string }): OpResult {
+    const review = this.state.reviews[reviewId];
+    if (!review) return { ok: false, reason: 'not_found' };
+    const rec = review.stages.find((s) => s.stage === stage)!;
+    if (rec.status === 'succeeded' || rec.status === 'skipped') return { ok: false, reason: 'already_completed' };
+    // LIFE-006: nothing is recorded as progress after the review stopped.
+    if (review.state !== 'running' && outcome.status !== 'failed') return { ok: false, reason: 'review_' + review.state };
+    rec.status = outcome.status;
+    rec.endedAt = iso(this.clock.now());
+    rec.errorCode = outcome.status === 'failed' ? outcome.errorCode : null;
+    rec.message = outcome.status === 'succeeded' ? null : outcome.message;
+    this.touch(review);
+    this.changed();
+    return { ok: true };
+  }
+
+  /** Mark every stage that has not run as skipped, once the review can no longer continue. */
+  private skipRemaining(review: Review, why: string): void {
+    for (const s of review.stages) {
+      if (s.status === 'pending' || s.status === 'running') {
+        if (s.status === 'running') s.endedAt = iso(this.clock.now());
+        s.status = s.status === 'running' ? 'failed' : 'skipped';
+        s.message ??= why;
+      }
+    }
+  }
+
+  fail(reviewId: string, failure: { code: ErrorCode; message: string; stage: StageName | null }): OpResult {
+    const review = this.state.reviews[reviewId];
+    if (!review) return { ok: false, reason: 'not_found' };
+    const to: ReviewState = failure.code === 'budget_exhausted' ? 'budget_exhausted' : 'failed';
+    if (!this.transition(review, to, failure.code)) return { ok: false, reason: 'illegal_transition' };
+    review.failure = failure;
+    if (to === 'budget_exhausted') review.partial = true;
+    this.skipRemaining(review, 'review ' + to);
+    this.audit({
+      actor: { type: 'system', id: 'orchestrator' },
+      action: 'execution_failed',
+      target: { repository: this.state.repository, prNumber: review.target.prNumber, sha: review.target.headSha, reviewId },
+      outcome: 'failure',
+      reason: failure.code,
+    });
+    this.changed();
+    return { ok: true };
+  }
+
+  cancel(input: { reviewId: string; reason: string; actor: { type: 'user' | 'system' | 'github_app'; id: string } }): OpResult {
+    const review = this.state.reviews[input.reviewId];
+    if (!review) return { ok: false, reason: 'not_found' };
+    if (isTerminal(review.state)) return { ok: false, reason: 'review_finished' };
+    this.cancelInternal(review, input.reason, input.actor);
+    this.changed();
+    return { ok: true };
+  }
+
+  private cancelInternal(review: Review, reason: string, actor: { type: 'user' | 'system' | 'github_app'; id: string }): void {
+    if (!this.transition(review, 'cancelled', reason)) return;
+    review.cancelReason = reason;
+    this.skipRemaining(review, 'cancelled: ' + reason);
+    this.audit({
+      actor,
+      action: 'review_cancelled',
+      target: { repository: this.state.repository, prNumber: review.target.prNumber, sha: review.target.headSha, reviewId: review.id },
+      outcome: 'success',
+      reason,
+    });
+  }
+
+  private supersede(review: Review): void {
+    const hadApproval = Boolean(review.approval && !review.approval.revokedAt);
+    if (!this.transition(review, 'superseded', 'new_head')) return;
+    this.skipRemaining(review, 'superseded by a newer commit');
+    const target = { repository: this.state.repository, prNumber: review.target.prNumber, sha: review.target.headSha, reviewId: review.id };
+    const actor = { type: 'github_app' as const, id: 'webhook' };
+    if (hadApproval) this.audit({ actor, action: 'approval_invalidated', target, outcome: 'success', reason: 'new_head_commit' });
+    this.audit({ actor, action: 'review_superseded', target, outcome: 'success', reason: 'new_head_commit' });
+  }
+
+  /* --------------------------------------------------------- human login */
+
+  awaitHumanAuth(reviewId: string): OpResult {
+    const review = this.state.reviews[reviewId];
+    if (!review) return { ok: false, reason: 'not_found' };
+    if (!this.transition(review, 'awaiting_human_auth', 'human_auth_requested')) return { ok: false, reason: 'illegal_transition' };
+    this.audit({
+      actor: { type: 'system', id: 'orchestrator' },
+      action: 'human_auth_requested',
+      target: { repository: this.state.repository, prNumber: review.target.prNumber, sha: review.target.headSha, reviewId },
+      outcome: 'success',
+      reason: 'awaiting_human_auth',
+    });
+    this.changed();
+    return { ok: true };
+  }
+
+  resumeFromHumanAuth(reviewId: string, actor: string): OpResult {
+    const review = this.state.reviews[reviewId];
+    if (!review) return { ok: false, reason: 'not_found' };
+    if (review.state !== 'awaiting_human_auth') return { ok: false, reason: 'not_waiting' };
+    this.transition(review, 'running', 'human_auth_completed');
+    this.audit({
+      actor: { type: 'user', id: actor },
+      action: 'human_auth_completed',
+      target: { repository: this.state.repository, prNumber: review.target.prNumber, sha: review.target.headSha, reviewId },
+      outcome: 'success',
+      reason: 'resumed',
+    });
+    this.changed();
+    return { ok: true };
+  }
+
+  /* ---------------------------------------------------------- publication */
+
+  /**
+   * LIFE-007 / GH-003: the atomic decision to publish. Granted only while the
+   * review is running, still authorized, and its head SHA is the pull
+   * request's current head. The permit is recorded; only then may the
+   * orchestrator call GitHub.
+   */
+  authorizePublication(reviewId: string): { ok: true; sha: string } | { ok: false; reason: string } {
+    const review = this.state.reviews[reviewId];
+    if (!review) return { ok: false, reason: 'not_found' };
+    const refuse = (reason: string) => {
+      this.audit({
+        actor: { type: 'system', id: 'orchestrator' },
+        action: 'publication_skipped',
+        target: { repository: this.state.repository, prNumber: review.target.prNumber, sha: review.target.headSha, reviewId },
+        outcome: 'denied',
+        reason,
+      });
+      return { ok: false as const, reason };
+    };
+    if (review.state !== 'running') return refuse('review_' + review.state);
+    // CLASS-007: nothing is published as a result unless every earlier stage ran or was explicitly skipped.
+    if (review.stages.some((st) => st.stage !== 'publish' && st.status !== 'succeeded' && st.status !== 'skipped')) return refuse('stages_incomplete');
+    const pr = this.state.prs[String(review.target.prNumber)]!;
+    if (pr.headSha !== review.target.headSha) {
+      // Defence in depth: supersession normally got here first.
+      this.supersede(review);
+      this.changed();
+      return refuse('stale_head');
+    }
+    if (!this.authorized(review)) {
+      this.cancelInternal(review, 'authorization_no_longer_valid', { type: 'system', id: 'orchestrator' });
+      this.changed();
+      return refuse('not_authorized');
+    }
+    this.state.publications.push({ reviewId, sha: review.target.headSha, headAtPublication: pr.headSha, at: iso(this.clock.now()) });
+    this.audit({
+      actor: { type: 'system', id: 'orchestrator' },
+      action: 'result_published',
+      target: { repository: this.state.repository, prNumber: review.target.prNumber, sha: review.target.headSha, reviewId },
+      outcome: 'success',
+      reason: 'publication_authorized',
+    });
+    this.changed();
+    return { ok: true, sha: review.target.headSha };
+  }
+
+  /** The review finished and its result was published. */
+  complete(reviewId: string, opts: { partial?: boolean } = {}): OpResult {
+    const review = this.state.reviews[reviewId];
+    if (!review) return { ok: false, reason: 'not_found' };
+    if (!this.state.publications.some((p) => p.reviewId === reviewId)) return { ok: false, reason: 'not_published' };
+    if (!this.transition(review, 'succeeded', 'completed')) return { ok: false, reason: 'illegal_transition' };
+    review.partial = opts.partial ?? review.partial;
+    this.audit({
+      actor: { type: 'system', id: 'orchestrator' },
+      action: 'execution_completed',
+      target: { repository: this.state.repository, prNumber: review.target.prNumber, sha: review.target.headSha, reviewId },
+      outcome: 'success',
+      reason: review.partial ? 'partial' : 'complete',
+    });
+    this.changed();
+    return { ok: true };
+  }
+
+  setPartial(reviewId: string): void {
+    const review = this.state.reviews[reviewId];
+    if (review && !review.partial) {
+      review.partial = true;
+      this.changed();
+    }
+  }
+
+  /* ------------------------------------------------------------ internals */
+
+  /**
+   * LIFE-002: the only place a review's state changes. An illegal transition
+   * leaves the state untouched and is recorded.
+   */
+  transition(reviewOrId: Review | string, to: ReviewState, why: string): boolean {
+    const review = typeof reviewOrId === 'string' ? this.state.reviews[reviewOrId] : reviewOrId;
+    if (!review) return false;
+    if (!canTransition(review.state, to)) {
+      this.state.rejectedTransitions.push({ reviewId: review.id, from: review.state, to, at: iso(this.clock.now()), why });
+      if (this.state.rejectedTransitions.length > 200) this.state.rejectedTransitions.shift();
+      return false;
+    }
+    review.state = to;
+    this.touch(review);
+    return true;
+  }
+
+  private touch(review: Review): void {
+    review.updatedAt = iso(this.clock.now());
+  }
+
+  private reviewFor(prNumber: number, sha: string): Review | undefined {
+    const id = this.state.byTarget[targetKey(prNumber, sha)];
+    return id ? this.state.reviews[id] : undefined;
+  }
+
+  private liveReviews(prNumber: number): Review[] {
+    return Object.values(this.state.reviews).filter((r) => r.target.prNumber === prNumber && LIVE_STATES.includes(r.state));
+  }
+
+  private pruneDeliveries(): void {
+    const ids = Object.keys(this.state.deliveries);
+    if (ids.length <= this.deliveryMemory) return;
+    ids.sort((a, b) => this.state.deliveries[a]!.at - this.state.deliveries[b]!.at);
+    for (const id of ids.slice(0, ids.length - this.deliveryMemory)) delete this.state.deliveries[id];
+  }
+
+  private changed(): void {
+    this.onChange(this.state);
+  }
+}
+
+export const targetKey = (prNumber: number, headSha: string): string => prNumber + ':' + headSha;

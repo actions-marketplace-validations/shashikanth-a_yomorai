@@ -45,17 +45,17 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 
 ## 6. Core lifecycle and approval
 
-- [ ] 6.1 Implement review state machine in `packages/core/lifecycle` per D2 (including `queued → pending_approval`, `awaiting_human_auth`) [LIFE-001, LIFE-002, LIFE-003]; verify unit tests cover every legal and a sample of illegal transitions
-- [ ] 6.2 Implement event intake: constant-time HMAC verification with audited rejection, delivery-ID dedupe, head-SHA ordering, supersession, and trigger rules (events, base branch, path globs, labels, draft) [LIFE-004, LIFE-007, LIFE-009, LIFE-010]; verify tests for duplicate, replayed, reordered and forged deliveries
-- [ ] 6.3 Implement approval service (channels share one validator; no path that authorizes without approval; live permission check with org/user-repo defaults; self-approval policy; SHA prefix resolution against current head; invalidation on new head; revoke) [AUTHZ-001..007]; verify unit tests per scenario in the spec
-- [ ] 6.4 Implement stage runner abstraction with checkpoint/cancel, bounded retry classification (transient vs permanent), attempt-keyed side effects, plus structured stage logs, per-stage metrics and a review-wide trace ID in `packages/telemetry` [LIFE-005, LIFE-006, LIFE-008, LIFE-011]; verify tests inject transient and permanent failures
+- [x] 6.1 Implement review state machine in `packages/core/lifecycle` per D2 (including `queued → pending_approval`, `awaiting_human_auth`) [LIFE-001, LIFE-002, LIFE-003]; verify unit tests cover every legal and a sample of illegal transitions
+- [x] 6.2 Implement event intake: constant-time HMAC verification with audited rejection, delivery-ID dedupe, head-SHA ordering, supersession, and trigger rules (events, base branch, path globs, labels, draft) [LIFE-004, LIFE-007, LIFE-009, LIFE-010]; verify tests for duplicate, replayed, reordered and forged deliveries
+- [x] 6.3 Implement approval service (channels share one validator; no path that authorizes without approval; live permission check with org/user-repo defaults; self-approval policy; SHA prefix resolution against current head; invalidation on new head; revoke) [AUTHZ-001..007]; verify unit tests per scenario in the spec
+- [x] 6.4 Implement stage runner abstraction with checkpoint/cancel, bounded retry classification (transient vs permanent), attempt-keyed side effects, plus structured stage logs, per-stage metrics and a review-wide trace ID in `packages/telemetry` [LIFE-005, LIFE-006, LIFE-008, LIFE-011]; verify tests inject transient and permanent failures
 - [ ] 6.6 Implement tracing in packages/telemetry (trace per review, stage spans, typed child observations, OTLP/HTTP JSON export with Langfuse attribute mapping, redaction, export failures contained) and wire it into the stage runner, browser executor and model adapters [LIFE-012]; verify unit tests and a live trace accepted by the configured Langfuse project via scripts/trace-smoke.ts
-- [ ] 6.5 Write TS transcriptions of `approval` and `execution` Next relations and fast-check stateful conformance tests comparing implementation vs model with duplicates, reordering, retries, cancellation [VERIFY-004]; verify ≥10,000 generated sequences pass and a planted bug is caught with a shrunk counterexample
+- [x] 6.5 Write TS transcriptions of `approval` and `execution` Next relations and fast-check stateful conformance tests comparing implementation vs model with duplicates, reordering, retries, cancellation [VERIFY-004]; verify ≥10,000 generated sequences pass and a planted bug is caught with a shrunk counterexample
 
 ## 7. Budget and usage
 
-- [ ] 7.1 Implement ledger with reserve/commit/release, scopes (review, repo-month, installation-month), dated price table, limits (scenarios, viewports, perf runs, duration) [BUDGET-001..004]; verify unit tests for each scenario
-- [ ] 7.2 Fast-check conformance against `budget` model with concurrent reservations [BUDGET-005, VERIFY-004]; verify invariant `committed+reserved ≤ limit` holds over generated interleavings
+- [x] 7.1 Implement ledger with reserve/commit/release, scopes (review, repo-month, installation-month), dated price table, limits (scenarios, viewports, perf runs, duration) [BUDGET-001..004]; verify unit tests for each scenario
+- [x] 7.2 Fast-check conformance against `budget` model with concurrent reservations [BUDGET-005, VERIFY-004]; verify invariant `committed+reserved ≤ limit` holds over generated interleavings
 
 ## 8. AI model adapters
 
