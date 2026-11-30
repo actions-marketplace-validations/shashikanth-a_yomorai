@@ -251,7 +251,7 @@ describe('yomorai init and doctor', () => {
     const r = await cli(['init', '--cloudflare', '--dry-run'], { cwd });
     expect(r.code).toBe(0);
     expect(r.commands).toEqual([]);
-    for (const expected of ['GitHub App manifest', '"hook_attributes"', 'wrangler d1 create yomorai', 'wrangler r2 bucket create yomorai-evidence', 'wrangler secret put GITHUB_APP_PRIVATE_KEY', 'wrangler secret put GITHUB_WEBHOOK_SECRET', 'wrangler secret put PROFILE_ENCRYPTION_KEY', 'wrangler d1 migrations apply yomorai --remote', 'wrangler deploy', 'Workflows, Durable Objects, Browser Run and Workers AI', 'yomorai doctor']) {
+    for (const expected of ['GitHub App manifest', '"hook_attributes"', 'wrangler d1 create yomorai', 'wrangler r2 bucket create yomorai-evidence', 'wrangler secret put GITHUB_APP_PRIVATE_KEY', 'wrangler secret put GITHUB_WEBHOOK_SECRET', 'wrangler secret put YOMORAI_PROFILE_KEY', 'wrangler d1 migrations apply yomorai --remote', 'wrangler deploy', 'Workflows, Durable Objects, Browser Run and Workers AI', 'yomorai doctor']) {
       expect(r.stdout, expected).toContain(expected);
     }
     // A dry run writes nothing either.
