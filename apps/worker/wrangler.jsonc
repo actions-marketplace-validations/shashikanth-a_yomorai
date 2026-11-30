@@ -1,0 +1,78 @@
+// Yomorai Worker. Every binding is explained in README.md.
+// This file holds no secrets: set those with `wrangler secret put <NAME>`.
+// Replace the two placeholders (database_id, and the bucket name if you chose another) before deploying.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "yomorai",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // Required by @cloudflare/playwright (Browser Run), which uses Node APIs.
+  // https://developers.cloudflare.com/browser-run/playwright/
+  "compatibility_flags": ["nodejs_compat"],
+  // The Agents SDK routes workflow callbacks by class name, so names must survive bundling.
+  "keep_names": true,
+  "observability": { "enabled": true },
+  // Image comparison is CPU work; the default of 30 s per invocation is too little for long pages.
+  "limits": { "cpu_ms": 300000 },
+
+  // axe-core's browser bundle is evaluated inside reviewed pages, so it is bundled as text, not as code.
+  "rules": [{ "type": "Text", "globs": ["**/axe-core/axe.min.js"], "fallthrough": false }],
+
+  // The dashboard (apps/web, built to ../web/dist). The API, webhooks and sign-in always reach the Worker first.
+  "assets": {
+    "directory": "../web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/webhooks/*", "/auth/*", "/healthz"]
+  },
+
+  // Metadata: reviews, findings, evidence records, usage, audit log, configuration (STORE-001).
+  "d1_databases": [{ "binding": "DB", "database_name": "yomorai", "database_id": "00000000-0000-0000-0000-000000000000" }],
+
+  // Evidence objects, content-addressed and write-once (STORE-002, STORE-003).
+  "r2_buckets": [{ "binding": "EVIDENCE", "bucket_name": "yomorai-evidence" }],
+
+  // Browser Run: the browsers that open production and preview.
+  "browser": { "binding": "BROWSER" },
+
+  // Workers AI, used only when a repository configures a `workers-ai` model and no API token is set.
+  "ai": { "binding": "AI" },
+
+  "durable_objects": {
+    "bindings": [
+      // One per repository: the single writer of review state, approvals and publication decisions.
+      { "name": "REPO_AGENT", "class_name": "RepoAgent" },
+      // One per GitHub App installation: the budget ledger.
+      { "name": "LEDGER", "class_name": "LedgerObject" },
+      // Runs the performance runner's container.
+      { "name": "PERF_RUNNER", "class_name": "PerfRunner" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RepoAgent", "LedgerObject", "PerfRunner"] }],
+
+  // One instance per review.
+  "workflows": [{ "name": "yomorai-review", "binding": "REVIEW_WORKFLOW", "class_name": "ReviewWorkflow" }],
+
+  // Lighthouse cannot run in a Worker; it runs in this container (PERF-005).
+  // standard-3 is the smallest instance type that meets Lighthouse's guidance of two dedicated cores.
+  "containers": [{ "class_name": "PerfRunner", "image": "../perf-runner/Dockerfile", "image_build_context": "../..", "instance_type": "standard-3", "max_instances": 2 }],
+
+  // Retention run (STORE-004), daily at 03:17 UTC.
+  "triggers": { "crons": ["17 3 * * *"] },
+
+  "vars": {
+    // Public URL of this deployment; used for links in check runs and comments. Empty: no links.
+    "DASHBOARD_URL": "",
+    // Comma-separated origins allowed to call the API across origins. Empty: same-origin only.
+    "CORS_ORIGINS": "",
+    // Needed only for a `workers-ai` model reached over REST with CLOUDFLARE_API_TOKEN.
+    "CLOUDFLARE_ACCOUNT_ID": "",
+    // A performance runner hosted elsewhere, instead of the container. Empty: use the container.
+    "PERF_RUNNER_URL": "",
+    // Trace destinations (LIFE-012). Empty: nothing is exported.
+    "LANGFUSE_BASE_URL": "",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "",
+    // Label stored with each encrypted authentication profile; change it when you rotate YOMORAI_PROFILE_KEY.
+    "YOMORAI_PROFILE_KEY_VERSION": "v1"
+  }
+}

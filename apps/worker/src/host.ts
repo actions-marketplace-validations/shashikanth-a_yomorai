@@ -1,0 +1,347 @@
+import { reviewEvents, ReviewEventHub, type ApiHost, type CoordinatorFacade, type Identity, type ScopeUsage } from '@yomorai/api';
+import { iso, randomIds, type BlobStore, type Clock, type GitHubPort, type MetadataStore, type PullRequestSnapshot } from '@yomorai/core';
+import {
+  YomoraiError, permissionAtLeast,
+  type Permission, type PullRequestInfo, type RepositoryDetail, type Review, type TestExportRequest, type TestExportResponse,
+} from '@yomorai/schemas';
+import { exporterFromEnv, type Logger } from '@yomorai/telemetry';
+import { exportCandidates } from '@yomorai/testgen';
+import { publishReviewCheck } from './checks.ts';
+import { effectiveConfig, installationKey, setupFrom } from './repo-config.ts';
+import type { Sessions } from './session.ts';
+import { handleWebhook, type RepoAgentPort } from './webhook.ts';
+
+/**
+ * The `ApiHost` of the Cloudflare deployment. It is written against ports
+ * (the agent, the ledger, GitHub, the stores), so the Worker entry point
+ * only has to turn bindings into those ports.
+ */
+
+export interface WorkerHostParts {
+  store: MetadataStore;
+  blobs: BlobStore;
+  clock: Clock;
+  logger: Logger;
+  sessions: Sessions;
+  /** String settings and secrets of the deployment. */
+  settings: Record<string, string | undefined>;
+  agent(repository: string): RepoAgentPort;
+  ledgerUsage(installationId: string, scopes: string[]): Promise<Record<string, ScopeUsage | null>>;
+  /** A GitHub client acting as the App installation; null when the App is not configured. */
+  githubFor(installationId: string): GitHubPort | null;
+  /** Which bindings exist. */
+  has: { browser: boolean; ai: boolean; performance: boolean };
+  dashboardUrl: string | null;
+  upgradeEvents?: (request: Request, review: Review) => Promise<Response>;
+  /** Longest time a permission answer from GitHub may be reused. At most 60 s; default 30 s. */
+  permissionCacheMs?: number;
+  eventPollMs?: number;
+}
+
+interface Cached<T> {
+  at: number;
+  value: T;
+}
+
+export function createWorkerHost(p: WorkerHostParts): ApiHost {
+  const { store, clock } = p;
+  const permissionTtl = Math.min(p.permissionCacheMs ?? 30_000, 60_000);
+  const cache = new Map<string, Cached<unknown>>();
+  async function cached<T>(key: string, ttl: number, load: () => Promise<T>): Promise<T> {
+    const hit = cache.get(key);
+    if (hit && clock.now() - hit.at < ttl) return hit.value as T;
+    const value = await load();
+    if (cache.size > 2000) cache.clear();
+    cache.set(key, { at: clock.now(), value });
+    return value;
+  }
+
+  const installationOf = (repository: string): Promise<string | null> => store.getState(installationKey(repository));
+  async function githubOf(repository: string): Promise<GitHubPort | null> {
+    const installation = await installationOf(repository);
+    return installation ? p.githubFor(installation) : null;
+  }
+
+  /** Give the agent the configuration in force before it decides anything. */
+  async function ensure(repository: string): Promise<{ agent: RepoAgentPort; github: GitHubPort | null }> {
+    const agent = p.agent(repository);
+    const installation = await installationOf(repository);
+    const github = installation ? p.githubFor(installation) : null;
+    if (github) {
+      await cached('setup:' + repository, 30_000, async () => {
+        const effective = await effectiveConfig(github, store, repository);
+        if (effective) await agent.configure(setupFrom(repository, effective, installation));
+        return true;
+      });
+    }
+    return { agent, github };
+  }
+
+  async function showCheck(github: GitHubPort | null, agent: RepoAgentPort, reviewId: string): Promise<void> {
+    if (!github) return;
+    try {
+      const review = await agent.getReview(reviewId);
+      if (review) await publishReviewCheck(github, review, { dashboardUrl: p.dashboardUrl });
+    } catch (error) {
+      p.logger.warn('check_run_not_published', { reviewId, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  function coordinator(repository: string): CoordinatorFacade {
+    const agent = p.agent(repository);
+    return {
+      getReview: (id) => agent.getReview(id),
+      listReviews: (pr) => agent.listReviews(pr),
+      currentReview: (pr) => agent.currentReview(pr),
+      getPr: (pr) => agent.getPr(pr),
+      minApproverPermission: () => agent.minApproverPermission(),
+      requestReview: async (input) => (await ensure(repository)).agent.requestReview(input),
+      resumeFromHumanAuth: (id, actor) => agent.resumeFromHumanAuth(id, actor),
+      async approve(input) {
+        const e = await ensure(repository);
+        const result = await e.agent.approve(input);
+        if (result.ok) {
+          // The same path as a comment or a check-run button: approval, then the start that validates it again (AUTHZ-007).
+          const started = await e.agent.startExecution(result.reviewId);
+          if (!started.ok) p.logger.warn('execution_not_started', { reviewId: result.reviewId, reason: started.reason });
+          await showCheck(e.github, e.agent, result.reviewId);
+        }
+        return result;
+      },
+      async revoke(input) {
+        const e = await ensure(repository);
+        const result = await e.agent.revoke(input);
+        if (result.ok) await showCheck(e.github, e.agent, input.reviewId);
+        return result;
+      },
+      async cancel(input) {
+        const e = await ensure(repository);
+        const result = await e.agent.cancel(input);
+        if (result.ok) await showCheck(e.github, e.agent, input.reviewId);
+        return result;
+      },
+    };
+  }
+
+  /* ----------------------------------------------------- live events */
+
+  const hub = new ReviewEventHub();
+  const seen = new Map<string, Review>();
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let polling = false;
+  // The agent lives in another object; a stream held by this isolate follows the review through the database mirror.
+  const poll = async () => {
+    if (polling) return;
+    polling = true;
+    try {
+      const watched = hub.watched();
+      if (watched.length === 0 && timer) {
+        clearInterval(timer);
+        timer = null;
+        seen.clear();
+      }
+      for (const id of watched) {
+        const next = await store.getReview(id);
+        if (!next) continue;
+        for (const event of reviewEvents(seen.get(id) ?? null, next, iso(clock.now()))) hub.publish(id, event);
+        seen.set(id, next);
+      }
+    } catch (error) {
+      p.logger.warn('event_poll_failed', { error: error instanceof Error ? error.message : String(error) });
+    } finally {
+      polling = false;
+    }
+  };
+
+  /* ---------------------------------------------------- integrations */
+
+  async function integrations(repository: string): Promise<RepositoryDetail['integrations']> {
+    const s = p.settings;
+    const config = (await store.getConfig(repository))?.config ?? null;
+    const installation = await installationOf(repository);
+    const appReady = Boolean(s.GITHUB_APP_ID && s.GITHUB_APP_PRIVATE_KEY && s.GITHUB_WEBHOOK_SECRET);
+    const model = (role: 'visual' | 'reasoning') => {
+      const m = config?.models[role];
+      if (!m) return { available: false, detail: 'No ' + role + ' model is configured for this repository.' };
+      const key = m.apiKeySecret ?? (m.provider === 'deepseek' ? 'DEEPSEEK_API_KEY' : m.provider === 'workers-ai' ? 'CLOUDFLARE_API_TOKEN' : 'MODEL_API_KEY');
+      if (s[key] || (m.provider === 'workers-ai' && p.has.ai)) return { available: true, detail: m.provider + ' ' + m.model + ' (configured; availability is verified when a review runs)' };
+      return { available: false, detail: 'Secret ' + key + ' is not set for the ' + m.provider + ' model ' + m.model + '.' };
+    };
+    return [
+      { name: 'github', available: appReady && installation !== null, detail: !appReady ? 'The GitHub App credentials are not set.' : installation === null ? 'No webhook from this repository has been received yet, so its installation is unknown.' : 'GitHub App installation ' + installation + '.' },
+      { name: 'browser', available: p.has.browser, detail: p.has.browser ? 'Cloudflare Browser Run.' : 'The Browser Run binding is missing.' },
+      { name: 'performance', available: p.has.performance, detail: p.has.performance ? 'Performance runner configured.' : 'No performance runner is configured (container binding or PERF_RUNNER_URL, and PERF_RUNNER_TOKEN).' },
+      { name: 'visual_model', ...model('visual') },
+      { name: 'reasoning_model', ...model('reasoning') },
+      { name: 'tracing', ...(exporterFromEnv(s) ? { available: true, detail: 'Trace export is configured.' } : { available: false, detail: 'No trace destination is configured.' }) },
+    ];
+  }
+
+  async function exportTests(repository: string, request: TestExportRequest, identity: Identity): Promise<TestExportResponse> {
+    const candidates = [];
+    for (const id of request.candidateIds) {
+      const candidate = await store.getTestCandidate(id);
+      if (!candidate) throw new YomoraiError('not_found', 'Unknown test candidate: ' + id + '.');
+      candidates.push(candidate);
+    }
+    const github = await githubOf(repository);
+    const result = await exportCandidates({
+      candidates, mode: request.mode, directory: request.directory, repository, actor: identity.login,
+      ...(github ? { github } : {}),
+      ...(request.branch ? { branch: request.branch } : {}),
+    });
+    if (result.pullRequest) for (const c of result.candidates) await store.updateTestCandidate(c.id, { state: c.state, decidedBy: c.decidedBy, decidedAt: c.decidedAt });
+    if (result.audit) await store.appendAudit(result.audit);
+    return {
+      mode: result.mode, files: result.files, patch: result.patch, candidates: result.candidates,
+      pullRequest: result.pullRequest ? { number: result.pullRequest.number, url: result.pullRequest.url, branch: result.pullRequest.branch } : null,
+    };
+  }
+
+  return {
+    store,
+    blobs: p.blobs,
+    clock,
+    ids: randomIds,
+    logger: p.logger,
+    authenticate: (request) => p.sessions.authenticate(request),
+
+    // DASH-001: GitHub is asked for the caller's permission; an answer is reused for at most `permissionTtl`.
+    async permissionFor(identity, repository): Promise<Permission> {
+      const github = await githubOf(repository);
+      if (!github) return 'none';
+      return cached('permission:' + identity.login.toLowerCase() + ':' + repository.toLowerCase(), permissionTtl, () => github.getPermission(repository, identity.login));
+    },
+
+    async repositories() {
+      // Filled per request by `withRequest`; without a request there is nothing to list.
+      return [];
+    },
+
+    coordinator,
+
+    async startReview(repository, request, identity) {
+      if (request.productionUrl || request.previewUrl || request.categories || request.routes || request.viewports) {
+        throw new YomoraiError('invalid_input', 'This deployment discovers deployments and scope from the repository configuration; only prNumber is accepted.');
+      }
+      const { agent, github } = await ensure(repository);
+      if (!github) throw new YomoraiError('provider_unavailable', 'The GitHub App installation of ' + repository + ' is not known yet.', { retryable: true });
+      const pr = await github.getPullRequest(repository, request.prNumber);
+      if (!pr.open) throw new YomoraiError('stale_review', 'Pull request #' + request.prNumber + ' is closed.');
+      const snapshot: PullRequestSnapshot = { number: pr.number, headSha: pr.headSha, baseSha: pr.baseSha, baseRef: pr.baseRef, author: pr.author, isFork: pr.isFork, isDraft: pr.isDraft, labels: pr.labels, seq: pr.updatedAtMs };
+      // The API has already checked the caller for write access; a token's reach comes from its scope.
+      const permission = identity.via === 'token' ? 'write' : await github.getPermission(repository, identity.login);
+      if (!permissionAtLeast(permission, 'write')) throw new YomoraiError('not_authorized', 'Requesting a review needs write permission.');
+      const requested = await agent.requestReview({ pr: snapshot, actor: identity.login, permission, trigger: 'api' });
+      if (!requested.ok) throw new YomoraiError('stale_review', 'The review could not be requested (' + requested.reason + ').');
+      if (requested.created) await showCheck(github, agent, requested.reviewId);
+      const review = await agent.getReview(requested.reviewId);
+      return { reviewId: requested.reviewId, created: requested.created, state: review?.state ?? 'pending_approval' };
+    },
+
+    async ledgerUsage(scopes) {
+      const empty = Object.fromEntries(scopes.map((s) => [s, null]));
+      let installation = scopes.map((s) => /^installation:([^:]+):/.exec(s)?.[1]).find(Boolean) ?? null;
+      if (!installation) {
+        const repository = scopes.map((s) => /^repo:(.+):\d{4}-\d{2}$/.exec(s)?.[1]).find(Boolean);
+        installation = repository ? await installationOf(repository) : null;
+      }
+      if (!installation || installation === 'unknown') return empty;
+      return { ...empty, ...(await p.ledgerUsage(installation, scopes)) };
+    },
+
+    installationId: async (repository) => (await installationOf(repository)) ?? 'unknown',
+
+    subscribe(reviewId, listener) {
+      const unsubscribe = hub.subscribe(reviewId, listener);
+      timer ??= setInterval(() => void poll(), p.eventPollMs ?? 2000);
+      return () => {
+        unsubscribe();
+        if (!hub.watched().includes(reviewId)) seen.delete(reviewId);
+      };
+    },
+
+    integrations,
+
+    async repositoryInfo(repository) {
+      const github = await githubOf(repository);
+      if (!github) return { isOrgRepo: false, defaultBranch: null };
+      const info = await cached('repo:' + repository, 60_000, () => github.getRepository(repository));
+      return { isOrgRepo: info.isOrgRepo, defaultBranch: info.defaultBranch };
+    },
+
+    loadConfig: (repository) => store.getConfig(repository),
+
+    async saveConfig(repository, loaded, author) {
+      await store.saveConfig(repository, loaded.version, loaded.config, author);
+      cache.delete('setup:' + repository);
+      // Applies now; a configuration file on the default branch, if there is one, takes over at the next event.
+      const installation = await installationOf(repository);
+      const info = await this.repositoryInfo(repository);
+      await p.agent(repository).configure({ repository, isOrgRepo: info.isOrgRepo, policy: { triggers: loaded.config.triggers, trust: loaded.config.trust }, configVersion: loaded.version, installationId: installation });
+    },
+
+    exportTests,
+
+    profileKey: async () => (p.settings.YOMORAI_PROFILE_KEY ? { keyHex: p.settings.YOMORAI_PROFILE_KEY, keyVersion: p.settings.YOMORAI_PROFILE_KEY_VERSION ?? 'v1' } : null),
+
+    async pullRequest(repository, prNumber): Promise<PullRequestInfo | null> {
+      const github = await githubOf(repository);
+      if (!github) return null;
+      return cached('pr:' + repository + '#' + prNumber, 60_000, async () => {
+        const pr = await github.getPullRequest(repository, prNumber);
+        return { repository, number: pr.number, title: pr.title, body: pr.body, labels: pr.labels, author: pr.author, baseRef: pr.baseRef, baseSha: pr.baseSha, headSha: pr.headSha, isFork: pr.isFork, isDraft: pr.isDraft, files: await github.listChangedFiles(repository, prNumber) };
+      });
+    },
+
+    async handleWebhook(rawBody, headers) {
+      const secret = p.settings.GITHUB_WEBHOOK_SECRET ?? '';
+      return handleWebhook(
+        {
+          secret,
+          store,
+          clock,
+          logger: p.logger,
+          dashboardUrl: p.dashboardUrl,
+          agent: p.agent,
+          githubFor: (installationId) => {
+            const github = p.githubFor(installationId);
+            if (!github) throw new YomoraiError('invalid_config', 'The GitHub App credentials are not set.');
+            return github;
+          },
+        },
+        rawBody,
+        headers,
+      );
+    },
+
+    handleAuth: (request) => p.sessions.handle(request),
+    ...(p.upgradeEvents ? { upgradeEvents: p.upgradeEvents } : {}),
+  };
+}
+
+/**
+ * The host for one request: the list of repositories comes from the signed-in
+ * user's own access to the App's installations, which needs their session.
+ * Installations learned this way are remembered, so a repository is usable
+ * from the dashboard before its first webhook arrives.
+ */
+export function withRequest(host: ApiHost, p: Pick<WorkerHostParts, 'sessions' | 'store' | 'logger'>, request: Request): ApiHost {
+  let listed: Promise<string[]> | null = null;
+  return {
+    ...host,
+    repositories: () =>
+      (listed ??= (async () => {
+        try {
+          const repos = await p.sessions.repositories(request);
+          for (const r of repos) {
+            if ((await p.store.getState(installationKey(r.repository))) !== r.installationId) await p.store.putState(installationKey(r.repository), r.installationId);
+          }
+          return repos.map((r) => r.repository);
+        } catch (error) {
+          p.logger.warn('repository_listing_failed', { error: error instanceof Error ? error.name : 'error' });
+          return [];
+        }
+      })()),
+  };
+}

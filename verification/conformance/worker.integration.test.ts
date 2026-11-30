@@ -1,0 +1,736 @@
+/**
+ * The Worker's own logic, exercised without the Cloudflare runtime: the
+ * webhook handler, the repository agent's core, the ledger's core and the
+ * review run are built over look-alikes of the bindings (D1 on node:sqlite,
+ * an R2-like bucket in memory, a map as Durable Object storage, FakeGitHub
+ * and a scripted browser).
+ *
+ * Not covered here, because it only exists inside workerd: the `RepoAgent`,
+ * `LedgerObject`, `ReviewWorkflow` and `PerfRunner` classes themselves (thin
+ * shells over what is tested), Durable Object RPC, the Workflows step
+ * runtime and its retries, WebSocket broadcast, Browser Run, the container,
+ * the static assets binding and the cron trigger.
+ */
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ManualClock, monthKey, SequentialIds, type BlobStore, type BrowserProvider, type ExecutionRequest, type ExecutionResult } from '@yomorai/core';
+import type { LedgerPort } from '@yomorai/engine';
+import { FakeGitHub } from '@yomorai/github';
+import { CHECK_NAME } from '@yomorai/reporting';
+import { STAGES, type AuditRecord, type Review, type ReviewEvent } from '@yomorai/schemas';
+import { signWebhookBody } from '@yomorai/security';
+import { SqlMetadataStore } from '@yomorai/storage';
+import { noopLogger } from '@yomorai/telemetry';
+import { d1Driver, type D1DatabaseLike, type D1PreparedStatementLike, type D1ResultLike } from '../../packages/adapters-cloudflare/src/storage/d1.ts';
+import { R2BlobStore, type R2BucketLike } from '../../packages/adapters-cloudflare/src/storage/r2.ts';
+import { memoryKv, sqlKv, type SqlStorageLike } from '../../apps/worker/src/kv.ts';
+import { LedgerCore } from '../../apps/worker/src/ledger-core.ts';
+import { RepoCore, type RepoSetup } from '../../apps/worker/src/repo-core.ts';
+import { collectSourceFiles, prepareReview, runPrepared, type EnginePorts } from '../../apps/worker/src/review-run.ts';
+import { openSession, sealSession } from '../../apps/worker/src/session.ts';
+import { handleWebhook, type WebhookContext, type WebhookResponse } from '../../apps/worker/src/webhook.ts';
+import { sha } from '../../packages/core/src/testing.ts';
+
+const REPO = 'acme/shop';
+const SECRET = 'webhook-secret-for-tests';
+const INSTALLATION = 42;
+const CONFIG = [
+  'version: 1',
+  'environments:',
+  '  production:',
+  '    origins: ["https://app.example.com"]',
+  '    discovery: [{ type: static, url: "https://app.example.com" }]',
+  '  preview:',
+  '    origins: ["https://preview.example.com"]',
+  '    discovery: [{ type: static, url: "https://preview.example.com" }]',
+  '    readiness: { buildIdPath: /build-id, timeoutSeconds: 5 }',
+  'routes: { discover: [], include: [{ path: /, critical: true }] }',
+  'scenarios: [{ id: home, route: /, steps: [{ action: navigate, path: / }] }]',
+  'defaultViewports: [desktop-1440]',
+  '',
+].join('\n');
+
+/* ------------------------------------------------- binding look-alikes */
+
+/** D1 on node:sqlite: no interactive transactions, only `batch` is atomic. */
+function fakeD1(db: DatabaseSync): D1DatabaseLike {
+  const bound = new WeakMap<D1PreparedStatementLike, { sql: string; values: unknown[] }>();
+  const run = (sql: string, values: unknown[]): D1ResultLike => ({ results: [], meta: { changes: Number(db.prepare(sql).run(...(values as SQLInputValue[])).changes) } });
+  const statement = (sql: string, values: unknown[] = []): D1PreparedStatementLike => {
+    const s: D1PreparedStatementLike = {
+      bind: (...v: unknown[]) => statement(sql, v),
+      all: async <T>() => ({ results: db.prepare(sql).all(...(values as SQLInputValue[])) as T[], meta: { changes: 0 } }),
+      run: async () => run(sql, values),
+    };
+    bound.set(s, { sql, values });
+    return s;
+  };
+  return {
+    prepare: (sql) => statement(sql),
+    async batch(statements) {
+      db.exec('BEGIN');
+      try {
+        const results = statements.map((s) => run(bound.get(s)!.sql, bound.get(s)!.values));
+        db.exec('COMMIT');
+        return results;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  };
+}
+
+function fakeR2(objects = new Map<string, Uint8Array>()): R2BucketLike & { objects: Map<string, Uint8Array> } {
+  return {
+    objects,
+    get: async (key) => (objects.has(key) ? { arrayBuffer: async () => objects.get(key)!.slice().buffer as ArrayBuffer } : null),
+    put: async (key, value, options) => {
+      if (options?.onlyIf?.etagDoesNotMatch === '*' && objects.has(key)) return null;
+      objects.set(key, new Uint8Array(value as ArrayBuffer).slice());
+      return {};
+    },
+    head: async (key) => (objects.has(key) ? {} : null),
+    delete: async (key) => void objects.delete(key),
+  };
+}
+
+/** Enough of a scripted browser for the engine: every step succeeds and nothing differs between environments. */
+function scriptedBrowser(onExecute: (request: ExecutionRequest) => Promise<void> = async () => {}): BrowserProvider & { executions: ExecutionRequest[]; closed: number } {
+  const executions: ExecutionRequest[] = [];
+  const provider = {
+    name: 'scripted',
+    executions,
+    closed: 0,
+    async execute(request: ExecutionRequest): Promise<ExecutionResult> {
+      executions.push(request);
+      await onExecute(request);
+      const at = '2026-11-30T10:00:00.000Z';
+      const steps = request.scenario.steps.map((step, index) => ({ index, action: step.action, outcome: 'succeeded' as const, url: request.baseUrl, dialogOpen: false, durationMs: 5 }));
+      return {
+        executionId: request.executionId,
+        environment: request.environment,
+        scenarioId: request.scenario.id,
+        browserProvider: 'scripted',
+        browserVersion: '1.0',
+        startedAt: at,
+        endedAt: at,
+        steps: { steps, completed: true, stoppedBefore: null },
+        checkpoints: [{
+          name: 'final', afterStep: steps.length - 1, screenshot: null, dom: { url: request.baseUrl, title: 'Shop', viewport: { width: 1440, height: 900 }, document: { width: 1440, height: 900 }, nodes: [], truncated: false },
+          axTree: { nodes: [] }, focusOrder: null, axe: null, missing: [{ kind: 'screenshot' as const, reason: 'the scripted browser takes no screenshots' }],
+        }],
+        runtime: [],
+        resources: { entries: [] },
+        blocked: [],
+        firstGuardedStep: null,
+        authChallenge: null,
+        browserSeconds: 2,
+      };
+    },
+    async close() {
+      provider.closed++;
+    },
+  };
+  return provider;
+}
+
+/* --------------------------------------------------------------- world */
+
+interface World {
+  db: DatabaseSync;
+  store: SqlMetadataStore;
+  bucket: ReturnType<typeof fakeR2>;
+  evidence: BlobStore;
+  inputs: BlobStore;
+  github: FakeGitHub;
+  clock: ManualClock;
+  /** Durable Object storage of the repository agent and of the ledger. It outlives the objects. */
+  agentDisk: Map<string, string>;
+  ledgerDisk: Map<string, string>;
+  agent: RepoCore;
+  ledger: LedgerCore;
+  workflows: string[];
+  broadcasts: ReviewEvent[];
+  /** Drop the in-memory agent and ledger and build new ones from what is on their disks. */
+  evict(): void;
+  ctx: WebhookContext;
+  deliver(event: string, payload: unknown, opts?: { delivery?: string; signature?: string }): Promise<WebhookResponse>;
+  audit(): Promise<AuditRecord[]>;
+  ports(over?: Partial<EnginePorts>): EnginePorts;
+}
+
+let seq = 0;
+async function world(): Promise<World> {
+  const db = new DatabaseSync(':memory:');
+  const clock = new ManualClock();
+  const store = new SqlMetadataStore(d1Driver(fakeD1(db)), { clock });
+  await store.migrate();
+  const bucket = fakeR2();
+  const github = new FakeGitHub().setRepository(REPO, { isOrgRepo: true, defaultBranch: 'main' });
+  github.setFiles(REPO, 'main', { 'yomorai.config.yaml': CONFIG });
+  for (const [user, permission] of [['maint-mia', 'maintain'], ['triage-tom', 'triage'], ['dev-ada', 'write']] as const) github.setPermission(REPO, user, permission);
+  const ids = new SequentialIds();
+  const agentDisk = new Map<string, string>();
+  const ledgerDisk = new Map<string, string>();
+  const workflows: string[] = [];
+  const broadcasts: ReviewEvent[] = [];
+  const build = () =>
+    new RepoCore({
+      kv: memoryKv(agentDisk), store, clock, ids, logger: noopLogger,
+      startWorkflow: async (review) => void workflows.push(review.id),
+      broadcast: (event) => void broadcasts.push(event),
+    });
+  const w: World = {
+    db, store, bucket, github, clock, agentDisk, ledgerDisk, workflows, broadcasts,
+    evidence: new R2BlobStore(bucket),
+    inputs: new R2BlobStore(bucket, 'review-inputs/sha256/'),
+    agent: build(),
+    ledger: new LedgerCore(memoryKv(ledgerDisk)),
+    evict() {
+      w.agent = build();
+      w.ledger = new LedgerCore(memoryKv(ledgerDisk));
+    },
+    ctx: {
+      secret: SECRET, store, clock, logger: noopLogger, dashboardUrl: 'https://yomorai.example.com',
+      githubFor: () => github,
+      // Looked up on every call, as a Durable Object stub would be: an evicted object is simply built again.
+      agent: () => ({
+        configure: (setup) => w.agent.configure(setup),
+        getReview: (id) => w.agent.getReview(id),
+        listReviews: (pr) => w.agent.listReviews(pr),
+        currentReview: (pr) => w.agent.currentReview(pr),
+        getPr: (pr) => w.agent.getPr(pr),
+        minApproverPermission: () => w.agent.minApproverPermission(),
+        handlePullRequestEvent: (event) => w.agent.handlePullRequestEvent(event),
+        approve: (input) => w.agent.approve(input),
+        revoke: (input) => w.agent.revoke(input),
+        cancel: (input) => w.agent.cancel(input),
+        requestReview: (input) => w.agent.requestReview(input),
+        resumeFromHumanAuth: (id, actor) => w.agent.resumeFromHumanAuth(id, actor),
+        startExecution: (id) => w.agent.startExecution(id),
+      }),
+    },
+    async deliver(event, payload, opts = {}) {
+      const body = JSON.stringify(payload);
+      const headers = new Headers({
+        'x-github-event': event,
+        'x-github-delivery': opts.delivery ?? 'delivery-' + ++seq,
+        'x-hub-signature-256': opts.signature ?? (await signWebhookBody(SECRET, body)),
+      });
+      return handleWebhook(w.ctx, new TextEncoder().encode(body), headers);
+    },
+    audit: () => store.listAudit({ limit: 500 }),
+    ports(over = {}) {
+      const ledger: LedgerPort = {
+        reserve: async (input) => w.ledger.reserve(input),
+        settle: async (opId, usd) => w.ledger.settle(opId, usd),
+        releaseAll: async (id) => void w.ledger.releaseAll(id),
+      };
+      return {
+        store, blobs: w.evidence, secrets: { get: async () => null }, github, browser: scriptedBrowser(), performance: null,
+        // The agent is looked up per call for the same reason as above.
+        coordinator: {
+          checkpoint: (id) => w.agent.checkpoint(id),
+          stageStarted: (id, stage) => w.agent.stageStarted(id, stage),
+          stageFinished: (id, stage, outcome) => w.agent.stageFinished(id, stage, outcome),
+          fail: (id, failure) => w.agent.fail(id, failure),
+          cancel: (input) => w.agent.cancel(input),
+          authorizePublication: (id) => w.agent.authorizePublication(id),
+          complete: (id, o) => w.agent.complete(id, o),
+          setPartial: (id) => w.agent.setPartial(id),
+          awaitHumanAuth: (id) => w.agent.awaitHumanAuth(id),
+          resumeFromHumanAuth: (id, actor) => w.agent.resumeFromHumanAuth(id, actor),
+        },
+        ledger, clock, ids, logger: noopLogger,
+        fetch: (async (input: RequestInfo | URL) => {
+          const url = new URL(String(input));
+          if (url.pathname === '/build-id') return new Response(url.hostname.startsWith('preview') ? currentPreviewBuild : sha(0));
+          return new Response('<html><title>Shop</title></html>', { headers: { 'content-type': 'text/html' } });
+        }) as typeof fetch,
+        installationId: String(INSTALLATION), secretValues: [], settings: {}, dashboardUrl: 'https://yomorai.example.com',
+        models: { visual: null, reasoning: null },
+        sleep: async () => {},
+        ...over,
+      };
+    },
+  };
+  return w;
+}
+
+/** What the preview deployment says it was built from. */
+let currentPreviewBuild = sha(1);
+
+const repository = { full_name: REPO, id: 1 };
+const installation = { id: INSTALLATION };
+let updated = Date.UTC(2026, 10, 30, 10, 0, 0);
+const prPayload = (action: string, headN: number, over: Record<string, unknown> = {}) => ({
+  action,
+  installation,
+  repository,
+  sender: { login: 'dev-ada' },
+  pull_request: {
+    number: 7, state: action === 'closed' ? 'closed' : 'open', draft: false, updated_at: new Date((updated += 1000)).toISOString(), user: { login: 'dev-ada' }, labels: [],
+    head: { sha: sha(headN), repo: { id: 1, full_name: REPO } },
+    base: { sha: sha(0), ref: 'main', repo: { id: 1, full_name: REPO } },
+    ...over,
+  },
+});
+const commentPayload = (actor: string, body: string) => ({
+  action: 'created', installation, repository, sender: { login: actor, type: 'User' },
+  issue: { number: 7, pull_request: {} },
+  comment: { id: ++seq, body, user: { login: actor, type: 'User' } },
+});
+
+async function opened(w: World, headN = 1): Promise<Review> {
+  w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(headN), baseSha: sha(0), title: 'Round the primary button', author: 'dev-ada', updatedAtMs: updated + 500 });
+  const res = await w.deliver('pull_request', prPayload(headN === 1 ? 'opened' : 'synchronize', headN));
+  expect(res.status).toBe(200);
+  return (await w.agent.getReview(res.body.reviewId!))!;
+}
+
+const checksOn = (w: World, headSha: string) => w.github.checkRuns.filter((c) => c.headSha === headSha && c.name === CHECK_NAME);
+
+let w: World;
+beforeEach(async () => {
+  currentPreviewBuild = sha(1);
+  w = await world();
+});
+afterEach(() => {
+  w.db.close();
+});
+
+/* --------------------------------------------------------------- tests */
+
+describe('worker: webhook intake', () => {
+  it('[LIFE-009] a forged delivery is answered 401, audited, and changes nothing', async () => {
+    const before = new Map(w.agentDisk);
+    for (const signature of ['sha256=' + '0'.repeat(64), 'sha256=nonsense', '']) {
+      const res = await w.deliver('pull_request', prPayload('opened', 1), { delivery: 'forged-1', signature });
+      expect(res.status).toBe(401);
+      expect(res.body).toMatchObject({ ok: false, code: 'not_authorized' });
+    }
+    expect(w.agentDisk).toEqual(before);
+    expect(await w.agent.listReviews()).toEqual([]);
+    expect(w.github.calls).toEqual([]);
+    expect(w.workflows).toEqual([]);
+    const records = await w.audit();
+    expect(records.map((r) => [r.action, r.outcome, r.reason, r.target.subject])).toEqual([
+      ['webhook_rejected', 'denied', 'missing_signature', 'delivery:forged-1'],
+      ['webhook_rejected', 'denied', 'malformed_signature', 'delivery:forged-1'],
+      ['webhook_rejected', 'denied', 'signature_mismatch', 'delivery:forged-1'],
+    ]);
+    // A body signed with the right secret but altered afterwards is forged too.
+    const body = JSON.stringify(prPayload('opened', 1));
+    const altered = await handleWebhook(w.ctx, new TextEncoder().encode(body.replace('"opened"', '"reopened"')), new Headers({ 'x-github-event': 'pull_request', 'x-github-delivery': 'forged-2', 'x-hub-signature-256': await signWebhookBody(SECRET, body) }));
+    expect(altered.status).toBe(401);
+    expect(await w.agent.listReviews()).toEqual([]);
+  });
+
+  it('[AUTHZ-001] a new pull request gets a review that waits, and an action_required check naming the commit', async () => {
+    const review = await opened(w);
+    expect(review).toMatchObject({ state: 'pending_approval', approval: null, target: { repository: REPO, prNumber: 7, headSha: sha(1) }, trigger: 'pull_request' });
+    expect(w.workflows).toEqual([]);
+    const checks = checksOn(w, sha(1));
+    expect(checks).toHaveLength(1);
+    expect(checks[0]).toMatchObject({ status: 'completed', conclusion: 'action_required', externalId: 'yomorai:' + review.id });
+    expect(checks[0]!.summary).toContain('/yomorai approve ' + sha(1).slice(0, 7));
+    expect(checks[0]!.summary).toContain(sha(1));
+    expect(checks[0]!.actions).toEqual([expect.objectContaining({ identifier: ('approve:' + sha(1)).slice(0, 20) })]);
+    // The configuration came from the default branch and is what the dashboard would show.
+    expect(await w.store.getConfig(REPO)).toMatchObject({ author: 'default-branch' });
+    expect(await w.store.getReview(review.id)).toEqual(review);
+    expect(w.agent.outboxSize()).toBe(0);
+  });
+
+  it('[GH-001] the pending check is on the reviewed SHA and no completed result exists before approval', async () => {
+    await opened(w);
+    expect(w.github.checkRuns.every((c) => c.headSha === sha(1))).toBe(true);
+    expect(w.github.checkRuns.flatMap((c) => c.history.map((h) => h.conclusion))).toEqual(['action_required']);
+    expect(w.github.commentsOn(REPO, 7)).toEqual([]);
+  });
+
+  it('[LIFE-004] a duplicate delivery creates one review and one check, and an older event starts nothing', async () => {
+    w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(1), baseSha: sha(0) });
+    const payload = prPayload('opened', 1);
+    const first = await w.deliver('pull_request', payload, { delivery: 'same-id' });
+    const second = await w.deliver('pull_request', payload, { delivery: 'same-id' });
+    expect(first.body).toMatchObject({ ok: true, outcome: 'created' });
+    expect(second.body).toMatchObject({ ok: true, outcome: 'duplicate', reviewId: null });
+    // The same event redelivered under a new id finds the existing review of that commit.
+    expect((await w.deliver('pull_request', payload)).body).toMatchObject({ outcome: 'existing', reviewId: first.body.reviewId });
+    expect(await w.agent.listReviews()).toHaveLength(1);
+    expect(checksOn(w, sha(1))).toHaveLength(1);
+    expect(checksOn(w, sha(1))[0]!.history).toHaveLength(1);
+
+    const stale = prPayload('synchronize', 5);
+    (stale.pull_request as { updated_at: string }).updated_at = new Date(Date.UTC(2026, 10, 30, 9, 0, 0)).toISOString();
+    expect((await w.deliver('pull_request', stale)).body).toMatchObject({ outcome: 'stale' });
+    expect((await w.agent.listReviews()).map((r) => r.target.headSha)).toEqual([sha(1)]);
+  });
+
+  it('[LIFE-010] with path triggers the changed paths are fetched, and a pull request that touches none of them gets no review and no check', async () => {
+    w.github.setFiles(REPO, 'main', { 'yomorai.config.yaml': CONFIG + 'triggers: { paths: ["apps/web/**"] }\n' });
+    w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(1), baseSha: sha(0), files: [{ path: 'docs/readme.md', status: 'modified', additions: 1, deletions: 0 }] });
+    expect((await w.deliver('pull_request', prPayload('opened', 1))).body).toMatchObject({ outcome: 'not_triggered', reviewId: null });
+    expect(w.github.calls).toContain('listChangedFiles');
+    expect(w.github.checkRuns).toEqual([]);
+    w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(2), baseSha: sha(0), files: [{ path: 'apps/web/src/App.tsx', status: 'modified', additions: 1, deletions: 0 }] });
+    expect((await w.deliver('pull_request', prPayload('synchronize', 2))).body).toMatchObject({ outcome: 'created' });
+  });
+});
+
+describe('worker: approval', () => {
+  it('[AUTHZ-004] /yomorai approve by a user with too little permission is denied and audited; nothing starts', async () => {
+    const review = await opened(w);
+    const res = await w.deliver('issue_comment', commentPayload('triage-tom', '/yomorai approve ' + sha(1)));
+    expect(res.body).toMatchObject({ ok: true, outcome: 'denied', reason: 'insufficient_permission' });
+    expect(w.github.calls).toContain('getPermission');
+    expect(await w.agent.getReview(review.id)).toMatchObject({ state: 'pending_approval', approval: null });
+    expect(w.workflows).toEqual([]);
+    expect((await w.audit()).find((r) => r.action === 'approval_denied')).toMatchObject({ actor: { type: 'user', id: 'triage-tom' }, outcome: 'denied', reason: 'insufficient_permission', target: { repository: REPO, prNumber: 7, sha: sha(1) } });
+    // The author cannot approve their own pull request, whatever their permission.
+    w.github.setPermission(REPO, 'dev-ada', 'admin');
+    expect((await w.deliver('issue_comment', commentPayload('dev-ada', '/yomorai approve ' + sha(1)))).body).toMatchObject({ outcome: 'denied', reason: 'self_approval_not_allowed' });
+    // A wrong commit is refused with both SHAs named to the commenter.
+    expect((await w.deliver('issue_comment', commentPayload('maint-mia', '/yomorai approve ' + sha(9)))).body).toMatchObject({ outcome: 'denied', reason: 'sha_mismatch' });
+    const reply = w.github.commentsOn(REPO, 7).at(-1)!.body;
+    expect(reply).toContain(sha(9));
+    expect(reply).toContain(sha(1));
+    expect(w.workflows).toEqual([]);
+  });
+
+  it('[AUTHZ-006] /yomorai approve by a maintainer is accepted with their live permission, then execution and its workflow start once', async () => {
+    const review = await opened(w);
+    const payload = commentPayload('maint-mia', '/yomorai approve ' + sha(1).slice(0, 8) + '\nlooks fine');
+    const res = await w.deliver('issue_comment', payload, { delivery: 'approve-1' });
+    expect(res.body).toMatchObject({ ok: true, outcome: 'approved_and_started', reviewId: review.id });
+    expect(await w.agent.getReview(review.id)).toMatchObject({ state: 'running', approval: { approver: 'maint-mia', permission: 'maintain', channel: 'comment', headSha: sha(1), revokedAt: null } });
+    expect(w.workflows).toEqual([review.id]);
+    expect(checksOn(w, sha(1))[0]).toMatchObject({ status: 'in_progress', title: 'Review in progress' });
+    const actions = (await w.audit()).map((r) => r.action);
+    expect(actions).toContain('approval_granted');
+    expect(actions).toContain('execution_started');
+    // The delivery arrives again: the approval is not repeated and no second execution starts (LIFE-004).
+    expect((await w.deliver('issue_comment', payload, { delivery: 'approve-1' })).body).toMatchObject({ outcome: 'denied', reason: 'already_approved' });
+    expect(w.workflows).toEqual([review.id]);
+    expect(w.broadcasts.filter((e) => e.type === 'review').at(-1)).toMatchObject({ review: { id: review.id, state: 'running' } });
+    expect(JSON.stringify(w.broadcasts)).not.toMatch(/reservation|committed|limitUsd/);
+  });
+
+  it('[AUTHZ-006] the check-run button approves through the same validator, bound to the commit of that check', async () => {
+    const review = await opened(w);
+    const action = (actor: string, identifier: string, headN = 1) => ({
+      action: 'requested_action', installation, repository, sender: { login: actor }, requested_action: { identifier },
+      check_run: { id: 5, head_sha: sha(headN), external_id: 'yomorai:' + review.id, pull_requests: [{ number: 7 }] },
+    });
+    expect((await w.deliver('check_run', action('triage-tom', ('approve:' + sha(1)).slice(0, 20)))).body).toMatchObject({ outcome: 'denied', reason: 'insufficient_permission' });
+    expect((await w.deliver('check_run', action('maint-mia', 'approve:' + sha(2).slice(0, 12)))).body).toMatchObject({ outcome: 'ignored', reason: 'action_does_not_match_check' });
+    expect(w.workflows).toEqual([]);
+    expect((await w.deliver('check_run', action('maint-mia', ('approve:' + sha(1)).slice(0, 20)))).body).toMatchObject({ outcome: 'approved_and_started' });
+    expect(await w.agent.getReview(review.id)).toMatchObject({ state: 'running', approval: { channel: 'check_run', approver: 'maint-mia' } });
+    expect(w.workflows).toEqual([review.id]);
+  });
+
+  it('[AUTHZ-003] a push after approval supersedes the approved review; nothing runs for the new commit until it is approved itself', async () => {
+    const first = await opened(w);
+    // Approved but not started yet: the approval alone must not carry over.
+    expect((await w.agent.approve({ prNumber: 7, sha: sha(1), actor: 'maint-mia', permission: 'maintain', channel: 'comment' })).ok).toBe(true);
+    const second = await opened(w, 2);
+    expect(await w.agent.getReview(first.id)).toMatchObject({ state: 'superseded', supersededBy: second.id });
+    expect(second).toMatchObject({ state: 'pending_approval', approval: null, target: { headSha: sha(2) } });
+    expect((await w.agent.startExecution(first.id)).ok).toBe(false);
+    expect((await w.agent.startExecution(second.id)).ok).toBe(false);
+    expect(w.workflows).toEqual([]);
+    expect((await w.audit()).map((r) => r.action)).toEqual(expect.arrayContaining(['approval_invalidated', 'review_superseded']));
+    expect(checksOn(w, sha(1))[0]).toMatchObject({ conclusion: 'neutral', title: 'Replaced by a newer commit' });
+    expect(checksOn(w, sha(2))[0]).toMatchObject({ conclusion: 'action_required' });
+    // The old approval command does not approve the new head.
+    expect((await w.deliver('issue_comment', commentPayload('maint-mia', '/yomorai approve ' + sha(1)))).body).toMatchObject({ outcome: 'denied', reason: 'sha_mismatch' });
+    expect(w.workflows).toEqual([]);
+    expect((await w.deliver('issue_comment', commentPayload('maint-mia', '/yomorai approve ' + sha(2)))).body).toMatchObject({ outcome: 'approved_and_started' });
+    expect(w.workflows).toEqual([second.id]);
+  });
+
+  it('[AUTHZ-007] revoke and cancel commands act on the current review with the commenter\'s live permission', async () => {
+    const review = await opened(w);
+    expect((await w.agent.approve({ prNumber: 7, sha: sha(1), actor: 'maint-mia', permission: 'maintain', channel: 'comment' })).ok).toBe(true);
+    expect((await w.deliver('issue_comment', commentPayload('triage-tom', '/yomorai revoke'))).body).toMatchObject({ outcome: 'denied', reason: 'insufficient_permission' });
+    expect((await w.deliver('issue_comment', commentPayload('maint-mia', '/yomorai revoke'))).body).toMatchObject({ outcome: 'revoked' });
+    expect((await w.agent.getReview(review.id))!.state).toBe('pending_approval');
+    expect((await w.agent.startExecution(review.id)).ok).toBe(false);
+    expect((await w.deliver('issue_comment', commentPayload('triage-tom', '/yomorai cancel'))).body).toMatchObject({ outcome: 'denied' });
+    expect((await w.deliver('issue_comment', commentPayload('dev-ada', '/yomorai cancel'))).body).toMatchObject({ outcome: 'cancelled' });
+    expect(await w.agent.getReview(review.id)).toMatchObject({ state: 'cancelled', cancelReason: 'cancelled_by_maintainer' });
+    expect(checksOn(w, sha(1))[0]).toMatchObject({ conclusion: 'cancelled' });
+    expect(w.workflows).toEqual([]);
+  });
+});
+
+describe('worker: durable state', () => {
+  it('[LIFE-008] review state, approvals, delivery memory and the outbox survive eviction of the agent', async () => {
+    const review = await opened(w);
+    await w.deliver('issue_comment', commentPayload('maint-mia', '/yomorai approve ' + sha(1)));
+    expect((await w.agent.stageStarted(review.id, 'discover_deployments'))).toEqual({ run: true, attempt: 1 });
+    await w.agent.stageFinished(review.id, 'discover_deployments', { status: 'succeeded' });
+    const before = await w.agent.getReview(review.id);
+
+    w.evict();
+    expect(await w.agent.getReview(review.id)).toEqual(before);
+    expect(w.agent.configured()).toMatchObject({ repository: REPO, isOrgRepo: true, installationId: String(INSTALLATION) });
+    expect(await w.agent.minApproverPermission()).toBe('maintain');
+    // A completed stage is not started again; the next one is (resume at the first unfinished stage).
+    expect(await w.agent.stageStarted(review.id, 'discover_deployments')).toEqual({ run: false, reason: 'already_completed' });
+    expect(await w.agent.stageStarted(review.id, 'analyze_intent')).toEqual({ run: true, attempt: 1 });
+    // Deliveries seen before the eviction are still duplicates after it.
+    expect((await w.deliver('pull_request', prPayload('opened', 1), { delivery: 'delivery-' + 1 })).body.outcome).toMatch(/duplicate|existing/);
+    expect(await w.agent.listReviews()).toHaveLength(1);
+    expect(w.workflows).toEqual([review.id]);
+  });
+
+  it('[LIFE-008] a transition whose database write failed is in durable storage and reaches the database after a restart', async () => {
+    const review = await opened(w);
+    const save = w.store.saveReview.bind(w.store);
+    const append = w.store.appendAudit.bind(w.store);
+    w.store.saveReview = async () => {
+      throw new Error('D1 unavailable');
+    };
+    w.store.appendAudit = async () => {
+      throw new Error('D1 unavailable');
+    };
+    expect((await w.agent.approve({ prNumber: 7, sha: sha(1), actor: 'maint-mia', permission: 'maintain', channel: 'dashboard' })).ok).toBe(true);
+    expect((await w.agent.getReview(review.id))!.state).toBe('queued');
+    expect(w.agent.outboxSize()).toBeGreaterThan(0);
+    w.store.saveReview = save;
+    w.store.appendAudit = append;
+    expect((await w.store.getReview(review.id))!.state).toBe('pending_approval');
+
+    w.evict();
+    expect((await w.agent.getReview(review.id))!.state).toBe('queued');
+    await w.agent.flush();
+    expect(w.agent.outboxSize()).toBe(0);
+    expect(await w.store.getReview(review.id)).toMatchObject({ state: 'queued', approval: { approver: 'maint-mia' } });
+    expect((await w.audit()).filter((r) => r.action === 'approval_granted')).toHaveLength(1);
+    expect(await w.store.verifyAudit()).toMatchObject({ ok: true });
+  });
+
+  it('[LIFE-008] the key-value layer on Durable Object SQL storage round-trips and lists by prefix', () => {
+    const db = new DatabaseSync(':memory:');
+    // Like the platform's `exec`, statements run when called, not when their rows are read.
+    const sql: SqlStorageLike = {
+      exec: (query, ...bindings) => {
+        const rows = /^\s*SELECT/i.test(query) ? (db.prepare(query).all(...(bindings as SQLInputValue[])) as Record<string, unknown>[]) : (db.prepare(query).run(...(bindings as SQLInputValue[])), []);
+        return { toArray: () => rows };
+      },
+    };
+    const kv = sqlKv(sql);
+    kv.put('review:b', '2');
+    kv.put('review:a', '1');
+    kv.put('review:a', '1b');
+    kv.put('reviewer', 'x');
+    kv.put('state', 's');
+    expect(kv.get('review:a')).toBe('1b');
+    expect(kv.get('missing')).toBeNull();
+    expect(kv.list('review:')).toEqual([['review:a', '1b'], ['review:b', '2']]);
+    kv.delete('review:a');
+    expect(sqlKv(sql).list('review')).toEqual([['review:b', '2'], ['reviewer', 'x']]);
+    db.close();
+  });
+
+  it('[BUDGET-005] the ledger serializes reservations per installation and keeps them across eviction', async () => {
+    const month = monthKey(w.clock.now());
+    const scopes = (reviewId: string) => [{ scope: 'review:' + reviewId, limitUsd: 1 }, { scope: 'installation:42:' + month, limitUsd: 1 }];
+    // Two reviews race for a budget that only one of the two reservations fits in.
+    const results = await Promise.all([
+      (async () => w.ledger.reserve({ opId: 'a:1', reviewId: 'rev_a', amountUsd: 0.6, scopes: scopes('rev_a') }))(),
+      (async () => w.ledger.reserve({ opId: 'b:1', reviewId: 'rev_b', amountUsd: 0.6, scopes: scopes('rev_b') }))(),
+    ]);
+    expect(results.map((r) => r.ok).sort()).toEqual([false, true]);
+    w.ledger.settle('a:1', 0.25);
+
+    w.evict();
+    expect(w.ledger.usage(['installation:42:' + month, 'review:rev_a', 'nope'])).toEqual({
+      ['installation:42:' + month]: { limitUsd: 1, committedUsd: 0.25, reservedUsd: 0, remainingUsd: 0.75 },
+      'review:rev_a': { limitUsd: 1, committedUsd: 0.25, reservedUsd: 0, remainingUsd: 0.75 },
+      nope: null,
+    });
+    // Settling again after the restart changes nothing (idempotent per operation).
+    w.ledger.settle('a:1', 0.25);
+    expect(w.ledger.usage(['installation:42:' + month])['installation:42:' + month]!.committedUsd).toBe(0.25);
+    expect(w.ledger.reserve({ opId: 'a:2', reviewId: 'rev_a', amountUsd: 0.5, scopes: scopes('rev_a') }).ok).toBe(true);
+    w.ledger.closeReview('rev_a');
+    expect([...w.ledgerDisk.keys()].filter((k) => k.startsWith('res:'))).toEqual([]);
+    expect(w.ledger.usage(['installation:42:' + month])['installation:42:' + month]).toMatchObject({ committedUsd: 0.25, reservedUsd: 0 });
+    expect(w.ledger.invariantHolds()).toBe(true);
+  });
+});
+
+describe('worker: running a review', () => {
+  async function approved(headN = 1): Promise<Review> {
+    const review = await opened(w, headN);
+    w.github.setFiles(REPO, sha(headN), { 'src/App.tsx': 'export const App = () => null;\n', 'src/App.test.tsx': 'test', 'node_modules/x/index.js': 'x', 'package.json': '{"name":"shop"}', 'docs/readme.md': '# docs' });
+    const res = await w.deliver('issue_comment', commentPayload('maint-mia', '/yomorai approve ' + sha(headN)));
+    expect(res.body.outcome).toBe('approved_and_started');
+    return (await w.agent.getReview(review.id))!;
+  }
+
+  it('[AUTHZ-005] the configuration is read from the default branch, never from the pull request, and source files are bounded', async () => {
+    const review = await approved();
+    // The pull request tries to loosen the policy in its own branch.
+    w.github.setFiles(REPO, sha(1), { 'yomorai.config.yaml': CONFIG + 'trust: { allowSelfApproval: true, minApproverPermission: write }\n', 'src/App.tsx': 'export const App = () => null;\n', 'src/big.ts': 'x'.repeat(5000), 'src/b.ts': 'b', 'src/c.ts': 'c' });
+    const prepared = await prepareReview({ github: w.github, store: w.store, inputs: w.inputs, logger: noopLogger }, review);
+    expect(prepared).toMatchObject({ ok: true, maxDurationMinutes: 30 });
+    if (!prepared.ok) return;
+    const input = JSON.parse(new TextDecoder().decode((await w.inputs.get(prepared.inputKey))!)) as { config: { trust: { allowSelfApproval: boolean } }; files: Record<string, string>; pr: { title: string; headSha: string } };
+    expect(input.config.trust.allowSelfApproval).toBe(false);
+    expect(input.pr).toMatchObject({ title: 'Round the primary button', headSha: sha(1) });
+    expect(await w.agent.minApproverPermission()).toBe('maintain');
+    expect([...w.bucket.objects.keys()].every((k) => k.startsWith('review-inputs/sha256/'))).toBe(true);
+
+    const config = (await w.store.getConfig(REPO))!.config;
+    const bounded = await collectSourceFiles(w.github, REPO, sha(1), config, ['src/c.ts'], { maxFiles: 2, maxFileBytes: 1000, maxTotalBytes: 10_000 });
+    expect(bounded.truncated).toBe(true);
+    expect(Object.keys(bounded.files).sort()).toEqual(['src/App.tsx', 'src/c.ts']);
+  });
+
+  it('[GH-003] an approved review runs through the engine on the bindings and publishes one result on the reviewed commit', async () => {
+    const review = await approved();
+    const prepared = await prepareReview({ github: w.github, store: w.store, inputs: w.inputs, logger: noopLogger }, review);
+    if (!prepared.ok) throw new Error(prepared.message);
+    const ports = w.ports();
+    const outcome = await runPrepared(ports, w.inputs, prepared.inputKey);
+    expect(outcome).toEqual({ status: 'succeeded' });
+    const done = (await w.agent.getReview(review.id))!;
+    expect(done.state).toBe('succeeded');
+    expect(done.stages.map((s) => s.status)).toEqual(STAGES.map(() => expect.stringMatching(/succeeded|skipped/)));
+    const check = checksOn(w, sha(1));
+    expect(check).toHaveLength(1);
+    expect(check[0]!.history.map((h) => h.status)).toEqual(['completed', 'in_progress', 'completed']);
+    expect(check[0]!.conclusion).toMatch(/success|neutral/);
+    const comments = w.github.commentsOn(REPO, 7).filter((c) => c.authorIsBot);
+    expect(comments).toHaveLength(1);
+    expect(await w.store.getReport(review.id)).toMatchObject({ reviewId: review.id, target: { headSha: sha(1) } });
+    expect((await w.store.getReview(review.id))!.state).toBe('succeeded');
+    const actions = (await w.audit()).map((r) => r.action);
+    expect(actions.filter((a) => a === 'result_published')).toHaveLength(1);
+    expect(actions).toContain('execution_completed');
+    // Evidence went to the bucket under its hash; usage was metered and the ledger balanced.
+    expect([...w.bucket.objects.keys()].some((k) => k.startsWith('evidence/sha256/'))).toBe(true);
+    const month = monthKey(w.clock.now());
+    const usage = w.ledger.usage(['review:' + review.id, 'repo:' + REPO + ':' + month, 'installation:42:' + month]);
+    expect(usage['review:' + review.id]).toMatchObject({ reservedUsd: 0 });
+    expect(usage['installation:42:' + month]!.committedUsd).toBeGreaterThan(0);
+    expect((await w.store.usageSummary(REPO, month)).totalUsd).toBeCloseTo(usage['repo:' + REPO + ':' + month]!.committedUsd, 6);
+
+    // The workflow step is retried after the review finished: the engine re-enters and does nothing again (LIFE-008).
+    const executions = (ports.browser as ReturnType<typeof scriptedBrowser>).executions.length;
+    const again = w.ports();
+    await runPrepared(again, w.inputs, prepared.inputKey);
+    expect((again.browser as ReturnType<typeof scriptedBrowser>).executions).toHaveLength(0);
+    expect(executions).toBeGreaterThan(0);
+    expect(check[0]!.history).toHaveLength(3);
+    expect(w.github.commentsOn(REPO, 7).filter((c) => c.authorIsBot)).toHaveLength(1);
+  });
+
+  it('[LIFE-008] a review interrupted mid-run resumes after eviction without repeating finished browser work', async () => {
+    const review = await approved();
+    const prepared = await prepareReview({ github: w.github, store: w.store, inputs: w.inputs, logger: noopLogger }, review);
+    if (!prepared.ok) throw new Error(prepared.message);
+    // The first attempt stops existing while production is being executed, after preview finished:
+    // its browser call never returns, as when an isolate is evicted mid-step.
+    let reachedProduction!: () => void;
+    const atProduction = new Promise<void>((resolve) => (reachedProduction = resolve));
+    const first = scriptedBrowser((request) => {
+      if (request.environment !== 'production') return Promise.resolve();
+      reachedProduction();
+      return new Promise<void>(() => {});
+    });
+    void runPrepared(w.ports({ browser: first }), w.inputs, prepared.inputKey);
+    await atProduction;
+    expect(first.executions.map((e) => e.environment)).toEqual(['preview', 'production']);
+    expect((await w.agent.getReview(review.id))!.stages.find((s) => s.stage === 'execute_production')).toMatchObject({ status: 'running', attempts: 1 });
+
+    // The workflow retries the step in a new isolate; the agent was evicted in between too.
+    w.evict();
+    const second = scriptedBrowser();
+    const outcome = await runPrepared(w.ports({ browser: second }), w.inputs, prepared.inputKey);
+    expect(outcome).toEqual({ status: 'succeeded' });
+    // Preview was complete and stored, so the second attempt went straight to production. The only preview
+    // executions it made are the self-checks of generated test candidates, a later stage (TESTGEN-003).
+    expect(second.executions[0]!.environment).toBe('production');
+    const candidates = await w.store.listTestCandidates({ reviewId: review.id });
+    expect(second.executions.filter((e) => e.environment === 'preview')).toHaveLength(candidates.length);
+    const resumed = (await w.agent.getReview(review.id))!;
+    expect(resumed.state).toBe('succeeded');
+    expect(resumed.stages.find((s) => s.stage === 'execute_preview')).toMatchObject({ status: 'succeeded', attempts: 1 });
+    expect(resumed.stages.find((s) => s.stage === 'execute_production')).toMatchObject({ status: 'succeeded', attempts: 2 });
+    expect((await w.audit()).filter((r) => r.action === 'result_published')).toHaveLength(1);
+    // What the abandoned attempt had reserved is still held until the workflow's last step closes the review in the ledger.
+    expect(w.ledger.usage(['review:' + review.id])['review:' + review.id]!.reservedUsd).toBeGreaterThan(0);
+    w.ledger.closeReview(review.id);
+    expect(w.ledger.usage(['review:' + review.id])['review:' + review.id]).toMatchObject({ reservedUsd: 0 });
+  });
+
+  it('[LIFE-007] when the head moves during the run nothing is published as a result for the old or the new commit', async () => {
+    const review = await approved();
+    const prepared = await prepareReview({ github: w.github, store: w.store, inputs: w.inputs, logger: noopLogger }, review);
+    if (!prepared.ok) throw new Error(prepared.message);
+    // The author pushes while the browser is working on the preview.
+    let pushed = false;
+    const browser = scriptedBrowser(async () => {
+      if (pushed) return;
+      pushed = true;
+      await opened(w, 2);
+    });
+    const outcome = await runPrepared(w.ports({ browser }), w.inputs, prepared.inputKey);
+    expect(outcome.status).toBe('stopped');
+    expect(await w.agent.getReview(review.id)).toMatchObject({ state: 'superseded' });
+    expect((await w.agent.authorizePublication(review.id)).ok).toBe(false);
+    // No completed result anywhere: the old commit's check says it was replaced, the new one waits for approval.
+    expect(checksOn(w, sha(1))[0]).toMatchObject({ status: 'completed', conclusion: 'neutral', title: 'Replaced by a newer commit' });
+    expect(checksOn(w, sha(2))[0]).toMatchObject({ conclusion: 'action_required' });
+    expect(w.github.checkRuns.flatMap((c) => c.history).some((h) => h.conclusion === 'success' || h.conclusion === 'failure')).toBe(false);
+    expect(w.github.commentsOn(REPO, 7).filter((c) => c.authorIsBot)).toEqual([]);
+    expect(await w.store.getReport(review.id)).toBeNull();
+    const actions = (await w.audit()).map((r) => r.action);
+    expect(actions).not.toContain('result_published');
+    expect(actions).not.toContain('execution_completed');
+    expect(w.ledger.usage(['review:' + review.id])['review:' + review.id]?.reservedUsd ?? 0).toBe(0);
+    // No stage started after the supersession was recorded (LIFE-006).
+    const stages = (await w.agent.getReview(review.id))!.stages;
+    expect(stages.filter((s) => s.status === 'succeeded').map((s) => s.stage)).not.toContain('publish');
+    expect(stages.find((s) => s.stage === 'publish')!.status).toBe('skipped');
+  });
+
+  it('[LIFE-006] closing the pull request cancels the running review and a later start is refused', async () => {
+    const review = await approved();
+    expect((await w.deliver('pull_request', prPayload('closed', 1))).body).toMatchObject({ outcome: 'closed' });
+    expect(await w.agent.getReview(review.id)).toMatchObject({ state: 'cancelled', cancelReason: 'pr_closed' });
+    expect(await w.agent.checkpoint(review.id)).toMatchObject({ action: 'stop' });
+    expect(await w.agent.stageStarted(review.id, 'discover_deployments')).toMatchObject({ run: false });
+    expect(checksOn(w, sha(1))[0]).toMatchObject({ conclusion: 'cancelled' });
+    // A workflow that dies afterwards does not turn the cancelled review into a failed one (LIFE-002).
+    await w.agent.workflowFailed(review.id, 'boom');
+    expect((await w.agent.getReview(review.id))!.state).toBe('cancelled');
+  });
+});
+
+describe('worker: sessions', () => {
+  it('[DASH-001] a session cookie is sealed: it opens only with the deployment\'s secret, unaltered and unexpired', async () => {
+    const secret = 's'.repeat(40);
+    const now = Date.UTC(2026, 10, 30, 10, 0, 0);
+    const sealed = await sealSession(secret, { login: 'maint-mia', avatarUrl: null, token: 'ghu_user_token_value', exp: now + 60_000 });
+    expect(sealed).not.toContain('maint-mia');
+    expect(sealed).not.toContain('ghu_user_token_value');
+    expect(await openSession(secret, sealed, now)).toEqual({ login: 'maint-mia', avatarUrl: null, token: 'ghu_user_token_value', exp: now + 60_000 });
+    expect(await openSession('t'.repeat(40), sealed, now)).toBeNull();
+    expect(await openSession(secret, sealed, now + 60_001)).toBeNull();
+    const [iv, body] = sealed.split('.') as [string, string];
+    const flipped = iv + '.' + (body[0] === 'A' ? 'B' : 'A') + body.slice(1);
+    expect(await openSession(secret, flipped, now)).toBeNull();
+    expect(await openSession(secret, 'not-a-cookie', now)).toBeNull();
+  });
+});
+
+// A type-level check that the fixture type above stays in step with the agent setup.
+export type _Setup = RepoSetup;

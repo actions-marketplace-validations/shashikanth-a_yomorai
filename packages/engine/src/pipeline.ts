@@ -679,6 +679,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       if (s9.value.unassessed && deps.models.reasoning) partialReasons.push(s9.value.unassessed + ' difference(s) were decided without a model assessment');
       const notCompared = runs.filter((r) => !r.preview || !r.production).length;
       if (notCompared) partialReasons.push(notCompared + ' scenario(s) did not run in both environments');
+      // Source files of the application changed, yet nothing was compared: that is not a clean result.
+      if (!runs.some((r) => r.preview && r.production) && intent.affectedComponents.length > 0) partialReasons.push('application files changed but no scenario could be compared; configure routes or scenarios for them');
       const partial = partialReasons.length > 0 || gapCount > 0 || skippedScenarios > 0;
       if (gapCount) partialReasons.push(gapCount + ' piece(s) of evidence could not be captured');
       if (s4.value.omitted.length) partialReasons.push(s4.value.omitted.length + ' scenario(s) were left out by the scenario limit');

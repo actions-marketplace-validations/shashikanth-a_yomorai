@@ -1,0 +1,50 @@
+import type { D1DatabaseLike, R2BucketLike, WorkersAiBindingLike } from '@yomorai/adapters-cloudflare';
+import type { LedgerObject } from './ledger.ts';
+import type { PerfRunner } from './perf-container.ts';
+import type { RepoAgent } from './repo-agent.ts';
+
+/** Bindings, variables and secrets of the Worker. `wrangler.jsonc` and the README describe each one. */
+export interface Env {
+  /* bindings */
+  DB: D1DatabaseLike;
+  EVIDENCE: R2BucketLike;
+  BROWSER: Fetcher;
+  AI?: WorkersAiBindingLike;
+  ASSETS?: Fetcher;
+  REPO_AGENT: DurableObjectNamespace<RepoAgent>;
+  LEDGER: DurableObjectNamespace<LedgerObject>;
+  PERF_RUNNER?: DurableObjectNamespace<PerfRunner>;
+  REVIEW_WORKFLOW: Workflow;
+
+  /* variables */
+  DASHBOARD_URL?: string;
+  CORS_ORIGINS?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  PERF_RUNNER_URL?: string;
+  LANGFUSE_BASE_URL?: string;
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT?: string;
+  YOMORAI_PROFILE_KEY_VERSION?: string;
+
+  /* secrets */
+  GITHUB_APP_ID?: string;
+  GITHUB_APP_PRIVATE_KEY?: string;
+  GITHUB_WEBHOOK_SECRET?: string;
+  GITHUB_CLIENT_ID?: string;
+  GITHUB_CLIENT_SECRET?: string;
+  SESSION_SECRET?: string;
+  YOMORAI_PROFILE_KEY?: string;
+  DEEPSEEK_API_KEY?: string;
+  MODEL_API_KEY?: string;
+  CLOUDFLARE_API_TOKEN?: string;
+  LANGFUSE_PUBLIC_KEY?: string;
+  LANGFUSE_SECRET_KEY?: string;
+  OTEL_EXPORTER_OTLP_HEADERS?: string;
+  PERF_RUNNER_TOKEN?: string;
+}
+
+/** The string-valued entries of the environment (variables and secrets, never bindings). */
+export function settingsOf(env: object): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(env)) if (typeof value === 'string' && value !== '') out[key] = value;
+  return out;
+}

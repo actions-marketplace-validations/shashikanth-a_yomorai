@@ -114,10 +114,10 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 
 ## 17. Cloudflare orchestration and GitHub integration
 
-- [ ] 17.1 Implement `apps/worker`: Hono routes, `RepoAgent` (state, approvals, dedupe, ledger, WebSocket), `ReviewWorkflow` stages wiring the engine, Cron retention, Containers binding to perf-runner [LIFE-*, D2]; verify Miniflare integration tests run the full pipeline on recorded fixtures
+- [x] 17.1 Implement `apps/worker`: Hono routes, `RepoAgent` (state, approvals, dedupe, ledger, WebSocket), `ReviewWorkflow` stages wiring the engine, Cron retention, Containers binding to perf-runner [LIFE-*, D2]; verify Miniflare integration tests run the full pipeline on recorded fixtures
 - [x] 17.2 Implement GitHub client: App auth, check runs with requested actions, comment command parsing, single consolidated comment upsert, minimal-permission manifests (default and test-export variant) [GH-001, GH-002, GH-004, AUTHZ-006]; verify contract tests with recorded GitHub API fixtures and a manifest permission test
-- [ ] 17.3 Implement publication stage with atomic stale/cancel check in RepoAgent [LIFE-007, GH-003]; verify integration test where head moves during review results in no publication
-- [ ] 17.4 Implement remote API with scoped API tokens for CLI/MCP and dashboard session auth with server-side permission checks [CLI-003, DASH-001]; verify API contract tests including 403 paths
+- [x] 17.3 Implement publication stage with atomic stale/cancel check in RepoAgent [LIFE-007, GH-003]; verify integration test where head moves during review results in no publication
+- [x] 17.4 Implement remote API with scoped API tokens for CLI/MCP and dashboard session auth with server-side permission checks [CLI-003, DASH-001]; verify API contract tests including 403 paths
 
 ## 18. CLI
 

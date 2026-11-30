@@ -1,0 +1,219 @@
+import { providerForRole } from '@yomorai/ai';
+import { createAuthResolver } from '@yomorai/auth-profiles';
+import { workersAiProvider, type WorkersAiBindingLike } from '@yomorai/adapters-cloudflare';
+import {
+  randomIds, type BlobStore, type BrowserProvider, type Clock, type GitHubPort, type IdGenerator, type MetadataStore, type ModelProvider,
+  type PerformanceProvider, type SecretStore,
+} from '@yomorai/core';
+import { runReview, type EngineCoordinator, type EngineDeps, type LedgerPort, type ReviewInput, type ReviewOutcome } from '@yomorai/engine';
+import { publisher } from '@yomorai/reporting';
+import { RepoConfig, YomoraiError, type ModelRole, type PullRequestInfo, type Review } from '@yomorai/schemas';
+import { createRedactor } from '@yomorai/security';
+import { putVerified, readVerified } from '@yomorai/storage';
+import { createTracer, exporterFromEnv, type Logger } from '@yomorai/telemetry';
+import { createTestGenerator } from '@yomorai/testgen';
+import { effectiveConfig } from './repo-config.ts';
+
+/**
+ * What the review workflow does, without the Workflows runtime around it.
+ *
+ * `prepareReview` gathers everything a review needs from GitHub and stores it
+ * as one object; `runPrepared` hands it to the engine. Both are safe to run
+ * again: preparing produces the same object for the same commit, and the
+ * engine keeps each stage's result in the database, so a second run resumes
+ * at the first unfinished stage (LIFE-008).
+ */
+
+/* ------------------------------------------------------------- inputs */
+
+export interface SourceLimits {
+  maxFiles: number;
+  maxFileBytes: number;
+  maxTotalBytes: number;
+}
+
+export const SOURCE_LIMITS: SourceLimits = { maxFiles: 400, maxFileBytes: 256 * 1024, maxTotalBytes: 4 * 1024 * 1024 };
+
+const SOURCE_FILE = /\.(tsx?|jsx?|mjs|cjs|vue|svelte|astro|css|scss|sass|less|html|mdx)$/i;
+const NEVER = /(^|\/)(node_modules|dist|build|out|coverage|vendor|\.next|\.nuxt|\.svelte-kit|\.git|__snapshots__)\//;
+const TEST_FILE = /(\.(test|spec|stories)\.[a-z]+$)|(^|\/)(__tests__|tests?|e2e|cypress)\//i;
+const MANIFEST = /(^|\/)package\.json$/;
+
+/**
+ * The application source at the head commit that impact analysis reads:
+ * source files under the configured application directory, changed files
+ * first, bounded in number and size. Content is data for static analysis
+ * only; nothing from the pull request is ever executed.
+ */
+export async function collectSourceFiles(
+  github: GitHubPort,
+  repository: string,
+  headSha: string,
+  config: RepoConfig,
+  changedPaths: string[],
+  limits: SourceLimits = SOURCE_LIMITS,
+): Promise<{ files: Record<string, string>; truncated: boolean }> {
+  const appDir = config.routes.appDir.replace(/^\.\/?/, '').replace(/\/+$/, '');
+  const inApp = (path: string) => appDir === '' || path === appDir || path.startsWith(appDir + '/');
+  const wanted = (path: string) => !NEVER.test('/' + path) && ((SOURCE_FILE.test(path) && !TEST_FILE.test(path) && inApp(path)) || (MANIFEST.test(path) && (inApp(path) || !path.includes('/'))));
+  const all = (await github.listFiles(repository, headSha)).filter(wanted);
+  const changed = new Set(changedPaths);
+  // Changed files matter most; then shorter paths, which tend to be routes and entry points.
+  all.sort((a, b) => Number(changed.has(b)) - Number(changed.has(a)) || a.split('/').length - b.split('/').length || (a < b ? -1 : 1));
+  const chosen = all.slice(0, limits.maxFiles);
+  const files: Record<string, string> = {};
+  let total = 0;
+  let truncated = all.length > chosen.length;
+  let next = 0;
+  const worker = async () => {
+    while (next < chosen.length) {
+      const path = chosen[next++]!;
+      const text = await github.getFile(repository, path, headSha);
+      if (text === null) continue;
+      if (text.length > limits.maxFileBytes || total + text.length > limits.maxTotalBytes) {
+        truncated = true;
+        continue;
+      }
+      total += text.length;
+      files[path] = text;
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
+  return { files, truncated };
+}
+
+export interface PrepareContext {
+  github: GitHubPort;
+  store: Pick<MetadataStore, 'getConfig' | 'saveConfig'>;
+  /** Where the prepared input is kept between workflow steps. Not the evidence store. */
+  inputs: BlobStore;
+  logger: Logger;
+  limits?: SourceLimits;
+}
+
+export type Prepared = { ok: true; inputKey: string; maxDurationMinutes: number } | { ok: false; code: 'invalid_config' | 'stale_review'; message: string };
+
+/** Gather configuration (default branch), the pull request, its changed files and the head commit's source. */
+export async function prepareReview(ctx: PrepareContext, review: Review): Promise<Prepared> {
+  const { repository, prNumber, headSha } = review.target;
+  const effective = await effectiveConfig(ctx.github, ctx.store, repository);
+  if (!effective) return { ok: false, code: 'invalid_config', message: 'The repository has no Yomorai configuration on its default branch or in the dashboard.' };
+  const info = await ctx.github.getPullRequest(repository, prNumber);
+  const changed = await ctx.github.listChangedFiles(repository, prNumber);
+  const pr: PullRequestInfo = {
+    repository, number: info.number, title: info.title, body: info.body, labels: info.labels, author: info.author, baseRef: info.baseRef,
+    // The review is bound to its target; if the head has moved the coordinator stops the review at the next checkpoint.
+    baseSha: review.target.baseSha, headSha, isFork: info.isFork, isDraft: info.isDraft, files: changed,
+  };
+  const source = await collectSourceFiles(ctx.github, repository, headSha, effective.config, changed.map((f) => f.path), ctx.limits);
+  if (source.truncated) ctx.logger.warn('source_files_truncated', { reviewId: review.id, files: Object.keys(source.files).length });
+  const input: ReviewInput = { reviewId: review.id, traceId: review.traceId, target: review.target, pr, config: effective.config, isFork: review.isFork, files: source.files };
+  const stored = await putVerified(ctx.inputs, new TextEncoder().encode(JSON.stringify(input)), 'application/json');
+  return { ok: true, inputKey: stored.sha256, maxDurationMinutes: effective.config.budgets.limits.maxDurationMinutes };
+}
+
+export async function loadPrepared(inputs: BlobStore, inputKey: string): Promise<ReviewInput> {
+  const raw = JSON.parse(new TextDecoder().decode(await readVerified(inputs, inputKey))) as ReviewInput;
+  return { ...raw, config: RepoConfig.parse(raw.config) };
+}
+
+/* ---------------------------------------------------------------- deps */
+
+/** Names of the secrets whose values are removed from logs, traces, evidence and model input. */
+export const SECRET_NAMES = [
+  'GITHUB_APP_PRIVATE_KEY', 'GITHUB_WEBHOOK_SECRET', 'GITHUB_CLIENT_SECRET', 'SESSION_SECRET', 'YOMORAI_PROFILE_KEY', 'DEEPSEEK_API_KEY',
+  'MODEL_API_KEY', 'CLOUDFLARE_API_TOKEN', 'LANGFUSE_SECRET_KEY', 'LANGFUSE_PUBLIC_KEY', 'OTEL_EXPORTER_OTLP_HEADERS', 'PERF_RUNNER_TOKEN',
+] as const;
+
+export interface EnginePorts {
+  store: MetadataStore;
+  blobs: BlobStore;
+  secrets: SecretStore;
+  github: GitHubPort;
+  browser: BrowserProvider;
+  performance: PerformanceProvider | null;
+  coordinator: EngineCoordinator;
+  ledger: LedgerPort;
+  clock: Clock;
+  ids?: IdGenerator;
+  logger: Logger;
+  fetch: typeof fetch;
+  installationId: string;
+  secretValues: string[];
+  /** String settings of the deployment (trace destination and the like). */
+  settings: Record<string, string | undefined>;
+  dashboardUrl: string | null;
+  /** The Workers AI binding, used for a `workers-ai` model when no API token is configured. */
+  ai?: WorkersAiBindingLike | null;
+  models?: { visual: ModelProvider | null; reasoning: ModelProvider | null };
+  sleep?: (ms: number) => Promise<void>;
+}
+
+async function modelFor(role: ModelRole | undefined, name: string, p: EnginePorts): Promise<ModelProvider | null> {
+  if (!role) return null;
+  try {
+    return await providerForRole(role, { secrets: p.secrets, fetch: p.fetch, ...(p.settings.CLOUDFLARE_ACCOUNT_ID ? { cloudflareAccountId: p.settings.CLOUDFLARE_ACCOUNT_ID } : {}) });
+  } catch (error) {
+    if (role.provider === 'workers-ai' && !role.endpoint && p.ai) return workersAiProvider(p.ai, role.model);
+    // The review still runs on deterministic analysis alone; the report says no model took part.
+    p.logger.error('model_not_available', { role: name, model: role.model, errorCode: error instanceof YomoraiError ? error.code : 'internal', error: error instanceof Error ? error.message : String(error) });
+    return null;
+  }
+}
+
+/** `EngineDeps` for one review, built from the deployment's ports and the review's configuration. */
+export async function engineDeps(p: EnginePorts, config: RepoConfig): Promise<EngineDeps> {
+  const sleep = p.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const ids = p.ids ?? randomIds;
+  const redactor = createRedactor(p.secretValues);
+  const exporter = exporterFromEnv(p.settings, p.fetch);
+  const tracer = createTracer({
+    exporter,
+    redact: (text) => redactor.redact(text),
+    // LIFE-012: a trace that cannot be exported never fails a review.
+    onError: (error) => p.logger.warn('trace_export_failed', { error: error instanceof Error ? error.message : String(error) }),
+  });
+  const auth = createAuthResolver({
+    config,
+    store: p.store,
+    secrets: p.secrets,
+    browser: p.browser,
+    coordinator: p.coordinator,
+    audit: async (record) => void (await p.store.appendAudit(record)),
+    humanAuth: null,
+    clock: p.clock,
+    sleep,
+    analysis: config.analysis,
+  });
+  return {
+    store: p.store,
+    blobs: p.blobs,
+    secrets: p.secrets,
+    github: p.github,
+    browser: p.browser,
+    performance: p.performance,
+    models: p.models ?? { visual: await modelFor(config.models.visual, 'visual', p), reasoning: await modelFor(config.models.reasoning, 'reasoning', p) },
+    coordinator: p.coordinator,
+    ledger: p.ledger,
+    auth,
+    // GH-003: publication happens here, in the orchestrator, with the installation token; the engine calls it only with the coordinator's permit.
+    publish: publisher(p.github, { dashboardUrl: p.dashboardUrl }),
+    clock: p.clock,
+    ids,
+    sleep,
+    fetch: p.fetch,
+    logger: p.logger,
+    ...(exporter ? { tracer } : {}),
+    installationId: p.installationId,
+    secretValues: p.secretValues,
+    generateTests: createTestGenerator({ store: p.store, blobs: p.blobs, browser: p.browser, ids, clock: p.clock, auth }),
+  };
+}
+
+/** Run (or resume) the prepared review. */
+export async function runPrepared(p: EnginePorts, inputs: BlobStore, inputKey: string): Promise<Pick<ReviewOutcome, 'status' | 'reason'>> {
+  const input = await loadPrepared(inputs, inputKey);
+  const outcome = await runReview(await engineDeps(p, input.config), input);
+  // Only a small value leaves the step: the report itself is in the database (Workflows limit step results to 1 MiB).
+  return { status: outcome.status, ...(outcome.reason ? { reason: outcome.reason } : {}) };
+}
