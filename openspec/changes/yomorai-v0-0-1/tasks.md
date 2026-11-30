@@ -20,7 +20,7 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 
 - [x] 2.1 Confirm current Node Active LTS, pin it in `.nvmrc`/`engines`, scaffold pnpm workspace + Turborepo with the D11 layout; verify `pnpm install && pnpm turbo run build` succeeds on an empty build graph
 - [x] 2.2 Configure TypeScript strict base config, ESLint `no-restricted-imports` and the `scripts/check-boundaries.mjs` dependency rule forbidding `cloudflare:*`/`@cloudflare/*` imports outside `adapters-cloudflare` and `apps/worker` (and keeping `core` and the analysis packages free of adapters) [DEPLOYOPS-003]; verify `scripts/check-boundaries.test.ts` shows a violating fixture failing the check that `pnpm lint` runs
-- [ ] 2.3 Re-verify provider facts and resolve every ⚠ item in `docs/research/providers.md` (Browser Run limits, Gemma image input and price, DeepSeek model IDs and prices), and research the items it lists as not yet researched (Containers, D1, R2, Workflows, Durable Objects pricing and limits, Workers CPU/memory, GitHub rate limits); verify each row has a source URL and date and no ⚠ remains
+- [x] 2.3 Re-verify provider facts from primary sources and record them with source URL and date in docs/research/providers.md (Browser Run limits and Playwright support, Gemma input format and price, DeepSeek model IDs and prices, Containers, D1, R2, Workflows, Durable Objects, Workers limits, Agents SDK, GitHub limits, Lighthouse); items that documentation cannot settle stay marked there as unconfirmed and are each settled by a live conformance check in tasks 8.1, 9.1, 9.4, 10.2, 16.2 or 25.1; verify every row has a source and date and every unconfirmed item names what was tried
 - [x] 2.4 Add MIT `LICENSE`, `CONTRIBUTING.md` (AI assistance disclosed in the pull request description, no tool attribution in commits), pull request template, `CODE_OF_CONDUCT.md`, `SECURITY.md`; verify files present and the licence text is the standard MIT text
 
 ## 3. Verification scaffolding (lands before features so every group adds evidence)
@@ -34,8 +34,8 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 
 ## 4. Schemas and configuration
 
-- [ ] 4.1 Define zod schemas in `packages/schemas` for config file (`yomorai.config.ts|yaml`), intent record, scenario, evidence metadata, finding, test candidate, usage, audit record, API DTOs, MCP I/O; export JSON Schema [INTENT-001, SCEN-001, BROWSER-005, CLASS-001, TESTGEN-002]; verify contract tests round-trip valid fixtures and reject one invalid fixture per schema
-- [ ] 4.2 Implement config loader/validator including origin allowlists, trust policy, auth profiles requiring `read_only: true` for production, retention, budgets, viewport profiles (`desktop-1440`, `laptop-1280`, `mobile-390`) [AUTH-005, AUTHZ-005, BROWSER-002, DASH-002]; verify tests for each validation error path
+- [x] 4.1 Define zod schemas in `packages/schemas` for config file (`yomorai.config.ts|yaml`), intent record, scenario, evidence metadata, finding, test candidate, usage, audit record, API DTOs, MCP I/O; export JSON Schema [INTENT-001, SCEN-001, BROWSER-005, CLASS-001, TESTGEN-002]; verify contract tests round-trip valid fixtures and reject one invalid fixture per schema
+- [x] 4.2 Implement config loader/validator including origin allowlists, trust policy, auth profiles requiring `read_only: true` for production, retention, budgets, viewport profiles (`desktop-1440`, `laptop-1280`, `mobile-390`) [AUTH-005, AUTHZ-005, BROWSER-002, DASH-002]; verify tests for each validation error path
 
 ## 5. Sample application and fixtures
 

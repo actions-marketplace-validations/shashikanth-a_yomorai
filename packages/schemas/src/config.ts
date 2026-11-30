@@ -1,0 +1,267 @@
+import { z } from 'zod';
+import { Id, Origin, Permission, Severity } from './common.ts';
+import { ScenarioStep, ViewportProfile, BUILTIN_VIEWPORTS } from './scenario.ts';
+
+const Glob = z.string().min(1);
+
+export const TriggerConfig = z.object({
+  events: z.array(z.enum(['opened', 'reopened', 'ready_for_review', 'synchronize'])).default(['opened', 'reopened', 'ready_for_review', 'synchronize']),
+  baseBranches: z.array(Glob).default([]),
+  paths: z.array(Glob).default([]),
+  labels: z.array(z.string()).default([]),
+  includeDrafts: z.boolean().default(false),
+});
+
+/** AUTHZ-005. There is deliberately no setting that authorizes a review without approval (AUTHZ-001). */
+export const TrustPolicy = z.strictObject({
+  /** Default: maintain on organization repositories, admin on user-owned ones (AUTHZ-004). */
+  minApproverPermission: Permission.extract(['write', 'maintain', 'admin']).optional(),
+  allowSelfApproval: z.boolean().default(false),
+  forks: z.strictObject({
+    allow: z.boolean().default(true),
+    allowAuthenticatedProfiles: z.boolean().default(false),
+  }).default({ allow: true, allowAuthenticatedProfiles: false }),
+});
+
+export const SafeRequest = z.object({
+  method: z.enum(['POST', 'PUT', 'PATCH', 'DELETE']),
+  /** Glob over the full URL, e.g. https://app.example.com/api/search* */
+  url: Glob,
+  reason: z.string().min(3),
+});
+
+export const DiscoverySource = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('github-deployments'), environment: Glob.optional() }),
+  z.object({ type: z.literal('comment'), author: z.string().optional(), pattern: z.string().min(1) }),
+  z.object({ type: z.literal('cloudflare-pages'), accountId: z.string(), project: z.string() }),
+  z.object({ type: z.literal('cloudflare-workers'), accountId: z.string(), script: z.string() }),
+  z.object({ type: z.literal('static'), url: z.url() }),
+]);
+export type DiscoverySource = z.infer<typeof DiscoverySource>;
+
+export const Readiness = z.object({
+  paths: z.array(z.string().startsWith('/')).default(['/']),
+  timeoutSeconds: z.number().int().min(5).max(1800).default(300),
+  /** URL path returning the deployed commit SHA as text or JSON {"sha": "..."}; enables DEPLOY-005. */
+  buildIdPath: z.string().startsWith('/').optional(),
+});
+
+export const EnvironmentConfig = z.object({
+  origins: z.array(Origin).min(1),
+  discovery: z.array(DiscoverySource).min(1),
+  readiness: Readiness.default({ paths: ['/'], timeoutSeconds: 300 }),
+  safeRequests: z.array(SafeRequest).default([]),
+  /** Seed sets and test identities this environment provides (SCEN-009). */
+  seedSets: z.array(Id).default([]),
+});
+export type EnvironmentConfig = z.infer<typeof EnvironmentConfig>;
+
+export const RouteConfig = z.object({
+  path: z.string().startsWith('/'),
+  name: z.string().optional(),
+  authProfile: Id.optional(),
+  viewports: z.array(Id).optional(),
+  critical: z.boolean().default(false),
+  performance: z.boolean().default(false),
+  /** Steps to perform inside a Lighthouse timespan to measure INP (PERF-002). */
+  interactionForInp: z.array(ScenarioStep).optional(),
+  requires: z.array(Id).default([]),
+});
+export type RouteConfig = z.infer<typeof RouteConfig>;
+
+export const RoutesConfig = z.object({
+  discover: z.array(z.enum(['filesystem', 'sitemap'])).default(['filesystem']),
+  framework: z.enum(['auto', 'next', 'react-router', 'astro', 'sveltekit', 'none']).default('auto'),
+  appDir: z.string().default('.'),
+  include: z.array(RouteConfig).default([]),
+  exclude: z.array(Glob).default([]),
+});
+
+export const ConfiguredScenario = z.object({
+  id: Id,
+  name: z.string().optional(),
+  route: z.string().startsWith('/'),
+  steps: z.array(ScenarioStep).min(1),
+  viewports: z.array(Id).optional(),
+  authProfile: Id.optional(),
+  requires: z.array(Id).default([]),
+  critical: z.boolean().default(true),
+});
+
+export const LoginFlow = z.object({
+  path: z.string().startsWith('/'),
+  steps: z.array(ScenarioStep).min(1),
+  /** Selector that exists only when logged in. */
+  success: z.string().min(1),
+});
+
+export const AuthProfile = z.strictObject({
+  mode: z.enum(['authenticated', 'human_assisted']),
+  environment: z.enum(['production', 'preview']),
+  origins: z.array(Origin).min(1),
+  readOnly: z.boolean().default(false),
+  login: LoginFlow.optional(),
+  /** Minutes to wait for a human before failing (AUTH-002). */
+  humanTimeoutMinutes: z.number().int().min(1).max(1440).default(30),
+});
+export type AuthProfile = z.infer<typeof AuthProfile>;
+
+export const Mask = z.object({ selector: z.string().min(1), reason: z.string().min(3) });
+
+export const AnalysisConfig = z.object({
+  visual: z.object({
+    /** Per-pixel colour distance threshold, 0–1 (pixelmatch). */
+    pixelThreshold: z.number().min(0).max(1).default(0.1),
+    /** Diff ratios at or below this are treated as identical. */
+    ignoreRatio: z.number().min(0).max(1).default(0.0005),
+    /** Minimum movement in CSS pixels reported as a layout shift. */
+    shiftPx: z.number().min(0).default(4),
+    masks: z.array(Mask).default([]),
+    dynamicDetectors: z.boolean().default(true),
+    maxScreenshotHeight: z.number().int().min(1000).max(20000).default(10000),
+  }).default({ pixelThreshold: 0.1, ignoreRatio: 0.0005, shiftPx: 4, masks: [], dynamicDetectors: true, maxScreenshotHeight: 10000 }),
+  performance: z.object({
+    runs: z.number().int().min(1).max(15).default(5),
+    thresholds: z.object({
+      lcpMs: z.number().min(0).default(250),
+      fcpMs: z.number().min(0).default(200),
+      tbtMs: z.number().min(0).default(100),
+      speedIndexMs: z.number().min(0).default(300),
+      inpMs: z.number().min(0).default(50),
+      cls: z.number().min(0).default(0.03),
+      bytesRatio: z.number().min(0).default(0.05),
+    }).default({ lcpMs: 250, fcpMs: 200, tbtMs: 100, speedIndexMs: 300, inpMs: 50, cls: 0.03, bytesRatio: 0.05 }),
+  }).default({ runs: 5, thresholds: { lcpMs: 250, fcpMs: 200, tbtMs: 100, speedIndexMs: 300, inpMs: 50, cls: 0.03, bytesRatio: 0.05 } }),
+  runtime: z.object({
+    ignore: z.array(z.object({ pattern: z.string().min(1), reason: z.string().min(3) })).default([]),
+  }).default({ ignore: [] }),
+  /** Accessible-name fragments of controls never activated in production (SCEN-004). */
+  destructiveDenylist: z.array(z.string().min(2)).default([
+    'delete', 'remove', 'destroy', 'pay', 'purchase', 'buy', 'checkout', 'place order', 'send', 'submit order',
+    'unsubscribe', 'transfer', 'withdraw', 'cancel subscription', 'deactivate', 'close account', 'publish', 'invite',
+  ]),
+});
+
+export const ModelRole = z.object({
+  provider: z.enum(['workers-ai', 'deepseek', 'openai-compatible']),
+  /** Provider model identifier. No default: availability is verified, never assumed (MODEL-002). */
+  model: z.string().min(1),
+  endpoint: z.url().optional(),
+  /** Name of the secret holding the API key. Never the key itself. */
+  apiKeySecret: z.string().regex(/^[A-Z][A-Z0-9_]*$/).optional(),
+  maxOutputTokens: z.number().int().min(64).max(32000).default(2000),
+});
+export type ModelRole = z.infer<typeof ModelRole>;
+
+export const ModelsConfig = z.object({
+  visual: ModelRole.optional(),
+  reasoning: ModelRole.optional(),
+  retention: z.enum(['full', 'metadata_only', 'none']).default('metadata_only'),
+  maxRetries: z.number().int().min(0).max(3).default(1),
+});
+
+export const RetentionConfig = z.object({
+  screenshotsDays: z.number().int().min(1).default(30),
+  domDays: z.number().int().min(1).default(30),
+  performanceDays: z.number().int().min(1).default(90),
+  modelIoDays: z.number().int().min(1).default(14),
+  /** AUDIT/STORE-004: never below 90 days. */
+  auditDays: z.number().int().min(90).default(365),
+});
+
+export const PriceTable = z.object({
+  /** Date the prices were checked; shown with every cost (BUDGET-001). */
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  browserHourUsd: z.number().min(0),
+  perfRunnerHourUsd: z.number().min(0),
+  storageGbMonthUsd: z.number().min(0),
+  /** model id -> USD per million tokens */
+  models: z.record(z.string(), z.object({ inputPerMTok: z.number().min(0), outputPerMTok: z.number().min(0) })).default({}),
+});
+export type PriceTable = z.infer<typeof PriceTable>;
+
+export const BudgetConfig = z.object({
+  perReviewUsd: z.number().positive().default(1),
+  perRepositoryMonthlyUsd: z.number().positive().default(50),
+  perInstallationMonthlyUsd: z.number().positive().default(200),
+  limits: z.object({
+    maxScenarios: z.number().int().min(1).max(200).default(25),
+    maxViewports: z.number().int().min(1).max(10).default(2),
+    maxPerformanceRoutes: z.number().int().min(0).max(50).default(3),
+    maxDurationMinutes: z.number().int().min(1).max(240).default(30),
+  }).default({ maxScenarios: 25, maxViewports: 2, maxPerformanceRoutes: 3, maxDurationMinutes: 30 }),
+  prices: PriceTable.optional(),
+});
+
+export const ReportConfig = z.object({
+  /** Findings at or above this severity that are regressions or unintended fail the check (GH-001). */
+  failOn: Severity.default('high'),
+  /** CLASS-005 */
+  minCompletenessForHigh: z.number().min(0).max(1).default(0.9),
+  minConfidenceForHigh: z.number().min(0).max(1).default(0.7),
+});
+
+export const RepoConfig = z.strictObject({
+  version: z.literal(1),
+  triggers: TriggerConfig.default(TriggerConfig.parse({})),
+  trust: TrustPolicy.default(TrustPolicy.parse({})),
+  environments: z.strictObject({ production: EnvironmentConfig, preview: EnvironmentConfig }),
+  routes: RoutesConfig.default(RoutesConfig.parse({})),
+  scenarios: z.array(ConfiguredScenario).default([]),
+  viewports: z.record(Id, ViewportProfile).default({}),
+  defaultViewports: z.array(Id).default(['desktop-1440', 'mobile-390']),
+  authProfiles: z.record(Id, AuthProfile).default({}),
+  analysis: AnalysisConfig.default(AnalysisConfig.parse({})),
+  models: ModelsConfig.default(ModelsConfig.parse({})),
+  report: ReportConfig.default(ReportConfig.parse({})),
+  retention: RetentionConfig.default(RetentionConfig.parse({})),
+  budgets: BudgetConfig.default(BudgetConfig.parse({})),
+}).superRefine((cfg, ctx) => {
+  const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: 'custom', path, message });
+  const viewports = new Set([...Object.keys(BUILTIN_VIEWPORTS), ...Object.keys(cfg.viewports)]);
+  cfg.defaultViewports.forEach((v, i) => viewports.has(v) || issue(['defaultViewports', i], `unknown viewport profile "${v}"`));
+  for (const [name, p] of Object.entries(cfg.authProfiles)) {
+    // AUTH-005: a production identity must be declared read-only.
+    if (p.environment === 'production' && !p.readOnly) {
+      issue(['authProfiles', name, 'readOnly'], 'production authentication profiles must declare readOnly: true');
+    }
+    if (p.mode === 'authenticated' && !p.login) issue(['authProfiles', name, 'login'], 'authenticated profiles need a login flow');
+    const allowed = new Set(cfg.environments[p.environment].origins);
+    p.origins.forEach((o, i) => allowed.has(o) || issue(['authProfiles', name, 'origins', i], `origin ${o} is not in the ${p.environment} allowlist`));
+  }
+  const checkRef = (path: (string | number)[], ref: string | undefined) => {
+    if (ref !== undefined && !(ref in cfg.authProfiles)) issue(path, `unknown authentication profile "${ref}"`);
+  };
+  cfg.routes.include.forEach((r, i) => {
+    checkRef(['routes', 'include', i, 'authProfile'], r.authProfile);
+    r.viewports?.forEach((v, j) => viewports.has(v) || issue(['routes', 'include', i, 'viewports', j], `unknown viewport profile "${v}"`));
+  });
+  const ids = new Set<string>();
+  cfg.scenarios.forEach((s, i) => {
+    if (ids.has(s.id)) issue(['scenarios', i, 'id'], `duplicate scenario id "${s.id}"`);
+    ids.add(s.id);
+    checkRef(['scenarios', i, 'authProfile'], s.authProfile);
+    s.viewports?.forEach((v, j) => viewports.has(v) || issue(['scenarios', i, 'viewports', j], `unknown viewport profile "${v}"`));
+  });
+  for (const env of ['production', 'preview'] as const) {
+    cfg.environments[env].discovery.forEach((d, i) => {
+      if (d.type === 'static' && !cfg.environments[env].origins.includes(new URL(d.url).origin)) {
+        issue(['environments', env, 'discovery', i, 'url'], `configured URL is outside the ${env} origin allowlist`);
+      }
+    });
+  }
+});
+export type RepoConfig = z.infer<typeof RepoConfig>;
+export type RepoConfigInput = z.input<typeof RepoConfig>;
+
+export interface ConfigIssue {
+  path: string;
+  message: string;
+}
+
+/** Validate configuration and return field-level errors (DASH-002). */
+export function parseRepoConfig(input: unknown): { ok: true; config: RepoConfig } | { ok: false; issues: ConfigIssue[] } {
+  const r = RepoConfig.safeParse(input);
+  if (r.success) return { ok: true, config: r.data };
+  return { ok: false, issues: r.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) };
+}

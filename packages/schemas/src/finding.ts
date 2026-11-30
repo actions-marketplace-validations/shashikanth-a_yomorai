@@ -1,0 +1,106 @@
+import { z } from 'zod';
+import { Category, Classification, Id, Severity } from './common.ts';
+import { Box } from './evidence.ts';
+
+export const EnvironmentalCause = z.enum(['masked_dynamic', 'data_only', 'self_variance', 'baseline_mismatch']);
+export type EnvironmentalCause = z.infer<typeof EnvironmentalCause>;
+
+/**
+ * A deterministic difference between production and preview. Produced only by
+ * analysis code, never by a model.
+ */
+export const Observation = z.strictObject({
+  id: Id,
+  category: Category,
+  /** Machine-readable kind, e.g. layout_shift, missing_control, broken_accessible_name. */
+  kind: z.string().regex(/^[a-z][a-z0-9_]*$/),
+  summary: z.string(),
+  route: z.string(),
+  viewport: Id,
+  scenarioId: Id,
+  checkpoint: Id,
+  component: z.string().nullable().default(null),
+  selector: z.string().nullable().default(null),
+  region: Box.nullable().default(null),
+  /** Structured facts: boxes, metric values, rule ids. */
+  facts: z.record(z.string(), z.unknown()).default({}),
+  productionEvidence: z.array(Id),
+  previewEvidence: z.array(Id),
+  /** True when a deterministic failure was observed (CLASS-011). */
+  deterministicFailure: z.boolean().default(false),
+  environmentalCause: EnvironmentalCause.nullable().default(null),
+  /** Deterministic severity hint from the analysis. */
+  severityHint: Severity,
+  /** Fraction of the evidence this observation needs that is present and comparable. */
+  completeness: z.number().min(0).max(1),
+  /** True when production had no counterpart (preview-only steps, SCEN-008). */
+  previewOnly: z.boolean().default(false),
+});
+export type Observation = z.infer<typeof Observation>;
+
+/** VISUAL-004: a description. The schema has no field for a verdict. */
+export const VisualDescription = z.strictObject({
+  observationId: Id,
+  description: z.string().min(1),
+  location: z.string(),
+  component: z.string().nullable(),
+  severityEstimate: Severity,
+  confidence: z.number().min(0).max(1),
+  evidenceRefs: z.array(Id).min(1),
+});
+export type VisualDescription = z.infer<typeof VisualDescription>;
+export const VisualModelOutput = z.strictObject({ descriptions: z.array(VisualDescription) });
+
+/** What the reasoning model proposes for one observation. Untrusted. */
+export const ClassificationProposal = z.strictObject({
+  observationId: Id,
+  classification: Classification,
+  severity: Severity,
+  confidence: z.number().min(0).max(1),
+  intentRef: Id.nullable(),
+  explanation: z.string().min(1),
+  recommendedAction: z.string(),
+  evidenceRefs: z.array(Id),
+});
+export type ClassificationProposal = z.infer<typeof ClassificationProposal>;
+export const ClassificationModelOutput = z.strictObject({ proposals: z.array(ClassificationProposal) });
+
+export const GateRecord = z.strictObject({
+  proposed: Classification.nullable(),
+  proposedSeverity: Severity.nullable(),
+  decided: Classification,
+  decidedSeverity: Severity,
+  /** Rules that changed or fixed the outcome, e.g. incomplete_evidence. */
+  rules: z.array(z.string()),
+});
+export type GateRecord = z.infer<typeof GateRecord>;
+
+/** CLASS-001 */
+export const Finding = z.strictObject({
+  id: Id,
+  category: Category,
+  classification: Classification,
+  severity: Severity,
+  confidence: z.number().min(0).max(1),
+  route: z.string(),
+  viewport: Id,
+  component: z.string().default('unknown'),
+  intentRef: z.union([Id, z.literal('none')]),
+  productionEvidence: z.array(Id),
+  previewEvidence: z.array(Id).min(1),
+  /** Deterministic part (CLASS-006). */
+  observation: Observation,
+  /** AI part, kept separate; null when no model ran or its output was rejected. */
+  assessment: z.strictObject({
+    explanation: z.string(),
+    model: z.string(),
+    promptVersion: z.string(),
+    visualDescription: z.string().nullable().default(null),
+  }).nullable(),
+  explanation: z.string(),
+  recommendedAction: z.string(),
+  evidenceCompleteness: z.number().min(0).max(1),
+  environmentalCause: EnvironmentalCause.nullable().default(null),
+  gate: GateRecord,
+});
+export type Finding = z.infer<typeof Finding>;
