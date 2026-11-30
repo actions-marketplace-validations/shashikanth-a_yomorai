@@ -1,0 +1,79 @@
+# Any host whose preview URL is announced on the pull request: as a GitHub
+# deployment, or in a comment by a deployment bot.
+# Replace the example.com origins and the bot login with your own.
+version: 1
+
+environments:
+  production:
+    origins:
+      - https://app.example.com
+    discovery:
+      - type: static
+        url: https://app.example.com
+    # Production is read-only: every non-GET/HEAD/OPTIONS request is blocked
+    # unless it is listed here with a reason.
+    safeRequests:
+      - method: POST
+        url: https://app.example.com/api/search*
+        reason: search is a read-only query sent as POST
+
+  preview:
+    origins:
+      - https://preview.example.com
+    discovery:
+      # Tried first: a GitHub deployment of the head commit whose latest status is success.
+      - type: github-deployments
+        environment: Preview*
+      # Then: the newest comment by this bot. The first capture group is the URL.
+      - type: comment
+        author: deploy-bot[bot]
+        pattern: 'Preview ready at (https://preview\.example\.com/\S*)'
+    readiness:
+      timeoutSeconds: 900
+      buildIdPath: /version.json
+
+triggers:
+  baseBranches: [main]
+  # Only pull requests that touch the frontend create a review.
+  paths:
+    - src/**
+    - public/**
+    - package.json
+  includeDrafts: false
+
+routes:
+  discover: [filesystem, sitemap]
+  framework: auto
+  include:
+    - path: /
+      critical: true
+
+analysis:
+  visual:
+    # Regions that differ between any two loads. Each mask is listed in the report.
+    masks:
+      - selector: '[data-testid="live-visitor-count"]'
+        reason: updated from a websocket every few seconds
+      - selector: .cookie-banner
+        reason: consent banner shown depending on stored state
+  runtime:
+    # Known noise that is not reported as a finding, but still counted in the report.
+    ignore:
+      - pattern: 'Download the React DevTools*'
+        reason: development-build console message present in both environments
+      - pattern: '/ResizeObserver loop (limit exceeded|completed with undelivered notifications)/'
+        reason: benign browser warning raised by the layout library
+
+report:
+  failOn: high
+  minCompletenessForHigh: 0.9
+
+budgets:
+  perReviewUsd: 0.5
+  perRepositoryMonthlyUsd: 25
+  perInstallationMonthlyUsd: 100
+  limits:
+    maxScenarios: 15
+    maxViewports: 2
+    maxPerformanceRoutes: 0
+    maxDurationMinutes: 20

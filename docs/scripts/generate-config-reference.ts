@@ -1,0 +1,453 @@
+/**
+ * Generates the configuration reference in docs/configuration.md from the
+ * zod schema of `yomorai.config.yaml` (packages/schemas/src/config.ts).
+ *
+ *   tsx docs/scripts/generate-config-reference.ts           rewrite the generated block
+ *   tsx docs/scripts/generate-config-reference.ts --check   exit 1 when the committed block is stale
+ *
+ * Keys, types, constraints and defaults come from `z.toJSONSchema(RepoConfig)`.
+ * The schema carries no description texts, so they live in DESCRIPTIONS below;
+ * generation fails when a key has no description or a description has no key,
+ * which keeps the two from drifting apart.
+ */
+import { readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+import { BUILTIN_VIEWPORTS, RepoConfig, ScenarioStep, Target } from '@yomorai/schemas';
+
+export const BEGIN = '<!-- BEGIN GENERATED: config-reference (docs/scripts/generate-config-reference.ts) -->';
+export const END = '<!-- END GENERATED: config-reference -->';
+export const REFERENCE_FILE = fileURLToPath(new URL('../configuration.md', import.meta.url));
+
+interface Node {
+  type?: string;
+  properties?: Record<string, Node>;
+  required?: string[];
+  additionalProperties?: Node | boolean;
+  items?: Node;
+  oneOf?: Node[];
+  anyOf?: Node[];
+  enum?: unknown[];
+  const?: unknown;
+  default?: unknown;
+  minimum?: number;
+  maximum?: number;
+  exclusiveMinimum?: number;
+  minLength?: number;
+  maxLength?: number;
+  minItems?: number;
+  pattern?: string;
+  format?: string;
+}
+
+interface Row {
+  key: string;
+  type: string;
+  required: boolean;
+  default: unknown;
+  hasDefault: boolean;
+  when: string | null;
+}
+
+/** One sentence or two per key. Keys use `[]` for array items and `<name>` for map entries. */
+export const DESCRIPTIONS: Record<string, string> = {
+  version: 'Format version of the file. Must be `1`.',
+
+  triggers: 'Which pull-request events create a review. A created review still waits for approval.',
+  'triggers.events': 'Pull-request actions that create a review.',
+  'triggers.baseBranches': 'Globs over the base branch. Empty: every base branch.',
+  'triggers.paths': 'Globs over changed file paths; at least one changed file must match. Empty: no path filter. When paths are configured and the changed paths are not known, no review is created.',
+  'triggers.labels': 'The pull request must carry at least one of these labels. Empty: no label filter.',
+  'triggers.includeDrafts': 'Create reviews for draft pull requests.',
+
+  trust: 'Who may approve a review. There is no setting that runs a review without an approval.',
+  'trust.minApproverPermission': 'Lowest repository permission that may approve. When omitted: `maintain` on organization repositories, `admin` on user-owned ones.',
+  'trust.allowSelfApproval': 'Let the author of a pull request approve its review.',
+  'trust.forks': 'Policy for pull requests from forks.',
+  'trust.forks.allow': 'Allow reviews of fork pull requests (they still need approval). `false` refuses the approval.',
+  'trust.forks.allowAuthenticatedProfiles': 'Let scenarios of a fork pull request use authentication profiles. `false` marks those scenarios `not_authorized`.',
+
+  environments: 'The two environments a review compares. Both are required.',
+  'environments.<env>': 'One environment: `production` (the baseline, read-only) or `preview` (the pull request\'s deployment).',
+  'environments.<env>.origins': 'Origin allowlist: `https://host[:port]` with no path (`http` only for `localhost` and `127.0.0.1`). A deployment URL or top-level navigation outside it is refused.',
+  'environments.<env>.discovery': 'How the deployment is found. Sources are tried in order.',
+  'environments.<env>.discovery[].type': 'The discovery source.',
+  'environments.<env>.discovery[].environment': 'Glob over the GitHub deployment environment name. Omitted: any environment.',
+  'environments.<env>.discovery[].author': 'Login of the commenting account. Omitted: only comments from bot accounts are read.',
+  'environments.<env>.discovery[].pattern': 'Regular expression applied to the comment body; its first capture group is the URL.',
+  'environments.<env>.discovery[].accountId': 'Cloudflare account id. The lookup needs the `CLOUDFLARE_API_TOKEN` secret.',
+  'environments.<env>.discovery[].project': 'Cloudflare Pages project name.',
+  'environments.<env>.discovery[].script': 'Cloudflare Workers script name.',
+  'environments.<env>.discovery[].url': 'A fixed URL. Its origin must be in `origins`.',
+  'environments.<env>.readiness': 'How a discovered deployment is checked before it is used.',
+  'environments.<env>.readiness.paths': 'Paths that must respond before the review starts.',
+  'environments.<env>.readiness.timeoutSeconds': 'How long to wait for the deployment to become ready.',
+  'environments.<env>.readiness.buildIdPath': 'Path returning the deployed commit SHA as text or as JSON `{"sha": "..."}`. Lets a review confirm that the preview is the pull request\'s head commit.',
+  'environments.<env>.safeRequests': 'State-changing requests that are known to change nothing and may be sent in production. Every other non-GET/HEAD/OPTIONS request to production is blocked. Has no effect in preview.',
+  'environments.<env>.safeRequests[].method': 'HTTP method of the allowed request.',
+  'environments.<env>.safeRequests[].url': 'Glob over the full URL, for example `https://app.example.com/api/search*`.',
+  'environments.<env>.safeRequests[].reason': 'Why the request is safe. Required, so the allowlist documents itself.',
+  'environments.<env>.seedSets': 'Names of seed data sets and test identities this environment provides. A scenario that `requires` a name missing here is reported `precondition_unavailable` for that environment.',
+
+  routes: 'Which routes exist and which matter most.',
+  'routes.discover': 'Automatic route discovery: from the source tree (`filesystem`) and/or the deployed `sitemap`.',
+  'routes.framework': 'Router convention used to read routes from the source tree.',
+  'routes.appDir': 'Directory of the application inside the repository.',
+  'routes.include': 'Routes named explicitly.',
+  'routes.include[].path': 'Route path, starting with `/`.',
+  'routes.include[].name': 'Display name.',
+  'routes.include[].authProfile': 'Authentication profile (a key of `authProfiles`) needed to open the route.',
+  'routes.include[].viewports': 'Viewport profiles for this route. Omitted: `defaultViewports`.',
+  'routes.include[].critical': 'Always visit this route, whether or not the change is known to affect it.',
+  'routes.include[].performance': 'Measure this route with Lighthouse (subject to `budgets.limits.maxPerformanceRoutes`).',
+  'routes.include[].interactionForInp': 'Steps performed inside a Lighthouse timespan so that INP can be measured. Without it INP is reported as not measured.',
+  'routes.include[].requires': 'Seed sets the route needs (see `environments.<env>.seedSets`).',
+  'routes.exclude': 'Globs over route paths, or over the source files that define routes, that are left out of the route map.',
+
+  scenarios: 'Scripted scenarios, run in both environments.',
+  'scenarios[].id': 'Unique identifier.',
+  'scenarios[].name': 'Display name.',
+  'scenarios[].route': 'Route the scenario starts on.',
+  'scenarios[].steps': 'What to do. Evidence is captured at every `checkpoint` step and once more at the end.',
+  'scenarios[].viewports': 'Viewport profiles. Omitted: `defaultViewports`.',
+  'scenarios[].authProfile': 'Authentication profile (a key of `authProfiles`).',
+  'scenarios[].requires': 'Seed sets the scenario needs.',
+  'scenarios[].critical': 'Raise the scenario\'s priority when the scenario limit forces a selection.',
+
+  viewports: 'Custom viewport profiles, by name. The built-in profiles are listed below.',
+  'viewports.<name>': 'One viewport profile.',
+  'viewports.<name>.width': 'Width in CSS pixels.',
+  'viewports.<name>.height': 'Height in CSS pixels.',
+  'viewports.<name>.deviceScaleFactor': 'Device pixel ratio.',
+  'viewports.<name>.isMobile': 'Emulate a mobile device (meta viewport, mobile layout).',
+  'viewports.<name>.hasTouch': 'Emulate touch input.',
+  'viewports.<name>.userAgent': 'User-agent string. Omitted: the browser\'s own.',
+  defaultViewports: 'Viewport profiles used when a route or scenario names none. Each must be built in or defined in `viewports`.',
+
+  authProfiles: 'Authentication profiles, by name. The credentials themselves are never in this file; they are stored encrypted in the deployment.',
+  'authProfiles.<name>': 'One profile.',
+  'authProfiles.<name>.mode': '`authenticated`: a scripted login with stored credentials. `human_assisted`: the review pauses until a person signs in.',
+  'authProfiles.<name>.environment': 'The environment the profile belongs to. It is never used in the other one.',
+  'authProfiles.<name>.origins': 'Origins the credentials and the resulting browser state may be used on. Each must be in that environment\'s `origins`.',
+  'authProfiles.<name>.readOnly': 'Declares that the identity cannot change data. A production profile must set `true`.',
+  'authProfiles.<name>.login': 'The scripted login. Required when `mode` is `authenticated`.',
+  'authProfiles.<name>.login.path': 'Path of the sign-in page.',
+  'authProfiles.<name>.login.steps': 'Steps that sign in. `{{credentials.<key>}}` in the `text` of a `type` step is replaced by the stored credential of that name.',
+  'authProfiles.<name>.login.success': 'Selector that exists only when signed in.',
+  'authProfiles.<name>.humanTimeoutMinutes': 'How long a `human_assisted` login waits for a person before the review fails with `human_auth_timeout`.',
+
+  analysis: 'Thresholds and exclusions of the deterministic analyses.',
+  'analysis.visual': 'Screenshot comparison.',
+  'analysis.visual.pixelThreshold': 'Per-pixel colour distance, 0 to 1, above which a pixel counts as different.',
+  'analysis.visual.ignoreRatio': 'Share of differing pixels at or below which two screenshots are treated as identical.',
+  'analysis.visual.shiftPx': 'Smallest movement of an element, in CSS pixels, reported as a layout shift.',
+  'analysis.visual.masks': 'Regions excluded from comparison. Every mask is listed in the report.',
+  'analysis.visual.masks[].selector': 'CSS selector of the region.',
+  'analysis.visual.masks[].reason': 'Why it is masked. Required.',
+  'analysis.visual.dynamicDetectors': 'Detect dynamic content (dates and times, `<time>`, video, canvas, embedded frames, live regions, ad slots, carousels) and mask it automatically.',
+  'analysis.visual.maxScreenshotHeight': 'Full-page screenshots are cut at this height in pixels; a cut is recorded with the evidence.',
+  'analysis.performance': 'Lighthouse comparison.',
+  'analysis.performance.runs': 'Measurements per environment and form factor. The medians are compared.',
+  'analysis.performance.thresholds': 'Smallest change of each metric that is reported as a regression or an improvement.',
+  'analysis.performance.thresholds.lcpMs': 'Largest Contentful Paint, milliseconds.',
+  'analysis.performance.thresholds.fcpMs': 'First Contentful Paint, milliseconds.',
+  'analysis.performance.thresholds.tbtMs': 'Total Blocking Time, milliseconds.',
+  'analysis.performance.thresholds.speedIndexMs': 'Speed Index, milliseconds.',
+  'analysis.performance.thresholds.inpMs': 'Interaction to Next Paint, milliseconds.',
+  'analysis.performance.thresholds.cls': 'Cumulative Layout Shift, unitless.',
+  'analysis.performance.thresholds.bytesRatio': 'Transfer size, as a ratio of the production value (0.05 is five percent).',
+  'analysis.runtime': 'Console, page-error and network comparison.',
+  'analysis.runtime.ignore': 'Runtime events that are not reported as findings. Ignored events are still counted in the report.',
+  'analysis.runtime.ignore[].pattern': 'Case-insensitive fragment of the event message or URL, in which `*` matches anything; written as `/…/flags` it is a regular expression.',
+  'analysis.runtime.ignore[].reason': 'Why it is ignored. Required.',
+  'analysis.destructiveDenylist': 'Fragments of accessible names. A control whose name contains one is never activated in production.',
+
+  models: 'Optional models. Without any, findings rest on deterministic analysis only.',
+  'models.<role>': 'One model role: `visual` describes visual differences from screenshots; `reasoning` infers intent and proposes classifications.',
+  'models.<role>.provider': 'Which adapter talks to the model.',
+  'models.<role>.model': 'The provider\'s model identifier. There is no default: `yomorai doctor` checks that it exists.',
+  'models.<role>.endpoint': 'Base URL of the API. Required for `openai-compatible`; optional for the others.',
+  'models.<role>.apiKeySecret': 'Name of the secret (or environment variable) that holds the API key. Never the key itself. Defaults by provider: `DEEPSEEK_API_KEY`, `CLOUDFLARE_API_TOKEN`, `MODEL_API_KEY`.',
+  'models.<role>.maxOutputTokens': 'Upper limit of generated tokens per call.',
+  'models.retention': 'What is kept of each model call: prompts and responses (`full`), only model, token counts and outcome (`metadata_only`), or nothing (`none`).',
+  'models.maxRetries': 'How often a model call is repeated after output that fails validation. After that the output is discarded and the review continues without it.',
+
+  report: 'How findings become a check conclusion.',
+  'report.failOn': 'A confirmed regression or unintended change at or above this severity fails the check.',
+  'report.minCompletenessForHigh': 'Evidence completeness below which a `high` or `critical` severity is lowered to `medium`.',
+  'report.minConfidenceForHigh': 'Confidence below which a `high` or `critical` severity is lowered to `medium`.',
+
+  retention: 'How long stored data is kept, in days.',
+  'retention.screenshotsDays': 'Screenshots and diff images.',
+  'retention.domDays': 'DOM and accessibility snapshots, focus order, audit results, step outcomes, runtime events and resource timings.',
+  'retention.performanceDays': 'Performance measurements.',
+  'retention.modelIoDays': 'Stored model input and output.',
+  'retention.auditDays': 'Minimum retention of audit records; values below 90 are rejected. This release never deletes audit records, so the value is validated but has no further effect.',
+
+  budgets: 'Spending limits. Each metered operation reserves its estimated maximum cost against all three before it starts.',
+  'budgets.perReviewUsd': 'Limit for one review.',
+  'budgets.perRepositoryMonthlyUsd': 'Limit for one repository per calendar month (UTC).',
+  'budgets.perInstallationMonthlyUsd': 'Limit for the whole GitHub App installation per calendar month (UTC).',
+  'budgets.limits': 'Hard limits on the size of one review.',
+  'budgets.limits.maxScenarios': 'Scenarios per review. Scenarios beyond it are left out by priority and the review is reported as partial.',
+  'budgets.limits.maxViewports': 'Viewport profiles per route or scenario; further profiles in a list are not used.',
+  'budgets.limits.maxPerformanceRoutes': 'Routes measured with Lighthouse: the first ones in `routes.include` with `performance: true`. `0` turns performance measurement off.',
+  'budgets.limits.maxDurationMinutes': 'A review still running after this time is cancelled with `duration_limit`.',
+  'budgets.prices': 'Price table used to turn usage into cost. Omitted: the built-in table and its date are used.',
+  'budgets.prices.date': 'Date the prices were checked (`YYYY-MM-DD`). Shown with every cost.',
+  'budgets.prices.browserHourUsd': 'Price of one browser hour.',
+  'budgets.prices.perfRunnerHourUsd': 'Price of one hour of the performance runner.',
+  'budgets.prices.storageGbMonthUsd': 'Price of one gigabyte of evidence storage per month.',
+  'budgets.prices.models': 'Model prices, by model identifier.',
+  'budgets.prices.models.<model>': 'Prices of one model.',
+  'budgets.prices.models.<model>.inputPerMTok': 'US dollars per million input tokens.',
+  'budgets.prices.models.<model>.outputPerMTok': 'US dollars per million output tokens.',
+};
+
+/** What each scenario step does. Keyed by `action`. */
+export const STEP_DESCRIPTIONS: Record<string, string> = {
+  navigate: 'Open a path of the environment under review.',
+  waitFor: 'Wait for an element to be `visible` or `hidden`, or, without a target, for the page to be `ready`.',
+  scroll: 'Scroll to the `top` or `bottom` of the page, or to an element.',
+  click: 'Click an element.',
+  hover: 'Move the pointer over an element.',
+  type: 'Type text into a field. `clear` empties it first.',
+  select: 'Choose an option of a select control by value.',
+  check: 'Set a checkbox or radio button.',
+  press: 'Press a key, optionally with an element focused.',
+  submit: 'Submit the form the element belongs to.',
+  assert: 'Check an expectation; a failed assertion is recorded as a step outcome.',
+  checkpoint: 'Capture evidence here under the given name.',
+};
+
+const MAP_PLACEHOLDER: Record<string, string> = { viewports: 'name', authProfiles: 'name', 'budgets.prices.models': 'model' };
+
+const jsonSchema = (schema: z.ZodType): Node => {
+  const { $schema: _dialect, ...rest } = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }) as Node & { $schema?: string };
+  return rest;
+};
+const same = (a: Node, b: Node): boolean => JSON.stringify(stripDefault(a)) === JSON.stringify(stripDefault(b));
+const stripDefault = (n: Node): Node => {
+  const { default: _default, ...rest } = n;
+  return rest;
+};
+const code = (text: string): string => '`' + text + '`';
+const cell = (text: string): string => text.replace(/\|/g, '\\|').replace(/\n/g, ' ');
+
+const ID_PATTERN = '^[A-Za-z0-9_.:-]+$';
+const STEP = jsonSchema(ScenarioStep);
+const TARGET = jsonSchema(Target);
+
+function range(n: Node): string {
+  const lo = n.minimum ?? (n.exclusiveMinimum !== undefined ? '> ' + n.exclusiveMinimum : undefined);
+  // zod reports the safe-integer bound for an integer without a maximum; that is not a limit worth printing.
+  const hi = n.maximum !== undefined && n.maximum < Number.MAX_SAFE_INTEGER ? n.maximum : undefined;
+  if (lo !== undefined && hi !== undefined) return ' ' + lo + '–' + hi;
+  if (lo !== undefined) return typeof lo === 'string' ? ' ' + lo : ' ≥ ' + lo;
+  if (hi !== undefined) return ' ≤ ' + hi;
+  return '';
+}
+
+/** A short, human-readable type for a schema node. */
+export function typeOf(n: Node): string {
+  if (same(n, STEP)) return '[step](#scenario-steps)';
+  if (same(n, TARGET)) return '[target](#targets)';
+  if (n.const !== undefined) return code(JSON.stringify(n.const));
+  if (n.enum) return n.enum.map((v) => code(JSON.stringify(v))).join(' | ');
+  const variants = n.oneOf ?? n.anyOf;
+  if (variants) return variants.every((v) => v.type === 'object') ? 'object' : variants.map(typeOf).join(' | ');
+  switch (n.type) {
+    case 'array': {
+      const item = n.items ? typeOf(n.items) : 'any';
+      return (item.includes(' ') && !item.startsWith('[') ? '(' + item + ')' : item) + '[]' + (n.minItems ? ', at least ' + n.minItems : '');
+    }
+    case 'object':
+      return n.properties ? 'object' : n.additionalProperties && typeof n.additionalProperties === 'object' ? 'map' : 'object';
+    case 'integer':
+    case 'number':
+      return n.type + range(n);
+    case 'string':
+      if (n.format === 'uri') return 'URL';
+      if (n.pattern === '^\\/.*') return 'path';
+      if (n.pattern === ID_PATTERN) return 'id';
+      if (n.pattern === '^\\d{4}-\\d{2}-\\d{2}$') return 'date';
+      if (n.pattern) return 'string matching ' + code(n.pattern);
+      return 'string';
+    default:
+      return n.type ?? 'any';
+  }
+}
+
+function walk(node: Node, key: string, required: boolean, when: string | null, rows: Row[]): void {
+  rows.push({ key, type: typeOf(node), required, default: node.default, hasDefault: node.default !== undefined, when });
+  if (same(node, STEP) || same(node, TARGET)) return;
+  if (node.type === 'array' && node.items) {
+    if (same(node.items, STEP) || same(node.items, TARGET)) return;
+    descend(node.items, key + '[]', when, rows);
+    return;
+  }
+  descend(node, key, when, rows);
+}
+
+function descend(node: Node, key: string, when: string | null, rows: Row[]): void {
+  const variants = node.oneOf ?? node.anyOf;
+  if (variants && variants.every((v) => v.type === 'object' && v.properties)) {
+    // A discriminated union: one row for the discriminator, then each variant's own keys.
+    const tag = Object.keys(variants[0]!.properties!).find((p) => variants.every((v) => v.properties![p]?.const !== undefined));
+    if (!tag) throw new Error('union at ' + key + ' has no discriminator');
+    rows.push({ key: key + '.' + tag, type: variants.map((v) => code(JSON.stringify(v.properties![tag]!.const))).join(' | '), required: true, default: undefined, hasDefault: false, when });
+    for (const v of variants) {
+      const value = String(v.properties![tag]!.const);
+      for (const [name, child] of Object.entries(v.properties!)) {
+        if (name !== tag) walk(child, key + '.' + name, (v.required ?? []).includes(name), tag + ': ' + value, rows);
+      }
+    }
+    return;
+  }
+  if (node.type !== 'object') return;
+  if (node.properties) {
+    for (const [name, child] of Object.entries(node.properties)) walk(child, key ? key + '.' + name : name, (node.required ?? []).includes(name), when, rows);
+  } else if (node.additionalProperties && typeof node.additionalProperties === 'object') {
+    const entry = key + '.<' + (MAP_PLACEHOLDER[key] ?? 'name') + '>';
+    walk(node.additionalProperties, entry, false, when, rows);
+  }
+}
+
+/** Every key of the configuration file, in schema order. */
+export function referenceRows(): Row[] {
+  const root = jsonSchema(RepoConfig);
+  const rows: Row[] = [];
+  for (const [name, child] of Object.entries(root.properties ?? {})) {
+    const required = (root.required ?? []).includes(name);
+    if (name === 'environments') {
+      const { production, preview } = child.properties as { production: Node; preview: Node };
+      if (!same(production, preview)) throw new Error('production and preview no longer share one schema; document them separately');
+      rows.push({ key: name, type: 'object', required, default: undefined, hasDefault: false, when: null });
+      walk(production, 'environments.<env>', true, null, rows);
+    } else if (name === 'models') {
+      const { visual, reasoning, ...rest } = child.properties as Record<string, Node>;
+      if (!visual || !reasoning || !same(visual, reasoning)) throw new Error('the visual and reasoning roles no longer share one schema; document them separately');
+      rows.push({ key: name, type: 'object', required, default: undefined, hasDefault: false, when: null });
+      walk(visual, 'models.<role>', false, null, rows);
+      for (const [k, v] of Object.entries(rest)) walk(v, 'models.' + k, (child.required ?? []).includes(k), null, rows);
+    } else walk(child, name, required, null, rows);
+  }
+  return rows;
+}
+
+function defaultCell(row: Row): string {
+  if (!row.hasDefault) return row.required ? 'required' : '';
+  // A section's default is the defaults of its keys, which the following rows show.
+  if (row.type === 'object' && row.default !== null && typeof row.default === 'object' && !Array.isArray(row.default) && Object.keys(row.default).length > 0) return '';
+  return code(JSON.stringify(row.default).replace(/","/g, '", "'));
+}
+
+function stepRows(): string[] {
+  const out = ['| `action` | Other keys | What it does |', '|---|---|---|'];
+  for (const variant of STEP.oneOf ?? []) {
+    const action = String(variant.properties!.action!.const);
+    const what = STEP_DESCRIPTIONS[action];
+    if (!what) throw new Error('scenario step "' + action + '" has no description');
+    const keys = Object.entries(variant.properties!)
+      .filter(([name]) => name !== 'action')
+      .map(([name, child]) => {
+        const optional = !(variant.required ?? []).includes(name);
+        const dflt = child.default !== undefined ? ', default ' + code(JSON.stringify(child.default)) : '';
+        if (name === 'expect') return code('expect') + ': ' + (child.oneOf ?? []).map((e) => '`{ ' + Object.entries(e.properties!).map(([k, v]) => k + ': ' + (v.const !== undefined ? JSON.stringify(v.const) : same(v, TARGET) ? 'target' : v.type)).join(', ') + ' }`').join(' or ');
+        return code(name) + (optional ? '?' : '') + ': ' + typeOf(child) + dflt;
+      });
+    out.push('| ' + code(action) + ' | ' + cell(keys.join('; ')) + ' | ' + cell(what) + ' |');
+  }
+  const documented = new Set((STEP.oneOf ?? []).map((v) => String(v.properties!.action!.const)));
+  for (const action of Object.keys(STEP_DESCRIPTIONS)) if (!documented.has(action)) throw new Error('description for unknown scenario step "' + action + '"');
+  return out;
+}
+
+function targetRows(): string[] {
+  const out = ['| Form | Finds the element by |', '|---|---|'];
+  const by: Record<string, string> = {
+    role: 'ARIA role, optionally with its accessible `name` (`exact: true` for an exact match)',
+    label: 'the text of its label',
+    testId: 'its `data-testid` attribute',
+    placeholder: 'its placeholder text',
+    text: 'its visible text',
+    css: 'a CSS selector; the least stable form, use it last',
+  };
+  for (const variant of TARGET.anyOf ?? []) {
+    const first = (variant.required ?? [])[0]!;
+    if (!by[first]) throw new Error('target form "' + first + '" has no description');
+    const shape = Object.entries(variant.properties!).map(([k, v]) => k + ((variant.required ?? []).includes(k) ? '' : '?') + ': ' + v.type).join(', ');
+    out.push('| `{ ' + shape + ' }` | ' + by[first] + ' |');
+  }
+  return out;
+}
+
+/** The generated block, without its markers. */
+export function renderReference(): string {
+  const rows = referenceRows();
+  const keys = new Set(rows.map((r) => r.key));
+  const missing = [...keys].filter((k) => !DESCRIPTIONS[k]);
+  const stale = Object.keys(DESCRIPTIONS).filter((k) => !keys.has(k));
+  if (missing.length || stale.length) {
+    throw new Error(
+      'docs/scripts/generate-config-reference.ts is out of step with the schema.' +
+        (missing.length ? '\n  keys without a description: ' + missing.join(', ') : '') +
+        (stale.length ? '\n  descriptions for keys that no longer exist: ' + stale.join(', ') : ''),
+    );
+  }
+
+  const L: string[] = [];
+  L.push('_Generated from `packages/schemas/src/config.ts`. Do not edit this block by hand; run `tsx docs/scripts/generate-config-reference.ts`._', '');
+  L.push('Notation: `[]` is an item of a list, `<name>` an entry of a map, `<env>` is `production` or `preview`, `<role>` is `visual` or `reasoning`. A key marked **required** has no default; every other key may be left out. Unknown top-level keys are rejected.', '');
+  L.push('Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-Z a-z 0-9 _ . : -`; `date` is `YYYY-MM-DD`; `URL` is an absolute URL.', '');
+
+  let section = '';
+  for (const row of rows) {
+    const top = row.key.split(/[.[]/)[0]!;
+    if (top !== section) {
+      if (section) L.push('');
+      section = top;
+      L.push('### `' + top + '`', '', '| Key | Type | Default | Description |', '|---|---|---|---|');
+    }
+    const when = row.when ? ' Only with `' + row.when + '`.' : '';
+    L.push('| ' + code(row.key) + ' | ' + cell(row.type) + ' | ' + cell(defaultCell(row)) + ' | ' + cell(DESCRIPTIONS[row.key]! + when) + ' |');
+  }
+
+  L.push('', '### Scenario steps', '', 'Used by `scenarios[].steps`, `authProfiles.<name>.login.steps` and `routes.include[].interactionForInp`. Unknown keys in a step are rejected.', '');
+  L.push(...stepRows());
+  L.push('', '### Targets', '', 'How a step finds its element. Exactly one form per target.', '');
+  L.push(...targetRows());
+  L.push('', '### Built-in viewport profiles', '', '| Name | Width | Height | Scale | Mobile | Touch |', '|---|---|---|---|---|---|');
+  for (const [name, v] of Object.entries(BUILTIN_VIEWPORTS)) L.push('| ' + code(name) + ' | ' + v.width + ' | ' + v.height + ' | ' + v.deviceScaleFactor + ' | ' + (v.isMobile ? 'yes' : 'no') + ' | ' + (v.hasTouch ? 'yes' : 'no') + ' |');
+  return L.join('\n');
+}
+
+/** Replace the generated block of a document. */
+export function withReference(document: string, block: string = renderReference()): string {
+  const begin = document.indexOf(BEGIN);
+  const end = document.indexOf(END);
+  if (begin < 0 || end < begin) throw new Error('docs/configuration.md has no generated block (missing BEGIN/END markers)');
+  return document.slice(0, begin) + BEGIN + '\n\n' + block + '\n\n' + document.slice(end);
+}
+
+/** True when the committed reference matches the schema. */
+export function referenceIsCurrent(document: string = readFileSync(REFERENCE_FILE, 'utf8')): boolean {
+  return withReference(document) === document;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const document = readFileSync(REFERENCE_FILE, 'utf8');
+  const next = withReference(document);
+  if (process.argv.includes('--check')) {
+    if (next !== document) {
+      process.stderr.write('docs/configuration.md is stale: run `tsx docs/scripts/generate-config-reference.ts` and commit the result.\n');
+      process.exit(1);
+    }
+    process.stdout.write('docs/configuration.md is up to date with the configuration schema.\n');
+  } else if (next === document) {
+    process.stdout.write('docs/configuration.md is already up to date.\n');
+  } else {
+    writeFileSync(REFERENCE_FILE, next);
+    process.stdout.write('Wrote docs/configuration.md.\n');
+  }
+}

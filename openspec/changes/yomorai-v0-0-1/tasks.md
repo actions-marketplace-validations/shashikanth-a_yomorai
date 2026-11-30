@@ -132,7 +132,7 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 
 ## 20. GitHub Action
 
-- [ ] 20.1 Implement `apps/github-action` (forward mode and local mode, `pull_request` only, no PR-code checkout with secrets) and example workflows [DEPLOYOPS-004]; verify action unit tests and a workflow lint check rejecting `pull_request_target` + checkout patterns
+- [x] 20.1 Implement `apps/github-action` (forward mode and local mode, `pull_request` only, no PR-code checkout with secrets) and example workflows [DEPLOYOPS-004]; verify action unit tests and a workflow lint check rejecting `pull_request_target` + checkout patterns
 
 ## 21. Dashboard
 
@@ -153,8 +153,8 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 
 ## 23. Documentation
 
-- [ ] 23.1 Write docs: quick start, configuration reference (generated from schemas), architecture, security model, threat model (kept current with `docs/security/threat-model.md`), provider limitations (Lighthouse/Browser Run, model availability), CLI and MCP references, self-hosting and upgrade guide; verify docs build and every CLI command in quick start runs in the docs-smoke CI job
-- [ ] 23.2 Add example configurations in `examples/` for Next.js on Pages, generic preview URLs and authenticated apps; verify each validates against the config schema
+- [x] 23.1 Write docs: quick start, configuration reference (generated from schemas), architecture, security model, threat model (kept current with `docs/security/threat-model.md`), provider limitations (Lighthouse/Browser Run, model availability), CLI and MCP references, self-hosting and upgrade guide; verify docs build and every CLI command in quick start runs in the docs-smoke CI job
+- [x] 23.2 Add example configurations in `examples/` for Next.js on Pages, generic preview URLs and authenticated apps; verify each validates against the config schema
 
 ## 24. Mutation testing and release gates
 

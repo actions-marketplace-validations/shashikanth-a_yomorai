@@ -1,0 +1,146 @@
+# An application whose important pages need a signed-in user.
+# Credentials are not in this file: they are stored encrypted in the deployment
+# (PUT /api/repos/:owner/:repo/auth-profiles/:environment/:profileId) and
+# referred to here as {{credentials.<name>}}.
+version: 1
+
+environments:
+  production:
+    origins:
+      - https://app.example.com
+    discovery:
+      - type: static
+        url: https://app.example.com
+    # The sign-in request of the read-only production identity, and nothing else.
+    safeRequests:
+      - method: POST
+        url: https://app.example.com/api/session
+        reason: creates a session for the read-only test identity; changes no data
+      - method: POST
+        url: https://app.example.com/api/graphql?op=Query*
+        reason: GraphQL queries are sent as POST; the operation name is in the URL and only queries match
+    seedSets: [demo-orders]
+
+  preview:
+    origins:
+      - https://staging.example.com
+    discovery:
+      - type: github-deployments
+    readiness:
+      buildIdPath: /build-id
+    seedSets: [demo-orders, empty-account]
+
+trust:
+  # Authentication profiles are not used for pull requests from forks.
+  forks:
+    allow: true
+    allowAuthenticatedProfiles: false
+
+authProfiles:
+  # Scripted login on preview.
+  preview-user:
+    mode: authenticated
+    environment: preview
+    origins: [https://staging.example.com]
+    login:
+      path: /login
+      steps:
+        - action: type
+          target: { label: Email }
+          text: '{{credentials.email}}'
+        - action: type
+          target: { label: Password }
+          text: '{{credentials.password}}'
+        - action: click
+          target: { role: button, name: Sign in }
+      success: '[data-testid="account-menu"]'
+
+  # Scripted login on production. Must be declared read-only; the production
+  # guard still blocks any state-changing request not listed in safeRequests.
+  production-viewer:
+    mode: authenticated
+    environment: production
+    readOnly: true
+    origins: [https://app.example.com]
+    login:
+      path: /login
+      steps:
+        - action: type
+          target: { label: Email }
+          text: '{{credentials.email}}'
+        - action: type
+          target: { label: Password }
+          text: '{{credentials.password}}'
+        - action: click
+          target: { role: button, name: Sign in }
+      success: '[data-testid="account-menu"]'
+
+  # A sign-in Yomorai must not automate (single sign-on with MFA): the review
+  # pauses until a person signs in. See docs/status.md for where this works.
+  preview-sso:
+    mode: human_assisted
+    environment: preview
+    origins: [https://staging.example.com]
+    login:
+      path: /sso/start
+      steps:
+        - action: waitFor
+          state: ready
+      success: '[data-testid="account-menu"]'
+    humanTimeoutMinutes: 20
+
+routes:
+  include:
+    - path: /
+      critical: true
+    - path: /account
+      critical: true
+      authProfile: preview-user
+    - path: /orders
+      authProfile: preview-user
+      requires: [demo-orders]
+
+# LIMITATION of this release: a scenario or route that names an authentication
+# profile runs only in that profile's environment. The other environment
+# reports it `precondition_unavailable`, so it yields preview-only (or
+# production-only) evidence, not a production-versus-preview comparison.
+# See docs/status.md.
+scenarios:
+  - id: orders-list
+    name: Signed-in user sees their orders
+    route: /orders
+    authProfile: preview-user
+    requires: [demo-orders]
+    steps:
+      - action: navigate
+        path: /orders
+      - action: waitFor
+        target: { role: table, name: Orders }
+      - action: checkpoint
+        name: orders-loaded
+  - id: production-dashboard
+    name: Read-only dashboard in production
+    route: /dashboard
+    authProfile: production-viewer
+    critical: false
+    steps:
+      - action: navigate
+        path: /dashboard
+      - action: checkpoint
+        name: dashboard
+
+models:
+  # Optional. No model is assumed; `yomorai doctor` checks that these exist.
+  reasoning:
+    provider: deepseek
+    model: deepseek-flash
+    apiKeySecret: DEEPSEEK_API_KEY
+  retention: metadata_only
+
+report:
+  failOn: high
+
+budgets:
+  perReviewUsd: 1
+  limits:
+    maxScenarios: 25

@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "paths": { "@yomorai/*": ["../../packages/*/src/index.ts"] } },
+  "include": ["*.ts"]
+}

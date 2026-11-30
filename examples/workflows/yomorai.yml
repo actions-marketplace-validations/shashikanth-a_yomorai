@@ -1,0 +1,63 @@
+# Yomorai on pull requests. Copy to .github/workflows/yomorai.yml.
+#
+# Safe by construction (DEPLOYOPS-004):
+# - Triggered by `pull_request`, never `pull_request_target`. GitHub gives
+#   workflows from fork pull requests no secrets and a read-only token.
+# - No job checks out the pull request's head, and nothing installs, builds
+#   or runs its code. The action reads only the configuration on the default
+#   branch and browses URLs that are already deployed.
+#
+# Replace OWNER and the pinned commit with the repository and commit of the
+# Yomorai release you use. Pin a full commit SHA, not a branch.
+name: Yomorai
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yomorai-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # Ask your own Yomorai deployment to review the pull request. The review
+  # runs in your Cloudflare account and waits there for a maintainer to approve
+  # the exact head commit. On a fork pull request the token is empty: the step
+  # sends nothing, ends neutrally and says that a maintainer can comment
+  # `/yomorai review`.
+  forward:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - id: yomorai
+        uses: OWNER/yomorai/apps/github-action@0000000000000000000000000000000000000000
+        with:
+          mode: forward
+          url: ${{ vars.YOMORAI_URL }}
+          token: ${{ secrets.YOMORAI_TOKEN }}
+      # Outputs are passed through the environment, never pasted into the script.
+      - run: echo "Review $REVIEW_ID is $CONCLUSION"
+        env:
+          REVIEW_ID: ${{ steps.yomorai.outputs.review-id }}
+          CONCLUSION: ${{ steps.yomorai.outputs.conclusion }}
+
+  # Alternative without a deployment: review two deployed URLs on the runner.
+  # Remove this job if you use forward mode only. PREVIEW_URL must point at the
+  # preview of this pull request; how you learn it depends on your host (the
+  # variable below is a placeholder for a stable preview alias).
+  local:
+    if: ${{ vars.YOMORAI_LOCAL == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - id: yomorai
+        uses: OWNER/yomorai/apps/github-action@0000000000000000000000000000000000000000
+        with:
+          mode: local
+          production-url: https://app.example.com
+          preview-url: ${{ vars.PREVIEW_URL }}
+          routes: /,/pricing
+          fail-on: findings

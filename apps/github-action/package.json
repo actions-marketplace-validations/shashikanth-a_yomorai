@@ -5,7 +5,9 @@
   "license": "MIT",
   "private": true,
   "type": "module",
-  "scripts": {},
+  "scripts": {
+    "lint-workflow": "tsx src/lint-workflow.ts"
+  },
   "dependencies": {},
   "devDependencies": {}
 }

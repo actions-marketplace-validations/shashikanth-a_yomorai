@@ -1,0 +1,112 @@
+# Next.js application deployed on Cloudflare Pages.
+# Replace every example.com origin, the account id and the project name with your own.
+# This file is data: it is read from the default branch and never executed.
+version: 1
+
+environments:
+  production:
+    # The only origins a review may open in production. Requests that could
+    # change data (anything but GET, HEAD, OPTIONS) are blocked here.
+    origins:
+      - https://www.example.com
+    discovery:
+      - type: static
+        url: https://www.example.com
+    readiness:
+      paths: [/]
+      # A route that returns the deployed commit SHA, as text or {"sha": "..."}.
+      buildIdPath: /api/build-id
+
+  preview:
+    # KNOWN LIMITATION of this release: origins are exact, not patterns, and
+    # the Pages API returns each preview at its own per-deployment hostname
+    # (https://<hash>.<project>.pages.dev). A hostname that is not listed here
+    # is rejected with origin_not_allowed, so Pages discovery only succeeds for
+    # a deployment whose hostname you have listed. See docs/status.md.
+    origins:
+      - https://0a1b2c3d.example-shop.pages.dev
+    discovery:
+      # Looks the preview up in the Pages project by the pull request's head
+      # commit. Needs the CLOUDFLARE_API_TOKEN secret on the deployment.
+      - type: cloudflare-pages
+        accountId: 0123456789abcdef0123456789abcdef
+        project: example-shop
+    readiness:
+      paths: [/, /pricing]
+      timeoutSeconds: 600
+      buildIdPath: /api/build-id
+
+routes:
+  # Read the route map from the Next.js app/ and pages/ directories.
+  discover: [filesystem]
+  framework: next
+  appDir: .
+  include:
+    - path: /
+      critical: true
+      performance: true
+    - path: /pricing
+      critical: true
+      performance: true
+      # Lighthouse measures INP only around a scripted interaction.
+      interactionForInp:
+        - action: click
+          target: { role: tab, name: Yearly }
+    - path: /checkout
+      critical: true
+  exclude:
+    - /api/**
+    - /admin/**
+
+# Two viewport profiles: one built in, one custom.
+viewports:
+  tablet-820:
+    width: 820
+    height: 1180
+    deviceScaleFactor: 2
+    isMobile: true
+    hasTouch: true
+defaultViewports:
+  - desktop-1440
+  - tablet-820
+
+scenarios:
+  # Runs on every review, in both environments. In production the run stops
+  # before the step that would send the order; the rest is compared in preview only.
+  - id: checkout-form
+    name: Checkout form accepts a delivery address
+    route: /checkout
+    critical: true
+    steps:
+      - action: navigate
+        path: /checkout
+      - action: type
+        target: { label: Full name }
+        text: Test Person
+      - action: type
+        target: { label: Postcode }
+        text: AB1 2CD
+      - action: checkpoint
+        name: address-filled
+      - action: click
+        target: { role: button, name: Continue to payment }
+      - action: assert
+        expect: { kind: visible, target: { role: heading, name: Payment } }
+
+analysis:
+  performance:
+    runs: 5
+  visual:
+    masks:
+      - selector: '[data-testid="promo-banner"]'
+        reason: rotating promotional banner
+
+report:
+  failOn: high
+
+budgets:
+  perReviewUsd: 1
+  limits:
+    maxScenarios: 20
+    maxViewports: 2
+    maxPerformanceRoutes: 2

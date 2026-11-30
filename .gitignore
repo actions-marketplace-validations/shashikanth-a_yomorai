@@ -28,3 +28,8 @@ coverage/
 
 # Generated reports
 verification/reports/
+
+# Build and test output of the apps
+apps/*/.astro/
+apps/*/test-results/
+apps/*/playwright-report/
