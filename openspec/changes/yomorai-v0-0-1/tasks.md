@@ -149,7 +149,7 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 - [x] 22.2 Implement `apps/landing` sections and content per LAND-001 and the design spec; verify content checklist test
 - [x] 22.3 Implement the 3D scenes and set pieces (twin specimens, exploded page, Tolerance Lens, classification trays, account boundary, Evidence Mode) per design spec with table views, stills fallbacks and no keyboard-blocking scroll hijack [LAND-004, LAND-005]; verify Playwright tests under both motion preferences and keyboard-only navigation
 - [x] 22.4 Capture product visuals and example PR review from real sample-app runs with provenance links [LAND-003]; verify each visual has a provenance entry
-- [ ] 22.5 Meet performance and accessibility budgets [LAND-002, LAND-006, LAND-005]; verify Lighthouse mobile budget and axe checks in CI
+- [x] 22.5 Meet performance and accessibility budgets [LAND-002, LAND-006, LAND-005]; verify Lighthouse mobile budget and axe checks in CI
 
 ## 23. Documentation
 

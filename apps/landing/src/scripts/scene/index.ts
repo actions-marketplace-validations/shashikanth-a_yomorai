@@ -1,214 +1,214 @@
 /**
  * The 3D island. One renderer and one canvas for every scene, drawn into the
- * rectangle of whichever stages are on screen. Loaded after first paint, only
- * on the live path. Scroll stays native: the timeline is scrubbed by
+ * rectangle of whichever stage is on screen. Loaded after first paint, only on
+ * the live path. Scroll stays native: the capture timeline is scrubbed by
  * ScrollTrigger, pinning is `position: sticky` in CSS.
  */
-import { Vector2, Vector3, WebGLRenderer, type Camera } from 'three';
+import { Vector3, WebGLRenderer, type Camera } from 'three';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { Boundary } from './boundary.ts';
-import { HERO, Specimen, counts, type State } from './specimen.ts';
+import { Capture, axLabels, counts, perfLabels, scan, PW } from './capture.ts';
+import { Post } from './post.ts';
 
 gsap.registerPlugin(ScrollTrigger);
 const root = document.documentElement;
 const studio = root.classList.contains('studio');
 const $ = <T extends HTMLElement>(s: string, p: ParentNode = document) => p.querySelector<T>(s);
-const $$ = <T extends HTMLElement>(s: string, p: ParentNode = document) => [...p.querySelectorAll<T>(s)];
 
-/** Scroll positions of the timeline (0…1 through the pinned section). */
-const AT = { pixels: 0.235, dom: 0.36, a11y: 0.47, perf: 0.575, disagree: 0.8 } as const;
-type PlateName = keyof typeof AT;
+interface Tag { el: HTMLElement; at: (out: Vector3) => Vector3; show: () => number; prio: number; color: string; w: number; h: number; side?: 'r' | 'l' }
+const TONE: Record<string, string> = { unintended_change: '#FF4A1C', confirmed_regression: '#FF4A1C', intended_change: '#34E39A', environmental_difference: '#8FA3B8', inconclusive: '#F2B33D' };
 
-interface Tag { el: HTMLElement; at: (out: Vector3) => Vector3; lead: number; show?: () => number; right: boolean }
-function makeTags(host: HTMLElement, defs: { text: string; cls?: string; lead?: number; at: Tag['at']; show?: Tag['show'] }[]): Tag[] {
-  return defs.map((d) => { const el = document.createElement('span'); el.className = 'tag3d ' + (d.cls ?? ''); el.textContent = d.text; host.append(el); return { el, at: d.at, lead: d.lead ?? 18, show: d.show, right: (d.cls ?? '').includes('right') }; });
+function makeTag(host: HTMLElement, cls: string, head: string, text: string | null, color: string): HTMLElement {
+  const el = document.createElement('span'); el.className = 'tag3d ' + cls; el.style.color = color;
+  const h = document.createElement('span'); h.className = 'h'; h.textContent = head; el.append(h);
+  if (text) { const t = document.createElement('span'); t.className = 't'; t.textContent = text; el.append(t); }
+  el.style.opacity = '0'; host.append(el); return el;
 }
+
 const v = new Vector3();
-function placeTags(tags: Tag[], camera: Camera, w: number, h: number) {
-  for (const t of tags) {
-    const o = t.show ? t.show() : 1;
-    if (o < 0.02) { t.el.style.opacity = '0'; continue; }
+/** Places every visible tag near its anchor without overlapping another one; draws the leaders. */
+function placeTags(tags: Tag[], camera: Camera, w: number, h: number, svg: SVGSVGElement | null) {
+  const placed: { x: number; y: number; w: number; h: number }[] = [];
+  let lines = '';
+  const order = [...tags].sort((a, b) => a.prio - b.prio);
+  for (const t of order) {
+    const o = t.show();
+    if (o < 0.02) { if (t.el.style.opacity !== '0') t.el.style.opacity = '0'; continue; }
     t.at(v).project(camera);
-    const x = (v.x * 0.5 + 0.5) * w, y = (-v.y * 0.5 + 0.5) * h;
-    t.el.style.opacity = String(Math.min(1, o));
-    t.el.style.setProperty('--lead', t.lead + 'px');
-    t.el.style.transform = `translate(${x.toFixed(1)}px, ${(y - t.lead).toFixed(1)}px) translate(${t.right ? '-100%' : '0'}, -100%)`;
+    if (v.z > 1) { t.el.style.opacity = '0'; continue; }
+    const ax = (v.x * 0.5 + 0.5) * w, ay = (-v.y * 0.5 + 0.5) * h;
+    const G = 22;
+    const right = t.side !== 'l';
+    const cands = [
+      [right ? ax + 10 : ax - t.w - 10, ay - t.h - G], [right ? ax - t.w - 10 : ax + 10, ay - t.h - G],
+      [right ? ax + 10 : ax - t.w - 10, ay + G], [right ? ax - t.w - 10 : ax + 10, ay + G],
+      [right ? ax + 10 : ax - t.w - 10, ay - t.h - G - 44], [right ? ax + 10 : ax - t.w - 10, ay + G + 44],
+      [right ? ax + 10 : ax - t.w - 10, ay - t.h - G - 88], [right ? ax + 10 : ax - t.w - 10, ay + G + 88],
+    ] as [number, number][];
+    const M = 8;
+    const fit = (x: number, y: number) => ({ x: Math.min(w - M - t.w, Math.max(M, x)), y: Math.min(h - M - t.h, Math.max(M, y)), w: t.w, h: t.h });
+    const free = (r: { x: number; y: number; w: number; h: number }) => !placed.some((b) => r.x < b.x + b.w + 8 && r.x + r.w + 8 > b.x && r.y < b.y + b.h + 6 && r.y + r.h + 6 > b.y);
+    let pick: { x: number; y: number; w: number; h: number } | null = null;
+    for (const [x, y] of cands) { const r = fit(x, y); if (free(r)) { pick = r; break; } }
+    if (!pick) { t.el.style.opacity = '0'; continue; }
+    placed.push(pick);
+    t.el.style.opacity = String(Math.min(1, o).toFixed(3));
+    t.el.style.transform = `translate3d(${pick.x.toFixed(1)}px, ${pick.y.toFixed(1)}px, 0)`;
+    const cx = Math.min(pick.x + pick.w - 4, Math.max(pick.x + 4, ax));
+    const cy = ay < pick.y ? pick.y : ay > pick.y + pick.h ? pick.y + pick.h : null;
+    if (cy !== null) lines += `<line x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${cy.toFixed(1)}" stroke="${t.color}" stroke-opacity="${(0.8 * o).toFixed(2)}"/><circle cx="${ax.toFixed(1)}" cy="${ay.toFixed(1)}" r="2.5" fill="${t.color}" fill-opacity="${o.toFixed(2)}"/>`;
   }
+  if (svg) svg.innerHTML = lines;
 }
 
 export async function start(): Promise<void> {
   const canvas = $<HTMLCanvasElement>('#gl');
   if (!canvas) return;
-  const mobile = matchMedia('(max-width: 699px)').matches;
-  if (!canvas.getContext('webgl2', { antialias: true, alpha: true })) throw new Error('WebGL2 is not available');
-  const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobile ? 1.5 : 2));
-  renderer.setClearColor(0x000000, 0);
+  const narrowMQ = matchMedia('(max-width: 699px)');
+  if (!canvas.getContext('webgl2', { antialias: false, alpha: true })) throw new Error('WebGL2 is not available');
+  const renderer = new WebGLRenderer({ canvas, antialias: false, alpha: true, powerPreference: 'high-performance' });
+  const dpr = Math.min(devicePixelRatio || 1, narrowMQ.matches ? 1.5 : 2);
+  renderer.setPixelRatio(dpr);
+  renderer.autoClear = false;
   canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); root.dataset.mode = 'stills'; root.dataset.gl = 'off'; });
 
-  await document.fonts?.load('12px "Geist Mono"').catch(() => undefined);
-  const specimen = new Specimen();
+  await document.fonts?.load('24px "Geist Mono"').catch(() => undefined);
+  let raf = 0, last = performance.now(), size = { w: 0, h: 0 }, lastP = -1, lastU = -1, frames = 0;
+  const capture = new Capture();
   const boundary = new Boundary();
-  const state: State = { ...HERO };
-  const orbit = new Vector2(), orbitTo = new Vector2(), heroDrift = new Vector2(), heroTo = new Vector2();
+  const postC = new Post(), postB = new Post();
+  postB.strength = 0.8;
 
-  const heroEl = $('[data-stage="hero"]'), explodedEl = $('[data-stage="exploded"]'), boundaryEl = $('[data-stage="boundary"]');
+  const capEl = $('[data-stage="capture"]'), boundaryEl = $('[data-stage="boundary"]');
   const visible = new Set<Element>();
-  const io = new IntersectionObserver((es) => { for (const e of es) e.isIntersecting ? visible.add(e.target) : visible.delete(e.target); kick(); }, { rootMargin: '10% 0px' });
-  for (const el of [heroEl, explodedEl, boundaryEl]) if (el) io.observe(el);
+  const io = new IntersectionObserver((es) => { for (const e of es) { if (e.isIntersecting) visible.add(e.target); else visible.delete(e.target); } kick(); }, { rootMargin: '5% 0px' });
+  for (const el of [capEl, boundaryEl]) if (el) io.observe(el);
 
-  // ---- Labels that live in the scene: real text, positioned from the camera each frame.
-  const A = (env: 'production' | 'preview', plate: number, x: number, y: number) => (out: Vector3) => specimen.anchor(env, plate, x, y, out);
-  const heroTags = heroEl ? makeTags($('.tags', heroEl)!, [
-    { text: `PRODUCTION · ${counts.shas.production}`, at: A('production', 0, -1, 1), lead: 20 },
-    { text: `PREVIEW · ${counts.shas.preview}`, cls: 'right', at: A('preview', 0, 1, -1), lead: -40 },
-  ]) : [];
-  const plateShow = (k: number) => () => Math.min(1, state.explode * 2) * (1 - state.end) * (1 - state.focusAmt * (1 - Math.max(0, 1 - Math.abs(k - state.focus) * 1.6)));
-  const explodedTags = explodedEl ? makeTags($('.tags', explodedEl)!, [
-    { text: 'PIXELS', at: A('production', 0, -1, 1), show: plateShow(0), lead: 14 },
-    { text: `DOM · ${counts.dom} ELEMENTS`, at: A('production', 1, -1, 1), show: plateShow(1), lead: 30 },
-    { text: `ACCESSIBILITY · ${counts.ax} NODES`, at: A('production', 2, -1, 1), show: plateShow(2), lead: 46 },
-    { text: `PERFORMANCE · ${counts.requests} REQUESTS`, at: A('production', 3, -1, 1), show: plateShow(3), lead: 62 },
-    { text: `PRODUCTION · ${counts.shas.production}`, cls: 'dim', lead: -30, at: (o: Vector3) => specimen.anchor('production', Math.round(state.focus * Math.min(1, state.focusAmt * 2)), -1, -1, o), show: () => (1 - state.over) * (1 - state.end) },
-    { text: `PREVIEW · ${counts.shas.preview}`, cls: 'dim right', lead: -30, at: (o: Vector3) => specimen.anchor('preview', Math.round(state.focus * Math.min(1, state.focusAmt * 2)), 0.9, -1, o), show: () => 1 - state.over },
-  ]) : [];
-  const boundaryTags = boundaryEl ? makeTags($('.tags', boundaryEl)!, boundary.anchors.map((a) => ({ text: a.id === 'key' ? `approve ${counts.shas.preview}` : a.label.toUpperCase(), cls: a.cls, lead: a.cls === 'title' ? 12 : a.cls === 'key' ? 26 : -22, at: (out: Vector3) => out.copy(a.at) }))) : [];
-
-  // ---- The scrubbed timeline: linear scroll in, eased keyframes out, 0.12s of smoothing.
-  const rail = $$('.rail-item');
-  const railBtns = $$<HTMLButtonElement>('.rail-btn');
-  let active: string | null = null;
-  const setActive = (name: string) => {
-    if (name === active) return; active = name;
-    for (const li of rail) li.dataset.on = String(li.dataset.plate === name);
-    for (const b of railBtns) b.setAttribute('aria-expanded', String(b.dataset.jump === name));
+  // ---- Tags: real text, positioned from the camera each frame.
+  const host = capEl ? $('.tags', capEl)! : null;
+  const leaders = capEl ? capEl.querySelector<SVGSVGElement>('.leaders') : null;
+  const st = () => capture.state;
+  const tags: Tag[] = [];
+  const add = (cls: string, head: string, text: string | null, color: string, prio: number, at: Tag['at'], show: Tag['show'], side?: 'l' | 'r') => {
+    if (!host) return; const el = makeTag(host, cls, head, text, color); tags.push({ el, at, show, prio, color, w: 0, h: 0, side });
   };
-  const mm = gsap.matchMedia();
-  let trigger: ScrollTrigger | null = null;
-  mm.add('(min-width: 700px) and (prefers-reduced-motion: no-preference)', () => {
-    const pin = $('[data-pin]'); if (!pin) return;
-    const tl = gsap.timeline({ defaults: { ease: 'power2.inOut' }, paused: true });
-    tl.to(state, { mix: 1, duration: 0.12 }, 0)
-      .to(state, { explode: 1, duration: 0.1 }, 0.1)
-      .to(state, { focusAmt: 1, duration: 0.08 }, 0.15)
-      .to(state, { focus: 1, duration: 0.07 }, 0.29)
-      .to(state, { focus: 2, duration: 0.07 }, 0.41)
-      .to(state, { focus: 3, duration: 0.07 }, 0.51)
-      .to(state, { focusAmt: 0, over: 1, duration: 0.1 }, 0.63)
-      .to(state, { threads: 1, duration: 0.16, ease: 'none' }, 0.67)
-      .to(state, { explode: 0, over: 0, end: 1, duration: 0.11 }, 0.885)
-      .to(state, { threads: 0, duration: 0.05, ease: 'none' }, 0.88)
-      .to(state, { pins: 1, duration: 0.07, ease: 'none' }, 0.93)
-      .to({}, { duration: 0.001 }, 0.999);
-    trigger = ScrollTrigger.create({
-      trigger: pin, start: 'top top+=56', end: 'bottom bottom', scrub: studio ? true : 0.12, animation: tl,
-      onUpdate: (self) => {
-        const p = self.progress;
-        setActive(p < 0.3 ? 'pixels' : p < 0.42 ? 'dom' : p < 0.52 ? 'a11y' : p < 0.63 ? 'perf' : 'disagree');
-        kick();
-      },
-    });
-
-    return () => { trigger = null; };
+  const LAYER = [
+    { head: 'Pixels', text: `${counts.shas.preview} · screenshot`, color: '#E6ECF0' },
+    { head: 'DOM', text: `${counts.dom} elements · colour = depth`, color: '#7FB0FF' },
+    { head: 'Accessibility tree', text: `${counts.ax} nodes · ${counts.axNamed} named`, color: '#F5D98B' },
+    { head: 'Network', text: `${counts.requests} requests · time →`, color: '#CFD8E0' },
+  ];
+  LAYER.forEach((l, k) => add('layer', l.head, l.text, l.color, 20 + k, (o) => capture.anchor('Q', k, 0, 0, o), () => st().layerTags[k]! * (narrowMQ.matches && k > 0 && st().em[k]! < 0.9 ? 0 : 1), 'l'));
+  for (const b of perfLabels) add('node', b.head, b.text, '#CFD8E0', 45, (o) => capture.anchor('Q', 3, b.x, b.y, o), () => st().perfTags * (narrowMQ.matches ? 0 : 1));
+  add('layer', `Production · ${counts.shas.production}`, null, '#9AA5AF', 10, (o) => capture.anchor('P', 0, 0, 0, o), () => st().prodIn * (1 - st().prodOut), 'l');
+  add('layer', `Preview · ${counts.shas.preview}`, null, '#E6ECF0', 11, (o) => capture.anchor('Q', 0, 1440, 900, o), () => st().prodIn * (1 - st().prodOut) * (narrowMQ.matches ? 0 : 1));
+  for (const n of axLabels) add('node', `${n.role} · ${n.name}`, null, '#F5D98B', 40, (o) => capture.anchor('Q', 2, n.b[0]! + n.b[2]! / 2, n.b[1]! + n.b[3]! / 2, o), () => st().axTags * (narrowMQ.matches ? 0 : 1));
+  scan.tags.forEach((t, i) => {
+    const moved = t.classification !== 'environmental_difference';
+    const prio = t.classification === 'unintended_change' ? 0 : 5;
+    add('', `${t.glyph} ${t.head}`, t.text, TONE[t.classification]!, prio + i * 0.1, (o) => {
+      const s = st(); const layer = s.sep > 0.05 ? 1 : 0;
+      return capture.anchor('Q', layer, t.box.x + Math.min(t.box.width, 60) / 2, t.box.y, o, moved ? s.payoff * 1.1 : 0);
+    }, () => Math.max(st().tags, st().pins) * (capture.hot && capture.hot !== t.id && !scan.tags.find((x) => x.id === capture.hot && x.id === t.id) ? 0.3 : 1) * (narrowMQ.matches && prio > 0 ? 0 : 1));
   });
-  document.addEventListener('yo:diff', (e) => { specimen.hot = (e as CustomEvent<{ id: string }>).detail.id; kick(); });
-  explodedEl?.closest('.pin-inner')?.addEventListener('focusout', (e) => { if (!(e as FocusEvent).relatedTarget || !((e as FocusEvent).relatedTarget as HTMLElement).dataset?.diff) { specimen.hot = null; kick(); } });
+  const measureTags = () => { for (const t of tags) { const o = t.el.style.opacity; t.el.style.opacity = '0'; t.w = t.el.offsetWidth; t.h = t.el.offsetHeight; t.el.style.opacity = o; } };
+  measureTags(); document.fonts?.ready.then(measureTags);
+  const bTags: Tag[] = [];
+  const bHost = boundaryEl ? $('.tags', boundaryEl) : null;
+  if (bHost) for (const a of boundary.anchors) {
+    const el = makeTag(bHost, a.cls, a.id === 'key' ? `approve ${counts.shas.preview}` : a.label, null, a.cls.includes('key') ? '#34E39A' : a.cls.includes('out') ? '#9AA5AF' : a.cls === 'title' ? '#BFF4FF' : '#E6ECF0');
+    bTags.push({ el, at: (o) => o.copy(a.at), show: () => 1, prio: a.cls === 'title' ? 0 : a.cls.includes('out') ? 1 : a.cls === 'key' ? 3 : 2, color: 'rgba(154,165,175,.6)', w: 0, h: 0, side: a.cls.includes('out') && a.at.x < 0 ? 'l' : 'r' });
+  }
+  const measureB = () => { for (const t of bTags) { t.w = t.el.offsetWidth; t.h = t.el.offsetHeight; } };
+  measureB(); document.fonts?.ready.then(measureB);
 
-  // ---- Pointer: drag to orbit within ±25° / ±10°, springing back; hover a thread to read it.
-  const tip = explodedEl ? $('.tip', explodedEl) : null;
-  const readout = $('#readout');
-  if (explodedEl && !studio) {
-    let drag: { id: number; x: number; y: number; ox: number; oy: number } | null = null;
-    const ndc = new Vector2();
-    explodedEl.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') return; drag = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: orbitTo.x, oy: orbitTo.y }; explodedEl.setPointerCapture(e.pointerId); explodedEl.classList.add('dragging'); });
-    explodedEl.addEventListener('pointermove', (e) => {
-      const r = explodedEl.getBoundingClientRect();
-      if (drag && drag.id === e.pointerId) {
-        orbitTo.x = Math.max(-0.436, Math.min(0.436, drag.ox - ((e.clientX - drag.x) / r.width) * 1.4));
-        orbitTo.y = Math.max(-0.175, Math.min(0.175, drag.oy + ((e.clientY - drag.y) / r.height) * 0.7));
-        kick(); return;
-      }
-      ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-      const hit = specimen.pick(ndc);
-      if (tip) { tip.classList.toggle('on', !!hit); if (hit) { tip.textContent = hit; tip.style.transform = `translate(${Math.min(r.width - 330, e.clientX - r.left + 14)}px, ${e.clientY - r.top + 16}px)`; } }
-      if (hit && readout) readout.textContent = hit;
+  // ---- The scrubbed timeline. One value, p, drives the scene, the rail and the stage readout.
+  const proxy = { p: 0 };
+  const rail = (window as unknown as { __rail?: (p: number) => void }).__rail;
+  const pLabel = capEl ? $('[data-stage-p]', capEl) : null;
+  let trigger: ScrollTrigger | null = null;
+  const pin = $('[data-pin]');
+  if (pin && !root.closest('[data-view="table"]')) {
+    const tween = gsap.to(proxy, { p: 1, ease: 'none', paused: true, duration: 1 });
+    trigger = ScrollTrigger.create({
+      trigger: pin, start: () => `top top+=${$('.site-head')?.offsetHeight ?? 56}`, end: 'bottom bottom', scrub: studio ? true : 0.25, animation: tween,
+      onUpdate: () => kick(),
     });
-    const release = () => { drag = null; orbitTo.set(0, 0); explodedEl.classList.remove('dragging'); kick(); };
-    explodedEl.addEventListener('pointerup', release); explodedEl.addEventListener('pointercancel', release);
-    explodedEl.addEventListener('pointerleave', () => tip?.classList.remove('on'));
   }
-  if (heroEl && !studio && matchMedia('(hover: hover)').matches) {
-    addEventListener('pointermove', (e) => { if (!visible.has(heroEl)) return; heroTo.set((e.clientX / innerWidth - 0.5) * 0.105, (e.clientY / innerHeight - 0.5) * 0.06); }, { passive: true });
-  }
+  document.addEventListener('yo:diff', (e) => { capture.hot = (e as CustomEvent<{ id: string }>).detail.id; kick(); });
+  capEl?.closest('.pin-inner')?.addEventListener('focusout', (e) => { const to = (e as FocusEvent).relatedTarget as HTMLElement | null; if (!to?.dataset?.diff) { capture.hot = null; kick(); } });
 
   // ---- Boundary: scroll walks the packet; the step buttons move the same value.
-  let u = 0, uTo = 0, userHold = -1;
-  const walkEl = $('[data-walk]');
+  let u = 0, uTo = 0, userHold = -1, lastStep = -1;
   document.addEventListener('yo:step', (e) => { const i = (e as CustomEvent<{ i: number }>).detail.i; uTo = Math.min(5.999, i + 0.999); userHold = scrollY; kick(); });
   const walkFromScroll = () => {
     if (!boundaryEl || !visible.has(boundaryEl)) return;
     if (userHold >= 0) { if (Math.abs(scrollY - userHold) < 80) return; userHold = -1; }
     const r = boundaryEl.getBoundingClientRect();
-    const p = Math.min(1, Math.max(0, (innerHeight * 0.92 - r.top) / (r.height + innerHeight * 0.35)));
-    uTo = Math.min(5.999, p * 6.4);
+    uTo = Math.min(5.999, Math.min(1, Math.max(0, (innerHeight * 0.92 - r.top) / (r.height + innerHeight * 0.35))) * 6.4);
   };
   addEventListener('scroll', () => { walkFromScroll(); kick(); }, { passive: true });
-  let lastStep = -1;
 
-  // ---- Render loop: runs only while a stage is on screen and the tab is visible.
-  let raf = 0, last = performance.now(), size = { w: 0, h: 0 };
+  // ---- Render loop: runs only while a stage is on screen, the tab is visible and something changes.
   const resize = () => {
     const w = innerWidth, h = innerHeight;
     if (w === size.w && h === size.h) return;
-    size = { w, h }; canvas.style.width = w + 'px'; canvas.style.height = h + 'px'; renderer.setSize(w, h, false);
+    size = { w, h }; renderer.setSize(w, h, true);
+    measureTags(); measureB();
   };
-  addEventListener('resize', () => { resize(); ScrollTrigger.refresh(); kick(); });
+  addEventListener('resize', () => { resize(); kick(); });
   resize();
-  function draw(el: HTMLElement | null, render: (aspect: number, w: number, h: number) => void) {
-    if (!el || !visible.has(el)) return;
+  const rectOf = (el: HTMLElement | null) => {
+    if (!el || !visible.has(el)) return null;
     const r = el.getBoundingClientRect();
-    if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > size.h) return;
-    renderer.setViewport(r.left, size.h - r.bottom, r.width, r.height);
-    renderer.setScissor(r.left, size.h - r.bottom, r.width, r.height);
-    render(r.width / r.height, r.width, r.height);
-  }
-  const frame = (now: number) => {
+    if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > size.h) return null;
+    return r;
+  };
+  const frame = (now: number, force = false) => {
     raf = 0;
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    const k = 1 - Math.exp(-dt * 7);
-    orbit.lerp(orbitTo, k); heroDrift.lerp(heroTo, 1 - Math.exp(-dt * 3));
     u += (uTo - u) * (1 - Math.exp(-dt * 5));
-    const breathe = studio ? 0 : Math.sin((now / 9000) * Math.PI * 2) * 0.026;
-    renderer.setScissorTest(false); renderer.clear(); renderer.setScissorTest(true);
-    draw(heroEl, (aspect, w, h) => {
-      specimen.apply(HERO, aspect, 'paper', heroDrift, breathe);
-      renderer.render(specimen.scene, specimen.camera); placeTags(heroTags, specimen.camera, w, h);
-    });
-    draw(explodedEl, (aspect, w, h) => {
-      specimen.apply(state, aspect, 'night', orbit, 0);
-      renderer.render(specimen.scene, specimen.camera); placeTags(explodedTags, specimen.camera, w, h);
-    });
-    draw(boundaryEl, (aspect, w, h) => {
-      boundary.set(u); boundary.frame(aspect);
-      renderer.render(boundary.scene, boundary.camera); placeTags(boundaryTags, boundary.camera, w, h);
+    const p = trigger ? proxy.p : 0;
+    const rc = rectOf(capEl), rb = rectOf(boundaryEl);
+    const needC = rc && (force || Math.abs(p - lastP) > 1e-5 || capture.hot !== null);
+    const needB = rb && (force || Math.abs(u - lastU) > 1e-4);
+    if (!needC && !needB) return;
+    renderer.setScissorTest(false); renderer.setRenderTarget(null); renderer.setClearColor(0x000000, 0); renderer.clear();
+    if (rc) {
+      lastP = p;
+      postC.setSize(Math.round(rc.width * dpr), Math.round(rc.height * dpr));
+      capture.setViewportHeight(rc.height * dpr);
+      capture.apply(p, rc.width / rc.height, narrowMQ.matches);
+      postC.render(renderer, capture.scene, capture.camera, { x: rc.left, y: size.h - rc.bottom, w: rc.width, h: rc.height }, p * 7.13);
+      placeTags(tags, capture.camera, rc.width, rc.height, leaders);
+      rail?.(p);
+      if (pLabel) pLabel.textContent = `p ${p.toFixed(2)}`;
+    }
+    if (rb) {
+      lastU = u;
+      boundary.set(u); boundary.frame(rb.width / rb.height);
+      postB.setSize(Math.round(rb.width * dpr), Math.round(rb.height * dpr));
+      postB.render(renderer, boundary.scene, boundary.camera, { x: rb.left, y: size.h - rb.bottom, w: rb.width, h: rb.height }, u);
+      placeTags(bTags, boundary.camera, rb.width, rb.height, null);
       const step = Math.min(5, Math.floor(u + 0.02));
       if (step !== lastStep && userHold < 0) { lastStep = step; document.dispatchEvent(new CustomEvent('yo:step-scroll', { detail: { i: step } })); }
-    });
-    const moving = orbit.distanceTo(orbitTo) > 0.0005 || Math.abs(uTo - u) > 0.002 || heroDrift.distanceTo(heroTo) > 0.0005;
-    if (visible.size && !document.hidden && ((heroEl && visible.has(heroEl) && !studio) || moving || (trigger && Math.abs(trigger.getVelocity()) > 1))) kick();
+    }
+    frames++;
+    if (Math.abs(uTo - u) > 0.002) kick();
   };
-  function kick() { if (!raf && visible.size && !document.hidden) { last = Math.min(last, performance.now()); raf = requestAnimationFrame((t) => { if (t - last > 200) last = t - 16; frame(t); }); } }
+  function kick() { if (!raf && visible.size && !document.hidden) raf = requestAnimationFrame((t) => frame(t)); }
   document.addEventListener('visibilitychange', kick);
-  let sig = '';
-  gsap.ticker.add(() => { const now = `${state.mix}|${state.explode}|${state.focus}|${state.focusAmt}|${state.over}|${state.threads}|${state.end}|${state.pins}`; if (now !== sig) { sig = now; kick(); } });
-  void walkEl;
+  gsap.ticker.add(() => { if (trigger && Math.abs(proxy.p - lastP) > 1e-5) kick(); });
 
-  await specimen.ready;
+  await capture.ready;
   walkFromScroll(); ScrollTrigger.refresh();
-  frame(performance.now());
   root.dataset.gl = 'on';
+  frame(performance.now(), true);
   kick();
   // For the stills renderer and the tests.
-  (window as unknown as { __yomorai: unknown }).__yomorai = { state, renderer, specimen, frames: () => renderer.info.render.frame, setWalk: (x: number) => { uTo = u = x; userHold = scrollY; kick(); }, redraw: () => frame(performance.now()) };
+  (window as unknown as { __yomorai: unknown }).__yomorai = {
+    renderer, capture, frames: () => frames, progress: () => proxy.p, scrollProgress: () => trigger?.progress ?? 0, state: () => capture.state,
+    setWalk: (x: number) => { uTo = u = x; userHold = scrollY; frame(performance.now(), true); }, redraw: () => frame(performance.now(), true), PW,
+  };
 }

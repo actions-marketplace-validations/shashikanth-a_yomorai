@@ -59,7 +59,7 @@ export interface Provenance {
   description: string; generatedAt: string; generator: string; notes: string[];
   review: { id: string; variant: string; repository: string; pr: { number: number; title: string; author: string }; baseSha: string; headSha: string; conclusion: string; findings: number; evidenceItems: number; reportGeneratedAt: string; costUsd: number };
   evidence: { file: string; role: string; evidenceId: string; kind: string; sha256: string; bytes: number; environment: string; viewport: string; capturedAt: string; browser: string }[];
-  derived: { file: string; sha256: string; from: string[] }[];
+  derived: { file: string; sha256: string; from: string[]; note?: string }[];
   otherReviews: { variant: string; reviewId: string; pr: { number: number; title: string }; findings: number; conclusion: string }[];
 }
 
@@ -67,11 +67,14 @@ export const review = load<Review>('src/data/review.json', REGEN);
 export const specimen = load<Specimen>('src/data/specimen.json', REGEN);
 export const examples = load<Example[]>('src/data/examples.json', REGEN);
 export const provenance = load<Provenance>('src/data/provenance.json', REGEN);
+export interface ScanTag { id: string; ids: string[]; classification: Classification; glyph: string; head: string; text: string; box: Box; from: Box | null }
+export const scan = load<{ lit: string; glow: string; scanned: string; glowScale: number; tags: ScanTag[] }>('src/data/scan.json', 'Run `tsx scripts/derive.ts` (part of `pnpm --filter @yomorai/landing evidence`).');
 
 // ---- Consistency: the export must describe one review, completely.
 if (provenance.review.id !== review.reviewId) throw new Error('[landing] provenance.json and review.json describe different reviews. ' + REGEN);
 if (!/^[0-9a-f]{40}$/.test(review.pr.baseSha) || !/^[0-9a-f]{40}$/.test(review.pr.headSha)) throw new Error('[landing] the export carries no commit SHAs.');
 if (review.findings.length === 0 || specimen.production.dom.length === 0 || specimen.preview.dom.length === 0) throw new Error('[landing] the export is empty. ' + REGEN);
+for (const f of [scan.lit, scan.glow, scan.scanned]) if (!existsSync(join(root, 'public', f))) throw new Error(`[landing] public/${f} is missing. Run \`tsx scripts/derive.ts\`.`);
 for (const f of ['production', 'preview', 'mask', 'delta'] as const) {
   if (!existsSync(join(root, 'public', specimen.textures[f]))) throw new Error(`[landing] public/${specimen.textures[f]} is missing. ${REGEN}`);
 }
@@ -175,7 +178,7 @@ export const pageResults = optional<{ commit?: string; date: string; lcpMs: numb
 export const repoUrl = (import.meta.env.PUBLIC_REPO_URL as string | undefined) || null;
 export const examplePrUrl = (import.meta.env.PUBLIC_EXAMPLE_PR_URL as string | undefined) || null;
 
-export const STILLS = ['hero', 'plate-pixels', 'plate-dom', 'plate-a11y', 'plate-perf', 'disagree', 'boundary'] as const;
+export const STILLS = ['cap-start', 'cap-pixels', 'cap-dom', 'cap-a11y', 'cap-perf', 'cap-disagree', 'cap-pinned', 'boundary'] as const;
 export function still(name: (typeof STILLS)[number]): { src: string; width: number; height: number; avif: string | null } | null {
   const manifest = optional<Record<string, { src: string; width: number; height: number; avif: string | null }>>(join(root, 'src', 'data', 'stills.json'));
   return manifest?.[name] ?? null;

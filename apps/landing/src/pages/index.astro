@@ -1,14 +1,15 @@
 ---
 import '../styles/global.css';
 import Glyph from '../components/Glyph.astro';
-import Marks from '../components/Marks.astro';
+import Mark from '../components/Mark.astro';
 import Still from '../components/Still.astro';
 import Lens from '../islands/Lens.tsx';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { markdownToHtml } from '../lib/markdown';
+import { PHASES } from '../scripts/timeline';
 import {
-  review, specimen, examples, provenance, shas, runLog, annotatedBody, CLASS, words, cap, pct, usd, bytes, plural,
+  review, specimen, scan, examples, provenance, shas, annotatedBody, CLASS, words, cap, pct, usd, bytes, plural,
   verification, tlc, invariant, selfReview, pageResults, repoUrl, examplePrUrl, type Classification, type FindingRow,
 } from '../lib/data';
 
@@ -23,6 +24,11 @@ const chapters = [
   { id: 'yours', n: '06', label: 'Yours' }, { id: 'proven', n: '07', label: 'Proven' }, { id: 'start', n: '08', label: 'Start' },
 ];
 const docs = { home: '/docs/', quick: '/docs/quick-start/', cloudflare: '/docs/self-hosting/cloudflare/', cli: '/docs/cli/', mcp: '/docs/mcp/', threat: '/docs/security/threat-model/', verify: '/docs/verification/', security: '/docs/security/' };
+const tone = (c: Classification) => CLASS[c].tone;
+
+// ---- Hero: the scan
+const heroTags = scan.tags;
+const count = (c: Classification) => scene.filter((d) => d.classification === c).length;
 
 // ---- Intent
 const body = annotatedBody();
@@ -40,40 +46,36 @@ const inline = (t: string) => t.split(/(`[^`]+`)/g).map((s) => (s.startsWith('`'
 const P = specimen.production;
 const Q = specimen.preview;
 const movedBy = (c: Classification | null) => specimen.match.moved.filter((m) => m.c === c).length;
-const unnamedAx = Q.ax.nodes.filter((n) => !n.name).length;
+const namedAx = Q.ax.nodes.filter((n) => n.name && n.b).length;
 const cssBar = (s: typeof P) => s.waterfall.find((b) => b.path.endsWith('.css'));
 const total = (s: typeof P) => s.waterfall.reduce((a, b) => a + b.bytes, 0);
 const perfMeasured = review.categories.performance?.status === 'completed';
 const uniq = <X,>(xs: X[], key: (x: X) => string) => [...new Map(xs.map((x) => [key(x), x])).values()];
 const pixelDiffs = uniq(scene.filter((d) => d.region && d.category === 'visual'), (d) => d.selector ?? d.id);
-const tone = (c: Classification) => CLASS[c].tone;
+const at = Object.fromEntries(PHASES.map((p) => [p.key, p.at])) as Record<(typeof PHASES)[number]['key'], number>;
 const plates = [
   { key: 'pixels', title: 'Pixels', count: `${specimen.textures.width} × ${specimen.textures.height}`, lines: [
       `A screenshot of ${specimen.route} from each environment, taken by ${review.browser.replace('local-chromium', 'Chromium')} with a fixed locale and time zone and animations switched off.`,
-      `Production is captured twice. Whatever differs between its own two passes is noise and is subtracted before the preview is compared. ${pct(specimen.visual.maskRatio)} of the pixels differ here.`],
+      `Production is captured twice; what differs between its own passes is noise and is subtracted. ${pct(specimen.visual.maskRatio)} of the pixels differ here.`],
     diffs: pixelDiffs.map((d) => ({ id: d.id, c: d.classification, text: d.summary })) },
   { key: 'dom', title: 'DOM', count: plural(Q.dom.length, 'element'), lines: [
-      `Every visible element of the snapshot, drawn as a box at its measured position and size and raised by its depth in the tree (${Q.maxDepth} levels here). Landmarks are outlined heavier.`,
-      `Elements are paired by test id, id, role and name, then path. All ${specimen.match.pairs.length} paired; ${specimen.match.moved.length} of them moved or changed size.`],
+      `Every visible element of the snapshot, drawn as an outlined box at its measured position and size, coloured by its depth in the tree (${Q.maxDepth} levels). Landmarks burn brighter.`,
+      `Elements are paired by test id, id, role and name, then path. ${specimen.match.pairs.length} pairs; ${specimen.match.moved.length} moved or changed size.`],
     diffs: scene.filter((d) => d.plate === 'dom').map((d) => ({ id: d.id, c: d.classification, text: d.summary })) },
   { key: 'a11y', title: 'Accessibility tree', count: plural(Q.ax.total, 'node'), lines: [
-      `Only what assistive technology receives: each node's role and accessible name. ${cap(words(unnamedAx))} nodes without a name are drawn hollow.`,
-      specimen.ax.changed.length + specimen.ax.removed === 0 ? `The two trees are identical in this run. A plate that agrees is also a result.` : `${specimen.ax.changed.length} nodes differ between the trees.`],
+      `Only what assistive technology receives. Each of the ${namedAx} named nodes is a point of light, joined to its parent; its role and name are what a screen reader announces.`,
+      specimen.ax.changed.length + specimen.ax.removed === 0 ? `The two trees are identical in this run. A layer that agrees is also a result.` : `${specimen.ax.changed.length} nodes differ between the trees.`],
     diffs: scene.filter((d) => d.plate === 'a11y').map((d) => ({ id: d.id, c: d.classification, text: d.summary })) },
   { key: 'perf', title: 'Performance', count: plural(Q.waterfall.length, 'request'), lines: [
-      `The request waterfall recorded by the scenario browser. The stylesheet is ${bytes(cssBar(P)?.bytes ?? 0)} in production and ${bytes(cssBar(Q)?.bytes ?? 0)} in the preview; everything else is the same size.`,
-      perfMeasured ? `Lighthouse medians are compared with their noise bounds.` : `Lighthouse was not configured for this run, so no LCP, CLS or TBT rule is drawn and no performance verdict is given.`],
+      `The request waterfall the scenario browser recorded, as solid bars on a time axis. The stylesheet is ${bytes(cssBar(P)?.bytes ?? 0)} in production and ${bytes(cssBar(Q)?.bytes ?? 0)} in the preview.`,
+      perfMeasured ? `Lighthouse medians are compared with their noise bounds.` : `Lighthouse was not configured for this run, so no performance verdict is given: timings on one load are noise, not findings.`],
     diffs: [] as { id: string; c: Classification; text: string }[] },
+  { key: 'disagree', title: 'Where they disagree', count: plural(specimen.match.moved.length, 'thread'), lines: [
+      `Production arrives beside the preview and every element is joined to its pair. What matches fades to almost nothing; what moved lifts out of its layer and lights up.`,
+      `${movedBy('unintended_change')} threads belong to changes the pull request never mentions, ${movedBy('intended_change')} to the footer it describes. The differences stay pinned to the page.`],
+    diffs: uniq(scene.filter((d) => d.region), (d) => d.selector ?? d.id).map((d) => ({ id: d.id, c: d.classification, text: d.summary })) },
 ];
-const disagree = {
-  title: 'Where they disagree',
-  lines: [
-    `A thread joins each element in production to the same element in the preview. Straight threads were removed; what remains is every element that moved.`,
-    `${movedBy('unintended_change')} threads belong to changes the pull request never mentions, ${movedBy('intended_change')} to the footer it describes${movedBy('environmental_difference') ? `, ${movedBy('environmental_difference')} to the clock` : ''}.`],
-};
-
-// Scroll positions of each plate inside the pinned sequence (shared with the scene timeline).
-const AT = { pixels: 0.235, dom: 0.36, a11y: 0.47, perf: 0.575, disagree: 0.8 } as const;
+const stillName = (k: string) => ('cap-' + k) as 'cap-dom';
 
 // ---- Classify
 const trayOrder: Classification[] = ['intended_change', 'unintended_change', 'inconclusive', 'environmental_difference', 'confirmed_regression'];
@@ -95,18 +97,14 @@ function exampleFor(key: string): { f: FindingRow; source: string; reviewId: str
   const d = scene.find((x) => x.category === key);
   return d ? { f: d, source: mainName, reviewId: review.reviewId, crop: d.crop } : null;
 }
+const box = (r: { x: number; y: number; width: number; height: number }) => `left:${(r.x / W) * 100}%;top:${(r.y / H) * 100}%;width:${(r.width / W) * 100}%;height:${(Math.min(r.height, H - r.y) / H) * 100}%`;
 
 // ---- Report
 const order: Classification[] = ['confirmed_regression', 'unintended_change', 'inconclusive', 'intended_change', 'environmental_difference'];
-const sceneIds = new Set(scene.map((d) => d.id));
 const shown = [...scene].sort((a, b) => order.indexOf(a.classification) - order.indexOf(b.classification));
-const rest = review.findings.filter((f) => !sceneIds.has(f.id)).sort((a, b) => order.indexOf(a.classification) - order.indexOf(b.classification));
-const conclusionText: Record<string, string> = { success: 'Completed', neutral: 'Completed, needs a look', failure: 'Failed', action_required: 'Action required' };
 const reduced = review.scenarios.filter((s) => s.status === 'reduced_for_safety');
 const when = (iso: string) => iso.replace('T', ' ').replace(/\.\d+Z$/, ' UTC');
 const day = (iso: string) => iso.slice(0, 10);
-
-// The comment and check exactly as @yomorai/reporting rendered them from the stored report.
 const dataFile = (f: string) => readFileSync(join(process.cwd(), 'src', 'data', f), 'utf8');
 const check = JSON.parse(dataFile('check.json')) as { status: string; conclusion: string; title: string };
 const sceneSet = new Set(scene.filter((d) => d.region).map((d) => d.id));
@@ -125,11 +123,11 @@ const mutation = verification && verification.mutations && typeof verification.m
 
 // ---- Yours
 const steps = [
-  { t: 'Webhook in', d: `GitHub tells your Worker that a pull request changed. The signature is verified and the delivery is de-duplicated before anything else happens.` },
+  { t: 'Webhook in', d: `GitHub tells your webhook endpoint that a pull request changed. The signature is verified and the delivery is de-duplicated before anything else happens.` },
   { t: 'Approval gate', d: `Nothing runs yet. A maintainer approves the exact commit — <code>/yomorai approve ${shas.preview}</code> — and a new push cancels that approval. There is no setting that skips this, for any author.` },
-  { t: 'Browsers', d: `A Workflow runs the review as durable stages. Browser Run opens production and the preview in fresh, isolated contexts; production is read-only by enforcement, not by convention.` },
-  { t: 'Storage', d: `Metadata goes to D1, evidence to R2 under its content hash, written once. Every security-relevant action lands in a hash-chained audit log.` },
-  { t: 'Models', d: `Workers AI describes what changed in a screenshot; your reasoning model proposes a classification from an allowlisted, redacted projection of the evidence. A deterministic gate decides.` },
+  { t: 'Browsers', d: `The review runner works through the review as durable stages. It opens production and the preview in fresh, isolated browsers; production is read-only by enforcement, not by convention.` },
+  { t: 'Storage', d: `Metadata goes to the database, evidence to the evidence store under its content hash, written once. Every security-relevant action lands in a hash-chained audit log.` },
+  { t: 'Models', d: `A vision model describes what changed in a screenshot; your reasoning model proposes a classification from an allowlisted, redacted projection of the evidence. A deterministic gate decides.` },
   { t: 'Out to GitHub', d: `One check run and one comment, for the commit that was reviewed. If the head has moved, nothing is published.` },
 ];
 const security = [
@@ -145,7 +143,7 @@ const faq: [string, string[]][] = [
     'A screenshot differ reports every pixel that changed and leaves you to decide which ones matter. Yomorai starts from what the pull request says it changes, compares pixels, DOM, accessibility tree, runtime behaviour and performance between production and the preview, and reports the differences the pull request does not account for.',
     'It also needs no stored baselines: production is the baseline, captured in the same run, twice, so its own noise is measured rather than guessed.']],
   ['What does it cost to run?', [
-    `Yomorai itself is free and MIT licensed. You pay your own providers: browser time, storage and model tokens in your Cloudflare account and with your model provider. The review shown on this page recorded ${usd(review.costUsd)} in its ledger for ${plural(review.scenarios.length, 'scenario')} across ${plural(review.viewports.length, 'viewport')}; that figure is the engine's estimate for a local run, not a price list.`,
+    `Yomorai itself is free and MIT licensed. You pay your own providers: on your machine, nothing but model tokens if you configure a model; self-hosted, browser time, storage and model tokens in your Cloudflare account and with your model provider. The review shown on this page recorded ${usd(review.costUsd)} in its ledger for ${plural(review.scenarios.length, 'scenario')} across ${plural(review.viewports.length, 'viewport')}; that figure is the engine's estimate for a local run, not a price list.`,
     'Budgets are enforced per review, per repository and per installation, and spend is reserved before it happens.']],
   ['Which frameworks and deployment providers does it work with?', [
     'It reviews deployed pages in a browser, so any frontend that produces a preview URL can be reviewed. Route and impact analysis reads your source to decide which routes a diff can reach; where it cannot tell, the route is marked speculative rather than skipped silently.',
@@ -162,6 +160,7 @@ const faq: [string, string[]][] = [
 ];
 const title = 'Yomorai — know what your pull request actually changed';
 const description = `Yomorai reads a PR's intent, runs production and the preview side by side in real browsers, and reports only what the PR didn't mean to change — with the evidence attached. Open source, MIT, runs in your account.`;
+const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
 ---
 <!doctype html>
 <html lang="en" data-mode="stills">
@@ -170,12 +169,13 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title}</title>
     <meta name="description" content={description} />
-    <meta name="theme-color" content="#ECEEEA" />
-    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#07090B" />
+    <meta name="color-scheme" content="dark" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />
     <link rel="preload" href="/fonts/instrument-serif-regular.woff2" as="font" type="font/woff2" crossorigin />
     <script is:inline>
       // Decide the rendering path before first paint: live scenes, or stills.
@@ -195,16 +195,13 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
       })();
     </script>
   </head>
-  <body data-theme="paper">
+  <body>
     <a class="skip" href="#main">Skip to content</a>
     <canvas id="gl" aria-hidden="true"></canvas>
 
-    <header class="site-head" data-theme="paper">
+    <header class="site-head">
       <div class="wrap bar">
-        <a class="wordmark" href="#top" aria-label="Yomorai, top of page">
-          <svg viewBox="0 0 22 22" aria-hidden="true"><path d="M2.5 6.5 11 3.5v12l-8.5 3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /><path d="M10.5 6.5 19.5 3.5v12l-9 3z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
-          yomorai
-        </a>
+        <a class="wordmark" href="#top" aria-label="Yomorai, top of page"><Mark size={26} animate /><span>yomorai</span></a>
         <div class="ticker">
           <nav aria-label="Chapters">
             <ol>
@@ -226,7 +223,7 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
     </header>
     <dialog class="sheet" id="sheet" aria-label="Site navigation">
       <div class="inner">
-        <div class="top"><span class="wordmark">yomorai</span><button class="menu-btn" style="display:inline-flex" type="button" data-menu-close>Close</button></div>
+        <div class="top"><span class="wordmark"><Mark size={24} /><span>yomorai</span></span><button class="menu-btn" style="display:inline-flex" type="button" data-menu-close>Close</button></div>
         <nav aria-label="Chapters, menu">
           {chapters.map((c) => <a href={'#' + c.id} data-menu-link>{c.label}<span>{c.n}</span></a>)}
           <a href="#start">Self-host it<span>→</span></a>
@@ -237,30 +234,54 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
     </dialog>
 
     <main id="main">
-      <!-- 0 · Hero -->
-      <section class="chapter hero guides" id="top" data-theme="paper" aria-labelledby="h1">
-        <div class="wrap">
-          <div class="hero-copy">
-            <p class="label">Open source · MIT · Runs in your account</p>
-            <h1 id="h1">Know what your pull request <em>actually</em> changed.</h1>
+      <!-- 0 · Hero: the scan -->
+      <section class="chapter hero" id="top" aria-labelledby="h1">
+        <div class="wrap hero-grid">
+          <p class="eyebrow label"><i aria-hidden="true"></i>Open source · MIT · Frontend pull-request review on your own machine or infrastructure</p>
+          <h1 id="h1">Know what your pull request <em>actually</em> changed.</h1>
+          <div class="hero-side">
             <p class="sub">Yomorai reads a PR's intent, runs production and the preview side by side in real browsers, and reports only what the PR didn't mean to change — with the evidence attached.</p>
             <div class="cta-row">
               <a class="btn primary" href="#start">Self-host it <span class="arrow" aria-hidden="true">→</span></a>
-              <a class="btn ghost" href="#report">See a real review</a>
+              <a class="btn ghost" href="#capture">Watch it take a page apart</a>
             </div>
-            <ol class="runlog" aria-label={`Log of the review shown on this page, run ${review.reviewId}`}>
-              {runLog.map((l, i) => <li style={`--i:${i}`}><span class="k">{l.k}</span><span>{l.v}</span></li>)}
-            </ol>
+            <ul class="hero-legend" aria-label="What the scan shows">
+              <li><span class="g t-signal" aria-hidden="true">▲</span><span><b>{count('unintended_change')} unintended</b> — changes the PR never mentions</span></li>
+              <li><span class="g t-intended" aria-hidden="true">●</span><span><b>{count('intended_change')} intended</b> — the footer it said it would change</span></li>
+              <li><span class="g t-ambient" aria-hidden="true">≈</span><span><b>{count('environmental_difference')} environmental</b> — a clock, masked as noise</span></li>
+            </ul>
           </div>
-          <div class="hero-stage stage live" data-stage="hero" data-theme="paper">
-            <Still name="hero" paint alt={`Two thin slabs standing on a measurement grid: the production and preview captures of ${specimen.route} from the review of pull request ${pr.number}. They look the same.`} />
-            <div class="tags" aria-hidden="true"></div>
-          </div>
+          <figure class="scan" data-scan data-crop={`0,0,${W},${H}`} data-crop-narrow={`150,60,1120,840`}>
+            <div class="scan-head" aria-hidden="true">
+              <span class="side prev"><i></i><b>Preview</b> {shas.preview}</span>
+              <span class="x" data-scan-x>x —</span>
+              <span class="side prod"><b>Production</b> {shas.production}<i></i></span>
+            </div>
+            <div class="scan-frame" data-frame role="img" aria-label={`The production and preview captures of ${specimen.route} from pull request ${pr.number}, registered on top of each other. A scan line divides them: production on one side, the preview on the other, with the ${scene.length} differences Yomorai found lit where the line has passed — ${heroTags.map((t) => `${t.head}: ${t.text}`).join('; ')}.`}>
+              <canvas class="l-prev" data-layer="preview"></canvas>
+              <div class="l-regions" aria-hidden="true">
+                {heroTags.map((t) => <i class={`rbox t-${tone(t.classification)}`} data-rbox={t.id} data-box={[t.box.x, t.box.y, t.box.width, t.box.height].join(',')}></i>)}
+              </div>
+              <div class="l-prod" data-prod><canvas data-layer="production"></canvas></div>
+              <div class="beam" data-beam aria-hidden="true"><i></i><i></i></div>
+              <div class="l-tags" aria-hidden="true">
+                {heroTags.map((t) => <span class={`stag t-${tone(t.classification)}`} data-stag={t.id} data-box={[t.box.x, t.box.y, t.box.width, t.box.height].join(',')}><span class="h">{t.glyph} {t.head}</span><span class="t">{t.text}</span></span>)}
+              </div>
+              <noscript><img src={'/' + specimen.textures.preview} width={W} height={H} alt="" style="width:100%;height:100%" /></noscript>
+            </div>
+            <label class="vh" for="scan-x">Scan line position, percent of the page width</label>
+            <input class="scan-range" id="scan-x" type="range" min="0" max="100" value="46" data-scan-range />
+            <i class="scan-focus" aria-hidden="true"></i>
+            <figcaption class="scan-foot">
+              <span><span class="k">run</span> <b>{review.reviewId}</b> · PR #{pr.number} “{pr.title}”</span>
+              <span>{specimen.route} · {specimen.viewport.name} · <b class="t-signal">{scene.length} differences</b></span>
+            </figcaption>
+          </figure>
         </div>
       </section>
 
       <!-- 1 · Intent -->
-      <section class="chapter guides" id="intent" data-theme="paper" data-chapter aria-labelledby="h-intent">
+      <section class="chapter cv" id="intent" data-chapter aria-labelledby="h-intent">
         <div class="wrap grid">
           <header class="ch-head">
             <p class="ch-index label">01 / Intent</p>
@@ -305,12 +326,12 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
       </section>
 
       <!-- 2 · Capture -->
-      <section class="chapter capture" id="capture" data-theme="night" data-chapter aria-labelledby="h-capture">
+      <section class="chapter capture" id="capture" data-chapter aria-labelledby="h-capture">
         <div class="wrap grid">
           <header class="ch-head">
             <p class="ch-index label">02 / Capture</p>
             <h2 class="display reveal" id="h-capture">One page, taken apart.</h2>
-            <p class="lede">Production and the preview run the same scenario in real browsers. Each capture is kept as four layers, and the two sets are compared layer by layer. Everything below is from run <span class="mono">{review.reviewId}</span>.</p>
+            <p class="lede">Production and the preview run the same scenario in real browsers. Each capture is pulled apart into four layers — pixels, DOM, accessibility tree, network — and the two stacks are compared element by element. Scroll to run it. Everything below is from run <span class="mono">{review.reviewId}</span>.</p>
           </header>
         </div>
         <div class="pin" data-pin>
@@ -318,45 +339,42 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
             <div class="rail">
               <ol class="rail-list">
                 {plates.map((p, i) => (
-                  <li class="rail-item" data-plate={p.key} data-on={i === 0 ? 'true' : 'false'}>
-                    <h3><button class="rail-btn" type="button" data-jump={p.key} data-at={AT[p.key as keyof typeof AT]} aria-expanded={i === 0 ? 'true' : 'false'}><span class="n">0{i + 1}</span><span class="t">{p.title}</span><span class="c">{p.count}</span></button></h3>
-                    <div class="mini" aria-hidden="true"><Still name={('plate-' + p.key) as 'plate-dom'} class="" alt="" /></div>
+                  <li class="rail-item" data-key={p.key} data-plate={p.key} data-on={i === 0 ? 'true' : 'false'}>
+                    <h3><button class="rail-btn" type="button" data-jump={p.key} data-at={at[p.key as keyof typeof at]} aria-expanded={i === 0 ? 'true' : 'false'}><span class="n">0{i + 1}</span><span class="t">{p.title}</span><span class="c">{p.count}</span></button></h3>
                     <div class="rail-body"><div>
                       {p.lines.map((l) => <p>{l}</p>)}
                       {p.diffs.length > 0 && (
-                        <ul class="diff-list" aria-label={`Differences on the ${p.title} plate`}>
+                        <ul class="diff-list" aria-label={`Differences, ${p.title}`}>
                           {p.diffs.map((d) => <li><button class={`diff-btn tone-${tone(d.c)}`} type="button" data-diff={d.id} data-plate={p.key} data-text={`${d.id} · ${CLASS[d.c].short} · ${d.text}`} aria-pressed="false" aria-describedby="readout"><Glyph kind={CLASS[d.c].glyph} />{d.id}<span class="vh"> {CLASS[d.c].label}: {d.text}</span></button></li>)}
                         </ul>
                       )}
                     </div></div>
                   </li>
                 ))}
-                <li class="rail-item" data-plate="disagree" data-on="false">
-                  <h3><button class="rail-btn" type="button" data-jump="disagree" data-at={AT.disagree} aria-expanded="false"><span class="n">05</span><span class="t">{disagree.title}</span><span class="c sig">{plural(specimen.match.moved.length, 'thread')}</span></button></h3>
-                  <div class="mini" aria-hidden="true"><Still name="disagree" class="" alt="" /></div>
-                  <div class="rail-body"><div>{disagree.lines.map((l) => <p>{l}</p>)}</div></div>
-                </li>
               </ol>
-              <p class="readout" id="readout" aria-live="polite">Drag the scene to turn it. Choose a plate, then a finding, to trace it.</p>
+              <div class="mob-cap" aria-live="polite" data-mob-cap><h3>{plates[0]!.title}</h3><p>{plates[0]!.lines[0]}</p></div>
+              <p class="readout" id="readout" aria-live="polite">Scroll to run the sequence. Each step above jumps to its moment; each finding id traces it in the scene.</p>
               <div class="rail-foot">
                 <button class="btn small ghost view-toggle" type="button" aria-pressed="false" data-view-toggle>View as table</button>
               </div>
             </div>
-            <div class="capture-stage stage live" data-stage="exploded" data-theme="night">
+            <div class="capture-stage stage live" data-stage="capture">
+              <Still name="cap-start" class="poster" alt="" />
+              <svg class="leaders" aria-hidden="true"></svg>
               <div class="tags" aria-hidden="true"></div>
-              <div class="tip" aria-hidden="true"></div>
+              <p class="stage-cap" aria-hidden="true"><span><b>{specimen.route}</b> · {specimen.viewport.name}</span><span data-stage-p>p 0.00</span></p>
             </div>
 
-            <div class="capture-stills" aria-label="The four plates and the disagreement view, as stills" role="group">
+            <div class="capture-stills" aria-label="The capture sequence, as stills" role="group">
               {plates.map((p) => (
-                <figure>
-                  <Still name={('plate-' + p.key) as 'plate-dom'} class="" alt={`${p.title} plate: production and preview of ${specimen.route}, drawn from the captured data.`} />
+                <figure class={p.key === 'disagree' ? 'wide' : ''}>
+                  <Still name={stillName(p.key)} class="" alt={`${p.title}: ${p.lines[0]}`} />
                   <figcaption><h3>{p.title}</h3>{p.lines.map((l) => <p>{l}</p>)}</figcaption>
                 </figure>
               ))}
               <figure class="wide">
-                <Still name="disagree" class="" alt={`All four pairs of plates with a thread drawn for each of the ${specimen.match.moved.length} elements that moved.`} />
-                <figcaption><h3>{disagree.title}</h3>{disagree.lines.map((l) => <p>{l}</p>)}</figcaption>
+                <Still name="cap-pinned" class="" alt={`The layers collapsed back into the page, with the ${pixelDiffs.length} changed elements left glowing on it.`} />
+                <figcaption><h3>Pinned</h3><p>The layers fold back into the page. The differences stay where they were found, ready to be classified.</p></figcaption>
               </figure>
               <p><button class="btn small ghost view-toggle" type="button" aria-pressed="false" data-view-toggle>View as table</button></p>
             </div>
@@ -369,7 +387,7 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
               <div class="scroll-x">
                 <table class="cmp">
                   <caption>{specimen.route} · {specimen.viewport.name} · scenario {specimen.scenarioId}</caption>
-                  <thead><tr><th scope="col">Plate</th><th scope="col">Production · {shas.production}</th><th scope="col">Preview · {shas.preview}</th><th scope="col">Difference</th></tr></thead>
+                  <thead><tr><th scope="col">Layer</th><th scope="col">Production · {shas.production}</th><th scope="col">Preview · {shas.preview}</th><th scope="col">Difference</th></tr></thead>
                   <tbody>
                     <tr><th scope="row">Pixels</th><td class="m">{specimen.textures.width} × {specimen.textures.height} px screenshot, two passes</td><td class="m">{specimen.textures.width} × {specimen.textures.height} px screenshot</td><td>{pct(specimen.visual.maskRatio)} of pixels differ at threshold {specimen.visual.pixelThreshold}. {plural(specimen.masked.length, 'region')} masked as dynamic content.</td></tr>
                     <tr><th scope="row">DOM</th><td class="m">{P.dom.length} visible elements, depth {P.maxDepth}</td><td class="m">{Q.dom.length} visible elements, depth {Q.maxDepth}</td><td>{specimen.match.pairs.length} pairs; {specimen.match.moved.length} moved or resized; {specimen.match.onlyProduction.length} only in production; {specimen.match.onlyPreview.length} only in preview.</td></tr>
@@ -390,15 +408,17 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
             </div>
           </div>
         </div>
+        <script type="application/json" id="phase-caps" set:html={JSON.stringify(PHASES.map((p) => ({ key: p.key, title: sceneCap(p.key).title, line: sceneCap(p.key).lines[0] })))}></script>
       </section>
 
       <!-- 3 · Compare -->
-      <section class="chapter" id="compare" data-theme="night" data-chapter aria-labelledby="h-compare">
+      <section class="chapter cv" id="compare" data-chapter aria-labelledby="h-compare" data-floor>
+        <div class="floor" aria-hidden="true"></div>
         <div class="wrap grid">
           <header class="ch-head">
             <p class="ch-index label">03 / Compare</p>
             <h2 class="display reveal" id="h-compare">Measured, with tolerance.</h2>
-            <p class="lede">Yomorai is not a pixel-perfect screenshot differ. A pixel counts only past a colour-distance threshold, content that changes on its own is masked, and a patch of changed pixels is a lead until the DOM explains it.</p>
+            <p class="lede">Yomorai is not a pixel-perfect screenshot differ. A pixel counts only past a colour-distance threshold, content that changes on its own is masked, and a patch of changed pixels is a lead until the DOM explains it. Drag the lens over the page.</p>
           </header>
           <div class="lens-grid">
             <Lens client:visible={{ rootMargin: '900px' }}
@@ -415,34 +435,37 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
       </section>
 
       <!-- 4 · Classify -->
-      <section class="chapter" id="classify" data-theme="night" data-chapter aria-labelledby="h-classify">
+      <section class="chapter cv" id="classify" data-chapter aria-labelledby="h-classify">
         <div class="wrap grid">
           <header class="ch-head">
             <p class="ch-index label">04 / Classify</p>
             <h2 class="display reveal" id="h-classify">Only what the pull request didn't mean.</h2>
-            <p class="lede">Each difference is weighed against the intent record. One that an intent item covers is set aside as intended. One with a recorded outside cause is environmental. What is left is what you need to look at.</p>
+            <p class="lede">Each difference pinned in the capture is weighed against the intent record. One that an intent item covers is set aside as intended. One with a recorded outside cause is environmental. What is left is what you need to look at.</p>
           </header>
           <div class="verdict" data-trays>
             <div class="verdict-say">
-              <p class="big">{cap(words(T.total))} things changed. The PR meant <em>{words(meant)}</em> of them.</p>
+              <p class="big">{cap(words(T.total))} things changed. The PR meant <em>{words(meant)}</em> of them. <span class="u">{cap(words(T.unintended))} it didn't.</span></p>
               <p class="sm">{specimen.route} at {specimen.viewport.name}, one of {plural(review.scenarios.length, 'scenario')} in this review. Across all of them: {review.tally.intended} intended, {review.tally.unintended} unintended, {review.tally.regression} regressions, {review.tally.environmental} environmental.</p>
             </div>
             <div class="trays">
-              <div class="slab crop" data-slab>
-                <Marks />
-                <p class="cap label muted">Preview · <span class="lc">{shas.preview}</span></p>
-                <img src={'/' + specimen.textures.preview} width={W} height={H} alt={`Preview capture of ${specimen.route}`} loading="lazy" decoding="async" />
-                {scene.filter((d) => d.region).map((d) => <i class={`hl t-${tone(d.classification)}`} data-hl={d.id} style={`left:${(d.region!.x / W) * 100}%;top:${(d.region!.y / H) * 100}%;width:${(d.region!.width / W) * 100}%;height:${(Math.min(d.region!.height, H - d.region!.y) / H) * 100}%`}></i>)}
+              <div class="slab-wrap">
+                <p class="cap label">Pinned in the capture · preview <span class="mono">{shas.preview}</span></p>
+                <div class="slab" data-slab>
+                  <img class="base" src={'/' + specimen.textures.preview} width={W} height={H} alt={`Preview capture of ${specimen.route}, darkened, with every difference lit`} loading="lazy" decoding="async" />
+                  <img class="lit" src={'/' + scan.glow} width={W / 2} height={H / 2} alt="" loading="lazy" decoding="async" />
+                  <img class="lit" src={'/' + scan.lit} width={W} height={H} alt="" loading="lazy" decoding="async" />
+                  {scene.filter((d) => d.region).map((d) => <i class={`hl t-${tone(d.classification)}`} data-hl={d.id} style={box(d.region!)}></i>)}
+                </div>
               </div>
               <div class="tray-col">
                 {trays.map((c) => {
                   const items = scene.filter((d) => d.classification === c);
                   return (
-                    <section class="tray" aria-label={`${CLASS[c].label}: ${items.length}`}>
-                      <h3 class={`tone-${tone(c)}`}><span class="chip"><Glyph kind={CLASS[c].glyph} />{CLASS[c].short}</span><b>{items.length}</b></h3>
+                    <section class={`tray tone-${tone(c)}`} aria-label={`${CLASS[c].label}: ${items.length}`}>
+                      <h3><span class="chip"><Glyph kind={CLASS[c].glyph} />{CLASS[c].short}</span><b>{items.length}</b></h3>
                       {items.length === 0 ? <p class="none">none in this run</p> : (
                         <ul>
-                          {items.map((d) => <li><button class={`pin-btn tone-${tone(c)}`} type="button" aria-pressed="false" data-pin-id={d.id} data-x={d.region ? (d.region.x + d.region.width / 2) / W : 0.5} data-y={d.region ? Math.min(0.98, (d.region.y + d.region.height / 2) / H) : 0.5} data-text={d.summary} data-why={d.intentRef !== 'none' ? `Covered by intent item ${d.intentRef}.` : d.environmentalCause ? `Recorded cause: ${d.environmentalCause.replace(/_/g, ' ')}.` : d.explanation !== d.summary ? d.explanation : d.recommendedAction}><Glyph kind={CLASS[c].glyph} />{d.id}{d.intentRef !== 'none' && <span class="ir">← {d.intentRef}</span>}<span class="vh">: {d.summary}</span></button></li>)}
+                          {items.map((d) => <li><button class={`pin-btn tone-${tone(c)}`} type="button" aria-pressed="false" data-pin-id={d.id} data-x={d.region ? (d.region.x + d.region.width / 2) / W : 0.5} data-y={d.region ? Math.min(0.98, (d.region.y + Math.min(d.region.height, H - d.region.y) / 2) / H) : 0.5} data-text={d.summary} data-why={d.intentRef !== 'none' ? `Covered by intent item ${d.intentRef}.` : d.environmentalCause ? `Recorded cause: ${d.environmentalCause.replace(/_/g, ' ')}.` : d.explanation !== d.summary ? d.explanation : d.recommendedAction}><Glyph kind={CLASS[c].glyph} />{d.id}{d.intentRef !== 'none' && <span class="ir">← {d.intentRef}</span>}<span class="vh">: {d.summary}</span></button></li>)}
                         </ul>
                       )}
                     </section>
@@ -492,7 +515,7 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
       </section>
 
       <!-- 5 · Report -->
-      <section class="chapter guides" id="report" data-theme="paper" data-chapter aria-labelledby="h-report">
+      <section class="chapter cv" id="report" data-chapter aria-labelledby="h-report">
         <div class="wrap grid">
           <header class="ch-head">
             <p class="ch-index label">05 / Report</p>
@@ -500,8 +523,7 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
             <p class="lede">One check run and one consolidated comment, published for the exact commit that was reviewed. Every finding names the evidence it rests on. If the head has moved since, nothing is published.</p>
           </header>
           <div class="report-grid" data-report>
-            <div class="browser crop">
-              <Marks />
+            <div class="browser">
               <div class="chrome" aria-hidden="true"><i></i><i></i><i></i><span>{pr.repository} · Pull request #{pr.number}</span></div>
               <div class="gh">
                 <p class="pr-h">{pr.title} <span>#{pr.number}</span></p>
@@ -519,12 +541,12 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
             </div>
             <aside class="report-side" aria-label="About this example">
               <div class="slab" data-report-slab>
-                <p class="cap label muted">Preview · <span class="lc">{shas.preview}</span></p>
-                <img src={'/' + specimen.textures.preview} width={W} height={H} alt="" loading="lazy" decoding="async" />
-                {scene.filter((d) => d.region).map((d) => <i class={`hl t-${tone(d.classification)}`} data-hl={d.id} style={`left:${(d.region!.x / W) * 100}%;top:${(d.region!.y / H) * 100}%;width:${(d.region!.width / W) * 100}%;height:${(Math.min(d.region!.height, H - d.region!.y) / H) * 100}%`}></i>)}
+                <img class="base" src={'/' + specimen.textures.preview} width={W} height={H} alt="" loading="lazy" decoding="async" />
+                <img class="lit" src={'/' + scan.lit} width={W} height={H} alt="" loading="lazy" decoding="async" />
+                {scene.filter((d) => d.region).map((d) => <i class={`hl t-${tone(d.classification)}`} data-hl={d.id} style={box(d.region!)}></i>)}
               </div>
               <div class="prov">
-                <p><b>Rendered from the stored report, not a screenshot.</b> Captured from a local review of the sample application (variant: {review.variant}). The sample storefront has no public repository, so the commit identifiers are the ones the local run assigns. Model proposals were replayed from the repository's authored evaluation fixture; the deterministic gate made every decision.</p>
+                <p><b>Rendered from the stored report, not a screenshot.</b> Captured from a local review of the sample application (variant: {review.variant}). The sample storefront has no public repository, so the commit identifiers are the fixed ones the local review helper assigns. Model proposals were replayed from the repository's authored evaluation fixture; the deterministic gate made every decision.</p>
                 <dl>
                   <dt>review</dt><dd>{review.reviewId}</dd>
                   <dt>base</dt><dd>{pr.baseSha.slice(0, 12)}</dd>
@@ -544,33 +566,34 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
                 <figcaption class="label">Printed by <code>yomorai review</code> for this run · first {cliShown.split('\n').length} of {cliLines.length} lines</figcaption>
                 <pre tabindex="0" aria-label="Terminal output">{cliShown}</pre>
               </figure>
-              <div><h3>MCP</h3><p>The same tools for a coding agent, under the same approval, budget and production rules. Secrets are never returned.</p></div>
+              <div><h3>MCP</h3><p>The same tools over the Model Context Protocol, under the same approval, budget and production rules. Secrets are never returned.</p></div>
             </div>
           </div>
         </div>
       </section>
 
       <!-- 6 · Yours -->
-      <section class="chapter guides" id="yours" data-theme="paper" data-chapter aria-labelledby="h-yours">
+      <section class="chapter" id="yours" data-chapter aria-labelledby="h-yours" data-floor>
+        <div class="floor" aria-hidden="true"></div>
         <div class="wrap grid">
           <header class="ch-head">
             <p class="ch-index label">06 / Yours</p>
             <h2 class="display reveal" id="h-yours">Nothing leaves your account.</h2>
-            <p class="lede">Yomorai is a deployment, not a service. The control plane, the browsers, the database, the evidence and the audit log all live in a Cloudflare account you own, driven by a GitHub App you create.</p>
+            <p class="lede">Yomorai is software you run, not a service. The same review runs on your own machine with the CLI — local Chromium, a SQLite file, a folder of evidence — or self-hosted in your Cloudflare account behind a GitHub App you create. Either way the browsers, the database, the evidence and the audit log are yours.</p>
           </header>
           <div class="yours-grid">
             <div class="walk" data-walk>
-              <div class="boundary-stage stage live crop" data-stage="boundary" data-theme="paper">
-                <Marks />
-                <Still name="boundary" alt="A box drawn in line work, labelled Your Cloudflare account, holding eight blocks: Worker, Workflow, per-repository Agent, Browser Run, D1, R2, Workers AI and the performance runner. Outside it: GitHub, your model provider and the sites being reviewed." />
+              <div class="boundary-stage stage live" data-stage="boundary">
+                <Still name="boundary" class="poster" alt="A box drawn in glowing line work, labelled Your infrastructure, holding eight blocks: Webhook + API, Review runner, Per-repository state, Browsers, Database, Evidence store, Performance runner and Vision model. Outside it: GitHub, your model provider and the sites being reviewed; one review travels out to each and back." />
                 <div class="tags" aria-hidden="true"></div>
               </div>
+              <p class="on-cf">On Cloudflare these are Workers, Workflows, Durable Objects, Browser Run, D1, R2, Workers AI and Containers.</p>
               <ol class="steps" aria-label="The path of one review">
                 {steps.map((s, i) => <li><button type="button" data-step={i} aria-current={i === 0 ? 'step' : 'false'}><b>{s.t}</b></button></li>)}
               </ol>
               <p class="step-note" aria-live="polite" data-step-note set:html={`<b>${steps[0]!.t}.</b> ${steps[0]!.d}`}></p>
               <div class="path-list">
-                <p class="label">Your Cloudflare account</p>
+                <p class="label">Your infrastructure</p>
                 <ol>{steps.map((s) => <li><b>{s.t}</b><span set:html={s.d}></span></li>)}</ol>
                 <p class="path-out">Outside: GitHub · your model provider · the sites being reviewed</p>
               </div>
@@ -588,7 +611,7 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
       </section>
 
       <!-- 7 · Proven -->
-      <section class="chapter" id="proven" data-theme="night" data-chapter aria-labelledby="h-proven">
+      <section class="chapter cv" id="proven" data-chapter aria-labelledby="h-proven">
         <div class="wrap grid">
           <header class="ch-head">
             <p class="ch-index label">07 / Proven</p>
@@ -631,12 +654,13 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
       </section>
 
       <!-- 8 · Start -->
-      <section class="chapter guides" id="start" data-theme="paper" data-chapter aria-labelledby="h-start">
+      <section class="chapter cv" id="start" data-chapter aria-labelledby="h-start" data-floor>
+        <div class="floor" aria-hidden="true"></div>
         <div class="wrap grid">
           <header class="ch-head">
             <p class="ch-index label">08 / Start</p>
             <h2 class="display reveal" id="h-start">Install in minutes.</h2>
-            <p class="lede">Start on your own machine with the CLI: local Chromium, a SQLite file and a folder of evidence. Move to your Cloudflare account when you want it on every pull request.</p>
+            <p class="lede">Start on your own machine with the CLI: local Chromium, a SQLite file and a folder of evidence. When you want it on every pull request, self-host it in your Cloudflare account.</p>
           </header>
           <div class="start-grid">
             <div class="term" role="group" aria-label="Quick start commands">
@@ -652,7 +676,7 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
             <div class="doors">
               <a class="door" href={docs.cloudflare}><h3>Self-host on Cloudflare</h3><p>Worker, Workflows, a per-repository Agent, Browser Run, D1 and R2 in your account, behind your own GitHub App.</p><span class="go">Deployment guide →</span></a>
               <a class="door" href={docs.cli}><h3>Run it locally with the CLI</h3><p>The same engine in one process. Nothing to deploy, nothing leaves the machine unless you configure a model.</p><span class="go">CLI reference →</span></a>
-              <a class="door" href={docs.mcp}><h3>Give it to your coding agent (MCP)</h3><p>Reviews, findings and evidence as tools, under the same approval, budget and read-only rules.</p><span class="go">MCP server →</span></a>
+              <a class="door" href={docs.mcp}><h3>Use it from your tools (MCP)</h3><p>Reviews, findings and evidence as MCP tools, under the same approval, budget and read-only rules.</p><span class="go">MCP server →</span></a>
             </div>
             <div class="faq">
               <h2 id="faq">Questions</h2>
@@ -665,11 +689,11 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
       </section>
     </main>
 
-    <footer class="foot" data-theme="paper">
+    <footer class="foot">
       <div class="wrap">
         <div class="cols">
           <div class="brand">
-            <span class="wordmark">yomorai</span>
+            <span class="wordmark"><Mark size={30} /><span>yomorai</span></span>
             <p>Intent-aware frontend pull-request review. Open source under the MIT licence. Self-hosted; there is no hosted version.</p>
           </div>
           <nav aria-label="Footer">
@@ -699,6 +723,7 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
     </footer>
 
     {selfReview && <script type="application/json" id="self-review" set:html={JSON.stringify(selfReview)}></script>}
+    <script type="application/json" id="scan-data" set:html={JSON.stringify({ w: W, h: H, production: '/' + specimen.textures.production, scanned: '/' + scan.scanned })}></script>
     <script>
       import '../scripts/boot.ts';
     </script>

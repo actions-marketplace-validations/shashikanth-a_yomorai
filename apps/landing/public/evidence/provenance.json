@@ -24,7 +24,8 @@
   "The commit SHAs are the fixed identifiers the local review helper assigns to the two builds (verification/e2e/review.ts); the sample application has no public repository.",
   "Model proposals came from the repository's authored evaluation fixture (fixtures/variants/visual-regression/model.json), not from a live model. Classifications were decided by the deterministic gate.",
   "delta.png is derived at export time from the two stored screenshots (per-pixel colour distance, the metric the visual analysis uses) so the tolerance control can be shown; crops are cut from the stored screenshots.",
-  "Performance (Lighthouse) measurement: not configured for this run."
+  "Performance (Lighthouse) measurement: not configured for this run.",
+  "Files under evidence/derived/ are display derivatives of the exported evidence made by apps/landing/scripts/derive.ts (colour, dilation, blur); each lists its sources."
  ],
  "evidence": [
   {
@@ -162,6 +163,31 @@
     "ev_1m8p1kp23w73hs4jk51",
     "ev_1m8p1k7dxxs77byf2kg"
    ]
+  },
+  {
+   "file": "evidence/derived/scan-lit.png",
+   "sha256": "3677741851d3b72e245dd8cb2716461f119c78dea53a4aa80a9153234164eef1",
+   "from": [
+    "ev_1m8p1mh0mjwd40q4wsx"
+   ],
+   "note": "diff mask, coloured by the classification of the finding whose region holds each pixel, dilated by 1px for display"
+  },
+  {
+   "file": "evidence/derived/scan-glow.png",
+   "sha256": "3d1beecd0041e4fbf021fbecd6784dbdbcb8b26f76dc6077f9901102de1d8eb5",
+   "from": [
+    "ev_1m8p1mh0mjwd40q4wsx"
+   ],
+   "note": "scan-lit.png at half size, blurred: the glow drawn around differences"
+  },
+  {
+   "file": "evidence/derived/scan-preview.png",
+   "sha256": "5f65af4c38e631f8c95478bd3f75ba5ffd62e3d66d39c6cb77765e0484ef0661",
+   "from": [
+    "ev_1m8p1k7dxxs77byf2kg",
+    "ev_1m8p1mh0mjwd40q4wsx"
+   ],
+   "note": "the preview screenshot darkened and desaturated, with scan-glow.png and scan-lit.png screen-blended over it: the scanned side of the hero"
   }
  ],
  "otherReviews": [

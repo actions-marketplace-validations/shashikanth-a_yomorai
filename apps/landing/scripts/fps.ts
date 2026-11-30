@@ -24,5 +24,5 @@ const r = (await page.evaluate(`(async () => {
   const d = times.slice(1).map((t, k) => t - times[k]).sort((a, b) => a - b);
   return { median: 1000 / d[Math.floor(d.length / 2)], p95: 1000 / d[Math.floor(d.length * 0.95)] };
 })()`)) as { median: number; p95: number };
-console.log(`${mode} ${w}×${h} · renderer: ${renderer} · median ${r.median.toFixed(1)} fps · 95th percentile ${r.p95.toFixed(1)} fps`);
+console.warn(`${mode} ${w}×${h} · renderer: ${renderer} · median ${r.median.toFixed(1)} fps · 95th percentile ${r.p95.toFixed(1)} fps`);
 await browser.close(); await s.close();

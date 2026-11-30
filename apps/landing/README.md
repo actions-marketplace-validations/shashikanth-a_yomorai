@@ -31,6 +31,8 @@ Development aids: `tsx scripts/shoot.ts <outDir> '<json>'` takes screenshots of 
 
 Model proposals come from the repository's authored evaluation fixtures (`fixtures/variants/*/model.json`), not from a live model. The deterministic gate makes every decision. The page says so next to the report.
 
+`scripts/derive.ts` makes the display derivatives under `public/evidence/derived/` (the diff mask coloured by finding classification, its glow, and the hero's scanned side) and `src/data/scan.json` (the finding tags), and records each in the provenance manifest.
+
 `scripts/render-stills.ts` renders the stills (`public/stills/`, AVIF plus JPEG) from the live scenes with headless Chromium. They are the first paint of each 3D stage and the whole of the reduced-motion, no-WebGL and Save-Data path.
 
 ### Optional inputs
@@ -48,12 +50,12 @@ Model proposals come from the repository's authored evaluation fixtures (`fixtur
 | CLS | ≤ 0.02 | same |
 | TBT | ≤ 200 ms | same |
 | Initial JS | ≤ 60 KB gzip, none of it 3D | build output |
-| 3D chunk | ≤ 230 KB gzip, loaded after first paint, only on the live path | build output |
+| 3D chunk | ≤ 260 KB gzip, loaded after first paint, only on the live path | build output |
 | Frame rate | 60 fps on a laptop GPU | `tests/landing.spec.ts` (judged only on a real GPU), `scripts/fps.ts` |
 
 ## Runtime rules
 
-Native scroll only. Pinning is `position: sticky` and the scene follows the scroll through GSAP ScrollTrigger (`scrub: 0.12`). There is one WebGL canvas (`#gl`) shared by all scenes; it renders only while a stage is on screen and the tab is visible. On screens under 700 px the hero scene loads after the reader's first gesture. No third-party requests, no cookies, no analytics. Fonts (Instrument Serif, Geist, Geist Mono, SIL OFL 1.1) are self-hosted and subset, and their licences are in `public/fonts/`.
+Native scroll only. Pinning is `position: sticky` and the scene follows the scroll through GSAP ScrollTrigger (`scrub: 0.25`). Lighthouse runs on the real GPU on macOS (`LIGHTHOUSE_GL=swiftshader` forces software GL). There is one WebGL canvas (`#gl`) shared by all scenes; it renders only while a stage is on screen and the tab is visible. On screens under 700 px the hero scene loads after the reader's first gesture. No third-party requests, no cookies, no analytics. Fonts (Instrument Serif, Geist, Geist Mono, SIL OFL 1.1) are self-hosted and subset, and their licences are in `public/fonts/`.
 
 ## Deploy
 

@@ -9,7 +9,7 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "evidence": "tsx --tsconfig ../../tsconfig.json scripts/build-evidence.ts && astro build && tsx scripts/render-stills.ts && astro build",
+    "evidence": "tsx --tsconfig ../../tsconfig.json scripts/build-evidence.ts && tsx scripts/derive.ts && astro build && tsx scripts/render-stills.ts && astro build",
     "stills": "astro build && tsx scripts/render-stills.ts && astro build",
     "test": "astro build && playwright test",
     "lighthouse": "tsx scripts/lighthouse.ts"

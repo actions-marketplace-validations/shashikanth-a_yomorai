@@ -182,7 +182,7 @@ async function main() {
     performance = lighthousePerformanceProvider();
     performanceNote = 'lighthouse-local-chromium';
   }
-  console.log('reviewing', MAIN.variant, '…');
+  console.warn('reviewing', MAIN.variant, '…');
   const t0 = Date.now();
   const r = await reviewVariant(MAIN.variant, {
     models: { reasoning: fixtureModel(MAIN.variant) },
@@ -318,7 +318,7 @@ async function main() {
     const extraProvenance: unknown[] = [];
     for (const variant of EXTRA) {
       const expected = JSON.parse(readFileSync(join(here, '..', '..', 'fixtures', 'variants', variant, 'expected.json'), 'utf8')) as { routes: string[] | null };
-      console.log('reviewing', variant, '…');
+      console.warn('reviewing', variant, '…');
       const x = await reviewVariant(variant, { models: { reasoning: fixtureModel(variant) }, ...(expected.routes ? { only: { routes: expected.routes } } : {}) });
       try {
         if (x.outcome.status !== 'succeeded') throw new Error(variant + ' did not succeed');
@@ -364,7 +364,7 @@ async function main() {
     };
     writeFileSync(join(dataDir, 'provenance.json'), JSON.stringify(provenance, null, 1));
     writeFileSync(join(pubDir, 'provenance.json'), JSON.stringify(provenance, null, 1));
-    console.log('exported review', c.id, '·', c.findings.length, 'findings ·', exported.length, 'evidence files');
+    console.warn('exported review', c.id, '·', c.findings.length, 'findings ·', exported.length, 'evidence files');
   } finally {
     await r.close();
   }

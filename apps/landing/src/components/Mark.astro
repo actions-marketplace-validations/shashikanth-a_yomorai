@@ -1,0 +1,8 @@
+---
+// The Yomorai mark (brand/mark-on-dark.svg, copied to public/brand/). A Y whose right branch appears
+// twice: faint where production has it, signal-orange where the preview moved it.
+// `animate` lets the orange branch slide out of the faint one once on load (motion only).
+interface Props { size?: number; animate?: boolean; class?: string }
+const { size = 24, animate = false } = Astro.props;
+---
+<svg class:list={['mark', Astro.props.class, { 'mark-anim': animate }]} width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true" focusable="false"><path d="M35.00 28.00 L51.00 8.00" stroke="#e6e9e4" stroke-width="8" stroke-opacity=".24" /><path d="M11 8 L31 33 V58" stroke="#e6e9e4" stroke-width="8" /><path class="mark-moved" d="M43.59 34.87 L59.59 14.87" stroke="#ff4a1c" stroke-width="8" /></svg>

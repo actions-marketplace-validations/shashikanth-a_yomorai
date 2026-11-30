@@ -18,7 +18,10 @@ export interface PageResults { date: string; lcpMs: number; cls: number; tbtMs: 
 
 export async function measure(url?: string): Promise<PageResults> {
   const server = url ? null : await serve();
-  const chrome = await launch({ chromePath: chromium.executablePath(), chromeFlags: ['--headless=new', '--no-first-run', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'], logLevel: 'silent' });
+  // The real GPU where there is one (macOS: ANGLE on Metal), as the Playwright config does; a phone has a GPU.
+  // LIGHTHOUSE_GL=swiftshader forces software GL.
+  const gl = process.platform === 'darwin' && process.env.LIGHTHOUSE_GL !== 'swiftshader' ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+  const chrome = await launch({ chromePath: chromium.executablePath(), chromeFlags: ['--headless=new', '--no-first-run', ...gl], logLevel: 'silent' });
   try {
     const run = await lighthouse((url ?? server!.url) + '/', { port: chrome.port, onlyCategories: ['performance'], output: 'json', logLevel: 'silent' });
     const a = run!.lhr.audits;
@@ -41,7 +44,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const r = await measure();
   writeFileSync(join(fileURLToPath(new URL('..', import.meta.url)), 'src', 'data', 'lighthouse.json'), JSON.stringify(r, null, 1));
   const ok = r.lcpMs <= BUDGET.lcpMs && r.cls <= BUDGET.cls && r.tbtMs <= BUDGET.tbtMs;
-  console.log(`LCP ${r.lcpMs} ms (≤ ${BUDGET.lcpMs}) · CLS ${r.cls} (≤ ${BUDGET.cls}) · TBT ${r.tbtMs} ms (≤ ${BUDGET.tbtMs}) · performance ${r.performance} · LCP element ${r.lcpElement}`);
-  console.log(ok ? 'budget: pass' : 'budget: FAIL');
+  console.warn(`LCP ${r.lcpMs} ms (≤ ${BUDGET.lcpMs}) · CLS ${r.cls} (≤ ${BUDGET.cls}) · TBT ${r.tbtMs} ms (≤ ${BUDGET.tbtMs}) · performance ${r.performance} · LCP element ${r.lcpElement}`);
+  console.warn(ok ? 'budget: pass' : 'budget: FAIL');
   process.exit(ok ? 0 : 1);
 }

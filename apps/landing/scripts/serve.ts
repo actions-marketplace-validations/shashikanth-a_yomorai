@@ -28,5 +28,5 @@ export function serve(port = 0, dir = distDir): Promise<{ url: string; server: S
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const s = await serve(Number(process.env.PORT ?? 4321));
-  console.log('serving', distDir, 'at', s.url);
+  console.warn('serving', distDir, 'at', s.url);
 }

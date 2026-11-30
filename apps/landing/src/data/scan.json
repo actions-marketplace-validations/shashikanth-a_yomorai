@@ -1,0 +1,113 @@
+{
+ "lit": "evidence/derived/scan-lit.png",
+ "glow": "evidence/derived/scan-glow.png",
+ "scanned": "evidence/derived/scan-preview.png",
+ "glowScale": 2,
+ "tags": [
+  {
+   "id": "F-001",
+   "ids": [
+    "F-001",
+    "F-002"
+   ],
+   "classification": "unintended_change",
+   "glyph": "▲",
+   "head": "F-001 · layout shift",
+   "text": "“Order summary” moved 40px down",
+   "box": {
+    "x": 736,
+    "y": 199,
+    "width": 508,
+    "height": 226.4
+   },
+   "from": {
+    "x": 736,
+    "y": 159,
+    "width": 508,
+    "height": 226.39
+   }
+  },
+  {
+   "id": "F-004",
+   "ids": [
+    "F-003",
+    "F-004",
+    "F-005"
+   ],
+   "classification": "unintended_change",
+   "glyph": "▲",
+   "head": "F-004 · overlay",
+   "text": "“Free delivery on…” covers “Place order”",
+   "box": {
+    "x": 276,
+    "y": 524,
+    "width": 237.6,
+    "height": 37
+   },
+   "from": null
+  },
+  {
+   "id": "F-008",
+   "ids": [
+    "F-006",
+    "F-007",
+    "F-008"
+   ],
+   "classification": "intended_change",
+   "glyph": "●",
+   "head": "F-008 · spacing · intended (I-15)",
+   "text": "<footer> padding 24px → 32px",
+   "box": {
+    "x": 0,
+    "y": 806,
+    "width": 1440,
+    "height": 94
+   },
+   "from": {
+    "x": 0,
+    "y": 822,
+    "width": 1440,
+    "height": 78
+   }
+  },
+  {
+   "id": "F-009",
+   "ids": [
+    "F-009"
+   ],
+   "classification": "unintended_change",
+   "glyph": "▲",
+   "head": "F-009 · layout shift",
+   "text": "<footer> <div> moved 8px up",
+   "box": {
+    "x": 180,
+    "y": 839,
+    "width": 1080,
+    "height": 29
+   },
+   "from": {
+    "x": 180,
+    "y": 847,
+    "width": 1080,
+    "height": 29
+   }
+  },
+  {
+   "id": "F-010",
+   "ids": [
+    "F-010"
+   ],
+   "classification": "environmental_difference",
+   "glyph": "≈",
+   "head": "F-010 · text · environmental",
+   "text": "clock 10:57:00 → 10:56:45",
+   "box": {
+    "x": 1184,
+    "y": 845,
+    "width": 60,
+    "height": 17
+   },
+   "from": null
+  }
+ ]
+}

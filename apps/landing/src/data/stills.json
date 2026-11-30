@@ -1,44 +1,50 @@
 {
- "hero": {
-  "src": "stills/hero.jpg",
-  "width": 631,
-  "height": 748,
-  "avif": "stills/hero.avif"
+ "cap-start": {
+  "src": "stills/cap-start.jpg",
+  "width": 1013,
+  "height": 796,
+  "avif": "stills/cap-start.avif"
  },
- "plate-pixels": {
-  "src": "stills/plate-pixels.jpg",
-  "width": 885,
-  "height": 788,
-  "avif": "stills/plate-pixels.avif"
+ "cap-pixels": {
+  "src": "stills/cap-pixels.jpg",
+  "width": 1013,
+  "height": 796,
+  "avif": "stills/cap-pixels.avif"
  },
- "plate-dom": {
-  "src": "stills/plate-dom.jpg",
-  "width": 885,
-  "height": 788,
-  "avif": "stills/plate-dom.avif"
+ "cap-dom": {
+  "src": "stills/cap-dom.jpg",
+  "width": 1013,
+  "height": 796,
+  "avif": "stills/cap-dom.avif"
  },
- "plate-a11y": {
-  "src": "stills/plate-a11y.jpg",
-  "width": 885,
-  "height": 788,
-  "avif": "stills/plate-a11y.avif"
+ "cap-a11y": {
+  "src": "stills/cap-a11y.jpg",
+  "width": 1013,
+  "height": 796,
+  "avif": "stills/cap-a11y.avif"
  },
- "plate-perf": {
-  "src": "stills/plate-perf.jpg",
-  "width": 885,
-  "height": 788,
-  "avif": "stills/plate-perf.avif"
+ "cap-perf": {
+  "src": "stills/cap-perf.jpg",
+  "width": 1013,
+  "height": 796,
+  "avif": "stills/cap-perf.avif"
  },
- "disagree": {
-  "src": "stills/disagree.jpg",
-  "width": 885,
-  "height": 788,
-  "avif": "stills/disagree.avif"
+ "cap-disagree": {
+  "src": "stills/cap-disagree.jpg",
+  "width": 1013,
+  "height": 796,
+  "avif": "stills/cap-disagree.avif"
+ },
+ "cap-pinned": {
+  "src": "stills/cap-pinned.jpg",
+  "width": 1013,
+  "height": 796,
+  "avif": "stills/cap-pinned.avif"
  },
  "boundary": {
   "src": "stills/boundary.jpg",
-  "width": 845,
-  "height": 581,
+  "width": 872,
+  "height": 545,
   "avif": "stills/boundary.avif"
  }
 }

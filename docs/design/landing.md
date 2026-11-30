@@ -255,3 +255,49 @@ The renderer pauses when its canvas is off-screen or the tab is hidden. One WebG
 5. Budgets in section 5 pass in CI.
 6. Evidence Mode shows only real findings, or is absent.
 7. No purple, no orb, no gate, no cookie banner.
+
+---
+
+## Revision 2 — "forensic lab, cinematic"
+
+Revision 1 (above) was rejected: the hero was two static screenshots on beige, the capture sequence snapped between flat plates, the DOM and accessibility layers were indistinguishable grey sheets, the payoff was a pile of planes with a few thin orange lines, and the waterfall printed labels over each other. The root cause was the restraint in §3.4 ("matte, paper-like, no bloom, long lens"). That constraint is lifted. Everything below supersedes §2.1, §2.3, §3 and §3.4–3.5 where they disagree; the engineering rules (§4, §5, LAND-003) are unchanged.
+
+### R2.1 Stage and light
+
+- A deep near-black stage (`--night #07090B`, never pure black), cool white key light, a pool of light falling off into haze behind the 3D scenes, film grain at low strength (a 128 px pre-rendered tile on the page, a hash in the 3D composite).
+- Selective bloom only on what matters: the scan line, lit differences, threads, accessibility points. Everything else is matte.
+- Two loud colours, used sparingly: **signal** `#FF4A1C` for unintended changes and regressions, **intended** `#34E39A`. Layer colours are distinct by form *and* hue: DOM = outlined boxes in a blue depth ramp; accessibility = glowing gold points joined by edges; network = solid pale bars on a time axis; pixels = the screenshot itself.
+- Type: Instrument Serif / Geist / Geist Mono (self-hosted). The H1 runs at up to 116 px and dominates the first viewport.
+- Brand: the Yomorai mark (a Y whose right branch appears twice: faint where production has it, signal-orange where the preview moved it) in the header, footer, favicon and apple-touch-icon (`public/brand/`, copied from `brand/`). On load the orange branch slides out of the faint one once (motion only).
+
+### R2.2 Chapters
+
+- **Hero — the scan.** The real production and preview captures of `/checkout`, registered in one frame. A luminous line sweeps continuously (ping-pong, 7 s), follows the pointer on hover, scrubs on touch drag, and is a real `<input type="range">` for the keyboard. Right of the line is production; left of it is the preview darkened, with the diff mask lit in the classification colour of the finding that owns each pixel. As the line passes a changed element its region outline ignites and a tag snaps on with the finding id and a one-line summary derived from the real finding (`▲ F-004 · overlay — “Free delivery on…” covers “Place order”`). Tags are laid out with collision avoidance; a tag with no free spot is not shown. The checkout review was kept as the specimen: it has the most legible unintended change in the fixture set (a promotional banner jumping onto the primary button), an intended change (the footer), and an environmental one (a clock), so all three colours appear on one page.
+  - Performance: the sweep is Web Animations on the compositor (no per-frame script); a 10 Hz timer lights the tags. The scanned side is composed at build time (`scripts/derive.ts` → `evidence/derived/scan-preview.png`), cropped and resized by `createImageBitmap` off the main thread, and drawn 1:1 into canvases so the H1 stays the LCP element.
+- **Capture — take it apart.** The stage is pinned (`position: sticky`) for 250 vh (190 vh on phones) and one timeline is scrubbed by ScrollTrigger (`scrub: 0.25`). Every visual quantity is a continuous function of `p` (`src/scripts/timeline.ts`, `stateAt` in `scene/capture.ts`); the camera follows a Catmull-Rom path through key poses, so nothing holds still and nothing snaps. Over the scroll: the slab turns to three-quarter; a horizontal laser sheet descends and, as it passes each element, the page peels along the depth axis into DOM, accessibility and network layers; production arrives beside the preview and every paired element is joined by a thread; matches fade, differences lift out of their layer, glow and receive legible tags; the layers fold back, leaving the differences pinned as glowing outlines. The caption rail is drawn from the same `p` (each step has a progress hairline) and its buttons scroll to that step's moment. All labels are HTML (≥ 12 px), collision-avoided each frame, with leader lines; the waterfall's labels are per-request HTML tags on the preview's bars, with production's timing in the same tag, so lanes cannot print over each other.
+- **Compare.** The lens refracts (barrel magnification with chromatic fringing at the rim and a specular highlight) and shows production inside; outside, the preview is darkened with the live heat-map at the current tolerance screen-blended over it.
+- **Classify.** The tray chapter opens on the capture's final frame (the preview, darkened, every difference lit and outlined); the pins fly from their regions into their trays, scrubbed by scroll.
+- **Yours.** The account box is titled "Your infrastructure". Blocks are labelled by role (Webhook + API, Review runner, Per-repository state, Browsers, Database, Evidence store, Performance runner, Vision model), with one quiet line under the figure naming the Cloudflare products. GitHub, the sites being reviewed and the model provider sit outside the box; the packet crosses the boundary to reach them. The copy says the same review runs on your own machine with the CLI or self-hosted in your Cloudflare account.
+
+### R2.3 Contrast table (on `--night`)
+
+| Token | Hex | Ratio |
+|---|---|---|
+| bone | `#EAEEF1` | 17.1 |
+| bone-muted | `#9AA5AF` | 7.95 |
+| faint | `#7A8590` | 5.3 |
+| signal | `#FF4A1C` | 5.93 |
+| intended | `#34E39A` | 11.97 |
+| caution | `#F2B33D` | 10.72 |
+| ambient | `#8FA3B8` | 7.69 |
+| dom | `#4D8DFF` | 6.24 |
+| ax | `#F5D98B` | 14.42 |
+| beam | `#BFF4FF` | 16.71 |
+
+### R2.4 Depth
+
+Depth cues are transform/opacity only and run on scroll timelines on the compositor (no scroll handlers, no layout reads): chapters rise over the one before as they enter, chapter headings drift against their content, a receding perspective floor sits under the hero, Compare, Yours and Start, and the hero headline and scan drift apart as the page leaves. The 3D scenes add a fogged floor grid, a soft contact shadow under the stack and a haze that dims the far (production) stack. All of it is off under reduced motion.
+
+### R2.5 Stills
+
+`scripts/render-stills.ts` renders the capture at the start, at each rail step's moment and at the end, plus the boundary, from the live scene on the real GPU. They are the first frame of the stage and the whole of the reduced-motion, no-WebGL and Save-Data path.
