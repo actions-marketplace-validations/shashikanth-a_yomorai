@@ -1,1 +1,10 @@
-export {};
+export * from './compare.ts';
+export { collectMasks, dynamicReason } from './masks.ts';
+export type { MaskCollection, MaskedRegion } from './masks.ts';
+export { compileSelector } from './selector.ts';
+export { structuralSignals } from './structural.ts';
+export type { StructuralDraft, StructuralOptions } from './structural.ts';
+export { diffRasters, rasteriseMask } from './diff.ts';
+export type { PixelDiff, PixelRegion } from './diff.ts';
+export { decodePng, encodePng } from './png.ts';
+export type { Raster } from './png.ts';
