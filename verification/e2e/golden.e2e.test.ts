@@ -181,6 +181,29 @@ describe('golden evaluation of the sample application', () => {
     expect(report.categories.dom).toEqual({ status: 'not_requested' });
   }, 600_000);
 
+  it('[TESTGEN-001, TESTGEN-002, TESTGEN-003] test candidates come only from verified behaviour, type-check and pass against preview', async () => {
+    // An intended change only: the routes are verified, so their scenarios may become tests.
+    const ok = await reviewVariant('intended-visual', { browser, models: { reasoning: fixtureModel('intended-visual') }, only: { routes: ['/products'] }, tests: true });
+    open.push(ok);
+    expect(ok.outcome.status, ok.outcome.reason).toBe('succeeded');
+    const candidates = await ok.engine.store.listTestCandidates({ reviewId: ok.outcome.reviewId });
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(ok.outcome.report!.testCandidates).toBe(candidates.length);
+    for (const c of candidates) {
+      expect(c, c.name + ': ' + c.selfCheck.message).toMatchObject({ state: 'proposed', selfCheck: { status: 'passed' }, route: '/products' });
+      expect(c.code).toContain("from '@playwright/test'");
+      expect(c.evidenceRefs.length).toBeGreaterThan(0);
+      expect(c.preservedBehaviour.length).toBeGreaterThan(0);
+    }
+    expect(candidates.some((c) => /getByRole\(/.test(c.code))).toBe(true);
+
+    // A route with a confirmed regression is not verified: nothing on it becomes a test.
+    const broken = await reviewVariant('functional-regression', { browser, models: { reasoning: fixtureModel('functional-regression') }, only: { routes: ['/products'] }, tests: true });
+    open.push(broken);
+    expect(await broken.engine.store.listTestCandidates({ reviewId: broken.outcome.reviewId })).toEqual([]);
+    expect(broken.outcome.report!.testCandidates).toBe(0);
+  });
+
   it('[MODEL-002, CLASS-011] without any model, deterministic failures are still reported and nothing is called intended', async () => {
     const { report } = await review('functional-regression', { models: false });
     expect(report.findings.some((f) => f.observation.kind === 'broken_modal' && f.classification === 'confirmed_regression')).toBe(true);

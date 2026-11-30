@@ -66,6 +66,8 @@ export async function reviewVariant(
     only?: { categories?: Category[]; routes?: string[]; viewports?: string[] };
     logger?: Logger;
     tracer?: Tracer;
+    /** Generate test candidates from verified scenarios. */
+    tests?: boolean;
   } = {},
 ): Promise<VariantReview> {
   const [production, preview] = await Promise.all([serveVariant('baseline', SHA_BASE), serveVariant(name, SHA_HEAD)]);
@@ -89,6 +91,7 @@ export async function reviewVariant(
     ...(opts.performance !== undefined ? { performance: opts.performance } : {}),
     ...(opts.logger ? { logger: opts.logger } : {}),
     ...(opts.tracer ? { tracer: opts.tracer } : {}),
+    ...(opts.tests ? { tests: true } : {}),
   });
   const deployment = (environment: 'production' | 'preview', s: SampleServer, sha: string) => ({ environment, url: s.url, provider: 'static', deploymentId: environment + '-' + name, sha, source: 'test', readyAt: null });
   const outcome = await engine.review({

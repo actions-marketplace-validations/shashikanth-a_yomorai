@@ -99,13 +99,13 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 ## 14. Classification and reporting
 
 - [x] 14.1 Implement classification proposal via reasoning model and deterministic gate (vocabulary, evidence completeness, intent reference, severity proportionality, evidence gaps, no-claims-without-execution, resolvable explanation references, recorded environmental causes, unexplained-difference rules, double production capture for self-variance) [CLASS-001..011]; verify unit tests per rule and conformance against `classification` model
-- [ ] 14.2 Implement consolidated report model and renderers (JSON, Markdown for GitHub with escaping, HTML summary) [GH-002, GH-003, CLASS-006]; verify snapshot tests and an injection fixture rendering inert
+- [x] 14.2 Implement consolidated report model and renderers (JSON, Markdown for GitHub with escaping, HTML summary) [GH-002, GH-003, CLASS-006]; verify snapshot tests and an injection fixture rendering inert
 - [x] 14.3 Run golden-fixture evaluation: each sample-app variant produces its expected classifications using recorded model responses [CLASS-003, INTENT-001]; verify evaluation passes in CI
 
 ## 15. Test generation
 
-- [ ] 15.1 Implement candidate generation from verified scenarios with stable locators, type-check and self-run against preview [TESTGEN-001..003]; verify failed scenarios yield no candidate and generated code compiles and passes for sample-app
-- [ ] 15.2 Implement approval lifecycle and export (file, patch, PR to new branch only) [TESTGEN-004]; verify a test proving no push to protected/default branch occurs
+- [x] 15.1 Implement candidate generation from verified scenarios with stable locators, type-check and self-run against preview [TESTGEN-001..003]; verify failed scenarios yield no candidate and generated code compiles and passes for sample-app
+- [x] 15.2 Implement approval lifecycle and export (file, patch, PR to new branch only) [TESTGEN-004]; verify a test proving no push to protected/default branch occurs
 
 ## 16. Authentication profiles
 

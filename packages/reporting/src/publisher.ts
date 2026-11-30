@@ -1,0 +1,45 @@
+/**
+ * Publication to GitHub (GH-001, GH-002). The engine calls this only with the
+ * coordinator's permit; this module holds no credentials of its own (GH-003).
+ */
+import type { GitHubPort } from '@yomorai/core';
+import type { Publisher } from '@yomorai/engine';
+import { renderCheck } from './check.ts';
+import { renderComment } from './comment.ts';
+import { reviewLink, type LinkOptions } from './markdown.ts';
+
+export const CHECK_NAME = 'Yomorai';
+/** Marker of the one consolidated comment per pull request. */
+export const COMMENT_MARKER = 'review';
+export const checkExternalId = (reviewId: string): string => 'yomorai:' + reviewId;
+
+export interface PublisherOptions {
+  /** Base URL of the dashboard; evidence links are added when it is set. */
+  dashboardUrl?: string | null;
+  /** Overrides how a review's dashboard URL is built. */
+  reviewUrlFor?: (reviewId: string) => string | null;
+  checkName?: string;
+}
+
+/** A `Publisher` that upserts the check run on the reviewed SHA and the single comment on the pull request. */
+export function publisher(github: GitHubPort, opts: PublisherOptions = {}): Publisher {
+  return async ({ report, reviewId, target, partial }) => {
+    const links: LinkOptions = { dashboardUrl: opts.dashboardUrl ?? null, reviewUrl: opts.reviewUrlFor?.(reviewId) ?? null };
+    const check = renderCheck(report, { state: 'succeeded', partial }, links);
+    const detailsUrl = reviewLink(reviewId, links);
+    await github.upsertCheckRun({
+      repository: target.repository,
+      headSha: target.headSha,
+      name: opts.checkName ?? CHECK_NAME,
+      externalId: checkExternalId(reviewId),
+      status: check.status,
+      ...(check.conclusion ? { conclusion: check.conclusion } : {}),
+      title: check.title,
+      summary: check.summary,
+      ...(check.text === undefined ? {} : { text: check.text }),
+      ...(check.actions ? { actions: check.actions } : {}),
+      ...(detailsUrl ? { detailsUrl } : {}),
+    });
+    await github.upsertComment(target.repository, target.prNumber, COMMENT_MARKER, renderComment(partial && !report.partial ? { ...report, partial: true } : report, links));
+  };
+}

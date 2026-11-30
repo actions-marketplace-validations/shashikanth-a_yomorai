@@ -658,7 +658,13 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
     let testCandidates = 0;
     if (!deps.generateTests) await skipStage(host, reviewId, 'generate_tests', 'no test generator is configured');
     else {
-      const s10 = await runStage<{ count: number }>(host, reviewId, 'generate_tests', async () => ({ count: await deps.generateTests!({ input, runs, deployments: d }) }));
+      const s10 = await runStage<{ count: number }>(host, reviewId, 'generate_tests', async () => {
+        // TESTGEN-001: a test preserves verified behaviour. A route with a difference that is not
+        // intended or environmental is not verified, so nothing on it becomes a test candidate.
+        const unsettled = new Set(findings.filter((f) => f.classification !== 'intended_change' && f.classification !== 'environmental_difference').map((f) => f.route + '|' + f.viewport));
+        const eligible = runs.filter((r) => r.preview && r.production && !unsettled.has(r.scenario.route + '|' + r.scenario.viewport));
+        return { count: await deps.generateTests!({ input, runs: eligible, deployments: d }) };
+      });
       if (s10.status !== 'succeeded') return finish(s10);
       testCandidates = s10.value.count;
     }

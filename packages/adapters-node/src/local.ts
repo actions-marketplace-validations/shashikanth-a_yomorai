@@ -9,6 +9,8 @@ import { runReview, type AuthResolver, type EngineCoordinator, type EngineDeps, 
 import type { Deployment, PullRequestInfo, RepoConfig, Category } from '@yomorai/schemas';
 import { MemoryBlobStore, SqlMetadataStore } from '@yomorai/storage';
 import { noopLogger, type Logger, type Tracer } from '@yomorai/telemetry';
+import { createTestGenerator } from '@yomorai/testgen';
+import { typecheckCandidate } from '../../testgen/src/node.ts';
 import { localChromiumProvider } from './browser.ts';
 import { FileBlobStore, nodeSqliteDriver } from './storage/index.ts';
 
@@ -39,6 +41,8 @@ export interface LocalEngineOptions {
   /** Who is running the review; recorded as the approver of local reviews. */
   actor?: string;
   generateTests?: EngineDeps['generateTests'];
+  /** Generate Playwright test candidates from verified scenarios (TESTGEN-001..003). */
+  tests?: boolean;
 }
 
 export interface LocalReviewRequest {
@@ -125,7 +129,7 @@ export async function createLocalEngine(o: LocalEngineOptions): Promise<LocalEng
     ...(o.tracer ? { tracer: o.tracer } : {}),
     installationId: 'local',
     secretValues: o.secretValues ?? [],
-    ...(o.generateTests ? { generateTests: o.generateTests } : {}),
+    ...(o.generateTests ? { generateTests: o.generateTests } : o.tests ? { generateTests: createTestGenerator({ store, blobs, browser, ids, clock, typecheck: (code) => typecheckCandidate(code) }) } : {}),
   };
 
   let seq = 0;
