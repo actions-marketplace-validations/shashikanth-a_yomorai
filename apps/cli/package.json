@@ -1,0 +1,14 @@
+{
+  "name": "@yomorai/cli",
+  "version": "0.0.1",
+  "description": "Command-line interface to the review engine",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {},
+  "dependencies": {},
+  "devDependencies": {},
+  "bin": {
+    "yomorai": "./src/bin.ts"
+  }
+}

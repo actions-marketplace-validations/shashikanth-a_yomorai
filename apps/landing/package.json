@@ -1,0 +1,19 @@
+{
+  "name": "@yomorai/landing",
+  "version": "0.0.1",
+  "description": "Public landing site",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {},
+  "dependencies": {
+    "@astrojs/preact": "^6.1.6",
+    "astro": "^7.4.13",
+    "gsap": "^3.15.1",
+    "preact": "^11.2.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0"
+  }
+}

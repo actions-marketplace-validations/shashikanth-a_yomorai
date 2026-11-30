@@ -1,0 +1,14 @@
+{
+  "name": "@yomorai/mcp",
+  "version": "0.0.1",
+  "description": "Model Context Protocol server exposing reviews to coding agents",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {},
+  "dependencies": {},
+  "devDependencies": {},
+  "bin": {
+    "yomorai-mcp": "./src/bin.ts"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@yomorai/api",
+  "version": "0.0.1",
+  "description": "The HTTP API, shared by the Worker and the local server",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

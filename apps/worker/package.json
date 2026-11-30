@@ -1,0 +1,13 @@
+{
+  "name": "@yomorai/worker",
+  "version": "0.0.1",
+  "description": "Cloudflare Worker: webhooks, API, per-repository agent and review workflow",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {},
+  "dependencies": {
+    "@cloudflare/playwright": "^1.4.0",
+    "agents": "^0.34.1"
+  }
+}

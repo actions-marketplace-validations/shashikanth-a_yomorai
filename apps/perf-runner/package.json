@@ -1,0 +1,11 @@
+{
+  "name": "@yomorai/perf-runner",
+  "version": "0.0.1",
+  "description": "Lighthouse performance runner",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {},
+  "dependencies": {},
+  "devDependencies": {}
+}

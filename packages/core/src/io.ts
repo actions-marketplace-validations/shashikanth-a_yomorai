@@ -247,6 +247,8 @@ export interface ExecutionResult {
   firstGuardedStep: number | null;
   authChallenge: 'captcha' | 'mfa' | null;
   browserSeconds: number;
+  /** Present only when `captureStorageState` was requested. Never stored as evidence. */
+  storageState?: unknown;
 }
 
 export interface ExecutionRequest {
@@ -271,6 +273,8 @@ export interface ExecutionRequest {
   guardPreview?: { productionOrigin: string; safeRequests: RepoConfig['environments'][Environment]['safeRequests'] };
   /** Capture a checkpoint named `pre-step-<i>` before executing each of these step indexes. */
   checkpointBefore?: number[];
+  /** Return the context's cookies and storage after the last step (used by login flows, AUTH-001). */
+  captureStorageState?: boolean;
   /** Run the accessibility audit and focus-order walk at checkpoints. */
   audits?: { axe: boolean; focusOrder: boolean };
   signal?: AbortSignal;

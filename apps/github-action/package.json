@@ -1,0 +1,11 @@
+{
+  "name": "@yomorai/github-action",
+  "version": "0.0.1",
+  "description": "GitHub Action that forwards review requests or runs a local-mode review",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {},
+  "dependencies": {},
+  "devDependencies": {}
+}

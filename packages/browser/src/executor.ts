@@ -320,6 +320,7 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
       currentStep = null;
       if (stoppedBefore === null) await capture('final', steps.length - 1, true);
       resources = { entries: await inPage(page, collectResources).catch(() => []) };
+      const storageState = req.captureStorageState ? await context.storageState() : undefined;
 
       return {
         executionId: req.executionId,
@@ -337,6 +338,7 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
         firstGuardedStep,
         authChallenge,
         browserSeconds: Math.max(0, (now() - startedMs) / 1000),
+        ...(storageState ? { storageState } : {}),
       };
     } finally {
       // BROWSER-006: destroyed on success, failure and cancellation alike.
