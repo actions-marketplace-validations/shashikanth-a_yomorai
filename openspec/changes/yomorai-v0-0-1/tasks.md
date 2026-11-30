@@ -122,13 +122,13 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 ## 18. CLI
 
 - [ ] 18.1 Implement `init` (GitHub App manifest flow, wrangler provisioning, secrets, migrations, deploy), `connect`, `doctor` [DEPLOYOPS-002, MODEL-002, CLI-001]; verify `doctor` reports each check and `init --dry-run` lists all provisioning steps
-- [ ] 18.2 Implement `review`, `status`, `findings`, `evidence export`, `tests generate`, `approve`, `audit verify` with `--json`, categories/routes/viewports filters, remote mode and exit codes [CLI-001..004]; verify CLI e2e against local sample-app variants including exit codes 0/1/2/3
-- [ ] 18.3 Engine parity test: CLI vs Worker harness on the parity fixture produce equal findings [CLI-005]; verify test passes
+- [x] 18.2 Implement `review`, `status`, `findings`, `evidence export`, `tests generate`, `approve`, `audit verify` with `--json`, categories/routes/viewports filters, remote mode and exit codes [CLI-001..004]; verify CLI e2e against local sample-app variants including exit codes 0/1/2/3
+- [x] 18.3 Engine parity test: CLI vs Worker harness on the parity fixture produce equal findings [CLI-005]; verify test passes
 
 ## 19. MCP server
 
-- [ ] 19.1 Implement MCP tools with schemas, structured errors and authorization/budget enforcement [MCP-001, MCP-003, MCP-004]; verify MCP client integration tests for listing, each tool and each error code
-- [ ] 19.2 Implement `verify_change` agent loop flow [MCP-002]; verify test where regression fixture is reported then absent after applying the fix patch
+- [x] 19.1 Implement MCP tools with schemas, structured errors and authorization/budget enforcement [MCP-001, MCP-003, MCP-004]; verify MCP client integration tests for listing, each tool and each error code
+- [x] 19.2 Implement `verify_change` agent loop flow [MCP-002]; verify test where regression fixture is reported then absent after applying the fix patch
 
 ## 20. GitHub Action
 

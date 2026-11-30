@@ -1,0 +1,149 @@
+import { existsSync } from 'node:fs';
+import type { Command } from 'commander';
+import { probeRole, providerForRole } from '@yomorai/ai';
+import type { RepoConfig } from '@yomorai/schemas';
+import { CliExit, EXIT, errorMessage } from '../io.ts';
+import { envSecrets } from '../local.ts';
+import { loadLighthouse } from '../optional.ts';
+import { abs, findConfigFile, readConfigFile, readProject } from '../project.ts';
+import { RemoteClient } from '../remote.ts';
+import { capturingRunner } from '../system.ts';
+import type { Ctx } from './context.ts';
+
+export interface Check {
+  name: string;
+  status: 'pass' | 'warn' | 'fail';
+  reason: string;
+  optional?: true;
+}
+
+const MIN_NODE = [22, 5];
+const keyName = (role: NonNullable<RepoConfig['models']['visual']>): string =>
+  role.apiKeySecret ?? (role.provider === 'deepseek' ? 'DEEPSEEK_API_KEY' : role.provider === 'workers-ai' ? 'CLOUDFLARE_API_TOKEN' : 'MODEL_API_KEY');
+
+export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string }): Promise<Check[]> {
+  const { io } = ctx;
+  const checks: Check[] = [];
+  const add = (name: string, status: Check['status'], reason: string, optional = false) => void checks.push({ name, status, reason, ...(optional ? { optional: true as const } : {}) });
+
+  // Node: the local store uses the built-in SQLite module.
+  const [major = 0, minor = 0] = process.versions.node.split('.').map(Number);
+  const nodeOk = major > MIN_NODE[0]! || (major === MIN_NODE[0] && minor >= MIN_NODE[1]!);
+  add('node', nodeOk ? 'pass' : 'fail', 'Node ' + process.versions.node + (nodeOk ? '' : ' is too old: ' + MIN_NODE.join('.') + ' or newer is needed for the built-in SQLite module'));
+
+  let config: RepoConfig | null = null;
+  try {
+    const path = findConfigFile(io, flags.config);
+    if (!path) add('config', 'warn', 'no configuration file found in ' + io.cwd + '; run `yomorai init`');
+    else {
+      const loaded = await readConfigFile(path);
+      config = loaded.config;
+      const placeholder = [...config.environments.production.origins, ...config.environments.preview.origins].some((o) => o.endsWith('.example.com'));
+      add('config', placeholder ? 'warn' : 'pass', path + ' is valid (version ' + loaded.version + ')' + (placeholder ? ' but still has placeholder origins (example.com); edit them' : ''));
+    }
+  } catch (error) {
+    add('config', 'fail', errorMessage(error));
+  }
+
+  try {
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch({ headless: true });
+    const version = browser.version();
+    await browser.close();
+    add('chromium', 'pass', 'Chromium ' + version + ' launches');
+  } catch (error) {
+    add('chromium', 'fail', 'Chromium did not launch (' + errorMessage(error).split('\n')[0] + '); run `npx playwright install chromium`');
+  }
+
+  const lighthouse = await loadLighthouse();
+  add('lighthouse', lighthouse.provider ? 'pass' : 'warn', lighthouse.provider ? 'performance measurement is available (' + lighthouse.detail + ')' : lighthouse.detail + '; performance will be reported as skipped');
+
+  // MODEL-002: a configured model that cannot be used is a failure. Nothing is substituted.
+  for (const name of ['visual', 'reasoning'] as const) {
+    const role = config?.models[name];
+    if (!role) {
+      add('model:' + name, config ? 'warn' : 'warn', config ? 'no ' + name + ' model is configured; ' + (name === 'visual' ? 'visual differences are reported without a description' : 'findings rest on deterministic analysis only') : 'not checked: no valid configuration');
+      continue;
+    }
+    const label = role.provider + ' model "' + role.model + '"';
+    if (!io.env[keyName(role)]) {
+      add('model:' + name, 'fail', label + ' cannot be reached: ' + keyName(role) + ' is not set');
+      continue;
+    }
+    try {
+      const provider = await providerForRole(role, { secrets: envSecrets(io.env), fetch: io.fetch, ...(io.env.CLOUDFLARE_ACCOUNT_ID ? { cloudflareAccountId: io.env.CLOUDFLARE_ACCOUNT_ID } : {}) });
+      const caps = await probeRole(provider, name);
+      if (caps.ok) add('model:' + name, 'pass', label + ' is available' + (name === 'visual' ? ' and accepts images' : '') + ' and returns JSON');
+      else {
+        const why = !caps.reachable ? 'the provider is not reachable' : !caps.modelFound ? 'the model is not available from the provider' : name === 'visual' && !caps.imageInput ? 'the model does not accept image input' : 'the model does not return JSON';
+        add('model:' + name, 'fail', label + ' is unusable: ' + why + (caps.detail ? ' (' + caps.detail + ')' : ''));
+      }
+    } catch (error) {
+      add('model:' + name, 'fail', label + ' is unusable: ' + errorMessage(error));
+    }
+  }
+
+  // Trace destination, when one is configured.
+  const traceUrl = io.env.LANGFUSE_PUBLIC_KEY && io.env.LANGFUSE_SECRET_KEY ? (io.env.LANGFUSE_BASE_URL ?? io.env.LANGFUSE_HOST ?? 'https://cloud.langfuse.com') : io.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
+  if (!traceUrl) add('tracing', 'pass', 'no trace destination is configured; tracing is off');
+  else {
+    let origin = traceUrl;
+    try {
+      origin = new URL(traceUrl).origin;
+      const res = await io.fetch(origin, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+      await res.body?.cancel().catch(() => {});
+      add('tracing', 'pass', origin + ' is reachable (HTTP ' + res.status + ')');
+    } catch (error) {
+      add('tracing', 'fail', 'the trace destination ' + origin + ' is not reachable (' + (error instanceof Error ? error.name : 'error') + ')');
+    }
+  }
+
+  // Remote deployment health and schema status, when one is linked.
+  let url: string | undefined;
+  try {
+    url = flags.url ?? io.env.YOMORAI_URL ?? readProject(io).url;
+  } catch (error) {
+    add('deployment', 'fail', errorMessage(error));
+  }
+  if (!url) {
+    if (!checks.some((c) => c.name === 'deployment')) add('deployment', 'pass', 'no deployment is linked; reviews run locally');
+  } else {
+    try {
+      const health = await new RemoteClient({ baseUrl: url, token: null, fetch: io.fetch }).health();
+      if (!health.ok) add('deployment', 'fail', url + ' reports that it is not healthy');
+      else if (!health.schema?.upToDate) add('deployment', 'fail', url + ' has a database schema at version ' + health.schema?.current + ' but needs ' + health.schema?.expected + '; apply migrations');
+      else add('deployment', 'pass', url + ' is healthy; schema version ' + health.schema.current + ' is up to date');
+    } catch (error) {
+      add('deployment', 'fail', url + ': ' + errorMessage(error));
+    }
+  }
+
+  // Contributors only: the formal models need Java and the TLA+ tools.
+  const run = io.run ?? capturingRunner(io);
+  const java = await run('java', ['-version'], { cwd: io.cwd }).catch(() => ({ code: 127, stdout: '', stderr: '' }));
+  add('java', java.code === 0 ? 'pass' : 'warn', java.code === 0 ? 'Java is installed (' + ((java.stderr || java.stdout).split('\n')[0] ?? '').trim() + ')' : 'Java was not found; it is needed only to run the formal models (pnpm tlc)', true);
+  const jar = io.env.TLA_TOOLS_JAR ?? abs(io, 'formal/.tools/tla2tools.jar');
+  add('tla-tools', existsSync(jar) ? 'pass' : 'warn', existsSync(jar) ? 'TLA+ tools found at ' + jar : 'TLA+ tools not found at ' + jar + '; `pnpm tlc` downloads them. Needed only by contributors', true);
+  return checks;
+}
+
+export function registerDoctor(program: Command, ctx: Ctx): void {
+  program
+    .command('doctor')
+    .description('Check that this machine and the linked deployment can run reviews')
+    .option('--config <path>', 'configuration file')
+    .option('--url <deployment>', 'deployment to check (default: YOMORAI_URL or the linked project)')
+    .option('--json', 'machine-readable output')
+    .addHelpText('after', '\nExits 0 only when no check failed. Warnings do not fail.')
+    .action(async (flags: { config?: string; url?: string; json?: boolean }) => {
+      const checks = await runChecks(ctx, flags);
+      const failed = checks.filter((c) => c.status === 'fail');
+      if (flags.json) ctx.out.json({ ok: failed.length === 0, checks });
+      else {
+        for (const c of checks) ctx.out.out((c.status === 'pass' ? 'PASS' : c.status === 'warn' ? 'WARN' : 'FAIL') + '  ' + c.name.padEnd(16) + c.reason + (c.optional ? ' [optional]' : ''));
+        ctx.out.out('');
+        ctx.out.out(failed.length ? failed.length + ' check(s) failed.' : 'No check failed.');
+      }
+      if (failed.length) throw new CliExit(EXIT.findings);
+    });
+}

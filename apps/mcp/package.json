@@ -5,7 +5,9 @@
   "license": "MIT",
   "private": true,
   "type": "module",
-  "scripts": {},
+  "scripts": {
+    "start": "tsx src/bin.ts"
+  },
   "dependencies": {},
   "devDependencies": {},
   "bin": {
