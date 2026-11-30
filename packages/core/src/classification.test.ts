@@ -86,9 +86,10 @@ describe('classification gate', () => {
     expect(strong.severity).toBe('high');
   });
 
-  it('[CLASS-005] a model can move the deterministic severity by at most one step', () => {
+  it('[CLASS-005] a model can raise the deterministic severity by one step and can never lower it', () => {
     expect(gate({ severityHint: 'low' }, proposal({ severity: 'critical', confidence: 0.95 })).severity).toBe('medium');
-    expect(gate({ severityHint: 'high', deterministicFailure: true }, proposal({ classification: 'confirmed_regression', severity: 'info', confidence: 0.95 })).severity).toBe('medium');
+    expect(gate({ severityHint: 'high', deterministicFailure: true }, proposal({ classification: 'confirmed_regression', severity: 'info', confidence: 0.95 })).severity).toBe('high');
+    expect(gate({ severityHint: 'high' }, proposal({ classification: 'unintended_change', severity: 'low', confidence: 0.95 })).severity).toBe('high');
   });
 
   it('[CLASS-008] discards a proposal that cites evidence the review does not have', () => {

@@ -60,8 +60,8 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 ## 8. AI model adapters
 
 - [ ] 8.1 Implement `visual` adapter for Workers AI Gemma (verified image payload) and OpenAI-compatible adapter; `reasoning` adapter for DeepSeek with JSON mode; capability probe used by `doctor` [MODEL-001, MODEL-002]; verify contract tests against recorded responses and a live smoke test script gated on API keys
-- [ ] 8.2 Implement allowlisted evidence projection, redactor (secret regexes + configured values, block on hit) and retention policy handling, and delimited-data framing of all PR and page-derived content [MODEL-004, MODEL-005, MODEL-006]; verify adversarial tests with tokens in URLs, headers, DOM text and storage state never reach the prompt
-- [ ] 8.3 Implement schema-validated parsing with bounded retry and `invalid_model_output` [MODEL-003, VISUAL-004]; verify malformed and verdict-bearing outputs are handled per spec
+- [x] 8.2 Implement allowlisted evidence projection, redactor (secret regexes + configured values, block on hit) and retention policy handling, and delimited-data framing of all PR and page-derived content [MODEL-004, MODEL-005, MODEL-006]; verify adversarial tests with tokens in URLs, headers, DOM text and storage state never reach the prompt
+- [x] 8.3 Implement schema-validated parsing with bounded retry and `invalid_model_output` [MODEL-003, VISUAL-004]; verify malformed and verdict-bearing outputs are handled per spec
 
 ## 9. Browser execution and performance providers
 

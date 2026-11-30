@@ -37,6 +37,10 @@ ID CLASS-004 (critical). Absence of evidence (failed capture, skipped scenario, 
 ### Requirement: Severity-proportional evidence
 ID CLASS-005. Findings of severity `critical` or `high` SHALL require evidence completeness of at least the configured threshold (default 0.9) and confidence of at least 0.7; otherwise severity SHALL be lowered to `medium` with the reason recorded.
 
+#### Scenario: Model tries to lower a severity
+- **WHEN** a model proposes severity `info` for a deterministic failure whose analysis rated it `high`
+- **THEN** the finding keeps severity `high`; a model can raise the deterministic severity by one step and never lower it
+
 #### Scenario: Weak critical finding
 - **WHEN** a finding is rated critical with evidence completeness 0.5
 - **THEN** its severity is lowered to medium and the reason is shown

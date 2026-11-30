@@ -12,7 +12,8 @@ import {
  * exactly two ways: by citing an intent item that deterministic checks accept
  * (-> intended_change), and by declining to judge (-> inconclusive). It can
  * never produce a confirmed regression, an environmental difference or a
- * high severity that the recorded evidence does not support.
+ * high severity that the recorded evidence does not support, and it can
+ * never lower a severity.
  */
 
 export interface GateInput {
@@ -60,12 +61,16 @@ function acceptedIntentRef(proposal: ClassificationProposal, o: Observation, int
   return { ok: true, id: item.id };
 }
 
+/**
+ * A model may raise the deterministic severity by one step and may never lower
+ * it. Otherwise text injected into a pull request or a page could talk a
+ * regression down below the failing threshold.
+ */
 const capSeverity = (hint: Severity, proposed: Severity | null): Severity => {
   if (!proposed) return hint;
-  // A model may adjust the deterministic severity by at most one step either way.
   const h = SEVERITY_ORDER.indexOf(hint);
   const p = SEVERITY_ORDER.indexOf(proposed);
-  return SEVERITY_ORDER[Math.max(0, Math.min(SEVERITY_ORDER.length - 1, Math.max(h - 1, Math.min(h + 1, p))))]!;
+  return SEVERITY_ORDER[Math.max(h, Math.min(h + 1, p))]!;
 };
 
 export function decide(input: GateInput): GateDecision {
