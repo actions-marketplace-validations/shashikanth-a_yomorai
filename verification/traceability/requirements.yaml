@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 145
+count: 146
 critical: 57
 requirements:
   - id: AUDIT-001
@@ -2084,6 +2084,25 @@ requirements:
         ref: "[LIFE-011]"
     tasks:
       - "6.4"
+      - "17.1"
+  - id: LIFE-012
+    title: Optional trace export
+    capability: review-lifecycle
+    critical: false
+    statement: "When the operator configures a trace destination (Langfuse or any OTLP endpoint), each review SHALL be exported as one trace: the review as the root observation, each stage as a child span, and browser executions, gate decisions and model generations (with model, token usage and cost) nested under the stage that ran them. Exported content SHALL pass through secret redaction and the model I/O retention policy. With no destination configured nothing SHALL be exported, and an export failure SHALL NOT fail a review."
+    spec: openspec/changes/yomorai-v0-0-1/specs/review-lifecycle/spec.md
+    acceptance:
+      - Review trace in Langfuse
+      - No destination
+      - Destination unavailable
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LIFE-012]"
+    tasks:
+      - "6.6"
       - "17.1"
   - id: RUNTIME-001
     title: Runtime evidence collection

@@ -159,6 +159,9 @@ Assets: GitHub App key, model keys, test credentials/storage state, evidence, au
 14. *§22 ordering* → threat model, initial TLA+ models, registry, milestones and design specifications are produced before any product code (task group 1, VERIFY-008).
 15. *"Maintainer"* has no `maintain` role on user-owned repositories → explicit defaults per repository type (AUTHZ-004).
 
+### D19. Observability and tracing
+Structured logs and metrics are always on and stay inside the deployment (LIFE-011). Trace export is opt-in (LIFE-012): `packages/telemetry` builds one trace per review and exports spans as OTLP/HTTP JSON using plain `fetch`, so the same code runs in Workers and Node with no SDK. Attribute names follow the Langfuse mapping (`langfuse.observation.type`, `…input`, `…output`, `…usage_details`, `langfuse.session.id`), so a Langfuse project renders a review as an agent trace: root `agent` observation → `stage:<name>` spans → `tool` observations for browser executions and Lighthouse runs, `guardrail` observations for gate decisions, `generation` observations for model calls with model, token usage and cost. The session is `owner/repo#pr`, grouping every review of one pull request. Because stages run in separate durable invocations, the root span ID is derived from the trace ID, so each stage attaches to the same root without shared memory. Configuration is by secrets: `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`, or a generic `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` with headers. Everything exported is redacted first and prompt/response bodies are included only when the model I/O retention policy is `full`. This is a customer-configured destination and therefore consistent with DEPLOYOPS-001; it is listed among allowed egress.
+
 ### D17. Data model
 Identifiers are ULIDs unless stated. All tables carry `created_at`; mutable tables carry `updated_at`. One migration set serves D1 and SQLite (D7).
 
