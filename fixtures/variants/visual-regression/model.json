@@ -1,0 +1,65 @@
+{
+  "note": "Authored responses in the shape a reasoning model returns. They are not recordings of a live model: no model credentials were available when these fixtures were written. They let the pipeline and the classification gate be exercised deterministically in CI.",
+  "intent": {
+    "summary": "The footer gets more vertical padding.",
+    "items": [
+      {
+        "kind": "expected_visual_change",
+        "statement": "Footer vertical padding increases from 24px to 32px",
+        "basis": "description",
+        "routes": [],
+        "components": [],
+        "categories": [
+          "visual"
+        ]
+      },
+      {
+        "kind": "must_remain_unchanged",
+        "statement": "Nothing else on the page changes",
+        "basis": "description",
+        "routes": [],
+        "components": [],
+        "categories": []
+      }
+    ],
+    "uncertainty": {
+      "level": "low",
+      "reasons": [],
+      "openQuestions": []
+    },
+    "speculativeRoutes": []
+  },
+  "classify": [
+    {
+      "match": {
+        "category": "visual",
+        "summaryIncludes": "footer"
+      },
+      "classification": "intended_change",
+      "intent": "Footer vertical padding",
+      "severity": "low",
+      "confidence": 0.85,
+      "explanation": "The footer padding change is the stated purpose of the pull request."
+    },
+    {
+      "match": {
+        "category": "visual",
+        "kinds": [
+          "document_size_change"
+        ]
+      },
+      "classification": "intended_change",
+      "intent": "Footer vertical padding",
+      "severity": "low",
+      "confidence": 0.7,
+      "explanation": "A taller footer makes the page taller."
+    },
+    {
+      "match": {},
+      "classification": "unintended_change",
+      "severity": "medium",
+      "confidence": 0.8,
+      "explanation": "The pull request says only the footer padding changes; this difference is elsewhere."
+    }
+  ]
+}

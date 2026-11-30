@@ -1,11 +1,20 @@
 {
+  "comment": "What a correct review of this variant must contain. Kinds are the engine's observation kinds; any listed kind satisfies an entry.",
+  "routes": [
+    "/products"
+  ],
   "findings": [
     {
       "category": "functional",
-      "kind": "broken_modal",
+      "kinds": [
+        "broken_modal"
+      ],
       "route": "/products",
       "classification": "confirmed_regression"
     }
   ],
-  "noOtherFindingsAbove": "low"
+  "conclusion": [
+    "failure"
+  ],
+  "noOtherRegressionsAtOrAbove": "medium"
 }

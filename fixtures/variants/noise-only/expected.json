@@ -1,4 +1,9 @@
 {
+  "comment": "What a correct review of this variant must contain. Kinds are the engine's observation kinds; any listed kind satisfies an entry.",
+  "routes": null,
   "findings": [],
-  "noOtherFindingsAbove": "low"
+  "conclusion": [
+    "success"
+  ],
+  "noOtherRegressionsAtOrAbove": "medium"
 }

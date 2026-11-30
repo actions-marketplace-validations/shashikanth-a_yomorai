@@ -90,11 +90,11 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 
 ## 13. Deterministic analyses
 
-- [ ] 13.1 Implement visual diff (pixelmatch tiles, masks, dynamic detectors, geometry/style diffs, region output) [VISUAL-001..003]; verify against sample-app intended-change and regression fixtures and the noise-only fixture producing no difference
+- [x] 13.1 Implement visual diff (pixelmatch tiles, masks, dynamic detectors, geometry/style diffs, region output) [VISUAL-001..003]; verify against sample-app intended-change and regression fixtures and the noise-only fixture producing no difference
 - [x] 13.2 Implement visual description via `visual` model with evidence-reference resolution [VISUAL-004, VISUAL-005]; verify hallucinated-reference fixture is rejected
-- [ ] 13.3 Implement DOM and AX-tree diff, focus-order diff and axe-core new/resolved/persisting classification with raw results stored [DOM-001..004]; verify accessibility-regression fixture yields `broken_accessible_name` and new `color-contrast`
+- [x] 13.3 Implement DOM and AX-tree diff, focus-order diff and axe-core new/resolved/persisting classification with raw results stored [DOM-001..004]; verify accessibility-regression fixture yields `broken_accessible_name` and new `color-contrast`
 - [ ] 13.4 Implement performance comparison (medians, spread-aware thresholds, incomparable handling) [PERF-003, PERF-004]; verify noisy, missing and regression fixtures
-- [ ] 13.5 Implement runtime normalization, introduced/resolved detection and explicit ignore rules with counts [RUNTIME-001..003]; verify runtime-error fixture and suppression test
+- [x] 13.5 Implement runtime normalization, introduced/resolved detection and explicit ignore rules with counts [RUNTIME-001..003]; verify runtime-error fixture and suppression test
 
 ## 14. Classification and reporting
 

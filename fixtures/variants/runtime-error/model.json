@@ -1,0 +1,45 @@
+{
+  "note": "Authored responses in the shape a reasoning model returns. They are not recordings of a live model: no model credentials were available when these fixtures were written. They let the pipeline and the classification gate be exercised deterministically in CI.",
+  "intent": {
+    "summary": "First step towards a recently-viewed strip on the products page.",
+    "items": [
+      {
+        "kind": "expected_functional_change",
+        "statement": "The products page shows the most recently viewed product name above the grid when there is one",
+        "basis": "description",
+        "routes": [
+          "/products"
+        ],
+        "components": [],
+        "categories": [
+          "functional",
+          "dom"
+        ]
+      }
+    ],
+    "uncertainty": {
+      "level": "low",
+      "reasons": [],
+      "openQuestions": []
+    },
+    "speculativeRoutes": []
+  },
+  "classify": [
+    {
+      "match": {
+        "category": "runtime"
+      },
+      "classification": "confirmed_regression",
+      "severity": "high",
+      "confidence": 0.9,
+      "explanation": "A new error appears in preview only."
+    },
+    {
+      "match": {},
+      "classification": "inconclusive",
+      "severity": "low",
+      "confidence": 0.4,
+      "explanation": "Not enough information."
+    }
+  ]
+}

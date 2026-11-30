@@ -1,0 +1,47 @@
+{
+  "note": "Authored responses in the shape a reasoning model returns. They are not recordings of a live model: no model credentials were available when these fixtures were written. They let the pipeline and the classification gate be exercised deterministically in CI.",
+  "intent": {
+    "summary": "Buttons become pill-shaped through the --radius-button token.",
+    "items": [
+      {
+        "kind": "expected_visual_change",
+        "statement": "Buttons and button-styled links become pill-shaped (border radius 4px to 999px)",
+        "basis": "description",
+        "routes": [],
+        "components": [],
+        "categories": [
+          "visual"
+        ]
+      }
+    ],
+    "uncertainty": {
+      "level": "low",
+      "reasons": [],
+      "openQuestions": []
+    },
+    "speculativeRoutes": []
+  },
+  "classify": [
+    {
+      "match": {
+        "category": "visual",
+        "kinds": [
+          "border_radius_change",
+          "pixel_change"
+        ]
+      },
+      "classification": "intended_change",
+      "intent": "pill-shaped",
+      "severity": "low",
+      "confidence": 0.9,
+      "explanation": "The border radius change is what the pull request describes."
+    },
+    {
+      "match": {},
+      "classification": "unintended_change",
+      "severity": "low",
+      "confidence": 0.6,
+      "explanation": "The pull request does not describe this difference."
+    }
+  ]
+}

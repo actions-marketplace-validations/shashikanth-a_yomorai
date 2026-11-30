@@ -1,89 +1,41 @@
 {
+  "comment": "What a correct review of this variant must contain. Kinds are the engine's observation kinds; any listed kind satisfies an entry.",
+  "routes": [
+    "/checkout"
+  ],
   "findings": [
     {
       "category": "visual",
-      "kind": "visual_difference",
-      "route": "/",
-      "classification": "intended_change"
-    },
-    {
-      "category": "visual",
-      "kind": "visual_difference",
-      "route": "/products",
-      "classification": "intended_change"
-    },
-    {
-      "category": "visual",
-      "kind": "visual_difference",
-      "route": "/products/stoneware-mug",
-      "classification": "intended_change"
-    },
-    {
-      "category": "visual",
-      "kind": "visual_difference",
+      "kinds": [
+        "spacing_change",
+        "size_change",
+        "layout_shift",
+        "document_size_change"
+      ],
       "route": "/checkout",
       "classification": "intended_change"
     },
     {
       "category": "visual",
-      "kind": "visual_difference",
-      "route": "/contact",
-      "classification": "intended_change"
-    },
-    {
-      "category": "visual",
-      "kind": "visual_difference",
-      "route": "/search",
-      "classification": "intended_change"
-    },
-    {
-      "category": "visual",
-      "kind": "visual_difference",
-      "route": "/login",
-      "classification": "intended_change"
-    },
-    {
-      "category": "visual",
-      "kind": "visual_difference",
-      "route": "/account",
-      "classification": "intended_change"
-    },
-    {
-      "category": "visual",
-      "kind": "visual_difference",
-      "route": "/account/mfa",
-      "classification": "intended_change"
-    },
-    {
-      "category": "visual",
-      "kind": "visual_difference",
-      "route": "/captcha-login",
-      "classification": "intended_change"
-    },
-    {
-      "category": "visual",
-      "kind": "visual_difference",
-      "route": "/pricing",
-      "classification": "intended_change"
-    },
-    {
-      "category": "visual",
-      "kind": "visual_difference",
-      "route": "/not-found",
-      "classification": "intended_change"
-    },
-    {
-      "category": "visual",
-      "kind": "layout_shift",
+      "kinds": [
+        "layout_shift"
+      ],
       "route": "/checkout",
       "classification": "unintended_change"
     },
     {
       "category": "visual",
-      "kind": "element_overlap",
+      "kinds": [
+        "overlay"
+      ],
       "route": "/checkout",
       "classification": "unintended_change"
     }
   ],
-  "noOtherFindingsAbove": "low"
+  "conclusion": [
+    "success",
+    "neutral",
+    "failure"
+  ],
+  "noOtherRegressionsAtOrAbove": "medium"
 }

@@ -1,0 +1,53 @@
+{
+  "note": "Authored responses in the shape a reasoning model returns. They are not recordings of a live model: no model credentials were available when these fixtures were written. They let the pipeline and the classification gate be exercised deterministically in CI.",
+  "intent": {
+    "summary": "The checkout lower-cases the email address before sending the order.",
+    "items": [
+      {
+        "kind": "expected_functional_change",
+        "statement": "The checkout lower-cases the email address before sending the order",
+        "basis": "description",
+        "routes": [
+          "/checkout"
+        ],
+        "components": [],
+        "categories": [
+          "functional"
+        ]
+      }
+    ],
+    "uncertainty": {
+      "level": "low",
+      "reasons": [],
+      "openQuestions": []
+    },
+    "speculativeRoutes": []
+  },
+  "classify": [
+    {
+      "match": {
+        "category": "functional"
+      },
+      "classification": "confirmed_regression",
+      "severity": "high",
+      "confidence": 0.9,
+      "explanation": "The order submission fails."
+    },
+    {
+      "match": {
+        "category": "runtime"
+      },
+      "classification": "confirmed_regression",
+      "severity": "high",
+      "confidence": 0.8,
+      "explanation": "The order request is rejected."
+    },
+    {
+      "match": {},
+      "classification": "inconclusive",
+      "severity": "low",
+      "confidence": 0.4,
+      "explanation": "Not enough information."
+    }
+  ]
+}

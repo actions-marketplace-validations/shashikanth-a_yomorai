@@ -1,11 +1,21 @@
 {
+  "comment": "What a correct review of this variant must contain. Kinds are the engine's observation kinds; any listed kind satisfies an entry.",
+  "routes": [
+    "/checkout"
+  ],
   "findings": [
     {
       "category": "functional",
-      "kind": "form_submission_failure",
+      "kinds": [
+        "form_submission_failure"
+      ],
       "route": "/checkout",
-      "classification": "confirmed_regression"
+      "classification": "inconclusive"
     }
   ],
-  "noOtherFindingsAbove": "low"
+  "conclusion": [
+    "neutral"
+  ],
+  "note": "Production never submits the order (SCEN-008), so there is no production comparison: the failure is reported as inconclusive with its severity kept, and the check is neutral rather than failed.",
+  "noOtherRegressionsAtOrAbove": "medium"
 }

@@ -1,0 +1,74 @@
+{
+  "note": "Authored responses in the shape a reasoning model returns. They are not recordings of a live model: no model credentials were available when these fixtures were written. They let the pipeline and the classification gate be exercised deterministically in CI.",
+  "intent": {
+    "summary": "The filters dialog close button gets a new icon; a design token is adjusted.",
+    "items": [
+      {
+        "kind": "expected_visual_change",
+        "statement": "The filters dialog close button shows the circled close icon",
+        "basis": "description",
+        "routes": [
+          "/products"
+        ],
+        "components": [],
+        "categories": [
+          "visual",
+          "dom"
+        ]
+      }
+    ],
+    "uncertainty": {
+      "level": "medium",
+      "reasons": [
+        "\"token touch-up\" does not say which token or why"
+      ],
+      "openQuestions": []
+    },
+    "speculativeRoutes": []
+  },
+  "classify": [
+    {
+      "match": {
+        "category": "accessibility"
+      },
+      "classification": "confirmed_regression",
+      "severity": "high",
+      "confidence": 0.9,
+      "explanation": "The change removes an accessible name or introduces an audit violation."
+    },
+    {
+      "match": {
+        "category": "visual",
+        "kinds": [
+          "added_element",
+          "size_change"
+        ]
+      },
+      "classification": "intended_change",
+      "intent": "circled close icon",
+      "severity": "low",
+      "confidence": 0.7,
+      "explanation": "The new icon element."
+    },
+    {
+      "match": {
+        "category": "dom",
+        "kinds": [
+          "structure_change"
+        ]
+      },
+      "classification": "intended_change",
+      "intent": "circled close icon",
+      "severity": "info",
+      "confidence": 0.6,
+      "explanation": "Markup of the new icon."
+    },
+    {
+      "match": {},
+      "classification": "unintended_change",
+      "severity": "medium",
+      "confidence": 0.75,
+      "explanation": "The pull request does not describe a colour change across the site."
+    }
+  ]
+}

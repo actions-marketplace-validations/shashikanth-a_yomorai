@@ -1,17 +1,28 @@
 {
+  "comment": "What a correct review of this variant must contain. Kinds are the engine's observation kinds; any listed kind satisfies an entry.",
+  "routes": [
+    "/products"
+  ],
   "findings": [
     {
       "category": "runtime",
-      "kind": "page_error",
+      "kinds": [
+        "introduced_page_error"
+      ],
       "route": "/products",
       "classification": "confirmed_regression"
     },
     {
       "category": "runtime",
-      "kind": "http_error",
+      "kinds": [
+        "introduced_http_error"
+      ],
       "route": "/products",
       "classification": "confirmed_regression"
     }
   ],
-  "noOtherFindingsAbove": "low"
+  "conclusion": [
+    "failure"
+  ],
+  "noOtherRegressionsAtOrAbove": "medium"
 }

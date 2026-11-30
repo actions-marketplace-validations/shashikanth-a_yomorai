@@ -1,0 +1,44 @@
+{
+  "note": "Authored responses in the shape a reasoning model returns. They are not recordings of a live model: no model credentials were available when these fixtures were written. They let the pipeline and the classification gate be exercised deterministically in CI.",
+  "intent": {
+    "summary": "Refactor of the filters dialog state; no behaviour change intended.",
+    "items": [
+      {
+        "kind": "must_remain_unchanged",
+        "statement": "The filters dialog opens and closes as before",
+        "basis": "description",
+        "routes": [
+          "/products"
+        ],
+        "components": [],
+        "categories": [
+          "functional"
+        ]
+      }
+    ],
+    "uncertainty": {
+      "level": "low",
+      "reasons": [],
+      "openQuestions": []
+    },
+    "speculativeRoutes": []
+  },
+  "classify": [
+    {
+      "match": {
+        "category": "functional"
+      },
+      "classification": "confirmed_regression",
+      "severity": "high",
+      "confidence": 0.95,
+      "explanation": "The dialog no longer opens although the pull request intends no behaviour change."
+    },
+    {
+      "match": {},
+      "classification": "unintended_change",
+      "severity": "medium",
+      "confidence": 0.7,
+      "explanation": "A consequence of the dialog not opening."
+    }
+  ]
+}

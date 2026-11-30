@@ -416,6 +416,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
         const { scenario, preview, production, productionSecond } = run;
         if (!preview) continue;
         const prefix = 'obs-' + scenario.id;
+        const scenarioStart = observations.length;
         const final = (ref: RunRef | null) => ref?.checkpoints.at(-1) ?? 'final';
         const refs = (cp: string, kinds: EvidenceKind[]) => ({
           productionEvidence: kinds.map((k) => production?.index[cp + ':' + k]).filter((x): x is string => Boolean(x)),
@@ -508,6 +509,17 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
           });
           addGaps(r.gaps, cpP);
           observations.push(...r.observations.filter((o) => o.kind !== 'resolved_interaction'));
+        }
+        // When an interaction itself failed, what differs afterwards (controls that never appeared,
+        // focus stops that are gone) is a consequence of that failure, not a set of separate findings.
+        const mine = observations.slice(scenarioStart);
+        const failure = mine.find((o) => o.category === 'functional' && o.deterministicFailure && !o.previewOnly);
+        if (failure) {
+          for (let i = scenarioStart; i < observations.length; i++) {
+            const o = observations[i]!;
+            if (o.category === 'functional' || o.category === 'runtime' || o.environmentalCause) continue;
+            observations[i] = { ...o, severityHint: 'info', deterministicFailure: false, summary: 'After the failed interaction: ' + o.summary, facts: { ...o.facts, consequenceOf: failure.kind } };
+          }
         }
       }
       // Ids must be unique across the review; analyses number within their own prefix.

@@ -1,0 +1,22 @@
+{
+  "note": "Authored responses in the shape a reasoning model returns. They are not recordings of a live model: no model credentials were available when these fixtures were written. They let the pipeline and the classification gate be exercised deterministically in CI.",
+  "intent": {
+    "summary": "README wording only; no source changes.",
+    "items": [],
+    "uncertainty": {
+      "level": "low",
+      "reasons": [],
+      "openQuestions": []
+    },
+    "speculativeRoutes": []
+  },
+  "classify": [
+    {
+      "match": {},
+      "classification": "inconclusive",
+      "severity": "info",
+      "confidence": 0.3,
+      "explanation": "No source change."
+    }
+  ]
+}
