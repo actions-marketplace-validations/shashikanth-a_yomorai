@@ -10,7 +10,7 @@ import { publisher } from '@yomorai/reporting';
 import { RepoConfig, YomoraiError, type ModelRole, type PullRequestInfo, type Review } from '@yomorai/schemas';
 import { createRedactor } from '@yomorai/security';
 import { putVerified, readVerified } from '@yomorai/storage';
-import { createTracer, exporterFromEnv, type Logger } from '@yomorai/telemetry';
+import { createTracer, exporterFromEnv, Metrics, type Logger } from '@yomorai/telemetry';
 import { createTestGenerator } from '@yomorai/testgen';
 import { effectiveConfig } from './repo-config.ts';
 
@@ -203,6 +203,8 @@ export async function engineDeps(p: EnginePorts, config: RepoConfig): Promise<En
     sleep,
     fetch: p.fetch,
     logger: p.logger,
+    // LIFE-011: per-stage counters and durations for this run.
+    metrics: new Metrics(),
     ...(exporter ? { tracer } : {}),
     installationId: p.installationId,
     secretValues: p.secretValues,

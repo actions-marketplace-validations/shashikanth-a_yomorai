@@ -37,7 +37,7 @@ Provider facts verified on 2026-11-30 (details, prices and open items in `docs/r
 
 ### D2. Orchestration: Workflow per review, Agent per repository
 - **`RepoAgent`** (Agents SDK, Durable Object keyed by `owner/repo`) is the **single writer** for review state, approvals, delivery-ID dedupe and the budget ledger. Serializing these in one DO gives linearizable transitions (LIFE-002/004, BUDGET-005, AUTHZ-007) without distributed locks, and its WebSocket pushes live progress to the dashboard (DASH-003).
-- **`ReviewWorkflow`** (Cloudflare Workflows) runs the 27-step pipeline as ~14 durable `step.do` stages (grouping trivially-coupled steps), each idempotent and keyed `(reviewId, stage, attempt)`. Completed steps never re-execute (LIFE-008). Human-assisted auth uses `waitForEvent` with timeout (AUTH-002).
+- **`ReviewWorkflow`** (Cloudflare Workflows) runs the 27-step pipeline as 12 durable stages (grouping trivially-coupled steps), each idempotent and keyed `(reviewId, stage, attempt)`. Completed steps never re-execute (LIFE-008). Human-assisted auth uses `waitForEvent` with timeout (AUTH-002).
 - Every stage begins with `RepoAgent.checkpoint(reviewId)` which returns `continue | cancel`; cancellation is thus observed at stage boundaries plus via an abort signal propagated into browser sessions (LIFE-006).
 - Publication is a dedicated final stage executed by the orchestrator only, which atomically checks `headSha == currentHead && state ∉ {cancelled, superseded}` inside the DO before calling GitHub (LIFE-007, GH-003).
 *Alternative:* an autonomous agent loop — rejected per product principle "explicit deterministic workflows"; Queues-only — rejected (no step memoization, manual state).

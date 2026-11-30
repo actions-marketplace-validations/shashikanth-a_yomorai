@@ -8,7 +8,7 @@ import {
 import { runReview, type AuthResolver, type EngineCoordinator, type EngineDeps, type LedgerPort, type Publisher, type ReviewInput, type ReviewOutcome } from '@yomorai/engine';
 import type { Deployment, PullRequestInfo, RepoConfig, Category } from '@yomorai/schemas';
 import { MemoryBlobStore, SqlMetadataStore } from '@yomorai/storage';
-import { noopLogger, type Logger, type Tracer } from '@yomorai/telemetry';
+import { Metrics, noopLogger, type Logger, type Tracer } from '@yomorai/telemetry';
 import { createTestGenerator } from '@yomorai/testgen';
 import { typecheckCandidate } from '../../testgen/src/node.ts';
 import { localChromiumProvider } from './browser.ts';
@@ -109,6 +109,8 @@ export async function createLocalEngine(o: LocalEngineOptions): Promise<LocalEng
     releaseAll: async (id) => void ledger.releaseAll(id),
   };
   const browser = o.browser ?? localChromiumProvider();
+  // LIFE-011: stage counters and durations, always collected.
+  const metrics = new Metrics();
   const deps: EngineDeps = {
     store,
     blobs,
@@ -126,6 +128,7 @@ export async function createLocalEngine(o: LocalEngineOptions): Promise<LocalEng
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     fetch,
     logger: o.logger ?? noopLogger,
+    metrics,
     ...(o.tracer ? { tracer: o.tracer } : {}),
     installationId: 'local',
     secretValues: o.secretValues ?? [],

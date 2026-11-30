@@ -86,7 +86,7 @@ models.
 
 **Operations**
 
-- No metrics are collected: the `Metrics` class exists but no host wires it.
+- Stage metrics are collected per review but not exported anywhere.
   The CLI and MCP server write no structured logs.
 - Reported cost covers metered browser, runner, storage and model usage at a
   dated price table; it ignores free allowances, Browser Run concurrency

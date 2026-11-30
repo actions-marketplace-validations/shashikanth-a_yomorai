@@ -22,8 +22,9 @@ redactor before it reaches the sink.
 
 `Metrics` (counters `stage_attempts` and durations `stage_ms` per stage and
 outcome) exists and the stage runner records into it when a host supplies
-one. **No host supplies one in this release**, so no metrics are collected or
-exported. Stage durations are available in the logs and the trace.
+one. Both hosts (the local engine and the Worker) supply one for every review.
+The metrics stay in the process: they are not exported anywhere in this release.
+Stage durations also appear in the logs and the trace.
 
 ## Traces
 
