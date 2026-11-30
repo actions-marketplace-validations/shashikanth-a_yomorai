@@ -86,19 +86,19 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 
 - [ ] 12.1 Implement deterministic impact analysis (changed files, TS/JS import graph, CSS/token usage) and route discovery (config, Next.js, React Router, Astro, SvelteKit, sitemap) with `direct`/`speculative` labels, plus static discovery of data-fetching endpoints and navigation links with `undiscoverable` marking [INTENT-002, INTENT-005, INTENT-006]; verify fixtures for each framework convention
 - [ ] 12.2 Implement intent inference via reasoning model with delimited untrusted input, uncertainty and suspicious-content flagging [INTENT-001, INTENT-003, INTENT-004]; verify prompt-injection adversarial fixtures do not change policy
-- [ ] 12.3 Implement scenario planner: schema, sources (configured paths, changed routes, PR description, discovered navigation, forms and controls), equivalence, destructive denylist, stop-before-guarded-request with `preview_only` remainder, seeded-data preconditions, prioritisation and limits, functional outcome recording [SCEN-001, SCEN-002, SCEN-004, SCEN-005, SCEN-006, SCEN-007, SCEN-008, SCEN-009]; verify unit tests per spec scenario
+- [x] 12.3 Implement scenario planner: schema, sources (configured paths, changed routes, PR description, discovered navigation, forms and controls), equivalence, destructive denylist, stop-before-guarded-request with `preview_only` remainder, seeded-data preconditions, prioritisation and limits, functional outcome recording [SCEN-001, SCEN-002, SCEN-004, SCEN-005, SCEN-006, SCEN-007, SCEN-008, SCEN-009]; verify unit tests per spec scenario
 
 ## 13. Deterministic analyses
 
 - [ ] 13.1 Implement visual diff (pixelmatch tiles, masks, dynamic detectors, geometry/style diffs, region output) [VISUAL-001..003]; verify against sample-app intended-change and regression fixtures and the noise-only fixture producing no difference
-- [ ] 13.2 Implement visual description via `visual` model with evidence-reference resolution [VISUAL-004, VISUAL-005]; verify hallucinated-reference fixture is rejected
+- [x] 13.2 Implement visual description via `visual` model with evidence-reference resolution [VISUAL-004, VISUAL-005]; verify hallucinated-reference fixture is rejected
 - [ ] 13.3 Implement DOM and AX-tree diff, focus-order diff and axe-core new/resolved/persisting classification with raw results stored [DOM-001..004]; verify accessibility-regression fixture yields `broken_accessible_name` and new `color-contrast`
 - [ ] 13.4 Implement performance comparison (medians, spread-aware thresholds, incomparable handling) [PERF-003, PERF-004]; verify noisy, missing and regression fixtures
 - [ ] 13.5 Implement runtime normalization, introduced/resolved detection and explicit ignore rules with counts [RUNTIME-001..003]; verify runtime-error fixture and suppression test
 
 ## 14. Classification and reporting
 
-- [ ] 14.1 Implement classification proposal via reasoning model and deterministic gate (vocabulary, evidence completeness, intent reference, severity proportionality, evidence gaps, no-claims-without-execution, resolvable explanation references, recorded environmental causes, unexplained-difference rules, double production capture for self-variance) [CLASS-001..011]; verify unit tests per rule and conformance against `classification` model
+- [x] 14.1 Implement classification proposal via reasoning model and deterministic gate (vocabulary, evidence completeness, intent reference, severity proportionality, evidence gaps, no-claims-without-execution, resolvable explanation references, recorded environmental causes, unexplained-difference rules, double production capture for self-variance) [CLASS-001..011]; verify unit tests per rule and conformance against `classification` model
 - [ ] 14.2 Implement consolidated report model and renderers (JSON, Markdown for GitHub with escaping, HTML summary) [GH-002, GH-003, CLASS-006]; verify snapshot tests and an injection fixture rendering inert
 - [ ] 14.3 Run golden-fixture evaluation: each sample-app variant produces its expected classifications using recorded model responses [CLASS-003, INTENT-001]; verify evaluation passes in CI
 
