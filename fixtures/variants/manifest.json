@@ -1,0 +1,195 @@
+{
+  "app": "apps/sample-app",
+  "baseline": "baseline",
+  "build": "node apps/sample-app/scripts/build-variant.mjs <name|baseline> --out <dir>",
+  "routes": [
+    {
+      "pattern": "/",
+      "path": "/"
+    },
+    {
+      "pattern": "/products",
+      "path": "/products"
+    },
+    {
+      "pattern": "/products/:id",
+      "path": "/products/stoneware-mug"
+    },
+    {
+      "pattern": "/checkout",
+      "path": "/checkout"
+    },
+    {
+      "pattern": "/contact",
+      "path": "/contact"
+    },
+    {
+      "pattern": "/search",
+      "path": "/search"
+    },
+    {
+      "pattern": "/login",
+      "path": "/login"
+    },
+    {
+      "pattern": "/account",
+      "path": "/account"
+    },
+    {
+      "pattern": "/account/mfa",
+      "path": "/account/mfa"
+    },
+    {
+      "pattern": "/captcha-login",
+      "path": "/captcha-login"
+    },
+    {
+      "pattern": "/pricing",
+      "path": "/pricing"
+    },
+    {
+      "pattern": "*",
+      "path": "/not-found"
+    }
+  ],
+  "dynamicContent": [
+    {
+      "selector": "[data-testid=\"now\"]",
+      "reason": "Footer clock, updated every second (text and datetime attribute)."
+    },
+    {
+      "selector": "body",
+      "attribute": "data-session",
+      "reason": "Random identifier set on every page load."
+    }
+  ],
+  "findingKinds": {
+    "visual": [
+      "visual_difference",
+      "layout_shift",
+      "element_overlap"
+    ],
+    "dom": [
+      "element_added"
+    ],
+    "accessibility": [
+      "broken_accessible_name",
+      "button-name",
+      "color-contrast"
+    ],
+    "functional": [
+      "broken_modal",
+      "form_submission_failure"
+    ],
+    "performance": [
+      "transferBytes",
+      "imageBytes",
+      "tbt",
+      "lcp",
+      "fcp",
+      "speedIndex"
+    ],
+    "runtime": [
+      "page_error",
+      "http_error"
+    ]
+  },
+  "variants": [
+    {
+      "name": "intended-visual",
+      "pr": 101,
+      "title": "Round primary buttons",
+      "summary": "Button corner radius token changes from 4px to 999px. Every route that shows a button changes visually; nothing else changes.",
+      "dir": "fixtures/variants/intended-visual",
+      "files": {
+        "pr": "pr.json",
+        "expected": "expected.json",
+        "overlay": "overlay"
+      }
+    },
+    {
+      "name": "visual-regression",
+      "pr": 102,
+      "title": "Tidy footer spacing",
+      "summary": "Footer padding grows from 24px to 32px (described). Undescribed: the order summary gains a 40px top margin and the promo banner becomes absolutely positioned over part of the \"Place order\" button.",
+      "dir": "fixtures/variants/visual-regression",
+      "files": {
+        "pr": "pr.json",
+        "expected": "expected.json",
+        "overlay": "overlay"
+      }
+    },
+    {
+      "name": "functional-regression",
+      "pr": 103,
+      "title": "Refactor filters dialog state",
+      "summary": "\"Open filters\" sets one piece of state while the dialog reads another, so the dialog never opens. The page looks identical on load.",
+      "dir": "fixtures/variants/functional-regression",
+      "files": {
+        "pr": "pr.json",
+        "expected": "expected.json",
+        "overlay": "overlay"
+      }
+    },
+    {
+      "name": "a11y-regression",
+      "pr": 104,
+      "title": "Use icon for dialog close button",
+      "summary": "The dialog close button gets a new icon and loses its aria-label (empty accessible name). Undescribed: --color-muted is lightened to #a3a9b4, so muted text fails contrast and looks different on every route.",
+      "dir": "fixtures/variants/a11y-regression",
+      "files": {
+        "pr": "pr.json",
+        "expected": "expected.json",
+        "overlay": "overlay"
+      }
+    },
+    {
+      "name": "perf-regression",
+      "pr": 105,
+      "title": "Add seasonal hero banner",
+      "summary": "The home and pricing pages gain a 1.5 MB uncompressed PNG banner (1,512,713 bytes). On those two routes main.tsx also runs a 350 ms synchronous busy loop before the first render (delays FCP, LCP and Speed Index) and a second 350 ms loop 100 ms after the load event (300 ms of total blocking time). Other routes are untouched.",
+      "dir": "fixtures/variants/perf-regression",
+      "files": {
+        "pr": "pr.json",
+        "expected": "expected.json",
+        "overlay": "overlay"
+      }
+    },
+    {
+      "name": "runtime-error",
+      "pr": 106,
+      "title": "Show recently viewed products",
+      "summary": "The products page throws an uncaught TypeError from a timer started in an effect and requests /api/recent, which returns 404. The page still renders and looks identical.",
+      "dir": "fixtures/variants/runtime-error",
+      "files": {
+        "pr": "pr.json",
+        "expected": "expected.json",
+        "overlay": "overlay"
+      }
+    },
+    {
+      "name": "noise-only",
+      "pr": 107,
+      "title": "Update README wording",
+      "summary": "Only README.md changes; the build output is byte-identical to the baseline. The footer clock ([data-testid=now]) and body[data-session] still differ between any two loads and must be treated as dynamic content.",
+      "dir": "fixtures/variants/noise-only",
+      "files": {
+        "pr": "pr.json",
+        "expected": "expected.json",
+        "overlay": "overlay"
+      }
+    },
+    {
+      "name": "form-regression",
+      "pr": 108,
+      "title": "Normalise checkout email handling",
+      "summary": "placeOrder builds its JSON body by hand and leaves the email unquoted, so POST /api/orders answers 400 and checkout shows \"Something went wrong\". Observable only by submitting the form, which must happen on the preview only.",
+      "dir": "fixtures/variants/form-regression",
+      "files": {
+        "pr": "pr.json",
+        "expected": "expected.json",
+        "overlay": "overlay"
+      }
+    }
+  ]
+}

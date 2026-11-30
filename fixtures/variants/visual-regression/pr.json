@@ -1,0 +1,9 @@
+{
+  "number": 102,
+  "title": "Tidy footer spacing",
+  "body": "## Summary\n\nThe footer felt cramped next to the page content. This gives it a little more room.\n\n## Changes\n\n- `src/styles/base.css`: footer vertical padding goes from `--space-5` (24px) to `--space-6` (32px).\n\nOnly the footer padding changes; nothing else on any page should move.\n\n## Testing\n\n- Compared the footer on the home page before and after.\n",
+  "labels": [
+    "design"
+  ],
+  "author": "dev-ada"
+}

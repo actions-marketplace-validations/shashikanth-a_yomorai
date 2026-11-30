@@ -1,0 +1,17 @@
+{
+  "findings": [
+    {
+      "category": "runtime",
+      "kind": "page_error",
+      "route": "/products",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "runtime",
+      "kind": "http_error",
+      "route": "/products",
+      "classification": "confirmed_regression"
+    }
+  ],
+  "noOtherFindingsAbove": "low"
+}

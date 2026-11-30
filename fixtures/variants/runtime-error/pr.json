@@ -1,0 +1,9 @@
+{
+  "number": 106,
+  "title": "Show recently viewed products",
+  "body": "## Summary\n\nFirst step towards a \"Recently viewed\" strip on the products page.\n\n## Changes\n\n- `src/routes/Products.tsx`: read the recently viewed list, ask the API for it, and show the most recent product name above the grid when there is one.\n\nThe strip stays hidden until there is something to show, so the page should look the same for now.\n\n## Testing\n\n- Products page still lists all eight products.\n",
+  "labels": [
+    "feature"
+  ],
+  "author": "dev-ada"
+}

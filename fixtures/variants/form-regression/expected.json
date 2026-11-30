@@ -1,0 +1,11 @@
+{
+  "findings": [
+    {
+      "category": "functional",
+      "kind": "form_submission_failure",
+      "route": "/checkout",
+      "classification": "confirmed_regression"
+    }
+  ],
+  "noOtherFindingsAbove": "low"
+}

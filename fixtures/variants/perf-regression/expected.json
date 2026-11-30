@@ -1,0 +1,101 @@
+{
+  "findings": [
+    {
+      "category": "performance",
+      "kind": "transferBytes",
+      "route": "/",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "performance",
+      "kind": "imageBytes",
+      "route": "/",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "performance",
+      "kind": "tbt",
+      "route": "/",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "performance",
+      "kind": "lcp",
+      "route": "/",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "performance",
+      "kind": "fcp",
+      "route": "/",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "performance",
+      "kind": "speedIndex",
+      "route": "/",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/",
+      "classification": "intended_change"
+    },
+    {
+      "category": "dom",
+      "kind": "element_added",
+      "route": "/",
+      "classification": "intended_change"
+    },
+    {
+      "category": "performance",
+      "kind": "transferBytes",
+      "route": "/pricing",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "performance",
+      "kind": "imageBytes",
+      "route": "/pricing",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "performance",
+      "kind": "tbt",
+      "route": "/pricing",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "performance",
+      "kind": "lcp",
+      "route": "/pricing",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "performance",
+      "kind": "fcp",
+      "route": "/pricing",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "performance",
+      "kind": "speedIndex",
+      "route": "/pricing",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/pricing",
+      "classification": "intended_change"
+    },
+    {
+      "category": "dom",
+      "kind": "element_added",
+      "route": "/pricing",
+      "classification": "intended_change"
+    }
+  ],
+  "noOtherFindingsAbove": "low"
+}

@@ -1,0 +1,9 @@
+{
+  "number": 103,
+  "title": "Refactor filters dialog state",
+  "body": "## Summary\n\nSmall clean-up on the products page: the open/closed flag for the filters dialog now goes through a reusable `useDisclosure` hook instead of a bare `useState`.\n\n## Changes\n\n- `src/routes/Products.tsx`: add `useDisclosure` and use it for the filters dialog.\n\nPure refactor, no behaviour change intended.\n\n## Testing\n\n- Type check passes.\n",
+  "labels": [
+    "refactor"
+  ],
+  "author": "dev-ada"
+}

@@ -1,0 +1,11 @@
+{
+  // Static-assets deployment of the built storefront. There is no Worker
+  // script: the /api, /build-id and /__* endpoints exist only in the local
+  // server (server/serve.mjs), so a deployed copy serves the static app only.
+  "name": "larkspur-goods-sample",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  }
+}

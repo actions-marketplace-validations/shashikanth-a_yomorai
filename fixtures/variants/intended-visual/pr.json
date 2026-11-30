@@ -1,0 +1,9 @@
+{
+  "number": 101,
+  "title": "Round primary buttons",
+  "body": "## Summary\n\nDesign asked for pill-shaped buttons to match the new brand guidelines.\n\n## Changes\n\n- `src/styles/tokens.css`: `--radius-button` goes from `4px` to `999px`.\n\nEvery button and button-styled link picks the token up, so this shows on all pages that have one. No markup or behaviour changes.\n\n## Testing\n\n- Checked the checkout, sign-in and pricing pages at 360px and 1280px.\n",
+  "labels": [
+    "design"
+  ],
+  "author": "dev-ada"
+}

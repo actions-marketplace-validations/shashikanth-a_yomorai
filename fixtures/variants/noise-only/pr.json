@@ -1,0 +1,9 @@
+{
+  "number": 107,
+  "title": "Update README wording",
+  "body": "## Summary\n\nRewords two sentences in the sample app README.\n\n## Changes\n\n- `README.md`: wording only.\n\nNo source changes.\n",
+  "labels": [
+    "documentation"
+  ],
+  "author": "dev-ada"
+}

@@ -1,0 +1,9 @@
+{
+  "number": 105,
+  "title": "Add seasonal hero banner",
+  "body": "## Summary\n\nAdds the winter campaign banner to the top of the home page and the pricing page.\n\n## Changes\n\n- `public/images/seasonal-banner.png`: the campaign artwork.\n- `src/routes/Home.tsx`, `src/routes/Pricing.tsx`: render the banner above the page heading.\n- `src/main.tsx`: work out the banner palette at start-up on the two pages that show it, and again once the page has loaded.\n\n## Testing\n\n- Banner shows on both pages at 360px and 1280px.\n",
+  "labels": [
+    "feature"
+  ],
+  "author": "dev-ada"
+}

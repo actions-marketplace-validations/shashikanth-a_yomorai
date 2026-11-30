@@ -1,0 +1,9 @@
+{
+  "number": 104,
+  "title": "Use icon for dialog close button",
+  "body": "## Summary\n\nSwaps the plain cross on the filters dialog for the circled close icon from the new icon set.\n\n## Changes\n\n- `src/components/FiltersDialog.tsx`: new `CloseIcon` component used inside the close button.\n- `src/styles/tokens.css`: token touch-up.\n\n## Testing\n\n- Opened and closed the filters dialog with the mouse.\n",
+  "labels": [
+    "design"
+  ],
+  "author": "dev-ada"
+}

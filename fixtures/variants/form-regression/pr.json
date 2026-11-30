@@ -1,0 +1,9 @@
+{
+  "number": 108,
+  "title": "Normalise checkout email handling",
+  "body": "## Summary\n\nCustomers sometimes type their email address with capitals, which then shows up inconsistently on order confirmations. The checkout now lower-cases the address before sending the order.\n\n## Changes\n\n- `src/lib/api.ts`: `placeOrder` lower-cases the email before posting.\n\n## Testing\n\n- Unit-level check of the lower-casing by hand.\n",
+  "labels": [
+    "bug"
+  ],
+  "author": "dev-ada"
+}

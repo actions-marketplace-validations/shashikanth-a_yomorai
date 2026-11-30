@@ -1,0 +1,11 @@
+{
+  "findings": [
+    {
+      "category": "functional",
+      "kind": "broken_modal",
+      "route": "/products",
+      "classification": "confirmed_regression"
+    }
+  ],
+  "noOtherFindingsAbove": "low"
+}

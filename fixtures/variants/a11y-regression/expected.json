@@ -1,0 +1,161 @@
+{
+  "findings": [
+    {
+      "category": "accessibility",
+      "kind": "broken_accessible_name",
+      "route": "/products",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "accessibility",
+      "kind": "button-name",
+      "route": "/products",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "accessibility",
+      "kind": "color-contrast",
+      "route": "/",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "accessibility",
+      "kind": "color-contrast",
+      "route": "/products",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "accessibility",
+      "kind": "color-contrast",
+      "route": "/products/stoneware-mug",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "accessibility",
+      "kind": "color-contrast",
+      "route": "/checkout",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "accessibility",
+      "kind": "color-contrast",
+      "route": "/contact",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "accessibility",
+      "kind": "color-contrast",
+      "route": "/search",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "accessibility",
+      "kind": "color-contrast",
+      "route": "/login",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "accessibility",
+      "kind": "color-contrast",
+      "route": "/account",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "accessibility",
+      "kind": "color-contrast",
+      "route": "/account/mfa",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "accessibility",
+      "kind": "color-contrast",
+      "route": "/captcha-login",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "accessibility",
+      "kind": "color-contrast",
+      "route": "/pricing",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "accessibility",
+      "kind": "color-contrast",
+      "route": "/not-found",
+      "classification": "confirmed_regression"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/",
+      "classification": "unintended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/products",
+      "classification": "unintended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/products/stoneware-mug",
+      "classification": "unintended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/checkout",
+      "classification": "unintended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/contact",
+      "classification": "unintended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/search",
+      "classification": "unintended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/login",
+      "classification": "unintended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/account",
+      "classification": "unintended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/account/mfa",
+      "classification": "unintended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/captcha-login",
+      "classification": "unintended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/pricing",
+      "classification": "unintended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/not-found",
+      "classification": "unintended_change"
+    }
+  ],
+  "noOtherFindingsAbove": "low"
+}

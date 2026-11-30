@@ -1,0 +1,71 @@
+{
+  "findings": [
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/",
+      "classification": "intended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/products",
+      "classification": "intended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/products/stoneware-mug",
+      "classification": "intended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/checkout",
+      "classification": "intended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/contact",
+      "classification": "intended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/search",
+      "classification": "intended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/login",
+      "classification": "intended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/account",
+      "classification": "intended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/account/mfa",
+      "classification": "intended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/captcha-login",
+      "classification": "intended_change"
+    },
+    {
+      "category": "visual",
+      "kind": "visual_difference",
+      "route": "/pricing",
+      "classification": "intended_change"
+    }
+  ],
+  "noOtherFindingsAbove": "low"
+}
