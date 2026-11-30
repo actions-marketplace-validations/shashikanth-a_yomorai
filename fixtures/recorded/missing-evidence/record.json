@@ -1,0 +1,1845 @@
+{
+  "config": {
+    "version": 1,
+    "triggers": {
+      "events": [
+        "opened",
+        "reopened",
+        "ready_for_review",
+        "synchronize"
+      ],
+      "baseBranches": [],
+      "paths": [],
+      "labels": [],
+      "includeDrafts": false
+    },
+    "trust": {
+      "allowSelfApproval": false,
+      "forks": {
+        "allow": true,
+        "allowAuthenticatedProfiles": false
+      }
+    },
+    "environments": {
+      "production": {
+        "origins": [
+          "http://127.0.0.1:62055"
+        ],
+        "discovery": [
+          {
+            "type": "static",
+            "url": "http://127.0.0.1:62055"
+          }
+        ],
+        "readiness": {
+          "paths": [
+            "/"
+          ],
+          "timeoutSeconds": 300
+        },
+        "safeRequests": [],
+        "seedSets": []
+      },
+      "preview": {
+        "origins": [
+          "http://127.0.0.1:62056"
+        ],
+        "discovery": [
+          {
+            "type": "static",
+            "url": "http://127.0.0.1:62056"
+          }
+        ],
+        "readiness": {
+          "paths": [
+            "/"
+          ],
+          "timeoutSeconds": 300
+        },
+        "safeRequests": [],
+        "seedSets": []
+      }
+    },
+    "routes": {
+      "discover": [],
+      "framework": "auto",
+      "appDir": ".",
+      "include": [
+        {
+          "path": "/pricing",
+          "critical": true,
+          "performance": true,
+          "requires": []
+        }
+      ],
+      "exclude": []
+    },
+    "scenarios": [],
+    "viewports": {},
+    "defaultViewports": [
+      "desktop-1440"
+    ],
+    "authProfiles": {},
+    "analysis": {
+      "visual": {
+        "pixelThreshold": 0.1,
+        "ignoreRatio": 0.0005,
+        "shiftPx": 4,
+        "masks": [],
+        "dynamicDetectors": true,
+        "maxScreenshotHeight": 10000
+      },
+      "performance": {
+        "runs": 1,
+        "thresholds": {
+          "lcpMs": 250,
+          "fcpMs": 200,
+          "tbtMs": 100,
+          "speedIndexMs": 300,
+          "inpMs": 50,
+          "cls": 0.03,
+          "bytesRatio": 0.05
+        }
+      },
+      "runtime": {
+        "ignore": []
+      },
+      "destructiveDenylist": [
+        "delete",
+        "remove",
+        "destroy",
+        "pay",
+        "purchase",
+        "buy",
+        "checkout",
+        "place order",
+        "send",
+        "submit order",
+        "unsubscribe",
+        "transfer",
+        "withdraw",
+        "cancel subscription",
+        "deactivate",
+        "close account",
+        "publish",
+        "invite"
+      ]
+    },
+    "models": {
+      "retention": "metadata_only",
+      "maxRetries": 1
+    },
+    "report": {
+      "failOn": "high",
+      "minCompletenessForHigh": 0.9,
+      "minConfidenceForHigh": 0.7
+    },
+    "retention": {
+      "screenshotsDays": 30,
+      "domDays": 30,
+      "performanceDays": 90,
+      "modelIoDays": 14,
+      "auditDays": 365
+    },
+    "budgets": {
+      "perReviewUsd": 1,
+      "perRepositoryMonthlyUsd": 50,
+      "perInstallationMonthlyUsd": 200,
+      "limits": {
+        "maxScenarios": 25,
+        "maxViewports": 2,
+        "maxPerformanceRoutes": 3,
+        "maxDurationMinutes": 30
+      }
+    }
+  },
+  "review": {
+    "id": "rev_1m8p9qah5axsm0ckp2b",
+    "target": {
+      "repository": "larkspur/shop",
+      "prNumber": 17,
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "state": "succeeded",
+    "trigger": "cli",
+    "createdAt": "2026-11-30T13:18:48.869Z",
+    "updatedAt": "2026-11-30T13:19:15.315Z",
+    "stages": [
+      {
+        "stage": "discover_deployments",
+        "status": "succeeded",
+        "attempts": 1,
+        "startedAt": "2026-11-30T13:18:48.877Z",
+        "endedAt": "2026-11-30T13:18:48.878Z",
+        "errorCode": null,
+        "message": null
+      },
+      {
+        "stage": "analyze_intent",
+        "status": "succeeded",
+        "attempts": 1,
+        "startedAt": "2026-11-30T13:18:48.878Z",
+        "endedAt": "2026-11-30T13:18:48.881Z",
+        "errorCode": null,
+        "message": null
+      },
+      {
+        "stage": "plan_scenarios",
+        "status": "succeeded",
+        "attempts": 1,
+        "startedAt": "2026-11-30T13:18:48.881Z",
+        "endedAt": "2026-11-30T13:18:48.882Z",
+        "errorCode": null,
+        "message": null
+      },
+      {
+        "stage": "execute_preview",
+        "status": "succeeded",
+        "attempts": 1,
+        "startedAt": "2026-11-30T13:18:48.882Z",
+        "endedAt": "2026-11-30T13:18:50.984Z",
+        "errorCode": null,
+        "message": null
+      },
+      {
+        "stage": "execute_production",
+        "status": "succeeded",
+        "attempts": 1,
+        "startedAt": "2026-11-30T13:18:50.985Z",
+        "endedAt": "2026-11-30T13:18:53.190Z",
+        "errorCode": null,
+        "message": null
+      },
+      {
+        "stage": "compare",
+        "status": "succeeded",
+        "attempts": 1,
+        "startedAt": "2026-11-30T13:18:53.191Z",
+        "endedAt": "2026-11-30T13:18:53.406Z",
+        "errorCode": null,
+        "message": null
+      },
+      {
+        "stage": "measure_performance",
+        "status": "succeeded",
+        "attempts": 1,
+        "startedAt": "2026-11-30T13:18:53.407Z",
+        "endedAt": "2026-11-30T13:19:15.306Z",
+        "errorCode": null,
+        "message": null
+      },
+      {
+        "stage": "describe_visual",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": "2026-11-30T13:19:15.306Z",
+        "errorCode": null,
+        "message": "no visual model is configured"
+      },
+      {
+        "stage": "classify",
+        "status": "succeeded",
+        "attempts": 1,
+        "startedAt": "2026-11-30T13:19:15.306Z",
+        "endedAt": "2026-11-30T13:19:15.310Z",
+        "errorCode": null,
+        "message": null
+      },
+      {
+        "stage": "generate_tests",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": "2026-11-30T13:19:15.311Z",
+        "errorCode": null,
+        "message": "no test generator is configured"
+      },
+      {
+        "stage": "report",
+        "status": "succeeded",
+        "attempts": 1,
+        "startedAt": "2026-11-30T13:19:15.311Z",
+        "endedAt": "2026-11-30T13:19:15.315Z",
+        "errorCode": null,
+        "message": null
+      },
+      {
+        "stage": "publish",
+        "status": "succeeded",
+        "attempts": 1,
+        "startedAt": "2026-11-30T13:19:15.315Z",
+        "endedAt": "2026-11-30T13:19:15.315Z",
+        "errorCode": null,
+        "message": null
+      }
+    ],
+    "approval": {
+      "id": "apr_1m8p9qah763rg7693ek",
+      "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "approver": "local:recorder",
+      "permission": "admin",
+      "channel": "cli",
+      "approvedAt": "2026-11-30T13:18:48.871Z",
+      "revokedAt": null
+    },
+    "supersededBy": null,
+    "cancelReason": null,
+    "failure": null,
+    "configVersion": "recorded",
+    "traceId": "177acead7a46445e965f179b972d24df",
+    "isFork": false,
+    "author": "dev-ada",
+    "partial": false
+  },
+  "report": {
+    "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+    "target": {
+      "repository": "larkspur/shop",
+      "prNumber": 17,
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "generatedAt": "2026-11-30T13:19:15.311Z",
+    "deployments": [
+      {
+        "environment": "production",
+        "url": "http://127.0.0.1:62055",
+        "provider": "static",
+        "deploymentId": "production-recorded",
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source": "configured",
+        "readyAt": null
+      },
+      {
+        "environment": "preview",
+        "url": "http://127.0.0.1:62056",
+        "provider": "static",
+        "deploymentId": "preview-recorded",
+        "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "source": "configured",
+        "readyAt": null
+      }
+    ],
+    "baseline": "matches_base",
+    "intent": {
+      "summary": "Refresh the storefront: 0 application files changed, 0 routes affected.",
+      "items": [
+        {
+          "id": "I-1",
+          "kind": "intended_change",
+          "statement": "Refresh the storefront",
+          "basis": "title",
+          "routes": [],
+          "components": [],
+          "categories": []
+        }
+      ],
+      "affectedRoutes": [],
+      "affectedComponents": [],
+      "dataDependencies": [],
+      "navigation": [],
+      "uncertainty": {
+        "level": "high",
+        "reasons": [
+          "The pull request has no meaningful description; intent is inferred from the title and the diff only.",
+          "No model-inferred intent is available; only deterministic analysis was used."
+        ],
+        "openQuestions": [
+          "What user-visible effect is this change meant to have?"
+        ]
+      },
+      "suspiciousContent": [],
+      "inferredBy": {
+        "model": null,
+        "promptVersion": null
+      }
+    },
+    "scenarios": [
+      {
+        "id": "sc-visit-pricing-desktop-1440",
+        "name": "Visit /pricing",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "authProfile": null,
+        "sources": [
+          "configured"
+        ],
+        "impact": "configured",
+        "priority": 200,
+        "requires": [],
+        "steps": [
+          {
+            "action": "navigate",
+            "path": "/pricing"
+          }
+        ],
+        "removedInProduction": [],
+        "productionStopBefore": null,
+        "status": "compared",
+        "notes": []
+      }
+    ],
+    "findings": [
+      {
+        "id": "F-001",
+        "category": "dom",
+        "classification": "environmental_difference",
+        "severity": "info",
+        "confidence": 0.9,
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "component": "unknown",
+        "intentRef": "none",
+        "productionEvidence": [
+          "ev_1m8p9qdpc1xec5erxkp"
+        ],
+        "previewEvidence": [
+          "ev_1m8p9qck4w119a2pyy1"
+        ],
+        "observation": {
+          "id": "O-001",
+          "category": "dom",
+          "kind": "text_change",
+          "summary": "Text of [data-testid=\"now\"] changed from \"13:18:51\" to \"13:18:49\"",
+          "route": "/pricing",
+          "viewport": "desktop-1440",
+          "scenarioId": "sc-visit-pricing-desktop-1440",
+          "checkpoint": "final",
+          "component": null,
+          "selector": "[data-testid=\"now\"]",
+          "region": {
+            "x": 1183.97,
+            "y": 1348.27,
+            "width": 60.03,
+            "height": 17
+          },
+          "facts": {
+            "production": {
+              "tag": "time",
+              "role": null,
+              "name": null,
+              "text": "13:18:51",
+              "box": {
+                "x": 1183.97,
+                "y": 1348.27,
+                "width": 60.03,
+                "height": 17
+              },
+              "visible": true,
+              "path": "body/div[1]/footer[1]/div[1]/p[2]/time[1]"
+            },
+            "preview": {
+              "tag": "time",
+              "role": null,
+              "name": null,
+              "text": "13:18:49",
+              "box": {
+                "x": 1183.97,
+                "y": 1348.27,
+                "width": 60.03,
+                "height": 17
+              },
+              "visible": true,
+              "path": "body/div[1]/footer[1]/div[1]/p[2]/time[1]"
+            },
+            "text": {
+              "production": "13:18:51",
+              "preview": "13:18:49"
+            },
+            "structureIdentical": false
+          },
+          "productionEvidence": [
+            "ev_1m8p9qdpc1xec5erxkp"
+          ],
+          "previewEvidence": [
+            "ev_1m8p9qck4w119a2pyy1"
+          ],
+          "deterministicFailure": false,
+          "environmentalCause": "masked_dynamic",
+          "severityHint": "info",
+          "completeness": 1,
+          "previewOnly": false
+        },
+        "assessment": null,
+        "explanation": "Text of [data-testid=\"now\"] changed from \"13:18:51\" to \"13:18:49\"",
+        "recommendedAction": "No action needed; this difference does not come from the pull request.",
+        "evidenceCompleteness": 1,
+        "environmentalCause": "masked_dynamic",
+        "gate": {
+          "proposed": null,
+          "proposedSeverity": null,
+          "decided": "environmental_difference",
+          "decidedSeverity": "info",
+          "rules": [
+            "no_assessment",
+            "environmental_cause:masked_dynamic"
+          ]
+        }
+      }
+    ],
+    "evidenceGaps": [],
+    "performance": [
+      {
+        "route": "/pricing",
+        "formFactor": "desktop",
+        "provider": "lighthouse-local-chromium",
+        "metrics": [
+          {
+            "metric": "lcp",
+            "production": {
+              "median": 201.65480000000002,
+              "spread": null,
+              "values": [
+                201.65480000000002
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          },
+          {
+            "metric": "cls",
+            "production": {
+              "median": 0,
+              "spread": null,
+              "values": [
+                0
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          },
+          {
+            "metric": "inp",
+            "production": {
+              "median": null,
+              "spread": null,
+              "values": [
+                null
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          },
+          {
+            "metric": "fcp",
+            "production": {
+              "median": 201.65480000000002,
+              "spread": null,
+              "values": [
+                201.65480000000002
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          },
+          {
+            "metric": "tbt",
+            "production": {
+              "median": 0,
+              "spread": null,
+              "values": [
+                0
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          },
+          {
+            "metric": "speedIndex",
+            "production": {
+              "median": 201.65480000000002,
+              "spread": null,
+              "values": [
+                201.65480000000002
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          },
+          {
+            "metric": "transferBytes",
+            "production": {
+              "median": 354441,
+              "spread": null,
+              "values": [
+                354441
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          },
+          {
+            "metric": "requestCount",
+            "production": {
+              "median": 6,
+              "spread": null,
+              "values": [
+                6
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          },
+          {
+            "metric": "jsBytes",
+            "production": {
+              "median": 340424,
+              "spread": null,
+              "values": [
+                340424
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          },
+          {
+            "metric": "imageBytes",
+            "production": {
+              "median": 1951,
+              "spread": null,
+              "values": [
+                1951
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          }
+        ]
+      },
+      {
+        "route": "/pricing",
+        "formFactor": "mobile",
+        "provider": "lighthouse-local-chromium",
+        "metrics": [
+          {
+            "metric": "lcp",
+            "production": {
+              "median": 752.4889000000001,
+              "spread": null,
+              "values": [
+                752.4889000000001
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          },
+          {
+            "metric": "cls",
+            "production": {
+              "median": 0,
+              "spread": null,
+              "values": [
+                0
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          },
+          {
+            "metric": "inp",
+            "production": {
+              "median": null,
+              "spread": null,
+              "values": [
+                null
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          },
+          {
+            "metric": "fcp",
+            "production": {
+              "median": 752.4889000000001,
+              "spread": null,
+              "values": [
+                752.4889000000001
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          },
+          {
+            "metric": "tbt",
+            "production": {
+              "median": 1,
+              "spread": null,
+              "values": [
+                1
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          },
+          {
+            "metric": "speedIndex",
+            "production": {
+              "median": 752.4889000000001,
+              "spread": null,
+              "values": [
+                752.4889000000001
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          },
+          {
+            "metric": "transferBytes",
+            "production": {
+              "median": 354441,
+              "spread": null,
+              "values": [
+                354441
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          },
+          {
+            "metric": "requestCount",
+            "production": {
+              "median": 6,
+              "spread": null,
+              "values": [
+                6
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          },
+          {
+            "metric": "jsBytes",
+            "production": {
+              "median": 340424,
+              "spread": null,
+              "values": [
+                340424
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          },
+          {
+            "metric": "imageBytes",
+            "production": {
+              "median": 1951,
+              "spread": null,
+              "values": [
+                1951
+              ]
+            },
+            "preview": {
+              "median": null,
+              "spread": null,
+              "values": []
+            },
+            "delta": null,
+            "threshold": null,
+            "verdict": "incomparable",
+            "reason": "preview performance measurement has no successful run: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+          }
+        ]
+      }
+    ],
+    "categories": {
+      "visual": {
+        "status": "completed"
+      },
+      "dom": {
+        "status": "completed"
+      },
+      "accessibility": {
+        "status": "completed"
+      },
+      "functional": {
+        "status": "completed"
+      },
+      "performance": {
+        "status": "partial",
+        "reason": "2 performance measurement(s) by lighthouse-local-chromium failed: CHROME_INTERSTITIAL_ERROR: Chrome prevented page load with an interstitial. Make sure you are testing the correct URL and that the server is properly responding to all requests."
+      },
+      "runtime": {
+        "status": "completed"
+      }
+    },
+    "ignoredRuntimeEvents": [],
+    "maskedRegions": [
+      {
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "selector": "[data-testid=\"now\"]",
+        "reason": "dynamic content: <time> element"
+      }
+    ],
+    "testCandidates": 0,
+    "partial": false,
+    "partialReasons": [],
+    "conclusion": "success",
+    "costUsd": 0.001636259556111111
+  },
+  "findings": [
+    {
+      "id": "F-001",
+      "category": "dom",
+      "classification": "environmental_difference",
+      "severity": "info",
+      "confidence": 0.9,
+      "route": "/pricing",
+      "viewport": "desktop-1440",
+      "component": "unknown",
+      "intentRef": "none",
+      "productionEvidence": [
+        "ev_1m8p9qdpc1xec5erxkp"
+      ],
+      "previewEvidence": [
+        "ev_1m8p9qck4w119a2pyy1"
+      ],
+      "observation": {
+        "id": "O-001",
+        "category": "dom",
+        "kind": "text_change",
+        "summary": "Text of [data-testid=\"now\"] changed from \"13:18:51\" to \"13:18:49\"",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "checkpoint": "final",
+        "component": null,
+        "selector": "[data-testid=\"now\"]",
+        "region": {
+          "x": 1183.97,
+          "y": 1348.27,
+          "width": 60.03,
+          "height": 17
+        },
+        "facts": {
+          "production": {
+            "tag": "time",
+            "role": null,
+            "name": null,
+            "text": "13:18:51",
+            "box": {
+              "x": 1183.97,
+              "y": 1348.27,
+              "width": 60.03,
+              "height": 17
+            },
+            "visible": true,
+            "path": "body/div[1]/footer[1]/div[1]/p[2]/time[1]"
+          },
+          "preview": {
+            "tag": "time",
+            "role": null,
+            "name": null,
+            "text": "13:18:49",
+            "box": {
+              "x": 1183.97,
+              "y": 1348.27,
+              "width": 60.03,
+              "height": 17
+            },
+            "visible": true,
+            "path": "body/div[1]/footer[1]/div[1]/p[2]/time[1]"
+          },
+          "text": {
+            "production": "13:18:51",
+            "preview": "13:18:49"
+          },
+          "structureIdentical": false
+        },
+        "productionEvidence": [
+          "ev_1m8p9qdpc1xec5erxkp"
+        ],
+        "previewEvidence": [
+          "ev_1m8p9qck4w119a2pyy1"
+        ],
+        "deterministicFailure": false,
+        "environmentalCause": "masked_dynamic",
+        "severityHint": "info",
+        "completeness": 1,
+        "previewOnly": false
+      },
+      "assessment": null,
+      "explanation": "Text of [data-testid=\"now\"] changed from \"13:18:51\" to \"13:18:49\"",
+      "recommendedAction": "No action needed; this difference does not come from the pull request.",
+      "evidenceCompleteness": 1,
+      "environmentalCause": "masked_dynamic",
+      "gate": {
+        "proposed": null,
+        "proposedSeverity": null,
+        "decided": "environmental_difference",
+        "decidedSeverity": "info",
+        "rules": [
+          "no_assessment",
+          "environmental_cause:masked_dynamic"
+        ]
+      }
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "sc-visit-pricing-desktop-1440",
+      "name": "Visit /pricing",
+      "route": "/pricing",
+      "viewport": "desktop-1440",
+      "authProfile": null,
+      "sources": [
+        "configured"
+      ],
+      "impact": "configured",
+      "priority": 200,
+      "requires": [],
+      "steps": [
+        {
+          "action": "navigate",
+          "path": "/pricing"
+        }
+      ],
+      "removedInProduction": [],
+      "productionStopBefore": null,
+      "status": "compared",
+      "notes": []
+    }
+  ],
+  "deployments": [
+    {
+      "environment": "production",
+      "url": "http://127.0.0.1:62055",
+      "provider": "static",
+      "deploymentId": "production-recorded",
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "source": "configured",
+      "readyAt": null
+    },
+    {
+      "environment": "preview",
+      "url": "http://127.0.0.1:62056",
+      "provider": "static",
+      "deploymentId": "preview-recorded",
+      "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "source": "configured",
+      "readyAt": null
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev_1m8p9qcjxfth0dass72",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "screenshot",
+      "sha256": "0576c1526db8463988924b9e8169ea49e77c58df04e6660dbc9583fc1ff7a218",
+      "bytes": 132393,
+      "contentType": "image/png",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:50.965Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qahkxk9m1cmhm8",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:50.973Z"
+    },
+    {
+      "id": "ev_1m8p9qck4w119a2pyy1",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "dom_snapshot",
+      "sha256": "b08ff354c764330451db41c4d50b94b2d3633417df885eee74ff5fc51db0820c",
+      "bytes": 80615,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:50.965Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qahkxk9m1cmhm8",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:50.980Z"
+    },
+    {
+      "id": "ev_1m8p9qck54pgg5560cv",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "ax_tree",
+      "sha256": "5b918800da162e422d8ebb53f667d1bf84f3d8778b8ba2217f3f76c95447524e",
+      "bytes": 13300,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:50.965Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qahkxk9m1cmhm8",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:50.981Z"
+    },
+    {
+      "id": "ev_1m8p9qck66jtd20hfaf",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "axe",
+      "sha256": "f927b3eb4853b5ef758ca98983e59caad82090216cc9105f56e92561e9e73d5e",
+      "bytes": 71,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:50.965Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qahkxk9m1cmhm8",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:50.982Z"
+    },
+    {
+      "id": "ev_1m8p9qck63mwd3g61vg",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "focus_order",
+      "sha256": "7d3da3af185c82fe13599d5c1689e5846cc30a364859570e0211e4407a5e0fac",
+      "bytes": 1365,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:50.965Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qahkxk9m1cmhm8",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:50.982Z"
+    },
+    {
+      "id": "ev_1m8p9qck7ppes99wfxb",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "runtime_events",
+      "sha256": "24de1c4a19c43ad41b013f13dcd858c17b0daa7f33a53f19913e5b11366d1c2e",
+      "bytes": 13,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:50.965Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qahkxk9m1cmhm8",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:50.983Z"
+    },
+    {
+      "id": "ev_1m8p9qck79z6a35gs0h",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "resource_timing",
+      "sha256": "2919f53905756ab5f04039d07fc65933ec985869a06a6249cd3e3ec8ff48694d",
+      "bytes": 784,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:50.965Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qahkxk9m1cmhm8",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:50.983Z"
+    },
+    {
+      "id": "ev_1m8p9qck7edfnhcc3de",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "step_outcomes",
+      "sha256": "2829d999a4e064880e07fbf2e8bb6d0bc94061d3644be3e2a77a95d80fa16a77",
+      "bytes": 178,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:50.965Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qahkxk9m1cmhm8",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:50.983Z"
+    },
+    {
+      "id": "ev_1m8p9qdp9stmrjhdvv2",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "screenshot",
+      "sha256": "af697fabe96fe6519d60fc022c0fb0bc9f0e7bbb5993afe153de1df5036381d9",
+      "bytes": 132238,
+      "contentType": "image/png",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deploymentId": "production-recorded",
+        "environment": "production",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:52.102Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qck9abk91gnjp7",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:52.105Z"
+    },
+    {
+      "id": "ev_1m8p9qdpc1xec5erxkp",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "dom_snapshot",
+      "sha256": "2416ac77eecce93904ceac5fb91f1888807c423528499cbac3112f554e73c667",
+      "bytes": 80615,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deploymentId": "production-recorded",
+        "environment": "production",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:52.102Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qck9abk91gnjp7",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:52.108Z"
+    },
+    {
+      "id": "ev_1m8p9qdpdnc1yh5e7av",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "ax_tree",
+      "sha256": "487b0ef08f7b8e85a91c1830e5fe127b2554b8904e16cdfe3b6dde761ac2d2a7",
+      "bytes": 13302,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deploymentId": "production-recorded",
+        "environment": "production",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:52.102Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qck9abk91gnjp7",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:52.109Z"
+    },
+    {
+      "id": "ev_1m8p9qdpd63gayfbkhv",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "axe",
+      "sha256": "f927b3eb4853b5ef758ca98983e59caad82090216cc9105f56e92561e9e73d5e",
+      "bytes": 71,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deploymentId": "production-recorded",
+        "environment": "production",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:52.102Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qck9abk91gnjp7",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:52.109Z"
+    },
+    {
+      "id": "ev_1m8p9qdpdb35rx3z0r3",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "focus_order",
+      "sha256": "7d3da3af185c82fe13599d5c1689e5846cc30a364859570e0211e4407a5e0fac",
+      "bytes": 1365,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deploymentId": "production-recorded",
+        "environment": "production",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:52.102Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qck9abk91gnjp7",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:52.109Z"
+    },
+    {
+      "id": "ev_1m8p9qdpejsxewhz3xs",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "runtime_events",
+      "sha256": "24de1c4a19c43ad41b013f13dcd858c17b0daa7f33a53f19913e5b11366d1c2e",
+      "bytes": 13,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deploymentId": "production-recorded",
+        "environment": "production",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:52.102Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qck9abk91gnjp7",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:52.110Z"
+    },
+    {
+      "id": "ev_1m8p9qdpergdeqnd3fz",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "resource_timing",
+      "sha256": "43e06a1b1da6048817aa130c4d02ca4bd8698dfd61d74b544cfef96343cf7f3a",
+      "bytes": 797,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deploymentId": "production-recorded",
+        "environment": "production",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:52.102Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qck9abk91gnjp7",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:52.110Z"
+    },
+    {
+      "id": "ev_1m8p9qdpetqr90wmd41",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "step_outcomes",
+      "sha256": "0819deea67ff9374bb6fbbc92fc00e56626cc4445942b24c322277d9e9a1cb85",
+      "bytes": 178,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deploymentId": "production-recorded",
+        "environment": "production",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:52.102Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qck9abk91gnjp7",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:52.110Z"
+    },
+    {
+      "id": "ev_1m8p9qeqzszcw5cbkah",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "screenshot",
+      "sha256": "a48670bec879a2074f26d9326ab0386d59300e72cd4bffd33d94dd77f7c967bb",
+      "bytes": 132374,
+      "contentType": "image/png",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deploymentId": "production-recorded",
+        "environment": "production",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:53.180Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qdpeav62m1mh3y",
+        "checkpoint": "final",
+        "pass": 2,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:53.183Z"
+    },
+    {
+      "id": "ev_1m8p9qer4efzn7fr4xt",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "dom_snapshot",
+      "sha256": "de4ffd8f78ce914f4c5072142ba568e0b7fd9d2408181dda924d0c15f4ff833c",
+      "bytes": 80615,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deploymentId": "production-recorded",
+        "environment": "production",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:53.180Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qdpeav62m1mh3y",
+        "checkpoint": "final",
+        "pass": 2,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:53.188Z"
+    },
+    {
+      "id": "ev_1m8p9qer5awvsbfr87f",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "ax_tree",
+      "sha256": "487b0ef08f7b8e85a91c1830e5fe127b2554b8904e16cdfe3b6dde761ac2d2a7",
+      "bytes": 13302,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deploymentId": "production-recorded",
+        "environment": "production",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:53.180Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qdpeav62m1mh3y",
+        "checkpoint": "final",
+        "pass": 2,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:53.189Z"
+    },
+    {
+      "id": "ev_1m8p9qer5qgbg8bzdx1",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "axe",
+      "sha256": "f927b3eb4853b5ef758ca98983e59caad82090216cc9105f56e92561e9e73d5e",
+      "bytes": 71,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deploymentId": "production-recorded",
+        "environment": "production",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:53.180Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qdpeav62m1mh3y",
+        "checkpoint": "final",
+        "pass": 2,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:53.189Z"
+    },
+    {
+      "id": "ev_1m8p9qer53wrnvbnehh",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "runtime_events",
+      "sha256": "24de1c4a19c43ad41b013f13dcd858c17b0daa7f33a53f19913e5b11366d1c2e",
+      "bytes": 13,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deploymentId": "production-recorded",
+        "environment": "production",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:53.180Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qdpeav62m1mh3y",
+        "checkpoint": "final",
+        "pass": 2,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:53.189Z"
+    },
+    {
+      "id": "ev_1m8p9qer5551teya1gx",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "resource_timing",
+      "sha256": "b2f14541a2a523db15742270537e3d497fc1ebe36358a3a752364d93c79b4f26",
+      "bytes": 781,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deploymentId": "production-recorded",
+        "environment": "production",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:53.180Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qdpeav62m1mh3y",
+        "checkpoint": "final",
+        "pass": 2,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:53.189Z"
+    },
+    {
+      "id": "ev_1m8p9qer5pktengvqrr",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "step_outcomes",
+      "sha256": "d098545da716f6bba32f35373c29d8d6dffbfa63517aed488f9bd73f87acf77e",
+      "bytes": 178,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deploymentId": "production-recorded",
+        "environment": "production",
+        "route": "/pricing",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:18:53.180Z",
+        "scenarioId": "sc-visit-pricing-desktop-1440",
+        "executionId": "ex_1m8p9qdpeav62m1mh3y",
+        "checkpoint": "final",
+        "pass": 2,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:18:53.189Z"
+    },
+    {
+      "id": "ev_1m8p9qt59d5zxkn5s3r",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "lighthouse",
+      "sha256": "cd7533eecb57251eac1a6f29566d2207b7dd3607d3afbc93f970d7a77155036a",
+      "bytes": 437,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deploymentId": "production-recorded",
+        "environment": "production",
+        "route": "/pricing",
+        "viewport": "desktop",
+        "browserProvider": "engine",
+        "browserVersion": "n/a",
+        "timestamp": "2026-11-30T13:19:04.877Z",
+        "scenarioId": "perf",
+        "executionId": "engine",
+        "checkpoint": "lighthouse-desktop",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2027-02-28T13:19:04.877Z"
+    },
+    {
+      "id": "ev_1m8p9qt5gkphz0ftkrn",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "lighthouse",
+      "sha256": "3cef010f3018d9a0b585a6288a5e422fbd7b7bb83e6e840f384f9488e6563e47",
+      "bytes": 531,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/pricing",
+        "viewport": "desktop",
+        "browserProvider": "engine",
+        "browserVersion": "n/a",
+        "timestamp": "2026-11-30T13:19:04.881Z",
+        "scenarioId": "perf",
+        "executionId": "engine",
+        "checkpoint": "lighthouse-desktop",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2027-02-28T13:19:04.881Z"
+    },
+    {
+      "id": "ev_1m8p9r4b1fsrk9paq82",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "lighthouse",
+      "sha256": "85839fe19c3e518a5a55ce92e75f61e7898d5e45aef87d1432c9750dfff9570c",
+      "bytes": 433,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deploymentId": "production-recorded",
+        "environment": "production",
+        "route": "/pricing",
+        "viewport": "mobile",
+        "browserProvider": "engine",
+        "browserVersion": "n/a",
+        "timestamp": "2026-11-30T13:19:15.297Z",
+        "scenarioId": "perf",
+        "executionId": "engine",
+        "checkpoint": "lighthouse-mobile",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2027-02-28T13:19:15.297Z"
+    },
+    {
+      "id": "ev_1m8p9r4b8pp2pwg9z7m",
+      "reviewId": "rev_1m8p9qah5axsm0ckp2b",
+      "kind": "lighthouse",
+      "sha256": "994b8cec072c9ef1786e3078ac4d02303cbfde8a6b7f2a1b817efc0a4d8c1e8e",
+      "bytes": 530,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/pricing",
+        "viewport": "mobile",
+        "browserProvider": "engine",
+        "browserVersion": "n/a",
+        "timestamp": "2026-11-30T13:19:15.304Z",
+        "scenarioId": "perf",
+        "executionId": "engine",
+        "checkpoint": "lighthouse-mobile",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2027-02-28T13:19:15.304Z"
+    }
+  ],
+  "audit": [
+    {
+      "seq": 4,
+      "timestamp": "2026-11-30T13:19:15.316Z",
+      "actor": {
+        "type": "system",
+        "id": "orchestrator"
+      },
+      "action": "execution_completed",
+      "target": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "reviewId": "rev_1m8p9qah5axsm0ckp2b"
+      },
+      "outcome": "success",
+      "reason": "complete",
+      "prevHash": "7e64b729fa9bd2dc90060bf25b52b65791e4542ac2de56dad33fc2b785cc0fd2",
+      "hash": "e8bbaff210a05bdb7d34726e3f015581a76f313dc735cc43887bfc89c3ddf241"
+    },
+    {
+      "seq": 3,
+      "timestamp": "2026-11-30T13:19:15.315Z",
+      "actor": {
+        "type": "system",
+        "id": "orchestrator"
+      },
+      "action": "result_published",
+      "target": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "reviewId": "rev_1m8p9qah5axsm0ckp2b"
+      },
+      "outcome": "success",
+      "reason": "publication_authorized",
+      "prevHash": "8483d78f53c2b35195832ce248aa797caaa35c7acf2544582583c62c5721a723",
+      "hash": "7e64b729fa9bd2dc90060bf25b52b65791e4542ac2de56dad33fc2b785cc0fd2"
+    },
+    {
+      "seq": 2,
+      "timestamp": "2026-11-30T13:18:49.105Z",
+      "actor": {
+        "type": "system",
+        "id": "orchestrator"
+      },
+      "action": "execution_started",
+      "target": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "reviewId": "rev_1m8p9qah5axsm0ckp2b"
+      },
+      "outcome": "success",
+      "reason": "approved_by:local:recorder",
+      "prevHash": "e4d5cb6365e18a0434eddc0d16ce1c0e1b6c9dfcb11bb723d6c6c7f93d79fe44",
+      "hash": "8483d78f53c2b35195832ce248aa797caaa35c7acf2544582583c62c5721a723"
+    },
+    {
+      "seq": 1,
+      "timestamp": "2026-11-30T13:18:48.876Z",
+      "actor": {
+        "type": "user",
+        "id": "local:recorder"
+      },
+      "action": "approval_granted",
+      "target": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "reviewId": "rev_1m8p9qah5axsm0ckp2b"
+      },
+      "outcome": "success",
+      "reason": "channel:cli",
+      "prevHash": "",
+      "hash": "e4d5cb6365e18a0434eddc0d16ce1c0e1b6c9dfcb11bb723d6c6c7f93d79fe44"
+    }
+  ],
+  "situation": {
+    "previewStoppedAt": "2026-11-30T13:18:53.407Z",
+    "previewUrl": "http://127.0.0.1:62056",
+    "productionUrl": "http://127.0.0.1:62055"
+  }
+}

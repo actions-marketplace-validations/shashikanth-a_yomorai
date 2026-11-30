@@ -100,7 +100,8 @@ export async function persistExecution(input: {
     if (cp.axTree) await put('ax_tree', cp.name, json(cp.axTree), JSON_TYPE);
     else gap('ax_tree', cp.name, reasons.get('ax_tree') ?? 'not captured');
     if (cp.axe) await put('axe', cp.name, json(cp.axe), JSON_TYPE);
-    else gap('axe', cp.name, reasons.get('axe') ?? 'not captured');
+    // The audit runs only when accessibility is analysed; one that was not asked for is not missing (CLI-002).
+    else if (reasons.has('axe')) gap('axe', cp.name, reasons.get('axe')!);
     if (cp.focusOrder) await put('focus_order', cp.name, json(cp.focusOrder), JSON_TYPE);
     else if (reasons.has('focus_order')) gap('focus_order', cp.name, reasons.get('focus_order')!);
   }

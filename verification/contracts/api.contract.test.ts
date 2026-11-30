@@ -218,8 +218,13 @@ let w: World;
 beforeEach(async () => {
   w = await world();
 });
-afterEach(() => {
-  w.driver.close();
+/** Queued coordinator writes are awaited first, so none lands on a closed database. */
+const closeWorld = async (x: World): Promise<void> => {
+  await x.settled();
+  x.driver.close();
+};
+afterEach(async () => {
+  await closeWorld(w);
 });
 
 describe('API contract: reading', () => {
@@ -317,7 +322,7 @@ describe('API contract: reading', () => {
   });
 
   it('[DASH-003] the events stream sends the current review first, then each stage change, and heartbeats', async () => {
-    w.driver.close();
+    await closeWorld(w);
     w = await world({ heartbeatMs: 20 });
     const res = await w.call('reader-rae', 'GET', '/api/reviews/' + w.reviewId + '/events');
     expect(res.status).toBe(200);
@@ -680,7 +685,7 @@ describe('API contract: usage', () => {
 
 describe('API contract: operations', () => {
   it('[DEPLOYOPS-005] with the schema one migration behind, API routes and webhooks answer 503 while /healthz answers', async () => {
-    w.driver.close();
+    await closeWorld(w);
     w = await world({ migrations: [...MIGRATIONS, { version: MIGRATIONS.length + 1, name: 'next', statements: [] }] });
     let webhooks = 0;
     w.host.handleWebhook = async () => ({ status: 200, body: { ok: true, n: ++webhooks } });

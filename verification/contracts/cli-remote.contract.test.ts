@@ -163,5 +163,6 @@ describe('remote mode', () => {
     expect(behind.ok).toBe(false);
     expect(behind.checks.find((c) => c.name === 'deployment')).toMatchObject({ status: 'fail' });
     api.schemaUpToDate = true;
-  });
+    // `doctor` launches a real Chromium (twice here) and loads Lighthouse; the default 5 s budget is for tests that do neither.
+  }, 60_000);
 });

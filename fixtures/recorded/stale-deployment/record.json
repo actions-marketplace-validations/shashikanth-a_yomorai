@@ -1,0 +1,391 @@
+{
+  "config": {
+    "version": 1,
+    "triggers": {
+      "events": [
+        "opened",
+        "reopened",
+        "ready_for_review",
+        "synchronize"
+      ],
+      "baseBranches": [],
+      "paths": [],
+      "labels": [],
+      "includeDrafts": false
+    },
+    "trust": {
+      "allowSelfApproval": false,
+      "forks": {
+        "allow": true,
+        "allowAuthenticatedProfiles": false
+      }
+    },
+    "environments": {
+      "production": {
+        "origins": [
+          "http://127.0.0.1:62101"
+        ],
+        "discovery": [
+          {
+            "type": "static",
+            "url": "http://127.0.0.1:62101"
+          }
+        ],
+        "readiness": {
+          "paths": [
+            "/"
+          ],
+          "timeoutSeconds": 300
+        },
+        "safeRequests": [],
+        "seedSets": []
+      },
+      "preview": {
+        "origins": [
+          "http://127.0.0.1:62102"
+        ],
+        "discovery": [
+          {
+            "type": "static",
+            "url": "http://127.0.0.1:62102"
+          }
+        ],
+        "readiness": {
+          "paths": [
+            "/"
+          ],
+          "timeoutSeconds": 5,
+          "buildIdPath": "/build-id"
+        },
+        "safeRequests": [],
+        "seedSets": []
+      }
+    },
+    "routes": {
+      "discover": [],
+      "framework": "auto",
+      "appDir": ".",
+      "include": [
+        {
+          "path": "/",
+          "critical": true,
+          "performance": false,
+          "requires": []
+        }
+      ],
+      "exclude": []
+    },
+    "scenarios": [],
+    "viewports": {},
+    "defaultViewports": [
+      "desktop-1440"
+    ],
+    "authProfiles": {},
+    "analysis": {
+      "visual": {
+        "pixelThreshold": 0.1,
+        "ignoreRatio": 0.0005,
+        "shiftPx": 4,
+        "masks": [],
+        "dynamicDetectors": true,
+        "maxScreenshotHeight": 10000
+      },
+      "performance": {
+        "runs": 5,
+        "thresholds": {
+          "lcpMs": 250,
+          "fcpMs": 200,
+          "tbtMs": 100,
+          "speedIndexMs": 300,
+          "inpMs": 50,
+          "cls": 0.03,
+          "bytesRatio": 0.05
+        }
+      },
+      "runtime": {
+        "ignore": []
+      },
+      "destructiveDenylist": [
+        "delete",
+        "remove",
+        "destroy",
+        "pay",
+        "purchase",
+        "buy",
+        "checkout",
+        "place order",
+        "send",
+        "submit order",
+        "unsubscribe",
+        "transfer",
+        "withdraw",
+        "cancel subscription",
+        "deactivate",
+        "close account",
+        "publish",
+        "invite"
+      ]
+    },
+    "models": {
+      "retention": "metadata_only",
+      "maxRetries": 1
+    },
+    "report": {
+      "failOn": "high",
+      "minCompletenessForHigh": 0.9,
+      "minConfidenceForHigh": 0.7
+    },
+    "retention": {
+      "screenshotsDays": 30,
+      "domDays": 30,
+      "performanceDays": 90,
+      "modelIoDays": 14,
+      "auditDays": 365
+    },
+    "budgets": {
+      "perReviewUsd": 1,
+      "perRepositoryMonthlyUsd": 50,
+      "perInstallationMonthlyUsd": 200,
+      "limits": {
+        "maxScenarios": 25,
+        "maxViewports": 2,
+        "maxPerformanceRoutes": 3,
+        "maxDurationMinutes": 30
+      }
+    }
+  },
+  "review": {
+    "id": "rev_1m8p9r4c6pw952jakak",
+    "target": {
+      "repository": "larkspur/shop",
+      "prNumber": 17,
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "state": "failed",
+    "trigger": "api",
+    "createdAt": "2026-11-30T13:19:15.334Z",
+    "updatedAt": "2026-11-30T13:19:20.339Z",
+    "stages": [
+      {
+        "stage": "discover_deployments",
+        "status": "failed",
+        "attempts": 1,
+        "startedAt": "2026-11-30T13:19:15.334Z",
+        "endedAt": "2026-11-30T13:19:20.339Z",
+        "errorCode": "preview_not_found_for_sha",
+        "message": "no preview deployment built from bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb was found within 5s"
+      },
+      {
+        "stage": "analyze_intent",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "review failed"
+      },
+      {
+        "stage": "plan_scenarios",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "review failed"
+      },
+      {
+        "stage": "execute_preview",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "review failed"
+      },
+      {
+        "stage": "execute_production",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "review failed"
+      },
+      {
+        "stage": "compare",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "review failed"
+      },
+      {
+        "stage": "measure_performance",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "review failed"
+      },
+      {
+        "stage": "describe_visual",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "review failed"
+      },
+      {
+        "stage": "classify",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "review failed"
+      },
+      {
+        "stage": "generate_tests",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "review failed"
+      },
+      {
+        "stage": "report",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "review failed"
+      },
+      {
+        "stage": "publish",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "review failed"
+      }
+    ],
+    "approval": {
+      "id": "apr_1m8p9r4c69ycnzwvk4g",
+      "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "approver": "maint-mia",
+      "permission": "admin",
+      "channel": "dashboard",
+      "approvedAt": "2026-11-30T13:19:15.334Z",
+      "revokedAt": null
+    },
+    "supersededBy": null,
+    "cancelReason": null,
+    "failure": {
+      "code": "preview_not_found_for_sha",
+      "message": "no preview deployment built from bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb was found within 5s",
+      "stage": "discover_deployments"
+    },
+    "configVersion": "recorded",
+    "traceId": "02b43597c6fb8bf5f9c4ed797633929c",
+    "isFork": false,
+    "author": "dev-ada",
+    "partial": false
+  },
+  "report": null,
+  "findings": [],
+  "scenarios": [],
+  "deployments": [],
+  "evidence": [],
+  "audit": [
+    {
+      "seq": 4,
+      "timestamp": "2026-11-30T13:19:20.341Z",
+      "actor": {
+        "type": "system",
+        "id": "orchestrator"
+      },
+      "action": "execution_failed",
+      "target": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "reviewId": "rev_1m8p9r4c6pw952jakak"
+      },
+      "outcome": "failure",
+      "reason": "preview_not_found_for_sha",
+      "prevHash": "b2de752a3d6f58ab0420ce17cf26be731aed3e61fb60d94672adad7f02468c59",
+      "hash": "4baffc717fcdbeae7eb49dc75091c2c856bdb962353e9442ba5498ed8735f704"
+    },
+    {
+      "seq": 3,
+      "timestamp": "2026-11-30T13:19:15.338Z",
+      "actor": {
+        "type": "system",
+        "id": "discovery"
+      },
+      "action": "deployment_url_rejected",
+      "target": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "reviewId": "rev_1m8p9r4c6pw952jakak",
+        "subject": "http://127.0.0.1:62102"
+      },
+      "outcome": "denied",
+      "reason": "build_id_mismatch",
+      "prevHash": "792a0be1d6fbe22934b6788034719e2bb0a3c42826297fba2f741f6301939dbf",
+      "hash": "b2de752a3d6f58ab0420ce17cf26be731aed3e61fb60d94672adad7f02468c59"
+    },
+    {
+      "seq": 2,
+      "timestamp": "2026-11-30T13:19:15.335Z",
+      "actor": {
+        "type": "system",
+        "id": "orchestrator"
+      },
+      "action": "execution_started",
+      "target": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "reviewId": "rev_1m8p9r4c6pw952jakak"
+      },
+      "outcome": "success",
+      "reason": "approved_by:maint-mia",
+      "prevHash": "3be16cc324c39b468ee587c9f3dedd47f737c99bd14f18c53b874904898155fc",
+      "hash": "792a0be1d6fbe22934b6788034719e2bb0a3c42826297fba2f741f6301939dbf"
+    },
+    {
+      "seq": 1,
+      "timestamp": "2026-11-30T13:19:15.334Z",
+      "actor": {
+        "type": "user",
+        "id": "maint-mia"
+      },
+      "action": "approval_granted",
+      "target": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "reviewId": "rev_1m8p9r4c6pw952jakak"
+      },
+      "outcome": "success",
+      "reason": "channel:dashboard",
+      "prevHash": "",
+      "hash": "3be16cc324c39b468ee587c9f3dedd47f737c99bd14f18c53b874904898155fc"
+    }
+  ],
+  "situation": {
+    "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "previewUrl": "http://127.0.0.1:62102",
+    "previewBuildIdResponse": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "browserExecutions": 0
+  }
+}

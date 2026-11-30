@@ -58,6 +58,8 @@ export interface LocalEngine {
   ledger: BudgetLedger;
   store: SqlMetadataStore;
   review(request: LocalReviewRequest): Promise<ReviewOutcome & { reviewId: string }>;
+  /** Resolves when every state change and audit record queued so far has been written to the store. */
+  flush(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -176,6 +178,9 @@ export async function createLocalEngine(o: LocalEngineOptions): Promise<LocalEng
     ledger,
     store,
     review,
+    async flush() {
+      await writes;
+    },
     async close() {
       await writes;
       if (!o.browser) await browser.close();

@@ -71,7 +71,7 @@ export const E2E = new Set([
 export const METHOD_LOCATIONS: Record<Exclude<Method, 'model' | 'mutation'>, string[]> = {
   acceptance: ['packages/', 'apps/', 'scripts/', 'verification/acceptance/', 'verification/traceability/'],
   integration: ['verification/contracts/', 'verification/conformance/'],
-  e2e: ['verification/e2e/'],
+  e2e: ['verification/e2e/', 'apps/web/tests/', 'apps/landing/tests/', 'apps/sample-app/e2e/'],
   property: ['verification/model-based/'],
   adversarial: ['verification/adversarial/'],
 };

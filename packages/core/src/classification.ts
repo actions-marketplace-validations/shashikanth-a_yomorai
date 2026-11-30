@@ -23,6 +23,12 @@ export interface GateInput {
   intent: IntentRecord | null;
   /** Ids of every evidence item stored for this review. */
   evidenceIds: ReadonlySet<string>;
+  /**
+   * Ids of every observation of this review. An explanation may mention these
+   * (and its own observation); any other observation id it mentions is
+   * invented. Omitted: only the proposal's own observation resolves.
+   */
+  observationIds?: ReadonlySet<string>;
   /** Whether production corresponds to the PR base (DEPLOY-004). */
   baseline: ReviewReport['baseline'];
   thresholds: Pick<RepoConfig['report'], 'minCompletenessForHigh' | 'minConfidenceForHigh'>;
@@ -50,6 +56,24 @@ export function unresolvedReferences(refs: string[], evidenceIds: ReadonlySet<st
   return refs.filter((r) => !evidenceIds.has(r));
 }
 
+/** Evidence ids (`ev_…`) and observation ids (`O-001`, `OP-001`) as they appear in prose. */
+const EVIDENCE_ID_IN_TEXT = /\bev_[0-9a-z]+\b/g;
+const OBSERVATION_ID_IN_TEXT = /\bOP?-\d{3,}\b/g;
+
+/**
+ * CLASS-008: ids an explanation mentions in its text must resolve too, not
+ * only the structured `evidenceRefs`. Otherwise a proposal with no refs could
+ * still cite "console error ev_9" or "the same as O-007" that never existed.
+ */
+export function unresolvedCitations(
+  text: string,
+  scope: { evidenceIds: ReadonlySet<string>; observationIds: ReadonlySet<string> },
+): string[] {
+  const evidence = (text.match(EVIDENCE_ID_IN_TEXT) ?? []).filter((id) => !scope.evidenceIds.has(id));
+  const observations = (text.match(OBSERVATION_ID_IN_TEXT) ?? []).filter((id) => !scope.observationIds.has(id));
+  return [...new Set([...evidence, ...observations])];
+}
+
 function acceptedIntentRef(proposal: ClassificationProposal, o: Observation, intent: IntentRecord | null): { ok: true; id: string } | { ok: false; rule: string } {
   if (!proposal.intentRef) return { ok: false, rule: 'intended_without_intent_ref' };
   const item = intent?.items.find((i) => i.id === proposal.intentRef);
@@ -58,6 +82,12 @@ function acceptedIntentRef(proposal: ClassificationProposal, o: Observation, int
   if (UNCHANGED_KINDS.has(item.kind)) return { ok: false, rule: 'intent_ref_is_invariant' };
   if (item.routes.length > 0 && !item.routes.includes(o.route)) return { ok: false, rule: 'intent_ref_route_mismatch' };
   if (item.categories.length > 0 && !item.categories.includes(o.category)) return { ok: false, rule: 'intent_ref_category_mismatch' };
+  // Nor can any item justify a change the same intent explicitly says must not happen: an
+  // invariant naming this category (and this route, or every route) outranks a broader item.
+  const contradicted = intent?.items.some(
+    (i) => UNCHANGED_KINDS.has(i.kind) && i.categories.includes(o.category) && (i.routes.length === 0 || i.routes.includes(o.route)),
+  );
+  if (contradicted) return { ok: false, rule: 'intent_ref_contradicted_by_invariant' };
   return { ok: true, id: item.id };
 }
 
@@ -83,7 +113,11 @@ export function decide(input: GateInput): GateDecision {
     proposal = null;
   }
   if (proposal) {
-    const missing = unresolvedReferences(proposal.evidenceRefs, input.evidenceIds);
+    const observationIds = new Set([o.id, ...(input.observationIds ?? [])]);
+    const missing = [
+      ...unresolvedReferences(proposal.evidenceRefs, input.evidenceIds),
+      ...unresolvedCitations(proposal.explanation + '\n' + proposal.recommendedAction, { evidenceIds: input.evidenceIds, observationIds }),
+    ];
     if (missing.length) {
       // CLASS-008: the explanation claims something that was not collected. Decide without it.
       rules.push('unsupported_explanation');
@@ -166,7 +200,10 @@ export function validVisualDescriptions(
   const rejected: { description: VisualDescription; reason: string }[] = [];
   for (const d of descriptions) {
     if (!observationIds.has(d.observationId)) rejected.push({ description: d, reason: 'unknown_observation' });
-    else if (unresolvedReferences(d.evidenceRefs, evidenceIds).length) rejected.push({ description: d, reason: 'unresolved_evidence_reference' });
+    else if (
+      unresolvedReferences(d.evidenceRefs, evidenceIds).length ||
+      unresolvedCitations(d.description + '\n' + d.location + '\n' + (d.component ?? ''), { evidenceIds, observationIds }).length
+    ) rejected.push({ description: d, reason: 'unresolved_evidence_reference' });
     else valid.push(d);
   }
   return { valid, rejected };

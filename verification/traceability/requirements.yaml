@@ -78,7 +78,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[BROWSER-001]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[BROWSER-001]"
     tasks:
       - "9.1"
@@ -98,7 +98,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[BROWSER-002]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[BROWSER-002]"
     tasks:
       - "4.2"
@@ -119,7 +119,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[BROWSER-003]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[BROWSER-003]"
     tasks:
       - "9.1"
@@ -139,7 +139,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[BROWSER-004]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[BROWSER-004]"
     tasks:
       - "9.3"
@@ -159,7 +159,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[BROWSER-005]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[BROWSER-005]"
     tasks:
       - "4.1"
@@ -183,7 +183,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[BROWSER-006]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[BROWSER-006]"
       - kind: model
         where: formal/isolation/Isolation.tla
@@ -213,7 +213,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[BROWSER-007]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[BROWSER-007]"
     tasks:
       - "9.2"
@@ -234,7 +234,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[BROWSER-008]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[BROWSER-008]"
     tasks:
       - "9.2"
@@ -1054,7 +1054,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[LAND-001]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[LAND-001]"
     tasks:
       - "22.2"
@@ -1074,7 +1074,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[LAND-002]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[LAND-002]"
     tasks:
       - "22.5"
@@ -1094,7 +1094,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[LAND-003]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[LAND-003]"
     tasks:
       - "22.1"
@@ -1115,7 +1115,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[LAND-004]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[LAND-004]"
     tasks:
       - "1.9"
@@ -1137,7 +1137,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[LAND-005]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[LAND-005]"
     tasks:
       - "22.3"
@@ -1158,7 +1158,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[LAND-006]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[LAND-006]"
     tasks:
       - "22.5"
@@ -1383,7 +1383,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[PERF-001]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[PERF-001]"
     tasks:
       - "9.4"
@@ -1403,7 +1403,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[PERF-002]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[PERF-002]"
     tasks:
       - "9.4"
@@ -1423,7 +1423,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[PERF-003]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[PERF-003]"
     tasks:
       - "13.4"
@@ -1446,7 +1446,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[PERF-004]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[PERF-004]"
       - kind: model
         where: formal/classification/Classification.tla
@@ -1475,7 +1475,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[PERF-005]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[PERF-005]"
     tasks:
       - "9.4"
@@ -1658,7 +1658,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[DASH-001]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[DASH-001]"
     tasks:
       - "17.4"
@@ -1679,7 +1679,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[DASH-002]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[DASH-002]"
     tasks:
       - "4.2"
@@ -1700,7 +1700,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[DASH-003]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[DASH-003]"
     tasks:
       - "21.3"
@@ -1720,7 +1720,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[DASH-004]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[DASH-004]"
     tasks:
       - "21.4"
@@ -1740,7 +1740,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[DASH-005]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[DASH-005]"
     tasks:
       - "21.5"
@@ -1760,7 +1760,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[DASH-006]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[DASH-006]"
     tasks:
       - "21.5"
@@ -1780,7 +1780,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[DASH-007]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[DASH-007]"
     tasks:
       - "21.3"
@@ -1800,7 +1800,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[DASH-008]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[DASH-008]"
     tasks:
       - "21.1"
@@ -1821,7 +1821,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[DASH-009]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[DASH-009]"
     tasks:
       - "1.10"
@@ -2177,7 +2177,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[SCEN-001]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[SCEN-001]"
     tasks:
       - "4.1"
@@ -2198,7 +2198,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[SCEN-002]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[SCEN-002]"
     tasks:
       - "12.3"
@@ -2219,7 +2219,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[SCEN-003]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[SCEN-003]"
       - kind: mutation
         where: verification/mutations/remove-production-guard.patch
@@ -2242,7 +2242,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[SCEN-004]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[SCEN-004]"
     tasks:
       - "12.3"
@@ -2262,7 +2262,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[SCEN-005]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[SCEN-005]"
     tasks:
       - "12.3"
@@ -2282,7 +2282,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[SCEN-006]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[SCEN-006]"
     tasks:
       - "12.3"
@@ -2302,7 +2302,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[SCEN-007]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[SCEN-007]"
     tasks:
       - "12.3"
@@ -2323,7 +2323,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[SCEN-008]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[SCEN-008]"
     tasks:
       - "12.3"
@@ -2343,7 +2343,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[SCEN-009]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[SCEN-009]"
     tasks:
       - "12.3"
@@ -2464,7 +2464,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[AUTH-001]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[AUTH-001]"
     tasks:
       - "16.1"
@@ -2484,7 +2484,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[AUTH-002]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[AUTH-002]"
     tasks:
       - "16.2"
@@ -2504,7 +2504,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[AUTH-003]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[AUTH-003]"
     tasks:
       - "16.2"
@@ -2526,7 +2526,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[AUTH-004]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[AUTH-004]"
       - kind: model
         where: formal/isolation/Isolation.tla
@@ -2552,7 +2552,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[AUTH-005]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[AUTH-005]"
     tasks:
       - "4.2"
@@ -2574,7 +2574,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[AUTH-006]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[AUTH-006]"
       - kind: model
         where: formal/isolation/Isolation.tla
@@ -2601,7 +2601,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[TESTGEN-001]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[TESTGEN-001]"
     tasks:
       - "15.1"
@@ -2621,7 +2621,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[TESTGEN-002]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[TESTGEN-002]"
     tasks:
       - "4.1"
@@ -2642,7 +2642,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[TESTGEN-003]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[TESTGEN-003]"
     tasks:
       - "15.1"
@@ -2662,7 +2662,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[TESTGEN-004]"
       - kind: e2e
-        where: verification/e2e/
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[TESTGEN-004]"
     tasks:
       - "15.2"

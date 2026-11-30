@@ -22,6 +22,7 @@ import { noopTracer, stableSpanId, type Span } from '@yomorai/telemetry';
 import { ALL_CATEGORIES, type EngineDeps, type ReviewInput, type RunRef, type ScenarioRuns } from './context.ts';
 import { aggregateObservations } from './aggregate.ts';
 import { cropPng } from './crop.ts';
+import { attemptMeasurement, performanceStatus, type PerfStageSummary } from './perf.ts';
 
 /**
  * The review pipeline (design D2): twelve durable stages. Each stage returns a
@@ -348,7 +349,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
         const scenario = queue[i]!;
         const can = runnableIn(scenario, 'preview', config, { isFork: input.isFork });
         if (!can.run) {
-          runs.push({ scenario: { ...scenario, status: can.status }, preview: null, production: null, productionSecond: null, skipped: { preview: { status: can.status, reason: can.reason } } });
+          runs.push({ scenario: { ...scenario, status: can.status, notes: [...scenario.notes, can.reason] }, preview: null, production: null, productionSecond: null, skipped: { preview: { status: can.status, reason: can.reason } } });
           continue;
         }
         const out = await execute(scenario, 'preview', d, { pass: 1, attempt, stopBefore: null, guardPreview: true, span });
@@ -380,7 +381,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
         }
         const can = runnableIn(run.scenario, 'production', config, { isFork: input.isFork });
         if (!can.run) {
-          runs.push({ ...run, scenario: { ...run.scenario, status: can.status }, skipped: { ...run.skipped, production: { status: can.status, reason: can.reason } } });
+          runs.push({ ...run, scenario: { ...run.scenario, status: can.status, notes: [...run.scenario.notes, can.reason] }, skipped: { ...run.skipped, production: { status: can.status, reason: can.reason } } });
           continue;
         }
         const opts = { attempt, stopBefore: run.scenario.productionStopBefore, guardPreview: false, span };
@@ -397,7 +398,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
         );
         // SCEN-002: a route that only exists in preview, or runs that are not equivalent, are not compared.
         const status: Scenario['status'] = first.ref.navigationFailed || !same.comparable ? 'preview_only' : run.scenario.status === 'planned' ? 'compared' : run.scenario.status;
-        const notes = same.comparable ? run.scenario.notes : [...run.scenario.notes, 'not compared: ' + same.reason];
+        const notes = !same.comparable ? [...run.scenario.notes, 'not compared: ' + same.reason] : first.ref.navigationFailed ? [...run.scenario.notes, 'not compared: the route could not be opened in production'] : run.scenario.notes;
         runs.push({ ...run, scenario: { ...run.scenario, status, notes }, production: status === 'preview_only' ? null : first.ref, productionSecond: status === 'preview_only' ? null : second });
       }
       await deps.store.saveScenarios(reviewId, [...runs.map((r) => r.scenario), ...s4.value.omitted]);
@@ -532,7 +533,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
 
     // 7. Performance (separate provider, PERF-005)
     const perfRoutes = config.routes.include.filter((r) => r.performance).slice(0, config.budgets.limits.maxPerformanceRoutes);
-    let perf: { comparisons: PerfComparison[]; observations: Observation[]; failed: string | null } = { comparisons: [], observations: [], failed: null };
+    let perf: { comparisons: PerfComparison[]; observations: Observation[]; failed: string | null; okRuns?: number; errors?: string[] } = { comparisons: [], observations: [], failed: null };
     if (!wants('performance') || perfRoutes.length === 0 || !deps.performance) {
       await skipStage(host, reviewId, 'measure_performance', !wants('performance') ? 'not requested' : perfRoutes.length === 0 ? 'no routes are configured for performance measurement' : 'no performance provider is configured');
     } else {
@@ -540,6 +541,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       const s7 = await runStage<typeof perf>(host, reviewId, 'measure_performance', async ({ attempt, span }) => {
         const comparisons: PerfComparison[] = [];
         const observations: Observation[] = [];
+        const summary: PerfStageSummary = { okRuns: 0, errors: [] };
         const runsPerEnv = config.analysis.performance.runs;
         for (const route of perfRoutes) {
           for (const formFactor of ['desktop', 'mobile'] as const) {
@@ -551,10 +553,11 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
                 const url = d[environment].url.replace(/\/+$/, '') + route.path;
                 const one = await metered('perf:' + route.path + ':' + formFactor + ':' + environment + ':' + i, attempt, costOf(prices, 'perf_runner_seconds', provider.name, 90), async () => {
                   const t0 = deps.clock.now();
-                  const m = await provider.measure({ url, formFactor, runs: 1, ...(route.interactionForInp ? { interaction: route.interactionForInp } : {}) }).catch((error): PerfMeasurement | null => {
-                    log.warn('performance_run_failed', { route: route.path, environment, message: error instanceof Error ? error.message : String(error) });
-                    return null;
-                  });
+                  const tried = await attemptMeasurement(provider, { url, formFactor, runs: 1, ...(route.interactionForInp ? { interaction: route.interactionForInp } : {}) });
+                  summary.okRuns += tried.okRuns;
+                  summary.errors.push(...tried.errors);
+                  for (const message of tried.errors) log.warn('performance_run_failed', { route: route.path, environment, message });
+                  const m = tried.measurement;
                   return { value: m, lines: [{ meter: 'perf_runner_seconds' as const, subject: provider.name, quantity: (deps.clock.now() - t0) / 1000 }] };
                 });
                 if (one) measured[environment] = measured[environment] ? { ...measured[environment]!, runs: [...measured[environment]!.runs, ...one.runs.map((r) => ({ ...r, index: i }))] } : { ...one, runs: one.runs.map((r) => ({ ...r, index: i })) };
@@ -571,7 +574,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
             observations.push(...r.observations.filter((o) => o.kind !== 'perf_improvement'));
           }
         }
-        return { comparisons, observations: observations.map((o, i) => ({ ...o, id: 'OP-' + String(i + 1).padStart(3, '0') })), failed: null };
+        const status = performanceStatus(provider.name, summary);
+        return { comparisons, observations: observations.map((o, i) => ({ ...o, id: 'OP-' + String(i + 1).padStart(3, '0') })), failed: status.status === 'failed' ? status.reason ?? null : null, okRuns: summary.okRuns, errors: summary.errors };
       });
       if (s7.status === 'succeeded') perf = s7.value;
       else if (s7.status === 'stopped') return finish(s7);
@@ -641,10 +645,11 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       } else unassessed = observations.length;
 
       const known = await evidenceIds();
+      const observationIds = new Set(observations.map((o) => o.id));
       const byObservation = new Map(descriptions.map((v) => [v.observationId, v]));
       const findings = observations.map((observation, i) => {
         const proposal = proposals.get(observation.id) ?? null;
-        const decision = decide({ observation, proposal, intent, evidenceIds: known, baseline: d.baseline, thresholds: config.report });
+        const decision = decide({ observation, proposal, intent, evidenceIds: known, observationIds, baseline: d.baseline, thresholds: config.report });
         const gate = span?.child('gate ' + observation.id, { type: 'guardrail', input: { proposed: proposal?.classification ?? null, kind: observation.kind } });
         gate?.end({ output: { decided: decision.classification, severity: decision.severity, rules: decision.rules } });
         return buildFinding({ id: 'F-' + String(i + 1).padStart(3, '0'), observation, decision, originalProposal: proposal, visualDescription: byObservation.get(observation.id) ?? null, source: source ?? (byObservation.has(observation.id) && deps.models.visual ? { model: deps.models.visual.model, promptVersion: 'visual-v1' } : null) });
@@ -689,7 +694,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       const categories: ReviewReport['categories'] = {};
       for (const c of ALL_CATEGORIES) {
         if (!wants(c)) categories[c] = { status: 'not_requested' };
-        else if (c === 'performance') categories[c] = !deps.performance ? { status: 'skipped', reason: 'no performance provider is configured' } : perfRoutes.length === 0 ? { status: 'skipped', reason: 'no routes are configured for performance measurement' } : { status: 'completed' };
+        else if (c === 'performance') categories[c] = !deps.performance ? { status: 'skipped', reason: 'no performance provider is configured' } : perfRoutes.length === 0 ? { status: 'skipped', reason: 'no routes are configured for performance measurement' } : performanceStatus(deps.performance.name, { okRuns: perf.okRuns ?? 0, errors: perf.errors ?? [] });
         else categories[c] = { status: runs.some((r) => r.preview && r.production) ? (gapCount ? 'partial' : 'completed') : 'partial', ...(runs.some((r) => r.preview && r.production) ? {} : { reason: 'no scenario ran in both environments' }) };
       }
       const report: ReviewReport = {

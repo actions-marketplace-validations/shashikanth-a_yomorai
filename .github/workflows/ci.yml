@@ -42,7 +42,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      # Full history: the pre-implementation gate test (VERIFY-008) reads the approved commit.
       - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with: { node-version-file: .nvmrc, cache: pnpm }
@@ -76,18 +78,30 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: Engine end-to-end tests
         run: pnpm exec vitest run --project e2e --outputFile.junit=verification/reports/junit-e2e.xml
-      - name: Sample application end-to-end tests
+      # Dashboard, landing site and sample application suites; each writes
+      # verification/reports/junit-<suite>.xml with repo-relative test paths.
+      - name: Playwright suites (dashboard, landing, sample application)
         if: always()
-        run: pnpm exec playwright test -c apps/sample-app/playwright.config.ts --reporter=list,junit
-        env:
-          PLAYWRIGHT_JUNIT_OUTPUT_FILE: apps/sample-app/test-results/junit-sample-app.xml
+        run: pnpm test:playwright
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: reports-e2e, path: verification/reports/junit-e2e.xml, if-no-files-found: warn }
-      # Kept apart from the reports-* artifacts: these tests carry no requirement tags.
+        with:
+          name: reports-e2e
+          path: |
+            verification/reports/junit-e2e.xml
+            verification/reports/junit-web.xml
+            verification/reports/junit-landing.xml
+            verification/reports/junit-sample-app.xml
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: sample-app-e2e, path: apps/sample-app/test-results/, if-no-files-found: ignore }
+        with:
+          name: playwright-results
+          path: |
+            apps/web/test-results/
+            apps/landing/test-results/
+            apps/sample-app/test-results/
+          if-no-files-found: ignore
 
   tlc:
     name: Model checking (TLC) — release gate

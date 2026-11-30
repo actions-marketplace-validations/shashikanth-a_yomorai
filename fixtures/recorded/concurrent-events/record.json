@@ -1,0 +1,1679 @@
+{
+  "config": {
+    "version": 1,
+    "triggers": {
+      "events": [
+        "opened",
+        "reopened",
+        "ready_for_review",
+        "synchronize"
+      ],
+      "baseBranches": [],
+      "paths": [],
+      "labels": [],
+      "includeDrafts": false
+    },
+    "trust": {
+      "allowSelfApproval": false,
+      "forks": {
+        "allow": true,
+        "allowAuthenticatedProfiles": false
+      }
+    },
+    "environments": {
+      "production": {
+        "origins": [
+          "http://127.0.0.1:62109"
+        ],
+        "discovery": [
+          {
+            "type": "static",
+            "url": "http://127.0.0.1:62109"
+          }
+        ],
+        "readiness": {
+          "paths": [
+            "/"
+          ],
+          "timeoutSeconds": 300
+        },
+        "safeRequests": [],
+        "seedSets": []
+      },
+      "preview": {
+        "origins": [
+          "http://127.0.0.1:62110"
+        ],
+        "discovery": [
+          {
+            "type": "static",
+            "url": "http://127.0.0.1:62110"
+          }
+        ],
+        "readiness": {
+          "paths": [
+            "/"
+          ],
+          "timeoutSeconds": 300
+        },
+        "safeRequests": [],
+        "seedSets": []
+      }
+    },
+    "routes": {
+      "discover": [],
+      "framework": "auto",
+      "appDir": ".",
+      "include": [
+        {
+          "path": "/products",
+          "critical": true,
+          "performance": false,
+          "requires": []
+        }
+      ],
+      "exclude": []
+    },
+    "scenarios": [],
+    "viewports": {},
+    "defaultViewports": [
+      "desktop-1440"
+    ],
+    "authProfiles": {},
+    "analysis": {
+      "visual": {
+        "pixelThreshold": 0.1,
+        "ignoreRatio": 0.0005,
+        "shiftPx": 4,
+        "masks": [],
+        "dynamicDetectors": true,
+        "maxScreenshotHeight": 10000
+      },
+      "performance": {
+        "runs": 5,
+        "thresholds": {
+          "lcpMs": 250,
+          "fcpMs": 200,
+          "tbtMs": 100,
+          "speedIndexMs": 300,
+          "inpMs": 50,
+          "cls": 0.03,
+          "bytesRatio": 0.05
+        }
+      },
+      "runtime": {
+        "ignore": []
+      },
+      "destructiveDenylist": [
+        "delete",
+        "remove",
+        "destroy",
+        "pay",
+        "purchase",
+        "buy",
+        "checkout",
+        "place order",
+        "send",
+        "submit order",
+        "unsubscribe",
+        "transfer",
+        "withdraw",
+        "cancel subscription",
+        "deactivate",
+        "close account",
+        "publish",
+        "invite"
+      ]
+    },
+    "models": {
+      "retention": "metadata_only",
+      "maxRetries": 1
+    },
+    "report": {
+      "failOn": "high",
+      "minCompletenessForHigh": 0.9,
+      "minConfidenceForHigh": 0.7
+    },
+    "retention": {
+      "screenshotsDays": 30,
+      "domDays": 30,
+      "performanceDays": 90,
+      "modelIoDays": 14,
+      "auditDays": 365
+    },
+    "budgets": {
+      "perReviewUsd": 1,
+      "perRepositoryMonthlyUsd": 50,
+      "perInstallationMonthlyUsd": 200,
+      "limits": {
+        "maxScenarios": 25,
+        "maxViewports": 2,
+        "maxPerformanceRoutes": 3,
+        "maxDurationMinutes": 30
+      }
+    }
+  },
+  "review": {
+    "id": "rev_1m8p9r98shsx7yepkbn",
+    "target": {
+      "repository": "larkspur/shop",
+      "prNumber": 17,
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "state": "superseded",
+    "trigger": "cli",
+    "createdAt": "2026-11-30T13:19:20.345Z",
+    "updatedAt": "2026-11-30T13:19:25.165Z",
+    "stages": [
+      {
+        "stage": "discover_deployments",
+        "status": "succeeded",
+        "attempts": 1,
+        "startedAt": "2026-11-30T13:19:20.345Z",
+        "endedAt": "2026-11-30T13:19:20.345Z",
+        "errorCode": null,
+        "message": null
+      },
+      {
+        "stage": "analyze_intent",
+        "status": "succeeded",
+        "attempts": 1,
+        "startedAt": "2026-11-30T13:19:20.345Z",
+        "endedAt": "2026-11-30T13:19:20.348Z",
+        "errorCode": null,
+        "message": null
+      },
+      {
+        "stage": "plan_scenarios",
+        "status": "succeeded",
+        "attempts": 1,
+        "startedAt": "2026-11-30T13:19:20.348Z",
+        "endedAt": "2026-11-30T13:19:20.349Z",
+        "errorCode": null,
+        "message": null
+      },
+      {
+        "stage": "execute_preview",
+        "status": "succeeded",
+        "attempts": 1,
+        "startedAt": "2026-11-30T13:19:20.349Z",
+        "endedAt": "2026-11-30T13:19:25.165Z",
+        "errorCode": null,
+        "message": null
+      },
+      {
+        "stage": "execute_production",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "superseded by a newer commit"
+      },
+      {
+        "stage": "compare",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "superseded by a newer commit"
+      },
+      {
+        "stage": "measure_performance",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "superseded by a newer commit"
+      },
+      {
+        "stage": "describe_visual",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "superseded by a newer commit"
+      },
+      {
+        "stage": "classify",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "superseded by a newer commit"
+      },
+      {
+        "stage": "generate_tests",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "superseded by a newer commit"
+      },
+      {
+        "stage": "report",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "superseded by a newer commit"
+      },
+      {
+        "stage": "publish",
+        "status": "skipped",
+        "attempts": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "errorCode": null,
+        "message": "superseded by a newer commit"
+      }
+    ],
+    "approval": {
+      "id": "apr_1m8p9r98s19x7441b7n",
+      "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "approver": "maint-mia",
+      "permission": "admin",
+      "channel": "cli",
+      "approvedAt": "2026-11-30T13:19:20.345Z",
+      "revokedAt": null
+    },
+    "supersededBy": "rev_1m8p9rdzdze3q0x8cj1",
+    "cancelReason": null,
+    "failure": null,
+    "configVersion": "recorded",
+    "traceId": "286532a7214edff648ea40752fec5249",
+    "isFork": false,
+    "author": "dev-ada",
+    "partial": false
+  },
+  "report": null,
+  "findings": [],
+  "scenarios": [
+    {
+      "id": "sc-visit-products-desktop-1440",
+      "name": "Visit /products",
+      "route": "/products",
+      "viewport": "desktop-1440",
+      "authProfile": null,
+      "sources": [
+        "configured"
+      ],
+      "impact": "configured",
+      "priority": 200,
+      "requires": [],
+      "steps": [
+        {
+          "action": "navigate",
+          "path": "/products"
+        }
+      ],
+      "removedInProduction": [],
+      "productionStopBefore": null,
+      "status": "planned",
+      "notes": []
+    },
+    {
+      "id": "sc-control-products-open-filters-desktop-1440",
+      "name": "Activate: Open filters",
+      "route": "/products",
+      "viewport": "desktop-1440",
+      "authProfile": null,
+      "sources": [
+        "discovered_control"
+      ],
+      "impact": "configured",
+      "priority": 190,
+      "requires": [],
+      "steps": [
+        {
+          "action": "navigate",
+          "path": "/products"
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "button",
+            "name": "Open filters",
+            "exact": true
+          }
+        },
+        {
+          "action": "checkpoint",
+          "name": "activated"
+        }
+      ],
+      "removedInProduction": [],
+      "productionStopBefore": null,
+      "status": "planned",
+      "notes": []
+    },
+    {
+      "id": "sc-select-products-sort-by-desktop-1440",
+      "name": "Choose \"Price low to high\" in Sort by",
+      "route": "/products",
+      "viewport": "desktop-1440",
+      "authProfile": null,
+      "sources": [
+        "discovered_control"
+      ],
+      "impact": "configured",
+      "priority": 190,
+      "requires": [],
+      "steps": [
+        {
+          "action": "navigate",
+          "path": "/products"
+        },
+        {
+          "action": "select",
+          "target": {
+            "role": "combobox",
+            "name": "Sort by",
+            "exact": true
+          },
+          "value": "price-asc"
+        },
+        {
+          "action": "checkpoint",
+          "name": "selected"
+        }
+      ],
+      "removedInProduction": [],
+      "productionStopBefore": null,
+      "status": "planned",
+      "notes": []
+    }
+  ],
+  "deployments": [
+    {
+      "environment": "production",
+      "url": "http://127.0.0.1:62109",
+      "provider": "static",
+      "deploymentId": "production-recorded",
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "source": "configured",
+      "readyAt": null
+    },
+    {
+      "environment": "preview",
+      "url": "http://127.0.0.1:62110",
+      "provider": "static",
+      "deploymentId": "preview-recorded",
+      "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "source": "configured",
+      "readyAt": null
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev_1m8p9raw6c9az5xvabf",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "screenshot",
+      "sha256": "91aa2f9cf8408e2860e29919326ba9fd2083bc98a46a97836a2209f1f7eab114",
+      "bytes": 86630,
+      "contentType": "image/png",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:21.902Z",
+        "scenarioId": "sc-visit-products-desktop-1440",
+        "executionId": "ex_1m8p9r98xw8xjr30kwv",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:21.990Z"
+    },
+    {
+      "id": "ev_1m8p9rawdvbj0mmcmqk",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "dom_snapshot",
+      "sha256": "e0810d9b76ee68ada38a6cac72f9de62cb133db4c38f85eb748ca59b02417e69",
+      "bytes": 87715,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:21.902Z",
+        "scenarioId": "sc-visit-products-desktop-1440",
+        "executionId": "ex_1m8p9r98xw8xjr30kwv",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:21.997Z"
+    },
+    {
+      "id": "ev_1m8p9rawf4zzd5cs2bf",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "ax_tree",
+      "sha256": "ff1a8ac6be9f8931541378cbcf8fe817456a07d65892b77dfbebfd90e0ef3742",
+      "bytes": 11376,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:21.902Z",
+        "scenarioId": "sc-visit-products-desktop-1440",
+        "executionId": "ex_1m8p9r98xw8xjr30kwv",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:21.999Z"
+    },
+    {
+      "id": "ev_1m8p9rawfnrz52zb0y6",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "axe",
+      "sha256": "f927b3eb4853b5ef758ca98983e59caad82090216cc9105f56e92561e9e73d5e",
+      "bytes": 71,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:21.902Z",
+        "scenarioId": "sc-visit-products-desktop-1440",
+        "executionId": "ex_1m8p9r98xw8xjr30kwv",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:21.999Z"
+    },
+    {
+      "id": "ev_1m8p9rawf66vq8ssat2",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "focus_order",
+      "sha256": "bd2c490f605fbde0e441bff16a5d90fef7dc31dc3faf1f83a004461175ac17df",
+      "bytes": 2339,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:21.902Z",
+        "scenarioId": "sc-visit-products-desktop-1440",
+        "executionId": "ex_1m8p9r98xw8xjr30kwv",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:21.999Z"
+    },
+    {
+      "id": "ev_1m8p9rawfqq7svn0pfm",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "runtime_events",
+      "sha256": "24de1c4a19c43ad41b013f13dcd858c17b0daa7f33a53f19913e5b11366d1c2e",
+      "bytes": 13,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:21.902Z",
+        "scenarioId": "sc-visit-products-desktop-1440",
+        "executionId": "ex_1m8p9r98xw8xjr30kwv",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:21.999Z"
+    },
+    {
+      "id": "ev_1m8p9rawg0nb2gt5m39",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "resource_timing",
+      "sha256": "c5db8e80550d147f375713a6256e9af250f96d6092cecc9b72fd7f039d190af0",
+      "bytes": 1741,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:21.902Z",
+        "scenarioId": "sc-visit-products-desktop-1440",
+        "executionId": "ex_1m8p9r98xw8xjr30kwv",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:22.000Z"
+    },
+    {
+      "id": "ev_1m8p9rawgmce9mh3gck",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "step_outcomes",
+      "sha256": "dd40524b7ea5789c6710756eaba04afda0c37c1b8adccfc6e09a3a5fdaddfe39",
+      "bytes": 179,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:21.902Z",
+        "scenarioId": "sc-visit-products-desktop-1440",
+        "executionId": "ex_1m8p9r98xw8xjr30kwv",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:22.000Z"
+    },
+    {
+      "id": "ev_1m8p9rchz096at1yggq",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "screenshot",
+      "sha256": "1d47e59134aad56ac84bae72af68a590ead1bc53a68c98e6aec4acb824dfd22d",
+      "bytes": 88889,
+      "contentType": "image/png",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:23.708Z",
+        "scenarioId": "sc-control-products-open-filters-desktop-1440",
+        "executionId": "ex_1m8p9rawjhpqqp36yw6",
+        "checkpoint": "activated",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:23.711Z"
+    },
+    {
+      "id": "ev_1m8p9rcj2ghytdfasw6",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "dom_snapshot",
+      "sha256": "7df71528610c0a6a3db092f14090cd1ba193f82103e7963bcd67541a8d12d2d3",
+      "bytes": 99270,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:23.708Z",
+        "scenarioId": "sc-control-products-open-filters-desktop-1440",
+        "executionId": "ex_1m8p9rawjhpqqp36yw6",
+        "checkpoint": "activated",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:23.714Z"
+    },
+    {
+      "id": "ev_1m8p9rcj35bdndy58qg",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "ax_tree",
+      "sha256": "7539b048e6a6d10c71ac9cd93e40fe58d980d25dc0119c4e2ffc560a787a8024",
+      "bytes": 12458,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:23.708Z",
+        "scenarioId": "sc-control-products-open-filters-desktop-1440",
+        "executionId": "ex_1m8p9rawjhpqqp36yw6",
+        "checkpoint": "activated",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:23.715Z"
+    },
+    {
+      "id": "ev_1m8p9rcj35k4375z5f4",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "axe",
+      "sha256": "e3c3f2901bce55018b1fe1407baaa9f559496bd5073e7a6e256c7b690ddecce2",
+      "bytes": 71,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:23.708Z",
+        "scenarioId": "sc-control-products-open-filters-desktop-1440",
+        "executionId": "ex_1m8p9rawjhpqqp36yw6",
+        "checkpoint": "activated",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:23.715Z"
+    },
+    {
+      "id": "ev_1m8p9rcj3j4dngbd8jz",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "screenshot",
+      "sha256": "1d47e59134aad56ac84bae72af68a590ead1bc53a68c98e6aec4acb824dfd22d",
+      "bytes": 88889,
+      "contentType": "image/png",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:23.708Z",
+        "scenarioId": "sc-control-products-open-filters-desktop-1440",
+        "executionId": "ex_1m8p9rawjhpqqp36yw6",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:23.715Z"
+    },
+    {
+      "id": "ev_1m8p9rcj6zw46qa2yk6",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "dom_snapshot",
+      "sha256": "7df71528610c0a6a3db092f14090cd1ba193f82103e7963bcd67541a8d12d2d3",
+      "bytes": 99270,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:23.708Z",
+        "scenarioId": "sc-control-products-open-filters-desktop-1440",
+        "executionId": "ex_1m8p9rawjhpqqp36yw6",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:23.718Z"
+    },
+    {
+      "id": "ev_1m8p9rcj7qj72b6p027",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "ax_tree",
+      "sha256": "7539b048e6a6d10c71ac9cd93e40fe58d980d25dc0119c4e2ffc560a787a8024",
+      "bytes": 12458,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:23.708Z",
+        "scenarioId": "sc-control-products-open-filters-desktop-1440",
+        "executionId": "ex_1m8p9rawjhpqqp36yw6",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:23.719Z"
+    },
+    {
+      "id": "ev_1m8p9rcj75nsyhfrwrp",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "axe",
+      "sha256": "e3c3f2901bce55018b1fe1407baaa9f559496bd5073e7a6e256c7b690ddecce2",
+      "bytes": 71,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:23.708Z",
+        "scenarioId": "sc-control-products-open-filters-desktop-1440",
+        "executionId": "ex_1m8p9rawjhpqqp36yw6",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:23.719Z"
+    },
+    {
+      "id": "ev_1m8p9rcj7fy7sd331gn",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "focus_order",
+      "sha256": "1ecf255915272f3dc0ba28db6f14c7c9dcef16d527c83a647eeed7682c94f0cc",
+      "bytes": 577,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:23.708Z",
+        "scenarioId": "sc-control-products-open-filters-desktop-1440",
+        "executionId": "ex_1m8p9rawjhpqqp36yw6",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:23.719Z"
+    },
+    {
+      "id": "ev_1m8p9rcj701h7yt0kcv",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "runtime_events",
+      "sha256": "24de1c4a19c43ad41b013f13dcd858c17b0daa7f33a53f19913e5b11366d1c2e",
+      "bytes": 13,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:23.708Z",
+        "scenarioId": "sc-control-products-open-filters-desktop-1440",
+        "executionId": "ex_1m8p9rawjhpqqp36yw6",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:23.719Z"
+    },
+    {
+      "id": "ev_1m8p9rcj7hq71aeqft8",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "resource_timing",
+      "sha256": "353dde2e45d0dddc8c8d18c88f245fd53fe125674b38998b9ec67cc9073cc010",
+      "bytes": 1742,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:23.708Z",
+        "scenarioId": "sc-control-products-open-filters-desktop-1440",
+        "executionId": "ex_1m8p9rawjhpqqp36yw6",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:23.719Z"
+    },
+    {
+      "id": "ev_1m8p9rcj710b5v82bdq",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "step_outcomes",
+      "sha256": "88aa0d7686c6da342677c5485bd374ec58f8b416278919e082ec74cf641cbb98",
+      "bytes": 436,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:23.708Z",
+        "scenarioId": "sc-control-products-open-filters-desktop-1440",
+        "executionId": "ex_1m8p9rawjhpqqp36yw6",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:23.719Z"
+    },
+    {
+      "id": "ev_1m8p9rdz4fqsr9p7tdb",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "screenshot",
+      "sha256": "5186e67b468b0a20a1e31a267f202bd0f4bc6172d5470218e563bfc0f38c0201",
+      "bytes": 87925,
+      "contentType": "image/png",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:25.153Z",
+        "scenarioId": "sc-select-products-sort-by-desktop-1440",
+        "executionId": "ex_1m8p9rcj8jwg52bsh39",
+        "checkpoint": "selected",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:25.156Z"
+    },
+    {
+      "id": "ev_1m8p9rdz7hf23056e64",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "dom_snapshot",
+      "sha256": "19d730d4311f83fcd7ffbecfaa5665ef8cc9f1a0f9e11216d9d131f2cb563abf",
+      "bytes": 87715,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:25.153Z",
+        "scenarioId": "sc-select-products-sort-by-desktop-1440",
+        "executionId": "ex_1m8p9rcj8jwg52bsh39",
+        "checkpoint": "selected",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:25.159Z"
+    },
+    {
+      "id": "ev_1m8p9rdz8etd69r0zj3",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "ax_tree",
+      "sha256": "50d92e7833c7408cad35c11c6fe81b846aa5db088596c39f0168e6171dd9cd34",
+      "bytes": 11388,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:25.153Z",
+        "scenarioId": "sc-select-products-sort-by-desktop-1440",
+        "executionId": "ex_1m8p9rcj8jwg52bsh39",
+        "checkpoint": "selected",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:25.160Z"
+    },
+    {
+      "id": "ev_1m8p9rdz88qdsk98map",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "axe",
+      "sha256": "f927b3eb4853b5ef758ca98983e59caad82090216cc9105f56e92561e9e73d5e",
+      "bytes": 71,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:25.153Z",
+        "scenarioId": "sc-select-products-sort-by-desktop-1440",
+        "executionId": "ex_1m8p9rcj8jwg52bsh39",
+        "checkpoint": "selected",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:25.160Z"
+    },
+    {
+      "id": "ev_1m8p9rdz8p1wmrr201y",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "screenshot",
+      "sha256": "5186e67b468b0a20a1e31a267f202bd0f4bc6172d5470218e563bfc0f38c0201",
+      "bytes": 87925,
+      "contentType": "image/png",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:25.153Z",
+        "scenarioId": "sc-select-products-sort-by-desktop-1440",
+        "executionId": "ex_1m8p9rcj8jwg52bsh39",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:25.160Z"
+    },
+    {
+      "id": "ev_1m8p9rdzbv1z42nrqxy",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "dom_snapshot",
+      "sha256": "ed3062aa0742e9ebabcfa3891d61815c104058db4fbb1a149f8263cec75b9eb9",
+      "bytes": 87715,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:25.153Z",
+        "scenarioId": "sc-select-products-sort-by-desktop-1440",
+        "executionId": "ex_1m8p9rcj8jwg52bsh39",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:25.163Z"
+    },
+    {
+      "id": "ev_1m8p9rdzc5x1qbfzt19",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "ax_tree",
+      "sha256": "50d92e7833c7408cad35c11c6fe81b846aa5db088596c39f0168e6171dd9cd34",
+      "bytes": 11388,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:25.153Z",
+        "scenarioId": "sc-select-products-sort-by-desktop-1440",
+        "executionId": "ex_1m8p9rcj8jwg52bsh39",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:25.164Z"
+    },
+    {
+      "id": "ev_1m8p9rdzc4pyxdygek8",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "axe",
+      "sha256": "f927b3eb4853b5ef758ca98983e59caad82090216cc9105f56e92561e9e73d5e",
+      "bytes": 71,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:25.153Z",
+        "scenarioId": "sc-select-products-sort-by-desktop-1440",
+        "executionId": "ex_1m8p9rcj8jwg52bsh39",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:25.164Z"
+    },
+    {
+      "id": "ev_1m8p9rdzc30km429x64",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "focus_order",
+      "sha256": "8b82c070e16a8e5086319757e024d6250a6cf30e2392f7fee5827ae9c51de5e5",
+      "bytes": 2339,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:25.153Z",
+        "scenarioId": "sc-select-products-sort-by-desktop-1440",
+        "executionId": "ex_1m8p9rcj8jwg52bsh39",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:25.164Z"
+    },
+    {
+      "id": "ev_1m8p9rdzcgy8tb6r2dc",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "runtime_events",
+      "sha256": "24de1c4a19c43ad41b013f13dcd858c17b0daa7f33a53f19913e5b11366d1c2e",
+      "bytes": 13,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:25.153Z",
+        "scenarioId": "sc-select-products-sort-by-desktop-1440",
+        "executionId": "ex_1m8p9rcj8jwg52bsh39",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:25.164Z"
+    },
+    {
+      "id": "ev_1m8p9rdzc8fs9zqta1p",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "resource_timing",
+      "sha256": "69b56b3ff9b2c432dfdd3715d447bca46545379b979a9568a399656cbb6d5cc9",
+      "bytes": 1747,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:25.153Z",
+        "scenarioId": "sc-select-products-sort-by-desktop-1440",
+        "executionId": "ex_1m8p9rcj8jwg52bsh39",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:25.164Z"
+    },
+    {
+      "id": "ev_1m8p9rdzcgvh3846v60",
+      "reviewId": "rev_1m8p9r98shsx7yepkbn",
+      "kind": "step_outcomes",
+      "sha256": "d01e20ea4c0bdcfc2bf50022643d2f932334ad5ea04d45aadaf4b39f1fc8133e",
+      "bytes": 439,
+      "contentType": "application/json",
+      "metadata": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deploymentId": "preview-recorded",
+        "environment": "preview",
+        "route": "/products",
+        "viewport": "desktop-1440",
+        "browserProvider": "local-chromium",
+        "browserVersion": "159.0.8154.6",
+        "timestamp": "2026-11-30T13:19:25.153Z",
+        "scenarioId": "sc-select-products-sort-by-desktop-1440",
+        "executionId": "ex_1m8p9rcj8jwg52bsh39",
+        "checkpoint": "final",
+        "pass": 1,
+        "attempt": 1
+      },
+      "expiresAt": "2026-12-30T13:19:25.164Z"
+    }
+  ],
+  "audit": [
+    {
+      "seq": 4,
+      "timestamp": "2026-11-30T13:19:25.166Z",
+      "actor": {
+        "type": "github_app",
+        "id": "webhook"
+      },
+      "action": "review_superseded",
+      "target": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "reviewId": "rev_1m8p9r98shsx7yepkbn"
+      },
+      "outcome": "success",
+      "reason": "new_head_commit",
+      "prevHash": "3899aa0975a23df53b174dfc02b9c5d616a2e8901be6a028dc4bb68ef2a5932b",
+      "hash": "fddfd37b56db9187542379067ada0bd6d61b0341e7e372bc74df5bfd03653ac3"
+    },
+    {
+      "seq": 3,
+      "timestamp": "2026-11-30T13:19:25.166Z",
+      "actor": {
+        "type": "github_app",
+        "id": "webhook"
+      },
+      "action": "approval_invalidated",
+      "target": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "reviewId": "rev_1m8p9r98shsx7yepkbn"
+      },
+      "outcome": "success",
+      "reason": "new_head_commit",
+      "prevHash": "8fa401e037f9a8c740bfe6e332293ed3341728afef66898af06b01ae1baca147",
+      "hash": "3899aa0975a23df53b174dfc02b9c5d616a2e8901be6a028dc4bb68ef2a5932b"
+    },
+    {
+      "seq": 2,
+      "timestamp": "2026-11-30T13:19:20.350Z",
+      "actor": {
+        "type": "system",
+        "id": "orchestrator"
+      },
+      "action": "execution_started",
+      "target": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "reviewId": "rev_1m8p9r98shsx7yepkbn"
+      },
+      "outcome": "success",
+      "reason": "approved_by:maint-mia",
+      "prevHash": "5107b7bc2b504203e46253c351887d8d1a6873e38da650f6729a2ebb2e7326ee",
+      "hash": "8fa401e037f9a8c740bfe6e332293ed3341728afef66898af06b01ae1baca147"
+    },
+    {
+      "seq": 1,
+      "timestamp": "2026-11-30T13:19:20.345Z",
+      "actor": {
+        "type": "user",
+        "id": "maint-mia"
+      },
+      "action": "approval_granted",
+      "target": {
+        "repository": "larkspur/shop",
+        "prNumber": 17,
+        "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "reviewId": "rev_1m8p9r98shsx7yepkbn"
+      },
+      "outcome": "success",
+      "reason": "channel:cli",
+      "prevHash": "",
+      "hash": "5107b7bc2b504203e46253c351887d8d1a6873e38da650f6729a2ebb2e7326ee"
+    }
+  ],
+  "situation": {
+    "head": {
+      "number": 17,
+      "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "author": "dev-ada"
+    },
+    "deliveries": [
+      {
+        "deliveryId": "d-push-c",
+        "action": "synchronize",
+        "pr": {
+          "number": 17,
+          "headSha": "cccccccccccccccccccccccccccccccccccccccc",
+          "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "baseRef": "main",
+          "author": "dev-ada",
+          "isFork": false,
+          "isDraft": false,
+          "labels": [],
+          "seq": 9007199254740981
+        }
+      },
+      {
+        "deliveryId": "d-push-c",
+        "action": "synchronize",
+        "pr": {
+          "number": 17,
+          "headSha": "cccccccccccccccccccccccccccccccccccccccc",
+          "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "baseRef": "main",
+          "author": "dev-ada",
+          "isFork": false,
+          "isDraft": false,
+          "labels": [],
+          "seq": 9007199254740981
+        }
+      },
+      {
+        "deliveryId": "d-late-open",
+        "action": "opened",
+        "pr": {
+          "number": 17,
+          "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "baseRef": "main",
+          "author": "dev-ada",
+          "isFork": false,
+          "isDraft": false,
+          "labels": [],
+          "seq": 1
+        }
+      }
+    ],
+    "deliveryResults": [
+      {
+        "outcome": "created",
+        "reviewId": "rev_1m8p9rdzdze3q0x8cj1",
+        "superseded": [
+          "rev_1m8p9r98shsx7yepkbn"
+        ],
+        "cancelled": []
+      },
+      {
+        "outcome": "duplicate",
+        "reviewId": null,
+        "superseded": [],
+        "cancelled": []
+      },
+      {
+        "outcome": "stale",
+        "reviewId": null,
+        "superseded": [],
+        "cancelled": [],
+        "reason": "older_than_known_head"
+      }
+    ],
+    "reviewsAfter": [
+      {
+        "id": "rev_1m8p9r98shsx7yepkbn",
+        "target": {
+          "repository": "larkspur/shop",
+          "prNumber": 17,
+          "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "state": "superseded",
+        "trigger": "cli",
+        "createdAt": "2026-11-30T13:19:20.345Z",
+        "updatedAt": "2026-11-30T13:19:25.165Z",
+        "stages": [
+          {
+            "stage": "discover_deployments",
+            "status": "succeeded",
+            "attempts": 1,
+            "startedAt": "2026-11-30T13:19:20.345Z",
+            "endedAt": "2026-11-30T13:19:20.345Z",
+            "errorCode": null,
+            "message": null
+          },
+          {
+            "stage": "analyze_intent",
+            "status": "succeeded",
+            "attempts": 1,
+            "startedAt": "2026-11-30T13:19:20.345Z",
+            "endedAt": "2026-11-30T13:19:20.348Z",
+            "errorCode": null,
+            "message": null
+          },
+          {
+            "stage": "plan_scenarios",
+            "status": "succeeded",
+            "attempts": 1,
+            "startedAt": "2026-11-30T13:19:20.348Z",
+            "endedAt": "2026-11-30T13:19:20.349Z",
+            "errorCode": null,
+            "message": null
+          },
+          {
+            "stage": "execute_preview",
+            "status": "succeeded",
+            "attempts": 1,
+            "startedAt": "2026-11-30T13:19:20.349Z",
+            "endedAt": "2026-11-30T13:19:25.165Z",
+            "errorCode": null,
+            "message": null
+          },
+          {
+            "stage": "execute_production",
+            "status": "skipped",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": "superseded by a newer commit"
+          },
+          {
+            "stage": "compare",
+            "status": "skipped",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": "superseded by a newer commit"
+          },
+          {
+            "stage": "measure_performance",
+            "status": "skipped",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": "superseded by a newer commit"
+          },
+          {
+            "stage": "describe_visual",
+            "status": "skipped",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": "superseded by a newer commit"
+          },
+          {
+            "stage": "classify",
+            "status": "skipped",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": "superseded by a newer commit"
+          },
+          {
+            "stage": "generate_tests",
+            "status": "skipped",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": "superseded by a newer commit"
+          },
+          {
+            "stage": "report",
+            "status": "skipped",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": "superseded by a newer commit"
+          },
+          {
+            "stage": "publish",
+            "status": "skipped",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": "superseded by a newer commit"
+          }
+        ],
+        "approval": {
+          "id": "apr_1m8p9r98s19x7441b7n",
+          "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "approver": "maint-mia",
+          "permission": "admin",
+          "channel": "cli",
+          "approvedAt": "2026-11-30T13:19:20.345Z",
+          "revokedAt": null
+        },
+        "supersededBy": "rev_1m8p9rdzdze3q0x8cj1",
+        "cancelReason": null,
+        "failure": null,
+        "configVersion": "recorded",
+        "traceId": "286532a7214edff648ea40752fec5249",
+        "isFork": false,
+        "author": "dev-ada",
+        "partial": false
+      },
+      {
+        "id": "rev_1m8p9rdzdze3q0x8cj1",
+        "target": {
+          "repository": "larkspur/shop",
+          "prNumber": 17,
+          "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headSha": "cccccccccccccccccccccccccccccccccccccccc"
+        },
+        "state": "pending_approval",
+        "trigger": "pull_request",
+        "createdAt": "2026-11-30T13:19:25.165Z",
+        "updatedAt": "2026-11-30T13:19:25.165Z",
+        "stages": [
+          {
+            "stage": "discover_deployments",
+            "status": "pending",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": null
+          },
+          {
+            "stage": "analyze_intent",
+            "status": "pending",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": null
+          },
+          {
+            "stage": "plan_scenarios",
+            "status": "pending",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": null
+          },
+          {
+            "stage": "execute_preview",
+            "status": "pending",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": null
+          },
+          {
+            "stage": "execute_production",
+            "status": "pending",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": null
+          },
+          {
+            "stage": "compare",
+            "status": "pending",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": null
+          },
+          {
+            "stage": "measure_performance",
+            "status": "pending",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": null
+          },
+          {
+            "stage": "describe_visual",
+            "status": "pending",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": null
+          },
+          {
+            "stage": "classify",
+            "status": "pending",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": null
+          },
+          {
+            "stage": "generate_tests",
+            "status": "pending",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": null
+          },
+          {
+            "stage": "report",
+            "status": "pending",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": null
+          },
+          {
+            "stage": "publish",
+            "status": "pending",
+            "attempts": 0,
+            "startedAt": null,
+            "endedAt": null,
+            "errorCode": null,
+            "message": null
+          }
+        ],
+        "approval": null,
+        "supersededBy": null,
+        "cancelReason": null,
+        "failure": null,
+        "configVersion": "recorded",
+        "traceId": "d89862e00cd5bebf0a7566c8732830e3",
+        "isFork": false,
+        "author": "dev-ada",
+        "partial": false
+      }
+    ],
+    "published": []
+  }
+}

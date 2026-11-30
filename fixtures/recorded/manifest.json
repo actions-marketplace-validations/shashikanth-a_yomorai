@@ -1,0 +1,94 @@
+[
+  {
+    "name": "auth-failure",
+    "capturedAt": "2026-11-30T13:19:42.834Z",
+    "engine": {
+      "version": "0.0.1",
+      "commit": "63eef6f6c9909456c99468d0b12888e316a0e1e6",
+      "browser": "local-chromium"
+    },
+    "command": "pnpm exec tsx scripts/record-fixtures.ts auth-failure",
+    "demonstrates": "An authenticated profile whose stored password is wrong: the sign-in flow runs, the success selector never appears, and the scenario that needs the profile is not reported as passed or compared. The credential load is audited without the secret.",
+    "requirements": [
+      "AUTH-001",
+      "AUDIT-001",
+      "CLASS-007"
+    ],
+    "expected": {
+      "loginOutcome": "success selector did not appear",
+      "errorCode": "not_authorized",
+      "reviewState": "failed",
+      "secretInFixture": false
+    }
+  },
+  {
+    "name": "concurrent-events",
+    "capturedAt": "2026-11-30T13:19:25.174Z",
+    "engine": {
+      "version": "0.0.1",
+      "commit": "63eef6f6c9909456c99468d0b12888e316a0e1e6",
+      "browser": "local-chromium"
+    },
+    "command": "pnpm exec tsx scripts/record-fixtures.ts concurrent-events",
+    "demonstrates": "A push to the pull request arrives while the review of the previous head is executing production, together with a redelivery of the same event and an older event delivered late. The running review is superseded and stops; nothing is published for either commit; the redelivery and the late event change nothing.",
+    "requirements": [
+      "LIFE-004",
+      "LIFE-007"
+    ],
+    "expected": {
+      "reviewedHead": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "reviewState": "superseded",
+      "newHead": "cccccccccccccccccccccccccccccccccccccccc",
+      "newReviewState": "pending_approval",
+      "deliveryOutcomes": [
+        "created",
+        "duplicate",
+        "stale"
+      ],
+      "published": 0
+    }
+  },
+  {
+    "name": "missing-evidence",
+    "capturedAt": "2026-11-30T13:19:15.327Z",
+    "engine": {
+      "version": "0.0.1",
+      "commit": "63eef6f6c9909456c99468d0b12888e316a0e1e6",
+      "browser": "local-chromium"
+    },
+    "command": "pnpm exec tsx scripts/record-fixtures.ts missing-evidence",
+    "demonstrates": "Lighthouse succeeded for production and failed for preview, because the preview deployment stopped answering after the browser stages and before performance was measured. Evidence: screenshots, DOM snapshots, accessibility trees, axe results, runtime events and the Lighthouse JSON of both environments (the preview one holding only failed runs).",
+    "requirements": [
+      "PERF-004",
+      "BROWSER-004"
+    ],
+    "expected": {
+      "performanceRoute": "/pricing",
+      "everyMetric": "incomparable",
+      "performanceFindings": 0,
+      "reviewState": "succeeded"
+    }
+  },
+  {
+    "name": "stale-deployment",
+    "capturedAt": "2026-11-30T13:19:20.342Z",
+    "engine": {
+      "version": "0.0.1",
+      "commit": "63eef6f6c9909456c99468d0b12888e316a0e1e6",
+      "browser": "local-chromium"
+    },
+    "command": "pnpm exec tsx scripts/record-fixtures.ts stale-deployment",
+    "demonstrates": "The only preview deployment serves the previous head commit (its /build-id answers aaaaaaa… while the pull request head is bbbbbbb…). Discovery waits until its timeout and the review fails without opening a browser.",
+    "requirements": [
+      "DEPLOY-002",
+      "DEPLOY-003"
+    ],
+    "expected": {
+      "reviewState": "failed",
+      "failureStage": "discover_deployments",
+      "failureCode": "preview_not_found_for_sha",
+      "browserExecutions": 0,
+      "evidenceItems": 0
+    }
+  }
+]

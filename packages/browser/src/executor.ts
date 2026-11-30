@@ -385,10 +385,13 @@ const inPage = <A, R>(page: Page, fn: (arg: A) => R, arg?: A): Promise<Awaited<R
 
 async function runStep(page: Page, step: ScenarioStep, base: string, ready: () => Promise<void>, timeout: number): Promise<void> {
   switch (step.action) {
-    case 'navigate':
-      await page.goto(base + step.path, { waitUntil: 'load' });
+    case 'navigate': {
+      const response = await page.goto(base + step.path, { waitUntil: 'load' });
+      // SCEN-002: a document answered with an HTTP error is not the route; the route does not exist (or is broken) there.
+      if (response && response.status() >= 400) throw new Error('navigation to ' + step.path + ' was answered with HTTP ' + response.status());
       await ready();
       return;
+    }
     case 'waitFor':
       if (step.state === 'ready' || !step.target) return ready();
       await locate(page, step.target).waitFor({ state: step.state === 'hidden' ? 'hidden' : 'visible', timeout: step.timeoutMs ?? timeout });

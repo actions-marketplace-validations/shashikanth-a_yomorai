@@ -1,5 +1,5 @@
 /** Shared helpers for end-to-end tests against the sample application. */
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RepoConfig, BUILTIN_VIEWPORTS, type Scenario, type ScenarioStep } from '@yomorai/schemas';
@@ -19,13 +19,54 @@ export interface SampleServer {
 const cacheRoot = join(tmpdir(), 'yomorai-variants-' + (process.env.YOMORAI_VARIANT_CACHE ?? String(process.ppid)));
 const building = new Map<string, Promise<string>>();
 
+/**
+ * Test files run in several worker processes, and a build empties its output
+ * directory first. One process builds a variant (it holds a lock directory
+ * while it does); the others wait for the finished build. The build is made
+ * in a directory of its own and moved into place in one rename, so a
+ * directory being served is never written to. A lock older than the longest
+ * build is taken over.
+ */
+const LOCK_STALE_MS = 300_000;
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function buildOnce(name: string, dir: string): Promise<string> {
+  mkdirSync(cacheRoot, { recursive: true });
+  const lock = dir + '.lock';
+  for (;;) {
+    if (existsSync(join(dir, 'variant.json'))) return dir;
+    try {
+      mkdirSync(lock);
+      break;
+    } catch {
+      let age = 0;
+      try {
+        age = Date.now() - statSync(lock).mtimeMs;
+      } catch {
+        continue;
+      }
+      if (age > LOCK_STALE_MS) rmSync(lock, { recursive: true, force: true });
+      else await pause(250);
+    }
+  }
+  const scratch = dir + '.build-' + process.pid + '-' + Math.random().toString(36).slice(2);
+  try {
+    if (!existsSync(join(dir, 'variant.json'))) {
+      await buildVariant(name, scratch);
+      renameSync(scratch, dir);
+    }
+    return dir;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+    rmSync(lock, { recursive: true, force: true });
+  }
+}
+
 export function builtVariant(name: string): Promise<string> {
   let p = building.get(name);
   if (!p) {
     const dir = join(cacheRoot, name);
-    p = existsSync(join(dir, 'variant.json'))
-      ? Promise.resolve(dir)
-      : (mkdirSync(cacheRoot, { recursive: true }), (buildVariant(name, dir) as Promise<unknown>).then(() => dir));
+    p = existsSync(join(dir, 'variant.json')) ? Promise.resolve(dir) : buildOnce(name, dir);
     building.set(name, p);
   }
   return p;

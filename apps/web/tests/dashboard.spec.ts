@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test as base, expect, type Page } from '@playwright/test';
-import type { CreateTokenResponse, FindingDetail, Page as ApiPage, ReviewDetail, ReviewSummary, TestCandidate, UsageResponse } from '@yomorai/schemas';
+import type { CreateTokenResponse, Finding, FindingDetail, Page as ApiPage, ReviewDetail, ReviewSummary, TestCandidate, UsageResponse } from '@yomorai/schemas';
 import type { BackendInfo, BackendManifest } from './backend.ts';
 import { MANIFEST } from './global-setup.ts';
 
@@ -34,6 +34,23 @@ const usd = (value: number | null) => {
   const digits = abs >= 1 ? 2 : abs >= 0.01 ? 3 : abs >= 0.0001 ? 5 : 8;
   return '$' + value.toFixed(digits);
 };
+
+/**
+ * Finding ids are numbered in analysis order, and how many environmental
+ * differences (the ticking clock) a run records varies, so tests pick a
+ * finding by what it is rather than by its position.
+ */
+async function findingWhere(name: Name, what: string, pred: (f: Finding) => boolean): Promise<string> {
+  const { body } = await api<Finding[]>(name, '/api/reviews/' + be(name).reviewId + '/findings');
+  const f = body.find(pred);
+  expect(f, 'the ' + name + ' review has ' + what).toBeDefined();
+  return f!.id;
+}
+const orderSummaryShift = () => findingWhere('visual', 'a layout-shift finding for the order summary', (x) => x.observation.kind === 'layout_shift' && x.observation.summary.includes('Order summary'));
+const assessedFinding = () =>
+  findingWhere('visual', 'a finding with an AI assessment whose proposal the gate changed', (x) => x.assessment !== null && x.gate.proposed !== null && (x.gate.proposed !== x.gate.decided || x.gate.proposedSeverity !== x.gate.decidedSeverity));
+const buttonNameViolation = () => findingWhere('a11y', 'a new button-name axe violation', (x) => x.observation.kind === 'axe_violation' && x.observation.summary.startsWith('New accessibility violation button-name'));
+const brokenDialog = () => findingWhere('functional', 'a broken-dialog finding', (x) => x.observation.kind === 'broken_modal' && x.observation.summary.includes('leaves a dialog open in production and no dialog in preview'));
 
 /** Every test also checks that no request left the dashboard's origin. */
 const test = base.extend<{ offOrigin: string[] }>({
@@ -84,7 +101,7 @@ test.describe('repositories and reviews', () => {
     await expect(row.first()).toContainText(s.headSha.slice(0, 7));
     await expect(row.first()).toContainText('#' + s.prNumber);
     for (const [cls, label] of [['unintended_change', 'Unintended'], ['intended_change', 'Intended'], ['environmental_difference', 'Environmental']] as const) {
-      await expect(row.first().getByTitle(label + ': ' + s.findings![cls])).toBeVisible();
+      await expect(row.first().getByTitle(label + ': ' + s.findings![cls], { exact: true })).toBeVisible();
     }
     await expect(row.first()).toContainText(usd(s.costUsd));
   });
@@ -151,7 +168,7 @@ test.describe('evidence viewer', () => {
   const viewer = (fid: string, name: Name = 'visual') => R + '/reviews/' + be(name).reviewId + '/findings/' + fid;
 
   test('[DASH-004] all four stage modes work by pointer and by keyboard, with one zoom for both captures', async ({ page }) => {
-    await open(page, 'visual', viewer('F-004'));
+    await open(page, 'visual', viewer(await orderSummaryShift()));
     const stage = page.getByTestId('stage');
     await expect(page.getByTestId('content-left').locator('img')).toBeVisible();
     // Pointer: each mode button.
@@ -227,9 +244,10 @@ test.describe('evidence viewer', () => {
 
   test('[DOM-004, CLASS-006] observations and the AI assessment are separate, labelled blocks; the gate shows proposal and decision', async ({ page }) => {
     const b = be('visual');
-    const { body } = await api<FindingDetail>('visual', '/api/reviews/' + b.reviewId + '/findings/F-010');
+    const fid = await assessedFinding();
+    const { body } = await api<FindingDetail>('visual', '/api/reviews/' + b.reviewId + '/findings/' + fid);
     const f = body.finding;
-    await open(page, 'visual', viewer('F-010'));
+    await open(page, 'visual', viewer(fid));
     const observed = page.getByTestId('observed-block');
     await expect(observed.getByRole('heading')).toContainText(/Observed/i);
     await expect(observed).toContainText(f.observation.summary);
@@ -252,8 +270,9 @@ test.describe('evidence viewer', () => {
 
   test('[DASH-004] the DOM, accessibility, steps, console, performance, PR diff and provenance tabs show real evidence', async ({ page }) => {
     const b = be('visual');
-    const { body: fd } = await api<FindingDetail>('visual', '/api/reviews/' + b.reviewId + '/findings/F-002');
-    await open(page, 'visual', viewer('F-002'));
+    const fid = await orderSummaryShift();
+    const { body: fd } = await api<FindingDetail>('visual', '/api/reviews/' + b.reviewId + '/findings/' + fid);
+    await open(page, 'visual', viewer(fid));
     await page.getByRole('tab', { name: 'DOM' }).click();
     const dom = page.getByTestId('dom-tab');
     await expect(dom.locator('.tree-row').first()).toBeVisible();
@@ -278,7 +297,7 @@ test.describe('evidence viewer', () => {
     await expect(page.getByTestId('console-tab')).toContainText('/checkout');
 
     // Accessibility: axe and the accessibility tree of the a11y regression.
-    await open(page, 'a11y', viewer('F-010', 'a11y'));
+    await open(page, 'a11y', viewer(await buttonNameViolation(), 'a11y'));
     await page.getByRole('tab', { name: 'Accessibility' }).click();
     const a11y = page.getByTestId('a11y-tab');
     await expect(a11y.locator('.violation').filter({ hasText: 'button-name' })).toContainText('new in preview');
@@ -286,7 +305,7 @@ test.describe('evidence viewer', () => {
     await expect(a11y.locator('.tree-row.row-changed, .tree-row.row-added, .tree-row.row-removed').first()).toBeVisible();
 
     // Steps: the broken dialog of the functional regression, per environment.
-    await open(page, 'functional', viewer('F-016', 'functional'));
+    await open(page, 'functional', viewer(await brokenDialog(), 'functional'));
     await page.getByRole('tab', { name: 'Steps' }).click();
     const steps = page.getByTestId('steps-tab');
     await expect(steps.locator('tbody tr').nth(1)).toContainText('dialog open');
@@ -296,12 +315,13 @@ test.describe('evidence viewer', () => {
 
   test('[STORE-002] when stored bytes no longer match their hash, the stage is replaced by the integrity panel and the finding is unsupported', async ({ page }) => {
     const b = be('visual');
-    const { body } = await api<FindingDetail>('visual', '/api/reviews/' + b.reviewId + '/findings/F-005');
+    const fid = await orderSummaryShift();
+    const { body } = await api<FindingDetail>('visual', '/api/reviews/' + b.reviewId + '/findings/' + fid);
     const shot = body.previewEvidence.find((e) => e.kind === 'screenshot' && e.metadata.checkpoint === body.finding.observation.checkpoint)!;
     const control = manifest().control;
     expect((await fetch(control + '/corrupt?backend=visual&sha256=' + shot.sha256, { method: 'POST' })).status).toBe(200);
     try {
-      await open(page, 'visual', viewer('F-005'));
+      await open(page, 'visual', viewer(fid));
       await expect(page.getByTestId('integrity-panel')).toBeVisible();
       await expect(page.getByTestId('integrity-panel')).toContainText(shot.sha256);
       await expect(page.getByTestId('integrity-panel')).toContainText('integrity failed');
@@ -311,11 +331,11 @@ test.describe('evidence viewer', () => {
       await expect(page.locator('[data-status="integrity_failed"]').first()).toBeVisible();
       // The review detail marks the finding unsupported too.
       await open(page, 'visual', R + '/reviews/' + b.reviewId);
-      await expect(page.locator('[data-finding="F-005"]')).toContainText('unsupported');
+      await expect(page.locator('[data-finding="' + fid + '"]')).toContainText('unsupported');
     } finally {
       await fetch(control + '/restore?backend=visual&sha256=' + shot.sha256, { method: 'POST' });
     }
-    const restored = await api<FindingDetail>('visual', '/api/reviews/' + b.reviewId + '/findings/F-005');
+    const restored = await api<FindingDetail>('visual', '/api/reviews/' + b.reviewId + '/findings/' + fid);
     expect(restored.body.supported).toBe(true);
   });
 });
@@ -395,7 +415,7 @@ test.describe('permissions and settings', () => {
     await expect(page.getByTestId('chain-status')).toContainText('verified');
   });
 
-  test('[DASH-006, BUDGET] usage shows meters, budgets and per-review cost, and warns at 80% of a budget here and in the header', async ({ page }) => {
+  test('[DASH-006] usage shows meters, budgets and per-review cost, and warns at 80% of a budget here and in the header', async ({ page }) => {
     const { body: u } = await api<UsageResponse>('a11y', '/api/repos/larkspur/shop/usage');
     const warned = u.budgets.filter((b) => b.warning);
     expect(warned.length).toBeGreaterThan(0);
@@ -411,6 +431,81 @@ test.describe('permissions and settings', () => {
     // A repository under 80% shows no warning.
     await open(page, 'visual', R + '/usage');
     await expect(page.getByTestId('budget-warning')).toHaveCount(0);
+  });
+});
+
+test.describe('design specification (docs/design/dashboard.md)', () => {
+  test('[DASH-009] review detail: header band, run timeline with intent and coverage, and findings grouped by severity with a summary bar (§3.3)', async ({ page }) => {
+    const b = be('visual');
+    const { body: d } = await api<ReviewDetail>('visual', '/api/reviews/' + b.reviewId);
+    await open(page, 'visual', R + '/reviews/' + b.reviewId);
+    // Header band: title, base ← head SHAs, both deployments, state, cost, state-specific actions.
+    const head = page.locator('header.review-head');
+    await expect(head.getByRole('heading', { level: 1 })).toHaveText(d.summary.prTitle || 'Pull request #' + d.review.target.prNumber);
+    await expect(head).toContainText(d.review.target.baseSha.slice(0, 7));
+    await expect(head).toContainText(d.review.target.headSha.slice(0, 7));
+    for (const dep of d.deployments) await expect(head).toContainText(dep.url);
+    await expect(head.getByTestId('review-cost')).toHaveText(usd(d.summary.costUsd));
+    await expect(head.getByRole('button', { name: 'Re-run' })).toBeVisible();
+    await expect(head.getByRole('button', { name: 'Export' })).toBeVisible();
+    // Left column: the run as a timeline of every stage, then intent and coverage.
+    const side = page.getByRole('complementary', { name: 'Run, intent and coverage' });
+    await expect(side.getByTestId('timeline').locator('li')).toHaveCount(d.review.stages.length);
+    for (const st of d.review.stages) await expect(side.locator('[data-stage="' + st.stage + '"]')).toHaveAttribute('data-status', st.status);
+    await expect(side.getByTestId('live-indicator')).toBeVisible();
+    await expect(side.getByRole('heading', { name: 'Intent' })).toBeVisible();
+    await expect(side.getByRole('heading', { name: 'Coverage' })).toBeVisible();
+    const sideBox = (await side.boundingBox())!;
+    const findingsBox = (await page.getByTestId('finding-row').first().boundingBox())!;
+    expect(sideBox.x + sideBox.width).toBeLessThanOrEqual(findingsBox.x + 1);
+    // Main column: findings grouped by severity, with a summary bar that filters by classification.
+    const { body: findings } = await api<Finding[]>('visual', '/api/reviews/' + b.reviewId + '/findings');
+    await expect(page.getByTestId('finding-row')).toHaveCount(findings.length);
+    const order = ['critical', 'high', 'medium', 'low', 'info'];
+    const groups = await page.locator('h3.sev-h').allTextContents();
+    const present = order.filter((sev) => findings.some((f) => f.severity === sev));
+    expect(groups.map((g) => order.find((sev) => g.toLowerCase().includes(sev)))).toEqual(present);
+    await expect(page.getByRole('group', { name: 'Filter findings by classification' })).toBeVisible();
+  });
+
+  test('[DASH-009] evidence viewer: finding header, a stage with four modes and keys 1–4, and the inspector tabs in the specified order (§3.4)', async ({ page }) => {
+    const b = be('visual');
+    const fid = await orderSummaryShift();
+    const { body: fd } = await api<FindingDetail>('visual', '/api/reviews/' + b.reviewId + '/findings/' + fid);
+    const f = fd.finding;
+    await open(page, 'visual', R + '/reviews/' + b.reviewId + '/findings/' + fid);
+    const header = page.locator('h1.vh-title');
+    await expect(header).toContainText(f.id);
+    await expect(header).toContainText(f.severity);
+    const meta = page.locator('.vh-meta');
+    for (const text of [f.route, f.viewport, 'confidence', 'evidence']) await expect(meta).toContainText(text);
+    const stage = page.getByRole('region', { name: 'Stage: production and preview' });
+    const modes = stage.getByRole('radiogroup', { name: 'Comparison mode' }).getByRole('radio');
+    // Each mode names its key.
+    await expect(modes).toHaveText([/^Side by side\s*1$/, /^Swipe\s*2$/, /^Onion skin\s*3$/, /^Diff overlay\s*4$/]);
+    await expect(page.getByTestId('stage')).toHaveAttribute('data-mode', 'side');
+    await page.locator('.stage-focus').focus();
+    for (const [key, mode] of [['2', 'swipe'], ['3', 'onion'], ['4', 'diff'], ['1', 'side']] as const) {
+      await page.keyboard.press(key);
+      await expect(page.getByTestId('stage')).toHaveAttribute('data-mode', mode);
+    }
+    await expect(stage.getByRole('group', { name: 'Regions' })).toBeVisible();
+    const inspector = page.getByRole('region', { name: 'Inspector' });
+    await expect(inspector.getByRole('tab')).toHaveText(['Observed', 'AI assessment', 'DOM', 'Accessibility', 'Steps', 'Console & network', 'Perf', 'PR diff', 'Provenance']);
+    // Side by side at desktop width: the inspector is to the right of the stage.
+    const s = (await stage.boundingBox())!;
+    const i = (await inspector.boundingBox())!;
+    expect(i.x).toBeGreaterThanOrEqual(s.x + s.width - 1);
+  });
+
+  test('[DASH-009] below 900px the inspector moves under the stage and the default mode is Swipe (§3.4)', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 1000 });
+    const b = be('visual');
+    await open(page, 'visual', R + '/reviews/' + b.reviewId + '/findings/' + (await orderSummaryShift()));
+    await expect(page.getByTestId('stage')).toHaveAttribute('data-mode', 'swipe');
+    const s = (await page.getByRole('region', { name: 'Stage: production and preview' }).boundingBox())!;
+    const i = (await page.getByRole('region', { name: 'Inspector' }).boundingBox())!;
+    expect(i.y).toBeGreaterThanOrEqual(s.y + s.height - 1);
   });
 });
 
@@ -433,15 +528,15 @@ test.describe('shell', () => {
     }
   });
 
-  const screens: [string, Name, () => string, ((p: Page) => Promise<void>)?][] = [
+  const screens: [string, Name, () => string | Promise<string>, ((p: Page) => Promise<void>)?][] = [
     ['repositories', 'visual', () => '/'],
     ['empty reviews', 'empty', () => R + '/reviews'],
     ['reviews', 'visual', () => R + '/reviews'],
     ['review detail', 'functional', () => R + '/reviews/' + be('functional').reviewId],
-    ['evidence viewer', 'visual', () => R + '/reviews/' + be('visual').reviewId + '/findings/F-004'],
-    ['evidence viewer, AI', 'visual', () => R + '/reviews/' + be('visual').reviewId + '/findings/F-010', (p) => p.getByRole('tab', { name: 'AI assessment' }).click()],
-    ['evidence viewer, accessibility', 'a11y', () => R + '/reviews/' + be('a11y').reviewId + '/findings/F-010', (p) => p.getByRole('tab', { name: 'Accessibility' }).click()],
-    ['evidence viewer, diff', 'visual', () => R + '/reviews/' + be('visual').reviewId + '/findings/F-001', (p) => p.getByTestId('mode-diff').click()],
+    ['evidence viewer', 'visual', async () => R + '/reviews/' + be('visual').reviewId + '/findings/' + (await orderSummaryShift())],
+    ['evidence viewer, AI', 'visual', async () => R + '/reviews/' + be('visual').reviewId + '/findings/' + (await assessedFinding()), (p) => p.getByRole('tab', { name: 'AI assessment' }).click()],
+    ['evidence viewer, accessibility', 'a11y', async () => R + '/reviews/' + be('a11y').reviewId + '/findings/' + (await buttonNameViolation()), (p) => p.getByRole('tab', { name: 'Accessibility' }).click()],
+    ['evidence viewer, diff', 'visual', async () => R + '/reviews/' + be('visual').reviewId + '/findings/' + (await orderSummaryShift()), (p) => p.getByTestId('mode-diff').click()],
     ['tests', 'tests', () => R + '/tests'],
     ['usage', 'a11y', () => R + '/usage'],
     ['audit', 'visual', () => R + '/audit'],
@@ -456,7 +551,7 @@ test.describe('shell', () => {
         await page.addInitScript((t) => localStorage.setItem('yomorai.theme', t), theme);
         const failures: string[] = [];
         for (const [name, backend, path, act] of screens) {
-          await open(page, backend, path());
+          await open(page, backend, await path());
           await expect(page.locator('main')).not.toContainText('Loading');
           await page.waitForTimeout(800);
           if (act) {

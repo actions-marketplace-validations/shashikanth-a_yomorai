@@ -546,7 +546,7 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     let expectedSeq = 1;
     let prevHash = '';
     for (;;) {
-      const rows = await this.db.all<AuditRow>(`SELECT ${AUDIT_COLUMNS} FROM audit_log WHERE seq >= ? ORDER BY seq LIMIT ?`, [expectedSeq, AUDIT_VERIFY_PAGE]);
+      const rows = await this.db.all<AuditRow & { repository: string | null }>(`SELECT ${AUDIT_COLUMNS}, repository FROM audit_log WHERE seq >= ? ORDER BY seq LIMIT ?`, [expectedSeq, AUDIT_VERIFY_PAGE]);
       for (const row of rows) {
         const seq = Number(row.seq);
         if (seq !== expectedSeq) {
@@ -561,11 +561,19 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
         if ((await auditHash(body)) !== hash) {
           return { ok: false, brokenAtSeq: seq, reason: `record ${seq} does not match its hash: modified` };
         }
+        // The repository column is a copy of the hashed target, kept for filtering; a copy that
+        // disagrees would hide the record from its repository's audit view.
+        if ((row.repository ?? null) !== (record.target.repository ?? null)) {
+          return { ok: false, brokenAtSeq: seq, reason: `record ${seq} is filed under another repository than it names: modified` };
+        }
         prevHash = hash;
         expectedSeq++;
       }
       if (rows.length < AUDIT_VERIFY_PAGE) break;
     }
+    // Rows the walk above cannot reach: numbered below 1 (planted outside the chain).
+    const stray = await this.db.all<{ seq: number }>('SELECT seq FROM audit_log WHERE seq < 1 ORDER BY seq LIMIT 1');
+    if (stray[0]) return { ok: false, brokenAtSeq: 1, reason: `a record numbered ${Number(stray[0].seq)} is outside the chain: inserted` };
     const heads = await this.db.all<{ seq: number; hash: string }>('SELECT seq, hash FROM audit_head WHERE id = 1');
     const head = heads[0];
     if (!head) return { ok: false, brokenAtSeq: expectedSeq, reason: 'the audit head is missing: deleted' };

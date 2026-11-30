@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Permission, type ApiError } from './common.ts';
+import type { ApiError, Permission } from './common.ts';
 import type { RepoConfig } from './config.ts';
 import type { EvidenceGap, EvidenceItem } from './evidence.ts';
 import type { Finding } from './finding.ts';

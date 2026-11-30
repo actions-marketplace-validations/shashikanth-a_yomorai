@@ -404,8 +404,16 @@ describe('intent analysis: sample application', () => {
     expect(impact.changedTokens).toEqual(['--radius-button']);
     expect(expected.length).toBeGreaterThan(0);
     expect(intent.affectedRoutes.map((r) => r.path)).toEqual(expected);
-    // Not "every route": at least one route does not render a button.
-    expect(expected.length).toBeLessThan(routes.length);
+    // Not "every route" by default: where some route renders no button it is left out (the oracle
+    // decides which), and a token that no stylesheet uses affects no route at all.
+    if (expected.length < routes.length) expect(intent.affectedRoutes.length).toBeLessThan(routes.length);
+    const unused = analyzePullRequest({
+      pr: pullRequest({ title: 'Add an unused token', body: 'Adds a token nothing reads yet.', files: [changed('src/styles/tokens.css', `@@ -14,3 +14,4 @@\n \n ${line}\n+  --radius-unused-yet: 2px;\n   --radius-control: 4px;`)] }),
+      files: { ...files, 'src/styles/tokens.css': tokens.replace(line, line + '\n  --radius-unused-yet: 2px;') },
+      routesConfig: routesConfig(),
+    });
+    expect(unused.impact.changedTokens).toEqual(['--radius-unused-yet']);
+    expect(unused.intent.affectedRoutes).toEqual([]);
     expect(intent.affectedRoutes.every((r) => r.impact === 'direct' && r.justification[0]!.startsWith('token --radius-button'))).toBe(true);
     expect(intent.items.find((i) => i.kind === 'expected_visual_change')).toMatchObject({ categories: ['visual'], routes: expected });
   });

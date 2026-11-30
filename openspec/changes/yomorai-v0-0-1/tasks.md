@@ -41,7 +41,7 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 
 - [x] 5.1 Build `apps/sample-app` (multi-route app with forms, modal, dropdown, auth-protected area, dynamic timestamp, build-ID endpoint) deployable to Workers static assets and runnable locally; verify Playwright smoke test passes locally
 - [x] 5.2 Create fixture variants as git branches/patches: intended visual change, unexpected visual regression, functional regression (broken modal), accessibility regression (lost accessible name, contrast), performance regression (heavy bundle/image), runtime error, environmental noise only; verify each variant builds and a fixture manifest describes expected findings
-- [ ] 5.3 Create recorded-evidence fixtures (screenshots, DOM, AX trees, runtime logs, Lighthouse JSON) for missing evidence, stale deployment, concurrent events, auth failure; verify fixtures load through the evidence schema
+- [x] 5.3 Create recorded-evidence fixtures (screenshots, DOM, AX trees, runtime logs, Lighthouse JSON) for missing evidence, stale deployment, concurrent events, auth failure; verify fixtures load through the evidence schema
 
 ## 6. Core lifecycle and approval
 

@@ -19,6 +19,7 @@
     "test:property": "vitest run --project property",
     "test:integration": "vitest run --project integration",
     "test:security": "vitest run --project security",
+    "test:playwright": "tsx scripts/playwright.ts",
     "tlc": "bash formal/run-tlc.sh",
     "traceability": "tsx verification/traceability/check.ts",
     "verify:report": "tsx verification/traceability/report.ts",

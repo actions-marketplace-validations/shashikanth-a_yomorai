@@ -26,7 +26,9 @@ for m in $MODELS; do
           -metadir "../.tools/states/$dir-$cfg" -config "$cfg.cfg" "$mod.tla" 2>&1)
     states=$(echo "$out" | grep -Eo '[0-9]+ distinct states found' | tail -1 | grep -Eo '^[0-9]+')
     detail=""
-    if echo "$out" | grep -q "Model checking completed. No error has been found."; then res=pass
+    if echo "$out" | grep -q "Model checking completed. No error has been found."; then
+      # A completed check always reports how many states it explored; a log without that did not come from a real run.
+      if [ -n "$states" ]; then res=pass; else res=error; detail="TLC reported success without a state count"; fi
     elif echo "$out" | grep -Eq "Invariant .* is violated|Temporal properties were violated|Action property .* is violated"; then
       res=violated
       detail=$(echo "$out" | grep -Eo 'Invariant [A-Za-z]+ is violated|Action property [A-Za-z]+ is violated|Temporal properties were violated' | head -1)

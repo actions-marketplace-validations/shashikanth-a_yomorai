@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { PNG } from 'pngjs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sha256Hex } from '@yomorai/security';
 import { openLocalState } from '../../apps/cli/src/local.ts';
@@ -167,7 +168,17 @@ describe('MCP server', () => {
     await state.blobs.put(sha256, planted, 'application/json');
     await state.store.putEvidence({ ...template, id: 'ev_planted', kind: 'runtime_events', sha256, bytes: planted.byteLength, contentType: 'application/json' });
     // The finding is also given a real screenshot of the review and an image over the size limit.
-    const shot = (await state.store.listEvidence(reviewId, { kind: 'screenshot', environment: 'preview' }))[0]!;
+    // The smallest preview capture of the review; a full-page capture of the sample app can exceed the
+    // image limit, so a crop of its first 300 rows (real pixels, stored and hashed like any capture) is added.
+    const shots = (await state.store.listEvidence(reviewId, { kind: 'screenshot', environment: 'preview' })).sort((a, b) => a.bytes - b.bytes);
+    const source = PNG.sync.read(Buffer.from((await state.blobs.get(shots[0]!.sha256))!));
+    const crop = new PNG({ width: source.width, height: Math.min(300, source.height) });
+    PNG.bitblt(source, crop, 0, 0, source.width, crop.height, 0, 0);
+    const cropBytes = new Uint8Array(PNG.sync.write(crop));
+    const cropSha = await sha256Hex(cropBytes);
+    await state.blobs.put(cropSha, cropBytes, 'image/png');
+    const shot = { ...shots[0]!, id: 'ev_crop', sha256: cropSha, bytes: cropBytes.byteLength };
+    await state.store.putEvidence(shot);
     const big = new Uint8Array(1_200_000).fill(7);
     const bigSha = await sha256Hex(big);
     await state.blobs.put(bigSha, big, 'image/png');
