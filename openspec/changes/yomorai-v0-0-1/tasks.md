@@ -158,9 +158,9 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 
 ## 24. Mutation testing and release gates
 
-- [ ] 24.1 Configure StrykerJS (vitest runner) for `core`, `security`, classification gate and budget modules with thresholds; verify mutation score meets threshold
-- [ ] 24.2 Implement named critical mutation catalogue (the 8 of VERIFY-005 plus webhook signature check removed, production guard removed, prompt redaction removed) and runner expecting suite failure for each [VERIFY-005]; verify all catalogued mutations are killed
-- [ ] 24.3 Implement release workflow gating on all checks and on every critical requirement being `verified`, attaching the verification report [VERIFY-006, VERIFY-007]; verify a dry-run release produces the report and fails when a critical requirement is unverified
+- [x] 24.1 Configure StrykerJS (vitest runner) for `core`, `security`, classification gate and budget modules with thresholds; verify mutation score meets threshold
+- [x] 24.2 Implement named critical mutation catalogue (the 8 of VERIFY-005 plus webhook signature check removed, production guard removed, prompt redaction removed) and runner expecting suite failure for each [VERIFY-005]; verify all catalogued mutations are killed
+- [x] 24.3 Implement release workflow gating on all checks and on every critical requirement being `verified`, attaching the verification report [VERIFY-006, VERIFY-007]; verify a dry-run release produces the report and fails when a critical requirement is unverified
 
 ## 25. End-to-end integration (cross-group checks only)
 

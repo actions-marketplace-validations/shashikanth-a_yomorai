@@ -21,7 +21,10 @@
     "test:security": "vitest run --project security",
     "tlc": "bash formal/run-tlc.sh",
     "traceability": "tsx verification/traceability/check.ts",
-    "verify:report": "tsx verification/traceability/report.ts"
+    "verify:report": "tsx verification/traceability/report.ts",
+    "mutation": "stryker run",
+    "mutation:critical": "tsx verification/mutations/run.ts",
+    "release:check": "tsx scripts/release-check.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261129.1",
