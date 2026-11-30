@@ -5,11 +5,13 @@
  *   node_modules/.bin/tsx docs/scripts/d1-schema.ts > /tmp/yomorai-schema.sql
  *   (cd apps/worker && wrangler d1 execute yomorai --remote --file /tmp/yomorai-schema.sql)
  *
- * This release has no other path that applies the schema to D1 (see
- * docs/self-hosting.md). The output is meant for an EMPTY database: it does
- * not check which version is already applied. It has been checked against
+ * With --write it regenerates apps/worker/migrations/0001_initial.sql, the
+ * migration `wrangler d1 migrations apply` runs; --check fails when that file
+ * is stale. Without flags it prints the SQL, for an EMPTY database. It has been checked against
  * local SQLite only, not against D1.
  */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MIGRATIONS } from '../../packages/storage/src/migrations.ts';
 
@@ -24,4 +26,20 @@ export function schemaSql(appliedAt: string = new Date().toISOString()): string 
   return lines.join('\n') + '\n';
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.stdout.write(schemaSql());
+/** The committed D1 migration that `wrangler d1 migrations apply` runs (apps/worker/migrations). */
+export const MIGRATION_FILE = fileURLToPath(new URL('../../apps/worker/migrations/0001_initial.sql', import.meta.url));
+/** Fixed timestamp so the generated file is reproducible. */
+export const MIGRATION_TIMESTAMP = '1970-01-01T00:00:00.000Z';
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const sql = schemaSql(MIGRATION_TIMESTAMP);
+  if (process.argv.includes('--write')) {
+    mkdirSync(dirname(MIGRATION_FILE), { recursive: true });
+    writeFileSync(MIGRATION_FILE, sql);
+  } else if (process.argv.includes('--check')) {
+    if (!existsSync(MIGRATION_FILE) || readFileSync(MIGRATION_FILE, 'utf8') !== sql) {
+      process.stderr.write('apps/worker/migrations/0001_initial.sql is out of date; run with --write\n');
+      process.exit(1);
+    }
+  } else process.stdout.write(schemaSql());
+}

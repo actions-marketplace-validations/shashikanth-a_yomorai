@@ -27,7 +27,7 @@
   },
 
   // Metadata: reviews, findings, evidence records, usage, audit log, configuration (STORE-001).
-  "d1_databases": [{ "binding": "DB", "database_name": "yomorai", "database_id": "00000000-0000-0000-0000-000000000000" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "yomorai", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
 
   // Evidence objects, content-addressed and write-once (STORE-002, STORE-003).
   "r2_buckets": [{ "binding": "EVIDENCE", "bucket_name": "yomorai-evidence" }],

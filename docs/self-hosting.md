@@ -7,9 +7,7 @@ permission and secret, and how to install, check, upgrade and roll back.
 > **Read first.** The deployment has not yet been run end to end in a
 > Cloudflare account. Its logic is tested in Node against look-alike bindings
 > (`verification/conformance/worker.integration.test.ts`); the Workers runtime
-> pieces are not. Two gaps in the guided installation are described below
-> ([database schema](#4-database-schema) and [`SESSION_SECRET`](#secrets)).
-> See [Status](status.md).
+> pieces are not. See [Status](status.md).
 
 ## Guided installation
 
@@ -113,13 +111,13 @@ file. The Worker reads them only from its environment.
 | `GITHUB_APP_PRIVATE_KEY` | always | Exchanged for short-lived installation tokens |
 | `GITHUB_WEBHOOK_SECRET` | always | Verifies `X-Hub-Signature-256` before a webhook body is parsed |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | always | Dashboard sign-in |
-| `SESSION_SECRET` | always | At least 32 random characters; encrypts the dashboard session cookie. **`init --cloudflare` does not set it**, and the Worker refuses API requests until it is set: run `wrangler secret put SESSION_SECRET` yourself. |
+| `SESSION_SECRET` | always | At least 32 random characters; encrypts the dashboard session cookie. The Worker refuses API requests until it is set. |
 | `YOMORAI_PROFILE_KEY` | for authentication profiles | 64 hex characters (32 bytes); AES-256-GCM key for stored credentials |
 | `DEEPSEEK_API_KEY` | for a `deepseek` model | |
 | `MODEL_API_KEY` (or the name in `apiKeySecret`) | for an `openai-compatible` model | |
 | `CLOUDFLARE_API_TOKEN` | optional | Workers AI over REST, and required for `cloudflare-pages` / `cloudflare-workers` discovery |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `OTEL_EXPORTER_OTLP_HEADERS` | optional | [Trace export](observability.md) |
-| `PERF_RUNNER_TOKEN` | for performance analysis | At least 16 characters; passed to the container as `RUNNER_TOKEN`. Without it performance is reported as not measured. **Also not set by `init --cloudflare`.** |
+| `PERF_RUNNER_TOKEN` | for performance analysis | At least 16 characters; passed to the container as `RUNNER_TOKEN`. Without it performance is reported as not measured. |
 
 <a id="secrets"></a>Generate random values locally, for example
 `openssl rand -hex 32`, and paste them when `wrangler` asks.
@@ -131,20 +129,13 @@ currently version 1) and shared by D1 and local SQLite. The Worker answers
 **503 `schema_out_of_date`** on every API and webhook route until the database
 is at the version it needs, and `/healthz` reports both versions.
 
-**Known gap.** The repository contains no SQL migration files, so the step
-`wrangler d1 migrations apply yomorai --remote` that `init --cloudflare` runs
-has nothing to apply, and the Worker does not migrate D1 itself. Until that is
-fixed, apply the schema to the **empty** database by hand:
-
-```sh
-node_modules/.bin/tsx docs/scripts/d1-schema.ts > /tmp/yomorai-schema.sql
-cd apps/worker && wrangler d1 execute yomorai --remote --file /tmp/yomorai-schema.sql
-```
-
-`docs/scripts/d1-schema.ts` prints every migration statement and the
-`schema_version` row. Its output was applied to local SQLite (19 tables, 5
-triggers, version 1, append-only audit table enforced); it has **not** been
-run against D1.
+The D1 migration that `wrangler d1 migrations apply yomorai --remote` runs
+(the step `init --cloudflare` lists) is `apps/worker/migrations/0001_initial.sql`.
+It is generated from the TypeScript migrations by
+`node_modules/.bin/tsx docs/scripts/d1-schema.ts --write`, and a test fails if
+the committed file is stale. Applied to local SQLite it creates 19 tables and 5
+triggers and leaves the store at the version the Worker expects; it has **not**
+yet been run against D1.
 
 ## 5. Deploy
 

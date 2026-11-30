@@ -89,6 +89,8 @@ export const SECRETS = [
   ['GITHUB_CLIENT_ID', 'the OAuth client ID of the GitHub App, for dashboard sign-in'],
   ['GITHUB_CLIENT_SECRET', 'the OAuth client secret of the GitHub App'],
   ['YOMORAI_PROFILE_KEY', 'a new random 32-byte key (64 hex characters) that encrypts authentication profiles'],
+  ['SESSION_SECRET', 'at least 32 random characters; protects the dashboard session cookie'],
+  ['PERF_RUNNER_TOKEN', 'at least 16 random characters; the bearer token the performance runner container requires'],
 ] as const;
 
 /** DEPLOYOPS-002: every step of a self-hosted installation, in order. */

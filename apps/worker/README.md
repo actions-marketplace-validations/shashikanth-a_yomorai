@@ -76,7 +76,7 @@ The Worker reads `yomorai.config.yaml` (or `.yml`, `.json`, `.github/yomorai.yam
 ## Deploy
 
 1. Create the D1 database and the R2 bucket, and put the database id in `wrangler.jsonc`.
-2. Apply the database migrations (`yomorai init` does this; the Worker answers 503 `schema_out_of_date` on API routes until the schema is current).
+2. Apply the database migrations: `wrangler d1 migrations apply yomorai --remote` runs `migrations/0001_initial.sql` (listed by `yomorai init --cloudflare`). The Worker answers 503 `schema_out_of_date` on API routes until the schema is current.
 3. Build the dashboard: `pnpm --filter @yomorai/web build`.
 4. Set the secrets listed above.
 5. From this directory: `wrangler deploy`. Building the container image needs Docker; `--containers-rollout=none` deploys the Worker without it, and performance analysis then needs `PERF_RUNNER_URL`.

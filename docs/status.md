@@ -58,14 +58,8 @@ models.
 
 **Installation**
 
-- `init --cloudflare` runs `wrangler d1 migrations apply`, but the repository
-  has no SQL migration files and the Worker does not migrate D1 itself, so the
-  database stays empty and the Worker answers `schema_out_of_date`. Workaround:
-  [`docs/scripts/d1-schema.ts`](self-hosting.md#4-database-schema) (checked
-  on local SQLite only).
-- `init --cloudflare` does not set `SESSION_SECRET` (required: the Worker
-  refuses requests without it) or `PERF_RUNNER_TOKEN` (needed for performance
-  analysis).
+- The D1 migration (`apps/worker/migrations/0001_initial.sql`) has been checked
+  on local SQLite only, not against D1.
 - The `doctor` model checks use the keys in your local environment, not the
   deployment's secrets.
 
