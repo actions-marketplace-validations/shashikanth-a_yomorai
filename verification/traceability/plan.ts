@@ -1,0 +1,77 @@
+/**
+ * Hand-maintained verification plan: which kinds of evidence each requirement
+ * needs beyond a tagged acceptance test. Mirrors formal/README.md and the
+ * critical mutation catalogue (VERIFY-005).
+ */
+
+export type Method =
+  | 'acceptance'
+  | 'integration'
+  | 'e2e'
+  | 'model'
+  | 'property'
+  | 'mutation'
+  | 'adversarial';
+
+/** Requirement -> formal model and the invariants or properties that cover it. */
+export const MODEL: Record<string, { model: string; module: string; checks: string[] }> = {
+  'AUTHZ-001': { model: 'approval', module: 'Approval', checks: ['ExecImpliesApprovedSha'] },
+  'AUTHZ-002': { model: 'approval', module: 'Approval', checks: ['ExecImpliesApprovedSha', 'ApprovalsOnlyForHead'] },
+  'AUTHZ-003': { model: 'approval', module: 'Approval', checks: ['ApprovalsOnlyForHead'] },
+  'AUTHZ-004': { model: 'approval', module: 'Approval', checks: ['ApproverHadPermission'] },
+  'AUTHZ-007': { model: 'approval', module: 'Approval', checks: ['NoExecOnStaleApproval'] },
+  'LIFE-001': { model: 'execution', module: 'Execution', checks: ['AtMostOneLive'] },
+  'LIFE-002': { model: 'execution', module: 'Execution', checks: ['TerminalIsFinal'] },
+  'LIFE-004': { model: 'execution', module: 'Execution', checks: ['AtMostOneExecPerTarget', 'AtMostOneLive'] },
+  'LIFE-005': { model: 'execution', module: 'Execution', checks: ['RunningEventuallyTerminal'] },
+  'LIFE-006': { model: 'execution', module: 'Execution', checks: ['NoStageAfterCancel'] },
+  'LIFE-007': { model: 'execution', module: 'Execution', checks: ['NoPublishWhenStale'] },
+  'LIFE-008': { model: 'execution', module: 'Execution', checks: ['CompletedStageNotReRun'] },
+  'BUDGET-002': { model: 'budget', module: 'Budget', checks: ['NoOpWithoutReservation', 'WithinBudget'] },
+  'BUDGET-003': { model: 'budget', module: 'Budget', checks: ['WithinBudget', 'IdleHoldsNothing', 'ReservationsEventuallySettle'] },
+  'BUDGET-005': { model: 'budget', module: 'Budget', checks: ['WithinBudget'] },
+  'BROWSER-006': { model: 'isolation', module: 'Isolation', checks: ['ContextSingleOwner', 'ContextDestroyedOnEnd'] },
+  'AUTH-004': { model: 'isolation', module: 'Isolation', checks: ['NoSecretAcrossRepoEnv'] },
+  'AUTH-006': { model: 'isolation', module: 'Isolation', checks: ['NoCookieOutsideOrigin'] },
+  'CLASS-003': { model: 'classification', module: 'Classification', checks: ['ConfirmedNeedsCompleteEvidence', 'IntendedNeedsIntentRef', 'LabelIsFinal'] },
+  'CLASS-004': { model: 'classification', module: 'Classification', checks: ['MissingEvidenceNotNegative'] },
+  'CLASS-009': { model: 'classification', module: 'Classification', checks: ['EnvironmentalNeedsCause'] },
+  'CLASS-011': { model: 'classification', module: 'Classification', checks: ['ConfirmedNeedsCompleteEvidence'] },
+  'PERF-004': { model: 'classification', module: 'Classification', checks: ['IncomparableNoPerfVerdict'] },
+};
+
+/** Requirement -> named critical mutation that the suite must kill. */
+export const MUTATION: Record<string, string> = {
+  'AUTHZ-001': 'remove-approval-validation',
+  'AUTHZ-002': 'allow-unapproved-sha',
+  'LIFE-007': 'allow-stale-publish',
+  'BUDGET-002': 'skip-budget-reservation',
+  'BROWSER-006': 'reuse-browser-session-across-prs',
+  'RUNTIME-003': 'suppress-runtime-errors',
+  'PERF-004': 'missing-perf-evidence-as-improvement',
+  'CLASS-003': 'promote-inconclusive-to-confirmed',
+  'LIFE-009': 'skip-webhook-signature-check',
+  'SCEN-003': 'remove-production-guard',
+  'MODEL-004': 'remove-prompt-redaction',
+};
+
+/** Capabilities whose acceptance evidence must include contract or integration tests. */
+export const INTEGRATION = new Set([
+  'deployment-discovery', 'github-reporting', 'self-hosted-deployment',
+  'evidence-storage', 'model-adapters', 'mcp-server', 'cli',
+]);
+
+/** Capabilities whose acceptance evidence must include browser end-to-end tests. */
+export const E2E = new Set([
+  'browser-execution', 'scenario-planning', 'review-dashboard', 'landing-site',
+  'test-authentication', 'performance-analysis', 'test-generation',
+]);
+
+/** Where evidence of each method lives. The report maps test files to methods with this. */
+export const METHOD_LOCATIONS: Record<Exclude<Method, 'model' | 'mutation'>, string[]> = {
+  acceptance: ['packages/', 'apps/', 'scripts/', 'verification/acceptance/', 'verification/traceability/'],
+  integration: ['verification/contracts/', 'verification/conformance/'],
+  e2e: ['verification/e2e/'],
+  property: ['verification/model-based/'],
+  adversarial: ['verification/adversarial/'],
+};

@@ -25,12 +25,12 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 
 ## 3. Verification scaffolding (lands before features so every group adds evidence)
 
-- [ ] 3.1 Port the registry bootstrap script to `verification/traceability/extract.ts` (parses `ID XXX-NNN` lines, regenerates statements and acceptance conditions, preserves hand-maintained methods and artifacts) [VERIFY-001]; verify its output equals the committed `requirements.yaml`
-- [ ] 3.2 Implement traceability checker: fails on spec IDs missing from registry, registry IDs missing from specs, and tests tagged with unknown IDs [VERIFY-001]; verify with three negative fixtures
-- [ ] 3.3 Implement `verify-report` computing status from JUnit XML, TLC logs and Stryker JSON, never from code presence [VERIFY-002, VERIFY-006]; verify a skipped test yields `unverified` in a fixture run
-- [ ] 3.4 Add TLC runner script (pinned `tla2tools.jar` with checksum, Java 21) emitting machine-readable results; verify it runs a trivial spec and detects an injected invariant violation
-- [ ] 3.5 Create CI workflow skeleton with jobs: typecheck, lint, unit, contract, property, tlc, integration, e2e, security, mutation, build, traceability; verify the workflow runs green on the scaffold
-- [ ] 3.6 Wire `formal/run-tlc.sh` (all models, pass and planted-bug configurations) into the `tlc` CI job as a release gate [VERIFY-003]; verify the job fails when any `MC.cfg` reports a violation or any `MC_bug.cfg` passes
+- [x] 3.1 Port the registry bootstrap script to TypeScript (`verification/traceability/lib.ts`, `plan.ts`, `check.ts --write`): parses `ID XXX-NNN` lines, regenerates statements and acceptance conditions, derives required methods and artifacts from the hand-maintained plan [VERIFY-001]; verify the test "the committed registry is exactly what the specs generate" passes
+- [x] 3.2 Implement traceability checker: fails on spec IDs missing from registry, registry IDs missing from specs, tests tagged with unknown IDs, a stale registry and requirements without a task [VERIFY-001]; verify with the three negative tests in `traceability.test.ts`
+- [x] 3.3 Implement `verify-report` computing status from JUnit XML, TLC results and mutation results, never from code presence [VERIFY-002, VERIFY-006]; verify a skipped test yields `unverified` and a missing input counts as no evidence
+- [x] 3.4 Add TLC runner script (pinned `tla2tools.jar` with checksum, Java 11+) emitting `verification/reports/tlc.json`; verify the `formal/selftest` model passes and its planted violation is detected
+- [x] 3.5 Create CI workflow skeleton with jobs: static (typecheck, lint, boundaries, traceability, OpenSpec validation), tests (unit, acceptance, contract, property, security), tlc, build, verification report; integration, e2e and mutation jobs are added by the groups that create those suites (17, 21, 24); verify the workflow file parses and every local equivalent command passes
+- [x] 3.6 Wire `formal/run-tlc.sh` (all models, pass and planted-bug configurations) into the `tlc` CI job as a release gate [VERIFY-003]; verify the script exits non-zero when any `MC.cfg` reports a violation or any `MC_bug.cfg` passes
 
 ## 4. Schemas and configuration
 

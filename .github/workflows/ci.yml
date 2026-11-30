@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: 'true'
+
+jobs:
+  static:
+    name: Typecheck, lint, boundaries, traceability
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm traceability
+      - name: Validate OpenSpec changes
+        run: npx --yes @fission-ai/openspec@2 validate --all --strict
+        env: { OPENSPEC_TELEMETRY: '0' }
+      - run: pnpm audit --prod --audit-level high
+        continue-on-error: true
+
+  tests:
+    name: Unit, acceptance, contract, property, security
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '21' }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: junit, path: verification/reports/junit*.xml }
+
+  tlc:
+    name: Model checking (TLC) — release gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '21' }
+      - run: bash formal/run-tlc.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: tlc, path: verification/reports/tlc.json }
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+
+  report:
+    name: Verification report
+    runs-on: ubuntu-latest
+    needs: [tests, tlc]
+    if: always()
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v5
+        with: { path: verification/reports, merge-multiple: true }
+      - run: pnpm verify:report
+      - run: cat verification/reports/verification.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: { name: verification-report, path: verification/reports/verification.* }
