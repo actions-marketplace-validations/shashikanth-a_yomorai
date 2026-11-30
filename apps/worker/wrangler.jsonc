@@ -16,14 +16,16 @@
   "limits": { "cpu_ms": 300000 },
 
   // axe-core's browser bundle is evaluated inside reviewed pages, so it is bundled as text, not as code.
-  "rules": [{ "type": "Text", "globs": ["**/axe-core/axe.min.js"], "fallthrough": false }],
+  "rules": [{ "type": "Text", "globs": ["**/*.txt"], "fallthrough": false }],
+  // Writes src/generated/axe.min.txt from axe-core before every build.
+  "build": { "command": "node scripts/axe-text.mjs" },
 
   // The dashboard (apps/web, built to ../web/dist). The API, webhooks and sign-in always reach the Worker first.
   "assets": {
     "directory": "../web/dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/webhooks/*", "/auth/*", "/healthz"]
+    "run_worker_first": ["/api/*", "/webhooks/*", "/auth/*", "/healthz", "/healthz/*"]
   },
 
   // Metadata: reviews, findings, evidence records, usage, audit log, configuration (STORE-001).

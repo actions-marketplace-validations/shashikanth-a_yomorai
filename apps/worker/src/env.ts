@@ -40,6 +40,8 @@ export interface Env {
   LANGFUSE_SECRET_KEY?: string;
   OTEL_EXPORTER_OTLP_HEADERS?: string;
   PERF_RUNNER_TOKEN?: string;
+  /** Enables GET /healthz/deep (the in-deployment self-test) when set. */
+  SELFTEST_TOKEN?: string;
 }
 
 /** The string-valued entries of the environment (variables and secrets, never bindings). */

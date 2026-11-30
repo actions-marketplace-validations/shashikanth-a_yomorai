@@ -1,3 +1,4 @@
+import { handleSelfTest } from './selftest.ts';
 import { getAgentByName, routeAgentRequest } from 'agents';
 import { createApi, type ApiHost } from '@yomorai/api';
 import { YomoraiError } from '@yomorai/schemas';
@@ -94,12 +95,18 @@ const API_PATH = /^\/(api|webhooks|auth)(\/|$)/;
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === '/healthz/deep') return handleSelfTest(request, env);
     if (url.pathname === '/healthz' || API_PATH.test(url.pathname)) {
       let entry: ReturnType<typeof hostOf>;
       try {
         entry = hostOf(env);
       } catch (error) {
         const message = error instanceof YomoraiError ? error.message : 'The deployment is not configured.';
+        // The health check always answers: it reports what is missing instead of failing.
+        if (url.pathname === '/healthz') {
+          const schema = await storeOf(env).schemaStatus().catch(() => null);
+          return Response.json({ ok: false, configured: false, reason: message, schema }, { status: 503 });
+        }
         return Response.json({ code: 'invalid_config', message, retryable: false }, { status: 503 });
       }
       const cors = (env.CORS_ORIGINS ?? '').split(',').map((o) => o.trim()).filter(Boolean);

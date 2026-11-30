@@ -1,6 +1,6 @@
 import { AgentWorkflow, type AgentWorkflowEvent, type AgentWorkflowStep } from 'agents/workflows';
 import { launch } from '@cloudflare/playwright';
-import axeSource from 'axe-core/axe.min.js';
+import axeSource from './generated/axe.min.txt';
 import { browserRunProvider } from '@yomorai/adapters-cloudflare';
 import type { EngineCoordinator, LedgerPort } from '@yomorai/engine';
 import type { Review } from '@yomorai/schemas';

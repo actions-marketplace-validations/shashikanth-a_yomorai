@@ -33,3 +33,9 @@ verification/reports/
 apps/*/.astro/
 apps/*/test-results/
 apps/*/playwright-report/
+
+# Local deploy configuration with account-specific ids
+apps/worker/wrangler.deploy.jsonc
+
+# Generated at Worker build time
+apps/worker/src/generated/
