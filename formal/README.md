@@ -1,0 +1,94 @@
+# Formal models
+
+TLA+ models of Yomorai's five critical protocols, checked with TLC. Run everything with:
+
+```
+./run-tlc.sh
+```
+
+The script downloads `tla2tools.jar` v1.8.0 (checksum-pinned) and needs Java 11 or newer. For each model it runs two configurations:
+
+- `MC.cfg` — the protocol as specified. Must pass.
+- `MC_bug.cfg` — the same model with `Bug = TRUE`, which removes the protocol's safeguard. Must produce a counterexample. This shows the invariants can actually fail.
+
+**What these models establish, and what they do not.** They show that the *design* of each protocol keeps its invariants over every reachable state within the stated bounds. They say nothing by themselves about the TypeScript implementation. Implementation conformance is separate evidence: property-based tests that drive the real code with generated event sequences and compare it with a transcription of each model's `Next` relation (VERIFY-004).
+
+## Results (2026-11-30, tla2tools 1.8.0)
+
+| Model | `MC.cfg` | Distinct states | `MC_bug.cfg` counterexample |
+|---|---|---|---|
+| approval | pass | 65 | `ApprovalsOnlyForHead` violated |
+| execution | pass | 160,041 | `AtMostOneLive` violated |
+| budget | pass | 3,320 | `WithinBudget` violated |
+| isolation | pass | 18,688 | `ContextDestroyedOnEnd` violated |
+| classification | pass | 1,056 | `IncomparableNoPerfVerdict` violated |
+
+## approval/Approval.tla
+
+Requirements: AUTHZ-001, AUTHZ-002, AUTHZ-003, AUTHZ-004, AUTHZ-007.
+
+- **State:** `head` (current head SHA), `state` (review state for the head), `approvals` (set of ⟨sha, approver⟩), `executed` (SHAs where execution started), `everOk` (history of validly approved SHAs).
+- **Actions:** `Push`, `Approve(u, s)`, `Revoke`, `Start`, `Finish`.
+- **Invariants:** `ExecImpliesApprovedSha`, `ApprovalsOnlyForHead`, `ApproverHadPermission`, `NoExecOnStaleApproval`.
+- **Liveness:** `ApprovedEventuallyStarts` — a queued review starts, or is sent back by a push or revoke (weak fairness on `Start`).
+- **Bounds:** 3 SHAs, 3 users (2 maintainers, one of them the author), self-approval off.
+- **Assumptions:** the permission check is evaluated atomically with recording the approval; one pull request.
+- **Abstraction limits:** permissions do not change over time (a maintainer losing permission after approving is not modelled); SHAs are consecutive integers; approval channels are not distinguished.
+- **Bug variant:** pushes keep old approvals and `Start` skips the re-check.
+
+## execution/Execution.tla
+
+Requirements: LIFE-001, LIFE-002, LIFE-004, LIFE-005, LIFE-006, LIFE-007, LIFE-008.
+
+- **State:** `head`, `inbox` (deliveries, never consumed, so duplicates and reordering are free), `seen`, `known` (newest accepted head), per-SHA `review`, `stage`, `attempts`, `runs`, `doneCnt`, and history `pubLog`.
+- **Actions:** `Push`, `Deliver(d)`, `Start`, `StageOk`, `StageRetry`, `StageFail`, `Restart`, `Cancel`, `Publish`.
+- **Invariants:** `AtMostOneExecPerTarget`, `CompletedStageNotReRun`, `NoPublishWhenStale`, `AtMostOneLive`.
+- **Action properties:** `TerminalIsFinal`, `NoStageAfterCancel`.
+- **Liveness:** `RunningEventuallyTerminal` (weak fairness on `StageOk` and `Publish` per SHA).
+- **Bounds:** 3 SHAs, 2 deliveries per SHA, 2 stages, 1 retry.
+- **Assumptions:** deliveries are processed one at a time (single-writer per repository); a stage's completion is recorded atomically with its effect.
+- **Abstraction limits:** approval is abstracted away (see `approval`); staleness is judged against the newest head the orchestrator has *accepted* (`known`), not GitHub's true head — a push whose webhook has not yet arrived cannot be seen, which is the residual window recorded in the threat model; one pull request; the 14 real stages are represented by 2.
+- **Bug variant:** newer deliveries do not supersede older reviews and `Publish` does not check staleness.
+
+## budget/Budget.tla
+
+Requirements: BUDGET-002, BUDGET-003, BUDGET-005.
+
+- **State:** `committed`, per-review `reserved`, `phase`, `ops`.
+- **Actions:** `Reserve(r, c)`, `Deny(r)`, `Settle(r, a)`.
+- **Invariants:** `WithinBudget`, `NoOpWithoutReservation`, `IdleHoldsNothing`.
+- **Liveness:** `ReservationsEventuallySettle`.
+- **Bounds:** limit 5, 3 concurrent reviews, costs 1–3, 2 operations each.
+- **Assumptions:** actual cost never exceeds the reserved estimated maximum; reservation is atomic per budget scope.
+- **Abstraction limits:** one budget scope (the real system checks per-review, per-repository and per-installation scopes together); integer costs; no calendar-month rollover.
+- **Bug variant:** reservation succeeds without checking the limit.
+
+## isolation/Isolation.tla
+
+Requirements: BROWSER-006, AUTH-004, AUTH-006.
+
+- **State:** per-context `owner`, `secrets`, `cookies`; per-execution `phase`.
+- **Actions:** `Launch(e, c)`, `LoadProfile(c)`, `End(c)`.
+- **Invariants:** `ContextSingleOwner`, `NoSecretAcrossRepoEnv`, `NoCookieOutsideOrigin`, `ContextDestroyedOnEnd`.
+- **Liveness:** `RunningEventuallyEnds`.
+- **Bounds:** 2 repositories × 2 environments × 2 PRs (8 executions), 2 contexts.
+- **Assumptions:** the browser's context boundary is sound; `End` covers success, failure and cancellation.
+- **Abstraction limits:** an origin is identified with its environment; page behaviour inside a context is not modelled, so this model does not cover exfiltration by page scripts (covered by BROWSER-007/008 tests instead).
+- **Bug variant:** contexts return to the pool without being destroyed.
+
+## classification/Classification.tla
+
+Requirements: CLASS-003, CLASS-004, CLASS-009, CLASS-011, PERF-004.
+
+- **State:** evidence facts `complete`, `detFail`, `intentRef`, `envCause`, `comparable`; the model's `proposal`; the decided `label`; the performance verdict `perf`.
+- **Actions:** `Propose(l)` (any label — the model is untrusted), `Gate`, `ComparePerf(v)`.
+- **Invariants:** `ConfirmedNeedsCompleteEvidence`, `IntendedNeedsIntentRef`, `MissingEvidenceNotNegative`, `EnvironmentalNeedsCause`, `IncomparableNoPerfVerdict`.
+- **Action property:** `LabelIsFinal`.
+- **Bounds:** all 32 combinations of evidence facts × all proposals.
+- **Assumptions:** evidence facts are computed deterministically before the gate runs.
+- **Abstraction limits:** one finding (findings are independent); confidence and severity thresholds (CLASS-005) are not modelled; whether the evidence facts themselves are right is a testing matter, not a modelling one.
+- **Bug variant:** the gate accepts the model's proposal, and performance comparison ignores comparability.
+
+## Counterexamples found while writing the models
+
+None of the `MC.cfg` runs produced a counterexample; the designs were written with the invariants in mind. The planted-bug runs above are the recorded counterexamples. New counterexamples found during implementation are appended here with the fix.
