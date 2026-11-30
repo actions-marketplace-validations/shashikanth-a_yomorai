@@ -53,7 +53,7 @@ export function stateAt(p: number): State {
     turn: ss(0.0, 0.16, p),
     laser: lerp(-60, VH + 60, L),
     scanOn: bump(0.08, 0.12, 0.52, 0.57),
-    dimPage: lerp(1, 0.3, ss(0.1, 0.3, p)) * lerp(1, 0.3, ss(0.68, 0.76, p)) * lerp(1, 1.5, ss(0.88, 1.0, p)),
+    dimPage: lerp(1, 0.3, ss(0.1, 0.3, p)) * lerp(1, 0.3, ss(0.68, 0.76, p)) * lerp(1, 3.6, ss(0.88, 1.0, p)),
     sep: 1 - ss(0.85, 0.96, p),
     // Emphasis per layer: the layer the rail is on burns brightest, the rest stay readable.
     em: [1, lerp(0.55, 1, bump(0.14, 0.2, 0.36, 0.44)), lerp(0.5, 1, bump(0.31, 0.37, 0.5, 0.56)), lerp(0.55, 1, ss(0.44, 0.5, p))],
@@ -75,10 +75,12 @@ const FACE_FS = `varying vec2 vUv; uniform sampler2D map; uniform sampler2D lit;
 void main(){
   float py = (1.0 - vUv.y) * ${VH.toFixed(1)};
   vec3 c = texture2D(map, vUv).rgb * dim * (1.0 - glowOnly);
+  // The differences are drawn over the page, not added to it: a thin outline and a light tint, the page crisp underneath.
   vec4 l = texture2D(lit, vUv);
-  c += l.rgb * l.a * litK * (glowOnly > 0.5 ? 0.6 : 1.6);
+  float k = clamp((l.a > 0.5 ? l.a : l.a * 0.6) * litK, 0.0, 1.0); // tints lighter than lines: the page reads through
+  c = glowOnly > 0.5 ? l.rgb * step(0.5, l.a) * litK * 0.12 : mix(c, l.rgb, k);
   float d = abs(py - laser);
-  c += vec3(0.75, 0.95, 1.0) * (smoothstep(3.0, 0.0, d) * (glowOnly > 0.5 ? 0.8 : 2.0) + smoothstep(90.0, 0.0, d) * 0.10 * (1.0 - glowOnly)) * scanOn;
+  c += vec3(0.75, 0.95, 1.0) * (smoothstep(2.0, 0.0, d) * (glowOnly > 0.5 ? 0.25 : 1.2) + smoothstep(60.0, 0.0, d) * 0.05 * (1.0 - glowOnly)) * scanOn;
   gl_FragColor = vec4(c, opacity);
 }`;
 
@@ -101,7 +103,7 @@ void main(){
   vec2 d = min(vUv, 1.0 - vUv) * vSize;
   vec2 fw = fwidth(vUv * vSize);
   vec2 e = d / max(fw, vec2(1e-4));
-  float lw = vInfo.y > 0.5 ? 2.2 : 1.1;
+  float lw = vInfo.y > 0.5 ? 1.5 : 1.0;
   float line = 1.0 - smoothstep(lw, lw + 1.0, min(e.x, e.y));
   float t = clamp(vInfo.x / maxDepth, 0.0, 1.0);
   vec3 base = mix(cDeep, cShallow, t) * (vInfo.y > 0.5 ? 1.6 : 1.0);
@@ -110,11 +112,11 @@ void main(){
   float moved = step(0.5, cls);
   vec3 col = mix(base, sig, moved * payoff);
   float match = 1.0 - moved;
-  float k = mix(1.0, mix(0.13, 2.2, moved), payoff);
-  float fill = mix(0.045, 0.12, moved * payoff);
+  float k = mix(1.0, mix(0.13, 1.15, moved), payoff);
+  float fill = mix(0.045, 0.0, moved * payoff);
   float a = (line * 0.95 + fill) * k * smoothstep(0.0, 0.35, vPeel) * opacity;
   a += line * vNear * 0.8 * opacity;
-  if (glowOnly > 0.5) a = line * opacity * (moved * payoff * 0.55 + vNear * 0.35);
+  if (glowOnly > 0.5) a = line * opacity * vNear * 0.2;
   gl_FragColor = vec4(col * a, a);
 }`;
 
@@ -131,9 +133,9 @@ void main(){
 const AX_FS = `varying float vNamed; varying float vPeel; uniform vec3 color; uniform float opacity;
 void main(){
   vec2 q = gl_PointCoord - 0.5; float r = length(q) * 2.0;
-  float core = smoothstep(0.32, 0.0, r); float halo = smoothstep(1.0, 0.0, r) * 0.35;
+  float core = smoothstep(0.34, 0.22, r); float halo = smoothstep(0.7, 0.0, r) * 0.12;
   float a = (core + halo) * opacity * smoothstep(0.0, 0.4, vPeel) * (vNamed > 0.5 ? 1.0 : 0.45);
-  gl_FragColor = vec4(color * a * (1.0 + core), a);
+  gl_FragColor = vec4(color * a, a);
 }`;
 
 const LINE_VS = `attribute float pageY; attribute float zk; uniform float laser; uniform float sep; uniform float layerZ; uniform float peelAll; varying float vPeel;
@@ -239,19 +241,19 @@ export class Capture {
     this.ribbonGeo.setAttribute('c', new Float32BufferAttribute(new Float32Array(n * 3), 3));
     this.ribbonGeo.setAttribute('a', new Float32BufferAttribute(new Float32Array(n), 1));
     this.ribbons = new Mesh(this.ribbonGeo, new ShaderMaterial({ vertexShader: RIBBON_VS, fragmentShader: RIBBON_FS, transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide }));
-    this.ribbons.frustumCulled = false; this.ribbons.layers.enable(GLOW);
+    this.ribbons.frustumCulled = false;
     this.scene.add(this.faint, this.ribbons);
 
     // Pins: what stays on the page once the layers fold back.
     const PIN_FS = `varying vec2 vUv; uniform vec2 size; uniform vec3 color; uniform float opacity;
-      void main(){ vec2 d = min(vUv, 1.0 - vUv) * size; vec2 fw = fwidth(vUv * size); vec2 e = d / max(fw, vec2(1e-4)); float line = 1.0 - smoothstep(2.0, 3.0, min(e.x, e.y));
+      void main(){ vec2 d = min(vUv, 1.0 - vUv) * size; vec2 fw = fwidth(vUv * size); vec2 e = d / max(fw, vec2(1e-4)); float line = 1.0 - smoothstep(0.75, 1.5, min(e.x, e.y));
         float corner = step(min(d.x, d.y), 1.0e9) * (1.0 - smoothstep(0.0, 1.0, min(abs(vUv.x - 0.5), abs(vUv.y - 0.5)) * 2.0 - 0.7));
-        float a = (line * (0.55 + 0.4 * corner) + 0.06) * opacity; gl_FragColor = vec4(color * a, a); }`;
+        float a = (line * (0.7 + 0.3 * corner)) * opacity; gl_FragColor = vec4(color * a, a); }`;
     for (const t of scan.tags) {
       const b = t.box; const h = Math.min(b.height, VH - b.y);
-      const m = new ShaderMaterial({ vertexShader: FACE_VS, fragmentShader: PIN_FS, transparent: true, depthWrite: false, blending: AdditiveBlending, uniforms: { size: { value: [b.width, h] }, color: { value: CLS_COLOR(t.classification).clone().multiplyScalar(1.15) }, opacity: { value: 0 } } });
-      const q = new Mesh(new PlaneGeometry(b.width / 100 + 0.16, h / 100 + 0.16), m);
-      q.position.set(X(b.x + b.width / 2), Y(b.y + h / 2), 0.1); q.layers.enable(GLOW);
+      const m = new ShaderMaterial({ vertexShader: FACE_VS, fragmentShader: PIN_FS, transparent: true, depthWrite: false, blending: AdditiveBlending, uniforms: { size: { value: [b.width, h] }, color: { value: CLS_COLOR(t.classification).clone() }, opacity: { value: 0 } } });
+      const q = new Mesh(new PlaneGeometry(b.width / 100 + 0.06, h / 100 + 0.06), m);
+      q.position.set(X(b.x + b.width / 2), Y(b.y + h / 2), 0.1);
       this.pinGroup.add(q); this.pinMats.push(m);
     }
     this.Q.layers[0]!.add(this.pinGroup);
@@ -304,7 +306,7 @@ export class Capture {
     for (const n of placed) { const b = n.b!; pos.push(X(b[0]! + b[2]! / 2), Y(b[1]! + b[3]! / 2), 0); named.push(n.name ? 1 : 0); pyA.push(b[1]! + b[3]! / 2); }
     const pg = new BufferGeometry(); pg.setAttribute('position', new Float32BufferAttribute(pos, 3)); pg.setAttribute('named', new Float32BufferAttribute(named, 1)); pg.setAttribute('pageY', new Float32BufferAttribute(pyA, 1));
     const ax = new ShaderMaterial({ vertexShader: AX_VS, fragmentShader: AX_FS, ...common, blending: AdditiveBlending, uniforms: { laser: { value: -100 }, sep: { value: 1 }, layerZ: { value: LAYER_Z[2] }, peelAll: { value: 0 }, size: { value: 0.55 }, vh: { value: 800 }, color: { value: COLORS.ax }, opacity: { value: 1 } } });
-    const pts = new Points(pg, ax); pts.frustumCulled = false; pts.layers.enable(GLOW);
+    const pts = new Points(pg, ax); pts.frustumCulled = false;
     // Edges: each node to the nearest preceding node of smaller depth (its parent in tree order).
     const lp: number[] = [], ly: number[] = [], lz: number[] = [];
     const all = side.ax.nodes;
@@ -490,8 +492,8 @@ export class Capture {
     for (const r of this.ribbonData) {
       end('P', r.p, a); end('Q', r.q, b);
       const color = CLS_COLOR(r.c);
-      const w = (r.c === 'unintended_change' ? 0.05 : 0.04) * (0.6 + 0.4 * st.payoff);
-      const alpha = show * lerp(0.45, 1, st.payoff) * (this.hot ? 0.3 : 1);
+      const w = (r.c === 'unintended_change' ? 0.016 : 0.013) * (0.7 + 0.3 * st.payoff);
+      const alpha = show * lerp(0.35, 0.5, st.payoff) * (this.hot ? 0.3 : 1);
       for (let s = 0; s < RS; s++) {
         const t0 = (s / RS) * show, t1 = ((s + 1) / RS) * show;
         curve(t0, a, b, c); curve(t1, a, b, d);

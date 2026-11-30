@@ -7,105 +7,117 @@
   {
    "id": "F-001",
    "ids": [
-    "F-001",
-    "F-002"
+    "F-001"
    ],
    "classification": "unintended_change",
    "glyph": "▲",
    "head": "F-001 · layout shift",
    "text": "“Order summary” moved 40px down",
    "box": {
-    "x": 736,
-    "y": 199,
-    "width": 508,
-    "height": 226.4
+    "x": 846.5,
+    "y": 267.9,
+    "width": 473.5,
+    "height": 445.9
    },
    "from": {
-    "x": 736,
-    "y": 159,
-    "width": 508,
-    "height": 226.39
+    "x": 846.52,
+    "y": 227.91,
+    "width": 473.48,
+    "height": 445.89
    }
   },
   {
-   "id": "F-004",
+   "id": "F-002",
    "ids": [
-    "F-003",
-    "F-004",
-    "F-005"
+    "F-002"
    ],
    "classification": "unintended_change",
    "glyph": "▲",
-   "head": "F-004 · overlay",
+   "head": "F-002 · overlay",
    "text": "“Free delivery on…” covers “Place order”",
    "box": {
-    "x": 276,
-    "y": 524,
-    "width": 237.6,
-    "height": 37
+    "x": 233,
+    "y": 586.5,
+    "width": 261.4,
+    "height": 37.7
    },
    "from": null
   },
   {
-   "id": "F-008",
+   "id": "F-003",
    "ids": [
-    "F-006",
-    "F-007",
-    "F-008"
-   ],
-   "classification": "intended_change",
-   "glyph": "●",
-   "head": "F-008 · spacing · intended (I-15)",
-   "text": "<footer> padding 24px → 32px",
-   "box": {
-    "x": 0,
-    "y": 806,
-    "width": 1440,
-    "height": 94
-   },
-   "from": {
-    "x": 0,
-    "y": 822,
-    "width": 1440,
-    "height": 78
-   }
-  },
-  {
-   "id": "F-009",
-   "ids": [
-    "F-009"
+    "F-003"
    ],
    "classification": "unintended_change",
    "glyph": "▲",
-   "head": "F-009 · layout shift",
-   "text": "<footer> <div> moved 8px up",
+   "head": "F-003 · pixels",
+   "text": "32×11 px changed, no DOM change",
    "box": {
-    "x": 180,
-    "y": 839,
-    "width": 1080,
-    "height": 29
+    "x": 774,
+    "y": 643,
+    "width": 32,
+    "height": 11
+   },
+   "from": null
+  },
+  {
+   "id": "F-004",
+   "ids": [
+    "F-004"
+   ],
+   "classification": "intended_change",
+   "glyph": "●",
+   "head": "F-004 · layout shift · intended (I-15)",
+   "text": "<footer> moved 16px up",
+   "box": {
+    "x": 0,
+    "y": 789.3,
+    "width": 1440,
+    "height": 110.7
    },
    "from": {
-    "x": 180,
-    "y": 847,
-    "width": 1080,
-    "height": 29
+    "x": 0,
+    "y": 805.31,
+    "width": 1440,
+    "height": 94.69
    }
   },
   {
-   "id": "F-010",
+   "id": "F-005",
    "ids": [
-    "F-010"
+    "F-005"
+   ],
+   "classification": "unintended_change",
+   "glyph": "▲",
+   "head": "F-005 · layout shift",
+   "text": "<footer> <div> moved 8px up",
+   "box": {
+    "x": 96,
+    "y": 822.3,
+    "width": 1248,
+    "height": 45.7
+   },
+   "from": {
+    "x": 96,
+    "y": 830.31,
+    "width": 1248,
+    "height": 45.69
+   }
+  },
+  {
+   "id": "F-006",
+   "ids": [
+    "F-006"
    ],
    "classification": "environmental_difference",
    "glyph": "≈",
-   "head": "F-010 · text · environmental",
-   "text": "clock 10:57:00 → 10:56:45",
+   "head": "F-006 · text · environmental",
+   "text": "clock 14:03:37 → 14:03:16",
    "box": {
-    "x": 1184,
-    "y": 845,
-    "width": 60,
-    "height": 17
+    "x": 1261.3,
+    "y": 834.3,
+    "width": 58.7,
+    "height": 21.7
    },
    "from": null
   }

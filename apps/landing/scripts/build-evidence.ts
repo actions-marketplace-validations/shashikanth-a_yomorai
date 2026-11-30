@@ -10,8 +10,8 @@
  *   pnpm --filter @yomorai/landing evidence
  */
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import type { AxTree, DomNode, DomSnapshot, EvidenceItem, Finding, ResourceTiming, ReviewReport } from '../../../packages/schemas/src/index.ts';
@@ -19,6 +19,7 @@ import { matchNodes } from '../../../packages/analysis-dom/src/index.ts';
 import { readVerified } from '../../../packages/storage/src/index.ts';
 import { fixtureModel } from '../../../verification/e2e/fixture-model.ts';
 import { reviewVariant, type VariantReview } from '../../../verification/e2e/review.ts';
+import { builtVariant } from '../../../verification/e2e/sample.ts';
 import { renderCheck, renderComment, renderText } from '../../../packages/reporting/src/index.ts';
 
 const here = fileURLToPath(new URL('..', import.meta.url));
@@ -182,9 +183,21 @@ async function main() {
     performance = lighthousePerformanceProvider();
     performanceNote = 'lighthouse-local-chromium';
   }
+  // Commit ids: the content hash of each build (git-style SHA-1 over the sorted `path:sha256` of every
+  // file in the built variant), so they are stable across rebuilds and change only when the code does.
+  const shaOf = async (variant: string) => {
+    const dir = await builtVariant(variant);
+    const lines: string[] = [];
+    const walk = (d: string) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else lines.push(relative(dir, p).split('\\').join('/') + ':' + sha256(readFileSync(p))); } };
+    walk(dir);
+    return createHash('sha1').update(lines.sort().join('\n')).digest('hex');
+  };
+  const baseSha = await shaOf('baseline');
+  const shasFor = async (variant: string) => ({ base: baseSha, head: await shaOf(variant) });
   console.warn('reviewing', MAIN.variant, '…');
   const t0 = Date.now();
   const r = await reviewVariant(MAIN.variant, {
+    shas: await shasFor(MAIN.variant),
     models: { reasoning: fixtureModel(MAIN.variant) },
     only: { routes: [MAIN.route] },
     config: { defaultViewports: ['desktop-1440', 'mobile-390'] },
@@ -319,7 +332,7 @@ async function main() {
     for (const variant of EXTRA) {
       const expected = JSON.parse(readFileSync(join(here, '..', '..', 'fixtures', 'variants', variant, 'expected.json'), 'utf8')) as { routes: string[] | null };
       console.warn('reviewing', variant, '…');
-      const x = await reviewVariant(variant, { models: { reasoning: fixtureModel(variant) }, ...(expected.routes ? { only: { routes: expected.routes } } : {}) });
+      const x = await reviewVariant(variant, { shas: await shasFor(variant), models: { reasoning: fixtureModel(variant) }, ...(expected.routes ? { only: { routes: expected.routes } } : {}) });
       try {
         if (x.outcome.status !== 'succeeded') throw new Error(variant + ' did not succeed');
         const xc = await collect(x);
@@ -353,7 +366,7 @@ async function main() {
       review: { id: c.id, variant: MAIN.variant, repository: r.pr.repository, pr: { number: r.pr.number, title: r.pr.title, author: r.pr.author }, baseSha: r.pr.baseSha, headSha: r.pr.headSha, conclusion: c.report.conclusion, findings: c.findings.length, evidenceItems: c.evidence.length, reportGeneratedAt: c.report.generatedAt, costUsd: c.report.costUsd },
       notes: [
         'Production is the sample application baseline and the preview is the "' + MAIN.variant + '" variant, both served on the loopback interface and captured with local Chromium.',
-        'The commit SHAs are the fixed identifiers the local review helper assigns to the two builds (verification/e2e/review.ts); the sample application has no public repository.',
+        'The commit SHAs are the content hash of each build: the SHA-1 of the sorted list of path:sha256 for every file in the built variant (apps/landing/scripts/build-evidence.ts). The sample application has no public repository; each build serves its id at /build-id.',
         'Model proposals came from the repository\'s authored evaluation fixture (fixtures/variants/' + MAIN.variant + '/model.json), not from a live model. Classifications were decided by the deterministic gate.',
         'delta.png is derived at export time from the two stored screenshots (per-pixel colour distance, the metric the visual analysis uses) so the tolerance control can be shown; crops are cut from the stored screenshots.',
         'Performance (Lighthouse) measurement: ' + performanceNote + '.',

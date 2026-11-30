@@ -5,8 +5,8 @@ for Yomorai: reviews compare a "production" build of this app with a "preview"
 build that has one of the variants in `fixtures/variants/` applied, and every
 variant has a known, documented set of differences.
 
-The app never makes third-party network requests and relies on the system
-font stack.
+The app never makes third-party network requests and serves its own fonts
+from `public/fonts`.
 
 ## Routes
 

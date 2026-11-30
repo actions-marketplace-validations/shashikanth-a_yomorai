@@ -19,8 +19,11 @@ export function Search() {
 
   return (
     <>
-      <h1>Search</h1>
-      <form className="toolbar" role="search" method="get" action="/search">
+      <div className="page-head">
+        <p className="eyebrow">Find something</p>
+        <h1>Search</h1>
+      </div>
+      <form className="search-form" role="search" method="get" action="/search">
         <div className="field">
           <label className="field__label" htmlFor="search-q">
             Search products
@@ -35,7 +38,7 @@ export function Search() {
         <p data-testid="no-results">No results</p>
       ) : (
         <>
-          <h2>
+          <h2 className="result-heading">
             {results.length} {results.length === 1 ? 'result' : 'results'} for “{query}”
           </h2>
           <ul className="card-grid" data-testid="search-results">

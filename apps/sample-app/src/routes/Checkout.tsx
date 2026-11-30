@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { Link } from 'react-router';
 import { Button } from '../components/Button';
 import { Field } from '../components/Field';
+import { CheckIcon, LockIcon, TruckIcon } from '../components/Icons';
 import { OrderSummary } from '../components/OrderSummary';
 import type { Cart } from '../lib/api';
 import { getCart, placeOrder } from '../lib/api';
@@ -74,67 +75,109 @@ export function Checkout() {
 
   if (orderId) {
     return (
-      <>
+      <div className="confirmation">
+        <span className="confirmation__icon">
+          <CheckIcon size={28} />
+        </span>
         <h1>Order confirmed</h1>
-        <p>
+        <p className="lead">
           Thank you. Your order reference is <strong data-testid="order-id">{orderId}</strong>.
         </p>
+        <p>A receipt is on its way to your inbox, and we will email again when your parcel leaves the studio.</p>
         <p>
-          <Link to="/products">Continue shopping</Link>
+          <Link className="button button--primary" to="/products">
+            Continue shopping
+          </Link>
         </p>
-      </>
+      </div>
     );
   }
 
   return (
     <>
-      <h1>Checkout</h1>
+      <div className="checkout-head">
+        <div>
+          <p className="eyebrow">Secure checkout</p>
+          <h1>Checkout</h1>
+        </div>
+        <ol className="steps" aria-label="Checkout progress">
+          <li className="steps__done">
+            <span className="steps__dot" aria-hidden="true">
+              <CheckIcon size={12} />
+            </span>
+            Basket
+          </li>
+          <li aria-current="step">
+            <span className="steps__dot" aria-hidden="true">
+              2
+            </span>
+            Details
+          </li>
+          <li>
+            <span className="steps__dot" aria-hidden="true">
+              3
+            </span>
+            Confirmation
+          </li>
+        </ol>
+      </div>
       <div className="checkout-layout">
-        <form className="form checkout-form" noValidate onSubmit={onSubmit}>
-          <Field
-            id="checkout-name"
-            label="Full name"
-            name="name"
-            value={name}
-            onChange={setName}
-            required
-            autoComplete="name"
-            error={errors.name}
-          />
-          <Field
-            id="checkout-email"
-            label="Email"
-            name="email"
-            type="email"
-            value={email}
-            onChange={setEmail}
-            required
-            autoComplete="email"
-            error={errors.email}
-          />
-          <Field
-            id="checkout-address"
-            label="Address"
-            name="address"
-            value={address}
-            onChange={setAddress}
-            required
-            multiline
-            autoComplete="street-address"
-            error={errors.address}
-          />
-          {failed ? (
-            <p className="alert" role="alert">
-              Something went wrong
+        <section className="panel checkout-panel" aria-labelledby="delivery-title">
+          <h2 id="delivery-title">Delivery details</h2>
+          <p className="checkout-panel__intro">We will send your receipt and tracking link to this email.</p>
+          <form className="form checkout-form" noValidate onSubmit={onSubmit}>
+            <div className="field-row">
+              <Field
+                id="checkout-name"
+                label="Full name"
+                name="name"
+                value={name}
+                onChange={setName}
+                required
+                autoComplete="name"
+                error={errors.name}
+              />
+              <Field
+                id="checkout-email"
+                label="Email"
+                name="email"
+                type="email"
+                value={email}
+                onChange={setEmail}
+                required
+                autoComplete="email"
+                error={errors.email}
+              />
+            </div>
+            <Field
+              id="checkout-address"
+              label="Address"
+              name="address"
+              value={address}
+              onChange={setAddress}
+              required
+              multiline
+              autoComplete="street-address"
+              error={errors.address}
+            />
+            {failed ? (
+              <p className="alert" role="alert">
+                Something went wrong
+              </p>
+            ) : null}
+            <div className="form-actions">
+              <Button type="submit" disabled={submitting}>
+                Place order
+              </Button>
+              <p className="secure-note">
+                <LockIcon size={16} /> Pay on delivery. No card needed today.
+              </p>
+            </div>
+            <p className="promo-banner">
+              <TruckIcon size={16} /> Free delivery on orders over £40.
             </p>
-          ) : null}
-          <div className="form-actions">
-            <Button type="submit" disabled={submitting}>
-              Place order
-            </Button>
-          </div>
-          <p className="promo-banner">Free delivery on orders over £40.</p>
-        </form>
+          </form>
+        </section>
         <OrderSummary cart={cart} />
       </div>
     </>

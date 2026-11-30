@@ -90,7 +90,9 @@ function heroScan() {
     crop = { x: c[0], y: c[1], w: c[2], h: c[3] };
     fw = frame.clientWidth; fh = frame.clientHeight; s = fw / crop.w;
     const toFrame = (p: { x: number; y: number; w: number; h: number }): Rect => ({ x: (p.x - crop.x) * s, y: (p.y - crop.y) * s, w: p.w * s, h: p.h * s });
-    for (const r of regions) { r.r = toFrame(r.p); Object.assign(r.el.style, { left: r.r.x + 'px', top: r.r.y + 'px', width: r.r.w + 'px', height: Math.min(r.r.h, fh - r.r.y) + 'px' }); }
+    // Outlines snap to device pixels, so a 1.5px border stays a crisp 3 device pixels at 2x.
+    const dp = Math.min(devicePixelRatio || 1, 3); const px = (v: number) => Math.round(v * dp) / dp + 'px';
+    for (const r of regions) { r.r = toFrame(r.p); Object.assign(r.el.style, { left: px(r.r.x), top: px(r.r.y), width: px(r.r.w), height: px(Math.min(r.r.h, fh - r.r.y)) }); }
     for (const t of labels) t.r = toFrame(t.p);
     // Tags that fall outside a narrow crop are not shown.
     for (const t of labels) t.el.hidden = t.r.x + t.r.w < 0 || t.r.x > fw;
@@ -180,6 +182,16 @@ function heroScan() {
   (window as unknown as { __scan: unknown }).__scan = { place, get u() { return u; } };
 }
 heroScan();
+
+// The review comment shows its first screen; the rest opens in place (no scroll box inside the page).
+for (const b of $$<HTMLButtonElement>('[data-comment-more]')) {
+  b.addEventListener('click', () => {
+    const c = b.closest('.comment')!; const open = !c.classList.contains('open');
+    c.classList.toggle('open', open); b.setAttribute('aria-expanded', String(open));
+    b.textContent = open ? 'Show less' : 'Show the whole comment';
+    if (!open) c.scrollIntoView({ block: 'nearest' });
+  });
+}
 
 /* ------------------------------------------------------------------ Header, chapters, capture rail */
 const ticks = $('.ticks i');

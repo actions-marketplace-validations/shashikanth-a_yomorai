@@ -41,7 +41,10 @@ export function Account() {
 
   return (
     <>
-      <h1>Your account</h1>
+      <div className="page-head">
+        <p className="eyebrow">Larkspur Goods</p>
+        <h1>Your account</h1>
+      </div>
       {failed ? (
         <p className="alert" role="alert">
           Something went wrong
@@ -53,14 +56,14 @@ export function Account() {
         </p>
       ) : account ? (
         <div className="account-panel">
-          <div id="account">
+          <div id="account" className="panel">
             <p>Signed in as {account.email}</p>
             <p className="muted">
               Two-step verification: {account.mfaVerified ? 'verified' : 'not verified'}.{' '}
               <Link to="/account/mfa">Verify now</Link>
             </p>
           </div>
-          <section aria-labelledby="orders-title">
+          <section className="panel" aria-labelledby="orders-title">
             <h2 id="orders-title">Order history</h2>
             <ul className="order-history">
               {account.orders.map((order) => (
@@ -73,7 +76,7 @@ export function Account() {
               ))}
             </ul>
           </section>
-          <section aria-labelledby="close-title">
+          <section className="panel" aria-labelledby="close-title">
             <h2 id="close-title">Close account</h2>
             <p className="muted">This permanently removes your account and order history.</p>
             <Button variant="danger" onClick={onDelete}>

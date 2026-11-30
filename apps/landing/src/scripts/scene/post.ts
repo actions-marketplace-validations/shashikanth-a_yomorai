@@ -1,8 +1,7 @@
 /**
- * The look: the scene rendered at full resolution with MSAA, a selective bloom
- * (only objects on layer 1 glow: the scan line, lit differences, threads,
- * accessibility points), then one composite pass with film grain and a
- * vignette, drawn into the stage's rectangle of the shared canvas.
+ * The look: the scene rendered at full resolution with MSAA, a small, tight
+ * halo around what is on layer 1 (the scan line and the outlines near it),
+ * then one composite pass with a vignette, drawn into the stage's canvas.
  */
 import {
   BufferGeometry, Float32BufferAttribute, HalfFloatType, LinearFilter, Mesh, OrthographicCamera, Scene, ShaderMaterial, Vector2,
@@ -32,11 +31,12 @@ void main(){
   gl_FragColor = vec4(c, 1.0);
 }`;
 
-const COMPOSITE = `varying vec2 vUv; uniform sampler2D base; uniform sampler2D b1; uniform sampler2D b2; uniform float strength; uniform float time; uniform float grain; uniform vec2 res;
+const COMPOSITE = `varying vec2 vUv; uniform sampler2D base; uniform sampler2D b1; uniform float strength; uniform float time; uniform float grain; uniform vec2 res;
 float hash(vec2 p){ p = fract(p * vec2(443.897, 441.423)); p += dot(p, p.yx + 19.19); return fract((p.x + p.y) * p.x); }
 void main(){
   vec3 c = texture2D(base, vUv).rgb;
-  vec3 g = texture2D(b1, vUv).rgb * 0.75 + texture2D(b2, vUv).rgb * 0.55;
+  // Only the tight blur: a small halo around lines, never a wide bloom.
+  vec3 g = texture2D(b1, vUv).rgb;
   c += g * strength;
   // Vignette: a soft fall-off of the key light toward the corners.
   vec2 q = vUv - 0.5; q.x *= res.x / res.y;
@@ -53,19 +53,17 @@ export class Post {
   private main: WebGLRenderTarget;
   private glowRT: WebGLRenderTarget;
   private a: WebGLRenderTarget[];
-  private b: WebGLRenderTarget[];
   private blur = pass(BLUR, { src: { value: null }, dir: { value: new Vector2() } });
-  private comp = pass(COMPOSITE, { base: { value: null }, b1: { value: null }, b2: { value: null }, strength: { value: 1.0 }, time: { value: 0 }, grain: { value: 0.035 }, res: { value: new Vector2(1, 1) } });
+  private comp = pass(COMPOSITE, { base: { value: null }, b1: { value: null }, strength: { value: 1.0 }, time: { value: 0 }, grain: { value: 0 }, res: { value: new Vector2(1, 1) } });
   private size = new Vector2();
-  strength = 0.75;
-  grain = 0.035;
+  strength = 0.22;
+  grain = 0.0;
 
   constructor() {
     const opt = { type: HalfFloatType, minFilter: LinearFilter, magFilter: LinearFilter, depthBuffer: false };
     this.main = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 4 });
     this.glowRT = new WebGLRenderTarget(1, 1, { ...opt, depthBuffer: true });
     this.a = [new WebGLRenderTarget(1, 1, opt), new WebGLRenderTarget(1, 1, opt)];
-    this.b = [new WebGLRenderTarget(1, 1, opt), new WebGLRenderTarget(1, 1, opt)];
   }
 
   setSize(w: number, h: number): void {
@@ -75,8 +73,6 @@ export class Post {
     const hw = Math.max(1, Math.round(w / 2)), hh = Math.max(1, Math.round(h / 2));
     this.glowRT.setSize(hw, hh);
     for (const t of this.a) t.setSize(hw, hh);
-    const qw = Math.max(1, Math.round(w / 6)), qh = Math.max(1, Math.round(h / 6));
-    for (const t of this.b) t.setSize(qw, qh);
   }
 
   private blurInto(r: WebGLRenderer, src: WebGLRenderTarget, pair: WebGLRenderTarget[], passes: number): WebGLRenderTarget {
@@ -105,11 +101,10 @@ export class Post {
     scene.background = bg;
     camera.layers.mask = prevMask;
     // 3. Two blur radii.
-    const b1 = this.blurInto(r, this.glowRT, this.a, 2);
-    const b2 = this.blurInto(r, b1, this.b, 3);
+    const b1 = this.blurInto(r, this.glowRT, this.a, 1);
     // 4. Composite into the stage rectangle.
     const u = this.comp.mat.uniforms;
-    u.base!.value = this.main.texture; u.b1!.value = b1.texture; u.b2!.value = b2.texture;
+    u.base!.value = this.main.texture; u.b1!.value = b1.texture;
     u.strength!.value = this.strength; u.time!.value = time; u.grain!.value = this.grain; (u.res!.value as Vector2).set(vp.w, vp.h);
     r.setRenderTarget(null);
     r.setViewport(vp.x, vp.y, vp.w, vp.h); r.setScissor(vp.x, vp.y, vp.w, vp.h); r.setScissorTest(true);

@@ -30,8 +30,10 @@ export function Login() {
   }
 
   return (
-    <>
+    <div className="narrow panel">
+      <p className="eyebrow">Your account</p>
       <h1>Sign in</h1>
+      <p className="muted">Track orders, manage your membership and check out faster.</p>
       <form className="form" onSubmit={onSubmit}>
         <Field
           id="login-email"
@@ -65,6 +67,6 @@ export function Login() {
           <Link to="/contact">Trouble signing in?</Link>
         </div>
       </form>
-    </>
+    </div>
   );
 }

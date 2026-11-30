@@ -25,39 +25,58 @@ export function Contact() {
   }
 
   return (
-    <>
-      <h1>Contact us</h1>
-      <p className="lead">Questions about an order or a product? Send a note and we will get back to you.</p>
-      {state === 'sent' ? (
-        <p className="status" role="status">
-          Thanks — we will reply soon.
-        </p>
-      ) : (
-        <form className="form" onSubmit={onSubmit}>
-          <Field id="contact-name" label="Name" name="name" value={name} onChange={setName} required autoComplete="name" />
-          <Field
-            id="contact-email"
-            label="Email"
-            name="email"
-            type="email"
-            value={email}
-            onChange={setEmail}
-            required
-            autoComplete="email"
-          />
-          <Field id="contact-message" label="Message" name="message" value={message} onChange={setMessage} required multiline />
-          {state === 'failed' ? (
-            <p className="alert" role="alert">
-              Something went wrong
-            </p>
-          ) : null}
-          <div className="form-actions">
-            <Button type="submit" disabled={state === 'sending'}>
-              Send message
-            </Button>
-          </div>
-        </form>
-      )}
-    </>
+    <div className="split">
+      <div>
+        <p className="eyebrow">Customer care</p>
+        <h1>Contact us</h1>
+        <p className="lead">Questions about an order or a product? Send a note and we will get back to you.</p>
+        <ul className="info-list">
+          <li>
+            <strong>Studio hours</strong>
+            <span className="muted">Monday to Friday, 9am to 5pm</span>
+          </li>
+          <li>
+            <strong>Replies</strong>
+            <span className="muted">Usually within one working day</span>
+          </li>
+          <li>
+            <strong>Visit</strong>
+            <span className="muted">12 Kiln Yard, Bristol</span>
+          </li>
+        </ul>
+      </div>
+      <div className="panel">
+        {state === 'sent' ? (
+          <p className="status" role="status">
+            Thanks — we will reply soon.
+          </p>
+        ) : (
+          <form className="form form--wide" onSubmit={onSubmit}>
+            <Field id="contact-name" label="Name" name="name" value={name} onChange={setName} required autoComplete="name" />
+            <Field
+              id="contact-email"
+              label="Email"
+              name="email"
+              type="email"
+              value={email}
+              onChange={setEmail}
+              required
+              autoComplete="email"
+            />
+            <Field id="contact-message" label="Message" name="message" value={message} onChange={setMessage} required multiline />
+            {state === 'failed' ? (
+              <p className="alert" role="alert">
+                Something went wrong
+              </p>
+            ) : null}
+            <div className="form-actions">
+              <Button type="submit" disabled={state === 'sending'}>
+                Send message
+              </Button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
   );
 }

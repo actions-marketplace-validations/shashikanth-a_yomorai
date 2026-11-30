@@ -306,6 +306,72 @@ test.describe('scenes', () => {
   });
 });
 
+test.describe('scenes while scrolling', () => {
+  // Real wheel input, top to bottom and back, the way a reader scrolls: at every step the one WebGL canvas
+  // may only be visible inside the chapter whose stage owns it, and never over another chapter's text.
+  const check = `(() => {
+    const c = document.querySelector('#gl');
+    const owner = c ? c.closest('section[data-chapter]') : null;
+    const shown = !!c && document.documentElement.dataset.gl === 'on' && getComputedStyle(c).display !== 'none' && Number(getComputedStyle(c).opacity) > 0;
+    let vis = null;
+    if (shown) {
+      // The part of the canvas a reader can see: its box, clipped by every ancestor that clips.
+      let r = c.getBoundingClientRect(); let l = r.left, t = r.top, rr = r.right, b = r.bottom;
+      for (let e = c.parentElement; e && e !== document.body; e = e.parentElement) {
+        const cs = getComputedStyle(e);
+        if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible' || cs.clipPath !== 'none') { const q = e.getBoundingClientRect(); l = Math.max(l, q.left); t = Math.max(t, q.top); rr = Math.min(rr, q.right); b = Math.min(b, q.bottom); }
+      }
+      l = Math.max(l, 0); t = Math.max(t, 0); rr = Math.min(rr, innerWidth); b = Math.min(b, innerHeight);
+      if (rr > l && b > t) vis = { l, t, r: rr, b };
+    }
+    const bad = [];
+    // The canvas ignores the pointer; let hit-testing see it for the duration of the check.
+    const pe = c ? c.style.pointerEvents : '';
+    if (c) c.style.pointerEvents = 'auto';
+    for (const sec of document.querySelectorAll('main section[data-chapter]')) {
+      if (sec === owner) continue;
+      for (const el of sec.querySelectorAll('.ch-head h2, .ch-head p, .ch-head .lede')) {
+        const q = el.getBoundingClientRect();
+        if (q.width === 0 || q.bottom <= 0 || q.top >= innerHeight) continue;
+        if (vis && q.left < vis.r && q.right > vis.l && q.top < vis.b && q.bottom > vis.t) bad.push(sec.id + ': canvas box over "' + el.textContent.trim().slice(0, 30) + '"');
+        const hit = document.elementFromPoint(q.left + q.width / 2, Math.min(innerHeight - 1, Math.max(0, q.top + q.height / 2)));
+        if (hit && hit.tagName === 'CANVAS' && !sec.contains(hit)) bad.push(sec.id + ': canvas at the centre of "' + el.textContent.trim().slice(0, 30) + '"');
+      }
+    }
+    if (c) c.style.pointerEvents = pe;
+    return { y: Math.round(scrollY), vis: !!vis, bad };
+  })()`;
+  for (const v of [{ width: 1840, height: 1150 }, { width: 1280, height: 720 }]) {
+    test(`[LAND-005] no 3D stage overlaps another chapter while scrolling (${v.width}×${v.height})`, async ({ page }) => {
+      test.setTimeout(240_000);
+      await page.setViewportSize(v);
+      await page.goto('/');
+      await expect(page.locator('html')).toHaveAttribute('data-mode', 'live');
+      await page.mouse.move(v.width / 2, v.height / 2);
+      const problems: string[] = [];
+      let drawn = 0, steps = 0;
+      for (const dir of [1, -1]) {
+        let still = 0;
+        for (let i = 0; i < 2000 && still < 12; i++) {
+          const before = await page.evaluate(() => scrollY);
+          await page.mouse.wheel(0, dir * 120);
+          await page.waitForTimeout(16);
+          const r = (await page.evaluate(check)) as { y: number; vis: boolean; bad: string[] };
+          steps++; if (r.vis) drawn++;
+          for (const b of r.bad) problems.push(`y ${r.y}: ${b}`);
+          still = Math.abs(r.y - before) < 1 ? still + 1 : 0;
+        }
+        const end = await page.evaluate(() => [scrollY, document.documentElement.scrollHeight - innerHeight]);
+        if (dir > 0) expect(end[0], 'reached the bottom by wheel').toBeGreaterThanOrEqual(end[1]! - 2);
+        else expect(end[0], 'back at the top by wheel').toBeLessThanOrEqual(2);
+      }
+      test.info().annotations.push({ type: 'steps', description: `${steps} wheel steps, canvas visible on ${drawn}` });
+      expect(drawn, 'the scenes ran while scrolling').toBeGreaterThan(10);
+      expect(problems).toEqual([]);
+    });
+  }
+});
+
 test('[LAND-006] Lighthouse mobile on the production build meets the budget (LCP ≤ 2.0 s, CLS ≤ 0.02, TBT ≤ 200 ms)', async ({ baseURL }) => {
   test.setTimeout(180_000);
   const { measure, BUDGET } = await import('../scripts/lighthouse.ts');

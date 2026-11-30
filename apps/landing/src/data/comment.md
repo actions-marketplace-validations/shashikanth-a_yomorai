@@ -1,10 +1,10 @@
 ## Yomorai review
 
-Commit `bbbbbbb` compared with base `aaaaaaa` · production matches the base commit
+Commit `fb091a7` compared with base `0d2edd1` · production matches the base commit
 
 **● No blocking findings** — No confirmed regression or unintended change at or above the failing threshold in the 8 scenarios compared.
 
-■ 0 confirmed regressions · ▲ 15 unintended changes · ◌ 0 inconclusive · ● 15 intended changes · ≈ 10 environmental differences
+■ 0 confirmed regressions · ▲ 13 unintended changes · ◌ 0 inconclusive · ● 8 intended changes · ≈ 10 environmental differences
 
 ### What this PR intends
 
@@ -34,132 +34,108 @@ The footer gets more vertical padding.
 **▲ Unintended change**
 
 - `F-001` · visual · route `/checkout` · viewport `desktop-1440` · confidence 80%
-  - **Observed:** region "Order summary" moved 40px down (selector `body/div[1]/main[1]/div[1]/div[1]/section[1]`)
+  - **Observed:** region "Order summary" moved 40px down; also spacing change (selector `body/div[1]/main[1]/div[1]/div[2]/section[2]`)
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
   - **AI suggested action (fixture-reasoning-model):** Check whether this change was meant; if so, describe it in the pull request.
 
 - `F-002` · visual · route `/checkout` · viewport `desktop-1440` · confidence 80%
-  - **Observed:** Spacing of region "Order summary" changed: margin\-top 0px → 40px (selector `body/div[1]/main[1]/div[1]/div[1]/section[1]`)
+  - **Observed:** p "Free delivery on orders over £40." \(position absolute\) overlaps 1 control\(s\) in preview that it does not overlap in production; also layout shift, size change (selector `body/div[1]/main[1]/div[1]/div[2]/section[1]/form[1]/p[1]`)
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
   - **AI suggested action (fixture-reasoning-model):** Check whether this change was meant; if so, describe it in the pull request.
 
 - `F-003` · visual · route `/checkout` · viewport `desktop-1440` · confidence 80%
-  - **Observed:** p "Free delivery on orders over £40." moved 53px up and 80px right (selector `body/div[1]/main[1]/div[1]/div[1]/form[1]/p[1]`)
-  - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
-  - **AI suggested action (fixture-reasoning-model):** Check whether this change was meant; if so, describe it in the pull request.
-
-- `F-004` · visual · route `/checkout` · viewport `desktop-1440` · confidence 80%
-  - **Observed:** p "Free delivery on orders over £40." \(position absolute\) overlaps 1 control\(s\) in preview that it does not overlap in production (selector `body/div[1]/main[1]/div[1]/div[1]/form[1]/p[1]`)
+  - **Observed:** Pixels differ at 774,643 \(32×11\) with no structural difference accounting for it
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
   - **AI suggested action (fixture-reasoning-model):** Check whether this change was meant; if so, describe it in the pull request.
 
 - `F-005` · visual · route `/checkout` · viewport `desktop-1440` · confidence 80%
-  - **Observed:** p "Free delivery on orders over £40." changed size from 480×37 to 237.64×37 (selector `body/div[1]/main[1]/div[1]/div[1]/form[1]/p[1]`)
+  - **Observed:** &lt;div&gt; moved 8px up; also layout shift (selector `body/div[1]/footer[1]/div[1]`)
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
   - **AI suggested action (fixture-reasoning-model):** Check whether this change was meant; if so, describe it in the pull request.
 
-- `F-009` · visual · route `/checkout` · viewport `desktop-1440` · confidence 80%
-  - **Observed:** &lt;div&gt; moved 8px up (selector `body/div[1]/footer[1]/div[1]`)
+- `F-007` · visual · route `/checkout` · viewport `mobile-390` · confidence 80%
+  - **Observed:** p "Free delivery on orders over £40." \(position absolute\) overlaps 1 control\(s\) in preview that it does not overlap in production; also layout shift, size change (selector `body/div[1]/main[1]/div[1]/div[2]/section[1]/form[1]/p[1]`)
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
   - **AI suggested action (fixture-reasoning-model):** Check whether this change was meant; if so, describe it in the pull request.
 
-- `F-011` · visual · route `/checkout` · viewport `mobile-390` · confidence 80%
-  - **Observed:** p "Free delivery on orders over £40." moved 53px up and 80px right (selector `body/div[1]/main[1]/div[1]/div[1]/form[1]/p[1]`)
+- `F-008` · visual · route `/checkout` · viewport `mobile-390` · confidence 80%
+  - **Observed:** &lt;svg&gt; moved 66.53px up and 80px right (selector `body/div[1]/main[1]/div[1]/div[2]/section[1]/form[1]/p[1]/svg[1]`)
+  - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
+  - **AI suggested action (fixture-reasoning-model):** Check whether this change was meant; if so, describe it in the pull request.
+
+- `F-009` · visual · route `/checkout` · viewport `mobile-390` · confidence 80%
+  - **Observed:** Pixels differ at 349,849 \(24×12\) with no structural difference accounting for it
+  - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
+  - **AI suggested action (fixture-reasoning-model):** Check whether this change was meant; if so, describe it in the pull request.
+
+- `F-010` · visual · route `/checkout` · viewport `mobile-390` · confidence 80%
+  - **Observed:** region "Order summary" moved 15.68px up; also spacing change (selector `body/div[1]/main[1]/div[1]/div[2]/section[2]`)
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
   - **AI suggested action (fixture-reasoning-model):** Check whether this change was meant; if so, describe it in the pull request.
 
 - `F-012` · visual · route `/checkout` · viewport `mobile-390` · confidence 80%
-  - **Observed:** p "Free delivery on orders over £40." \(position absolute\) overlaps 1 control\(s\) in preview that it does not overlap in production (selector `body/div[1]/main[1]/div[1]/div[1]/form[1]/p[1]`)
+  - **Observed:** &lt;div&gt; moved 7.69px up; also layout shift (selector `body/div[1]/footer[1]/div[1]`)
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
   - **AI suggested action (fixture-reasoning-model):** Check whether this change was meant; if so, describe it in the pull request.
 
-- `F-013` · visual · route `/checkout` · viewport `mobile-390` · confidence 80%
-  - **Observed:** p "Free delivery on orders over £40." changed size from 358×37 to 237.64×37 (selector `body/div[1]/main[1]/div[1]/div[1]/form[1]/p[1]`)
+- `F-014` · visual · route `/checkout` · viewport `desktop-1440` · confidence 80%
+  - **Observed:** Pixels differ at 774,643 \(32×11\) with no structural difference accounting for it
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
   - **AI suggested action (fixture-reasoning-model):** Check whether this change was meant; if so, describe it in the pull request.
 
-- `F-014` · visual · route `/checkout` · viewport `mobile-390` · confidence 80%
-  - **Observed:** region "Order summary" moved 13px up \(and 1 more element with the same change\) (selector `body/div[1]/main[1]/div[1]/div[1]/section[1]`)
+- `F-016` · visual · route `/checkout` · viewport `desktop-1440` · confidence 80%
+  - **Observed:** Pixels differ at 774,643 \(32×11\) with no structural difference accounting for it
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
   - **AI suggested action (fixture-reasoning-model):** Check whether this change was meant; if so, describe it in the pull request.
 
-- `F-015` · visual · route `/checkout` · viewport `mobile-390` · confidence 80%
-  - **Observed:** Spacing of region "Order summary" changed: margin\-top 0px → 40px (selector `body/div[1]/main[1]/div[1]/div[1]/section[1]`)
+- `F-017` · visual · route `/checkout` · viewport `mobile-390` · confidence 80%
+  - **Observed:** Pixels differ at 349,849 \(24×12\) with no structural difference accounting for it
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
   - **AI suggested action (fixture-reasoning-model):** Check whether this change was meant; if so, describe it in the pull request.
 
-- `F-018` · visual · route `/checkout` · viewport `mobile-390` · confidence 80%
-  - **Observed:** &lt;div&gt; moved 5px up (selector `body/div[1]/footer[1]/div[1]`)
-  - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
-  - **AI suggested action (fixture-reasoning-model):** Check whether this change was meant; if so, describe it in the pull request.
-
-- `F-025` · visual · route `/checkout` · viewport `desktop-1440` · confidence 80%
-  - **Observed:** &lt;main&gt; changed size from 1440×755 to 1440×743.28 (selector `body/div[1]/main[1]`)
-  - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
-  - **AI suggested action (fixture-reasoning-model):** Check whether this change was meant; if so, describe it in the pull request.
-
-- `F-029` · visual · route `/checkout` · viewport `mobile-390` · confidence 80%
-  - **Observed:** &lt;div&gt; moved 8px down (selector `body/div[1]/footer[1]/div[1]`)
-  - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
-  - **AI suggested action (fixture-reasoning-model):** Check whether this change was meant; if so, describe it in the pull request.
-
-- `F-032` · visual · route `/checkout` · viewport `desktop-1440` · confidence 80%
-  - **Observed:** &lt;div&gt; moved 8px down (selector `body/div[1]/footer[1]/div[1]`)
+- `F-019` · visual · route `/checkout` · viewport `mobile-390` · confidence 80%
+  - **Observed:** Pixels differ at 349,849 \(24×12\) with no structural difference accounting for it
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
   - **AI suggested action (fixture-reasoning-model):** Check whether this change was meant; if so, describe it in the pull request.
 
 <details>
-<summary>Intended, environmental and informational items (25)</summary>
+<summary>Intended, environmental and informational items (18)</summary>
 
-- ● Intended change · Info · visual · `F-006` · route `/checkout` · viewport `desktop-1440` — **Observed:** &lt;footer&gt; moved 16px up (selector `body/div[1]/footer[1]`)
+- ● Intended change · Info · visual · `F-004` · route `/checkout` · viewport `desktop-1440` — **Observed:** &lt;footer&gt; moved 16px up; also size change, spacing change (selector `body/div[1]/footer[1]`)
   - **AI assessment (fixture-reasoning-model):** The footer padding change is the stated purpose of the pull request.
-- ● Intended change · Info · visual · `F-007` · route `/checkout` · viewport `desktop-1440` — **Observed:** &lt;footer&gt; changed size from 1440×78 to 1440×94 (selector `body/div[1]/footer[1]`)
+- ● Intended change · Info · visual · `F-011` · route `/checkout` · viewport `mobile-390` — **Observed:** &lt;footer&gt; moved 15.69px up; also size change, spacing change (selector `body/div[1]/footer[1]`)
   - **AI assessment (fixture-reasoning-model):** The footer padding change is the stated purpose of the pull request.
-- ● Intended change · Info · visual · `F-008` · route `/checkout` · viewport `desktop-1440` — **Observed:** Spacing of &lt;footer&gt; changed: padding\-bottom 24px → 32px; padding\-top 24px → 32px (selector `body/div[1]/footer[1]`)
-  - **AI assessment (fixture-reasoning-model):** The footer padding change is the stated purpose of the pull request.
-- ● Intended change · Info · visual · `F-016` · route `/checkout` · viewport `mobile-390` — **Observed:** &lt;footer&gt; changed size from 390×107 to 390×123 (selector `body/div[1]/footer[1]`)
-  - **AI assessment (fixture-reasoning-model):** The footer padding change is the stated purpose of the pull request.
-- ● Intended change · Info · visual · `F-017` · route `/checkout` · viewport `mobile-390` — **Observed:** Spacing of &lt;footer&gt; changed: padding\-bottom 24px → 32px; padding\-top 24px → 32px (selector `body/div[1]/footer[1]`)
-  - **AI assessment (fixture-reasoning-model):** The footer padding change is the stated purpose of the pull request.
-- ● Intended change · Info · visual · `F-019` · route `/checkout` · viewport `mobile-390` — **Observed:** Page size changed from 390×1094 to 390×1097 CSS pixels
+- ● Intended change · Info · visual · `F-020` · route `/checkout` · viewport `desktop-1440` — **Observed:** Page size changed from 1440×1927 to 1440×1943 CSS pixels
   - **AI assessment (fixture-reasoning-model):** A taller footer makes the page taller.
-- ● Intended change · Info · visual · `F-022` · route `/checkout` · viewport `mobile-390` — **Observed:** Page size changed from 390×1094 to 390×1097 CSS pixels
+- ● Intended change · Info · visual · `F-022` · route `/checkout` · viewport `mobile-390` — **Observed:** Page size changed from 390×2773 to 390×2789 CSS pixels
   - **AI assessment (fixture-reasoning-model):** A taller footer makes the page taller.
-- ● Intended change · Info · visual · `F-024` · route `/checkout` · viewport `mobile-390` — **Observed:** Page size changed from 390×1094 to 390×1097 CSS pixels
+- ● Intended change · Info · visual · `F-024` · route `/checkout` · viewport `desktop-1440` — **Observed:** Page size changed from 1440×1636 to 1440×1652 CSS pixels
   - **AI assessment (fixture-reasoning-model):** A taller footer makes the page taller.
-- ● Intended change · Info · visual · `F-026` · route `/checkout` · viewport `desktop-1440` — **Observed:** &lt;footer&gt; moved 11.72px up (selector `body/div[1]/footer[1]`)
-  - **AI assessment (fixture-reasoning-model):** The footer padding change is the stated purpose of the pull request.
-- ● Intended change · Info · visual · `F-027` · route `/checkout` · viewport `desktop-1440` — **Observed:** Page size changed from 1440×900 to 1440×904 CSS pixels
+- ● Intended change · Info · visual · `F-026` · route `/checkout` · viewport `mobile-390` — **Observed:** Page size changed from 390×2652 to 390×2668 CSS pixels
   - **AI assessment (fixture-reasoning-model):** A taller footer makes the page taller.
-- ● Intended change · Info · visual · `F-030` · route `/checkout` · viewport `mobile-390` — **Observed:** Page size changed from 390×2310 to 390×2326 CSS pixels
+- ● Intended change · Info · visual · `F-028` · route `/checkout` · viewport `desktop-1440` — **Observed:** Page size changed from 1440×1306 to 1440×1322 CSS pixels
   - **AI assessment (fixture-reasoning-model):** A taller footer makes the page taller.
-- ● Intended change · Info · visual · `F-033` · route `/checkout` · viewport `desktop-1440` — **Observed:** Page size changed from 1440×1395 to 1440×1411 CSS pixels
+- ● Intended change · Info · visual · `F-030` · route `/checkout` · viewport `mobile-390` — **Observed:** Page size changed from 390×1910 to 390×1926 CSS pixels
   - **AI assessment (fixture-reasoning-model):** A taller footer makes the page taller.
-- ● Intended change · Info · visual · `F-035` · route `/checkout` · viewport `mobile-390` — **Observed:** Page size changed from 390×2352 to 390×2368 CSS pixels
-  - **AI assessment (fixture-reasoning-model):** A taller footer makes the page taller.
-- ● Intended change · Info · visual · `F-037` · route `/checkout` · viewport `desktop-1440` — **Observed:** Page size changed from 1440×1023 to 1440×1039 CSS pixels
-  - **AI assessment (fixture-reasoning-model):** A taller footer makes the page taller.
-- ● Intended change · Info · visual · `F-039` · route `/checkout` · viewport `mobile-390` — **Observed:** Page size changed from 390×3740 to 390×3756 CSS pixels
-  - **AI assessment (fixture-reasoning-model):** A taller footer makes the page taller.
-- ≈ Environmental difference · Info · DOM · `F-010` · route `/checkout` · viewport `desktop-1440` — **Observed:** Text of \[data\-testid="now"\] changed from "10:57:00" to "10:56:45" (selector `[data-testid="now"]`)
+- ≈ Environmental difference · Info · DOM · `F-006` · route `/checkout` · viewport `desktop-1440` — **Observed:** Text of \[data\-testid="now"\] changed from "14:03:37" to "14:03:16" (selector `[data-testid="now"]`)
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
-- ≈ Environmental difference · Info · DOM · `F-020` · route `/checkout` · viewport `mobile-390` — **Observed:** Text of \[data\-testid="now"\] changed from "10:57:02" to "10:56:46" (selector `[data-testid="now"]`)
+- ≈ Environmental difference · Info · DOM · `F-013` · route `/checkout` · viewport `mobile-390` — **Observed:** Text of \[data\-testid="now"\] changed from "14:03:40" to "14:03:17" (selector `[data-testid="now"]`)
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
-- ≈ Environmental difference · Info · DOM · `F-021` · route `/checkout` · viewport `desktop-1440` — **Observed:** Text of \[data\-testid="now"\] changed from "10:57:05" to "10:56:48" (selector `[data-testid="now"]`)
+- ≈ Environmental difference · Info · DOM · `F-015` · route `/checkout` · viewport `desktop-1440` — **Observed:** Text of \[data\-testid="now"\] changed from "14:03:43" to "14:03:19" (selector `[data-testid="now"]`)
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
-- ≈ Environmental difference · Info · DOM · `F-023` · route `/checkout` · viewport `mobile-390` — **Observed:** Text of \[data\-testid="now"\] changed from "10:57:08" to "10:56:50" (selector `[data-testid="now"]`)
+- ≈ Environmental difference · Info · DOM · `F-018` · route `/checkout` · viewport `mobile-390` — **Observed:** Text of \[data\-testid="now"\] changed from "14:03:47" to "14:03:22" (selector `[data-testid="now"]`)
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
-- ≈ Environmental difference · Info · DOM · `F-028` · route `/checkout` · viewport `desktop-1440` — **Observed:** Text of \[data\-testid="now"\] changed from "10:57:11" to "10:56:51" (selector `[data-testid="now"]`)
+- ≈ Environmental difference · Info · DOM · `F-021` · route `/checkout` · viewport `desktop-1440` — **Observed:** Text of \[data\-testid="now"\] changed from "14:03:50" to "14:03:24" (selector `[data-testid="now"]`)
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
-- ≈ Environmental difference · Info · DOM · `F-031` · route `/checkout` · viewport `mobile-390` — **Observed:** Text of \[data\-testid="now"\] changed from "10:57:14" to "10:56:53" (selector `[data-testid="now"]`)
+- ≈ Environmental difference · Info · DOM · `F-023` · route `/checkout` · viewport `mobile-390` — **Observed:** Text of \[data\-testid="now"\] changed from "14:03:54" to "14:03:25" (selector `[data-testid="now"]`)
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
-- ≈ Environmental difference · Info · DOM · `F-034` · route `/checkout` · viewport `desktop-1440` — **Observed:** Text of \[data\-testid="now"\] changed from "10:57:17" to "10:56:54" (selector `[data-testid="now"]`)
+- ≈ Environmental difference · Info · DOM · `F-025` · route `/checkout` · viewport `desktop-1440` — **Observed:** Text of \[data\-testid="now"\] changed from "14:03:58" to "14:03:31" (selector `[data-testid="now"]`)
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
-- ≈ Environmental difference · Info · DOM · `F-036` · route `/checkout` · viewport `mobile-390` — **Observed:** Text of \[data\-testid="now"\] changed from "10:57:20" to "10:56:55" (selector `[data-testid="now"]`)
+- ≈ Environmental difference · Info · DOM · `F-027` · route `/checkout` · viewport `mobile-390` — **Observed:** Text of \[data\-testid="now"\] changed from "14:04:00" to "14:03:32" (selector `[data-testid="now"]`)
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
-- ≈ Environmental difference · Info · DOM · `F-038` · route `/checkout` · viewport `desktop-1440` — **Observed:** Text of \[data\-testid="now"\] changed from "10:57:22" to "10:56:57" (selector `[data-testid="now"]`)
+- ≈ Environmental difference · Info · DOM · `F-029` · route `/checkout` · viewport `desktop-1440` — **Observed:** Text of \[data\-testid="now"\] changed from "14:04:04" to "14:03:33" (selector `[data-testid="now"]`)
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
-- ≈ Environmental difference · Info · DOM · `F-040` · route `/checkout` · viewport `mobile-390` — **Observed:** Text of \[data\-testid="now"\] changed from "10:57:25" to "10:56:58" (selector `[data-testid="now"]`)
+- ≈ Environmental difference · Info · DOM · `F-031` · route `/checkout` · viewport `mobile-390` — **Observed:** Text of \[data\-testid="now"\] changed from "14:04:07" to "14:03:36" (selector `[data-testid="now"]`)
   - **AI assessment (fixture-reasoning-model):** The pull request says only the footer padding changes; this difference is elsewhere.
 
 </details>
@@ -176,7 +152,7 @@ The footer gets more vertical padding.
 - Ignored runtime events: 0 (matched configured ignore rules)
 - Masked regions: 2 (excluded from visual comparison)
 - Test candidates: 0
-- Cost: $0.1516
+- Cost: $0.1253
 - Analyses: visual completed · DOM completed · accessibility completed · functional completed · performance skipped (no performance provider is configured) · runtime completed
 
-Review `rev_1m8p1k5en90jwjdr42c` · generated 2026\-11\-30T10:57:34.017Z
+Review `rev_1m8pc8pn5sg312d2j00` · generated 2026\-11\-30T14:04:17.558Z

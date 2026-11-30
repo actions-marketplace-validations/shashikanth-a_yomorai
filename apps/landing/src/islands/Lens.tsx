@@ -89,15 +89,16 @@ export default function Lens({ textures, threshold, masked, shas, route, regions
       }
     }
     g.putImageData(out, 0, 0);
-    const oc = overCanvas.current;
-    if (oc) { oc.width = c.width; oc.height = c.height; const og = oc.getContext('2d')!; og.filter = 'blur(1.5px)'; og.drawImage(c, 0, 0); og.filter = 'none'; og.drawImage(c, 0, 0); }
-    // Connected regions on an 8px grid (8-neighbour).
-    let n = 0; const stack: number[] = [];
+    // Connected regions on an 8px grid (8-neighbour), with their bounding boxes.
+    let n = 0; const stack: number[] = []; const boxes: number[][] = [];
+    const cells = grid.slice();
     for (let i = 0; i < grid.length; i++) {
       if (grid[i] !== 1) continue;
       n++; stack.push(i); grid[i] = 2;
+      const bb = [gw, gh, 0, 0]; boxes.push(bb);
       while (stack.length) {
         const k = stack.pop()!; const cx = k % gw, cy = (k / gw) | 0;
+        bb[0] = Math.min(bb[0]!, cx); bb[1] = Math.min(bb[1]!, cy); bb[2] = Math.max(bb[2]!, cx); bb[3] = Math.max(bb[3]!, cy);
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
           const nx = cx + dx, ny = cy + dy;
           if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue;
@@ -105,6 +106,15 @@ export default function Lens({ textures, threshold, masked, shas, route, regions
           if (grid[j] === 1) { grid[j] = 2; stack.push(j); }
         }
       }
+    }
+    // Over the preview: each 8px cell above tolerance as a light tint, each region as a crisp outline.
+    const oc = overCanvas.current;
+    if (oc) {
+      const k = 2; oc.width = W * k; oc.height = H * k; const og = oc.getContext('2d')!;
+      og.fillStyle = 'rgba(255, 74, 28, .13)';
+      for (let i = 0; i < cells.length; i++) if (cells[i] === 1) og.fillRect((i % gw) * CELL * k, ((i / gw) | 0) * CELL * k, CELL * k, CELL * k);
+      og.strokeStyle = '#FF4A1C'; og.lineWidth = 2.5;
+      for (const [x0, y0, x1, y1] of boxes) og.strokeRect(x0! * CELL * k + 1.25, y0! * CELL * k + 1.25, (x1! - x0! + 1) * CELL * k - 2.5, (y1! - y0! + 1) * CELL * k - 2.5);
     }
     setStat((s) => ({ ratio: s?.ratio ?? 0, regions: n, above: above / (W * H) }));
   }, [ready, tol, mode]);

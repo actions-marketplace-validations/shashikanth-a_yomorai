@@ -20,9 +20,18 @@ export function Footer() {
   return (
     <footer className="site-footer">
       <div className="container site-footer__inner">
-        <p>Larkspur Goods — everyday homeware, made to last.</p>
+        <div className="site-footer__brand">
+          <span className="site-footer__wordmark">Larkspur Goods</span>
+          <p>Everyday homeware, made to last.</p>
+        </div>
         <nav aria-label="Footer">
           <ul>
+            <li>
+              <Link to="/products">Shop all</Link>
+            </li>
+            <li>
+              <Link to="/pricing">Membership</Link>
+            </li>
             <li>
               <Link to="/checkout">Checkout</Link>
             </li>
@@ -31,7 +40,7 @@ export function Footer() {
             </li>
           </ul>
         </nav>
-        <p>
+        <p className="site-footer__clock">
           Shop time{' '}
           <time data-testid="now" dateTime={now.toISOString()}>
             {formatClock(now)}

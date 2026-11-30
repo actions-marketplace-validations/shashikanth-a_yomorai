@@ -38,11 +38,20 @@ export function Pricing() {
 
   return (
     <>
-      <h1>Membership pricing</h1>
-      <p className="lead">Shop without a membership, or join the Larkspur Club for faster delivery and longer returns.</p>
+      <div className="page-head">
+        <p className="eyebrow">The Larkspur Club</p>
+        <h1>Membership pricing</h1>
+        <p className="lead">Shop without a membership, or join the Larkspur Club for faster delivery and longer returns.</p>
+      </div>
       <div className="plan-grid">
         {plans.map((plan) => (
-          <section className="plan-card" key={plan.id} aria-labelledby={`plan-${plan.id}`} data-plan={plan.id}>
+          <section
+            className={plan.id === 'plus' ? 'plan-card plan-card--featured' : 'plan-card'}
+            key={plan.id}
+            aria-labelledby={`plan-${plan.id}`}
+            data-plan={plan.id}
+          >
+            {plan.id === 'plus' ? <p className="plan-card__badge">Most popular</p> : null}
             <h2 id={`plan-${plan.id}`}>{plan.name}</h2>
             <p className="plan-card__price">{plan.price}</p>
             <p className="muted">{plan.summary}</p>

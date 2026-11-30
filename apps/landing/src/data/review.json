@@ -1,10 +1,10 @@
 {
- "reviewId": "rev_1m8p1k5en90jwjdr42c",
+ "reviewId": "rev_1m8pc8pn5sg312d2j00",
  "variant": "visual-regression",
  "status": "succeeded",
  "conclusion": "success",
- "generatedAt": "2026-11-30T10:57:34.017Z",
- "wallMs": 50604,
+ "generatedAt": "2026-11-30T14:04:17.558Z",
+ "wallMs": 62422,
  "pr": {
   "repository": "larkspur/shop",
   "number": 102,
@@ -14,13 +14,13 @@
   "labels": [
    "design"
   ],
-  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "baseSha": "0d2edd1bc611a0c90b8f543bc150c7d7b25cd227",
+  "headSha": "fb091a7d1ee05c7d363d0358775981f5e0d5cb1b",
   "files": [
    {
     "path": "src/styles/base.css",
     "status": "modified",
-    "additions": 5,
+    "additions": 4,
     "deletions": 1
    }
   ]
@@ -48,7 +48,7 @@
    "status": "completed"
   }
  },
- "costUsd": 0.15157291518500002,
+ "costUsd": 0.12528852051,
  "intent": {
   "summary": "The footer gets more vertical padding.",
   "items": [
@@ -385,6 +385,10 @@
   "navigation": [
    {
     "from": "/",
+    "to": "/pricing"
+   },
+   {
+    "from": "/",
     "to": "/products"
    },
    {
@@ -432,12 +436,24 @@
     "to": "/login"
    },
    {
+    "from": "src/components/Footer.tsx",
+    "to": "/pricing"
+   },
+   {
+    "from": "src/components/Footer.tsx",
+    "to": "/products"
+   },
+   {
     "from": "src/components/Nav.tsx",
     "to": "/"
    },
    {
     "from": "src/components/Nav.tsx",
     "to": "/account"
+   },
+   {
+    "from": "src/components/Nav.tsx",
+    "to": "/checkout"
    },
    {
     "from": "src/components/Nav.tsx",
@@ -623,16 +639,16 @@
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
    "intentRef": "none",
-   "summary": "region \"Order summary\" moved 40px down",
-   "explanation": "region \"Order summary\" moved 40px down",
+   "summary": "region \"Order summary\" moved 40px down; also spacing change",
+   "explanation": "region \"Order summary\" moved 40px down; also spacing change",
    "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
    "region": {
-    "x": 736,
-    "y": 199,
-    "width": 508,
-    "height": 226.4
+    "x": 846.5,
+    "y": 267.9,
+    "width": 473.5,
+    "height": 445.9
    },
-   "selector": "body/div[1]/main[1]/div[1]/div[1]/section[1]",
+   "selector": "body/div[1]/main[1]/div[1]/div[2]/section[2]",
    "environmentalCause": null,
    "rules": [],
    "proposed": "unintended_change",
@@ -644,7 +660,7 @@
   {
    "id": "F-002",
    "category": "visual",
-   "kind": "spacing_change",
+   "kind": "overlay",
    "classification": "unintended_change",
    "severity": "medium",
    "confidence": 0.8,
@@ -653,16 +669,16 @@
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
    "intentRef": "none",
-   "summary": "Spacing of region \"Order summary\" changed: margin-top 0px → 40px",
-   "explanation": "Spacing of region \"Order summary\" changed: margin-top 0px → 40px",
+   "summary": "p \"Free delivery on orders over £40.\" (position absolute) overlaps 1 control(s) in preview that it does not overlap in production; also layout shift, size change",
+   "explanation": "p \"Free delivery on orders over £40.\" (position absolute) overlaps 1 control(s) in preview that it does not overlap in production; also layout shift, size change",
    "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
    "region": {
-    "x": 736,
-    "y": 199,
-    "width": 508,
-    "height": 226.4
+    "x": 233,
+    "y": 586.5,
+    "width": 261.4,
+    "height": 37.7
    },
-   "selector": "body/div[1]/main[1]/div[1]/div[1]/section[1]",
+   "selector": "body/div[1]/main[1]/div[1]/div[2]/section[1]/form[1]/p[1]",
    "environmentalCause": null,
    "rules": [],
    "proposed": "unintended_change",
@@ -674,7 +690,7 @@
   {
    "id": "F-003",
    "category": "visual",
-   "kind": "layout_shift",
+   "kind": "pixel_change",
    "classification": "unintended_change",
    "severity": "medium",
    "confidence": 0.8,
@@ -683,539 +699,106 @@
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
    "intentRef": "none",
-   "summary": "p \"Free delivery on orders over £40.\" moved 53px up and 80px right",
-   "explanation": "p \"Free delivery on orders over £40.\" moved 53px up and 80px right",
+   "summary": "Pixels differ at 774,643 (32×11) with no structural difference accounting for it",
+   "explanation": "Pixels differ at 774,643 (32×11) with no structural difference accounting for it",
    "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
    "region": {
-    "x": 276,
-    "y": 524,
-    "width": 237.6,
-    "height": 37
-   },
-   "selector": "body/div[1]/main[1]/div[1]/div[1]/form[1]/p[1]",
-   "environmentalCause": null,
-   "rules": [],
-   "proposed": "unintended_change",
-   "evidence": {
-    "production": 6,
-    "preview": 9
-   }
-  },
-  {
-   "id": "F-004",
-   "category": "visual",
-   "kind": "overlay",
-   "classification": "unintended_change",
-   "severity": "medium",
-   "confidence": 0.8,
-   "route": "/checkout",
-   "viewport": "desktop-1440",
-   "scenarioId": "sc-visit-checkout-desktop-1440",
-   "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "p \"Free delivery on orders over £40.\" (position absolute) overlaps 1 control(s) in preview that it does not overlap in production",
-   "explanation": "p \"Free delivery on orders over £40.\" (position absolute) overlaps 1 control(s) in preview that it does not overlap in production",
-   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
-   "region": {
-    "x": 276,
-    "y": 524,
-    "width": 237.6,
-    "height": 37
-   },
-   "selector": "body/div[1]/main[1]/div[1]/div[1]/form[1]/p[1]",
-   "environmentalCause": null,
-   "rules": [],
-   "proposed": "unintended_change",
-   "evidence": {
-    "production": 6,
-    "preview": 9
-   }
-  },
-  {
-   "id": "F-005",
-   "category": "visual",
-   "kind": "size_change",
-   "classification": "unintended_change",
-   "severity": "medium",
-   "confidence": 0.8,
-   "route": "/checkout",
-   "viewport": "desktop-1440",
-   "scenarioId": "sc-visit-checkout-desktop-1440",
-   "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "p \"Free delivery on orders over £40.\" changed size from 480×37 to 237.64×37",
-   "explanation": "p \"Free delivery on orders over £40.\" changed size from 480×37 to 237.64×37",
-   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
-   "region": {
-    "x": 276,
-    "y": 524,
-    "width": 237.6,
-    "height": 37
-   },
-   "selector": "body/div[1]/main[1]/div[1]/div[1]/form[1]/p[1]",
-   "environmentalCause": null,
-   "rules": [],
-   "proposed": "unintended_change",
-   "evidence": {
-    "production": 6,
-    "preview": 9
-   }
-  },
-  {
-   "id": "F-006",
-   "category": "visual",
-   "kind": "layout_shift",
-   "classification": "intended_change",
-   "severity": "info",
-   "confidence": 0.85,
-   "route": "/checkout",
-   "viewport": "desktop-1440",
-   "scenarioId": "sc-visit-checkout-desktop-1440",
-   "checkpoint": "final",
-   "intentRef": "I-15",
-   "summary": "<footer> moved 16px up",
-   "explanation": "<footer> moved 16px up",
-   "recommendedAction": "No action needed; this matches the stated intent.",
-   "region": {
-    "x": 0,
-    "y": 806,
-    "width": 1440,
-    "height": 94
-   },
-   "selector": "body/div[1]/footer[1]",
-   "environmentalCause": null,
-   "rules": [
-    "intent_ref_accepted"
-   ],
-   "proposed": "intended_change",
-   "evidence": {
-    "production": 6,
-    "preview": 9
-   }
-  },
-  {
-   "id": "F-007",
-   "category": "visual",
-   "kind": "size_change",
-   "classification": "intended_change",
-   "severity": "info",
-   "confidence": 0.85,
-   "route": "/checkout",
-   "viewport": "desktop-1440",
-   "scenarioId": "sc-visit-checkout-desktop-1440",
-   "checkpoint": "final",
-   "intentRef": "I-15",
-   "summary": "<footer> changed size from 1440×78 to 1440×94",
-   "explanation": "<footer> changed size from 1440×78 to 1440×94",
-   "recommendedAction": "No action needed; this matches the stated intent.",
-   "region": {
-    "x": 0,
-    "y": 806,
-    "width": 1440,
-    "height": 94
-   },
-   "selector": "body/div[1]/footer[1]",
-   "environmentalCause": null,
-   "rules": [
-    "intent_ref_accepted"
-   ],
-   "proposed": "intended_change",
-   "evidence": {
-    "production": 12,
-    "preview": 18
-   }
-  },
-  {
-   "id": "F-008",
-   "category": "visual",
-   "kind": "spacing_change",
-   "classification": "intended_change",
-   "severity": "info",
-   "confidence": 0.85,
-   "route": "/checkout",
-   "viewport": "desktop-1440",
-   "scenarioId": "sc-visit-checkout-desktop-1440",
-   "checkpoint": "final",
-   "intentRef": "I-15",
-   "summary": "Spacing of <footer> changed: padding-bottom 24px → 32px; padding-top 24px → 32px",
-   "explanation": "Spacing of <footer> changed: padding-bottom 24px → 32px; padding-top 24px → 32px",
-   "recommendedAction": "No action needed; this matches the stated intent.",
-   "region": {
-    "x": 0,
-    "y": 806,
-    "width": 1440,
-    "height": 94
-   },
-   "selector": "body/div[1]/footer[1]",
-   "environmentalCause": null,
-   "rules": [
-    "intent_ref_accepted"
-   ],
-   "proposed": "intended_change",
-   "evidence": {
-    "production": 12,
-    "preview": 18
-   }
-  },
-  {
-   "id": "F-009",
-   "category": "visual",
-   "kind": "layout_shift",
-   "classification": "unintended_change",
-   "severity": "medium",
-   "confidence": 0.8,
-   "route": "/checkout",
-   "viewport": "desktop-1440",
-   "scenarioId": "sc-visit-checkout-desktop-1440",
-   "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "<div> moved 8px up",
-   "explanation": "<div> moved 8px up",
-   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
-   "region": {
-    "x": 180,
-    "y": 839,
-    "width": 1080,
-    "height": 29
-   },
-   "selector": "body/div[1]/footer[1]/div[1]",
-   "environmentalCause": null,
-   "rules": [],
-   "proposed": "unintended_change",
-   "evidence": {
-    "production": 6,
-    "preview": 9
-   }
-  },
-  {
-   "id": "F-010",
-   "category": "dom",
-   "kind": "text_change",
-   "classification": "environmental_difference",
-   "severity": "info",
-   "confidence": 0.9,
-   "route": "/checkout",
-   "viewport": "desktop-1440",
-   "scenarioId": "sc-visit-checkout-desktop-1440",
-   "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"10:57:00\" to \"10:56:45\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"10:57:00\" to \"10:56:45\"",
-   "recommendedAction": "No action needed; this difference does not come from the pull request.",
-   "region": {
-    "x": 1184,
-    "y": 845,
-    "width": 60,
-    "height": 17
-   },
-   "selector": "[data-testid=\"now\"]",
-   "environmentalCause": "masked_dynamic",
-   "rules": [
-    "environmental_cause:masked_dynamic",
-    "proposal_overridden:unintended_change"
-   ],
-   "proposed": "unintended_change",
-   "evidence": {
-    "production": 1,
-    "preview": 1
-   }
-  },
-  {
-   "id": "F-011",
-   "category": "visual",
-   "kind": "layout_shift",
-   "classification": "unintended_change",
-   "severity": "medium",
-   "confidence": 0.8,
-   "route": "/checkout",
-   "viewport": "mobile-390",
-   "scenarioId": "sc-visit-checkout-mobile-390",
-   "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "p \"Free delivery on orders over £40.\" moved 53px up and 80px right",
-   "explanation": "p \"Free delivery on orders over £40.\" moved 53px up and 80px right",
-   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
-   "region": {
-    "x": 96,
-    "y": 590.6,
-    "width": 237.6,
-    "height": 37
-   },
-   "selector": "body/div[1]/main[1]/div[1]/div[1]/form[1]/p[1]",
-   "environmentalCause": null,
-   "rules": [],
-   "proposed": "unintended_change",
-   "evidence": {
-    "production": 6,
-    "preview": 9
-   }
-  },
-  {
-   "id": "F-012",
-   "category": "visual",
-   "kind": "overlay",
-   "classification": "unintended_change",
-   "severity": "medium",
-   "confidence": 0.8,
-   "route": "/checkout",
-   "viewport": "mobile-390",
-   "scenarioId": "sc-visit-checkout-mobile-390",
-   "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "p \"Free delivery on orders over £40.\" (position absolute) overlaps 1 control(s) in preview that it does not overlap in production",
-   "explanation": "p \"Free delivery on orders over £40.\" (position absolute) overlaps 1 control(s) in preview that it does not overlap in production",
-   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
-   "region": {
-    "x": 96,
-    "y": 590.6,
-    "width": 237.6,
-    "height": 37
-   },
-   "selector": "body/div[1]/main[1]/div[1]/div[1]/form[1]/p[1]",
-   "environmentalCause": null,
-   "rules": [],
-   "proposed": "unintended_change",
-   "evidence": {
-    "production": 6,
-    "preview": 9
-   }
-  },
-  {
-   "id": "F-013",
-   "category": "visual",
-   "kind": "size_change",
-   "classification": "unintended_change",
-   "severity": "medium",
-   "confidence": 0.8,
-   "route": "/checkout",
-   "viewport": "mobile-390",
-   "scenarioId": "sc-visit-checkout-mobile-390",
-   "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "p \"Free delivery on orders over £40.\" changed size from 358×37 to 237.64×37",
-   "explanation": "p \"Free delivery on orders over £40.\" changed size from 358×37 to 237.64×37",
-   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
-   "region": {
-    "x": 96,
-    "y": 590.6,
-    "width": 237.6,
-    "height": 37
-   },
-   "selector": "body/div[1]/main[1]/div[1]/div[1]/form[1]/p[1]",
-   "environmentalCause": null,
-   "rules": [],
-   "proposed": "unintended_change",
-   "evidence": {
-    "production": 6,
-    "preview": 9
-   }
-  },
-  {
-   "id": "F-014",
-   "category": "visual",
-   "kind": "layout_shift",
-   "classification": "unintended_change",
-   "severity": "medium",
-   "confidence": 0.8,
-   "route": "/checkout",
-   "viewport": "mobile-390",
-   "scenarioId": "sc-visit-checkout-mobile-390",
-   "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "region \"Order summary\" moved 13px up (and 1 more element with the same change)",
-   "explanation": "region \"Order summary\" moved 13px up (and 1 more element with the same change)",
-   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
-   "region": {
-    "x": 16,
-    "y": 699.6,
-    "width": 358,
-    "height": 226.4
-   },
-   "selector": "body/div[1]/main[1]/div[1]/div[1]/section[1]",
-   "environmentalCause": null,
-   "rules": [],
-   "proposed": "unintended_change",
-   "evidence": {
-    "production": 6,
-    "preview": 9
-   }
-  },
-  {
-   "id": "F-015",
-   "category": "visual",
-   "kind": "spacing_change",
-   "classification": "unintended_change",
-   "severity": "medium",
-   "confidence": 0.8,
-   "route": "/checkout",
-   "viewport": "mobile-390",
-   "scenarioId": "sc-visit-checkout-mobile-390",
-   "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "Spacing of region \"Order summary\" changed: margin-top 0px → 40px",
-   "explanation": "Spacing of region \"Order summary\" changed: margin-top 0px → 40px",
-   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
-   "region": {
-    "x": 16,
-    "y": 699.6,
-    "width": 358,
-    "height": 226.4
-   },
-   "selector": "body/div[1]/main[1]/div[1]/div[1]/section[1]",
-   "environmentalCause": null,
-   "rules": [],
-   "proposed": "unintended_change",
-   "evidence": {
-    "production": 6,
-    "preview": 9
-   }
-  },
-  {
-   "id": "F-016",
-   "category": "visual",
-   "kind": "size_change",
-   "classification": "intended_change",
-   "severity": "info",
-   "confidence": 0.85,
-   "route": "/checkout",
-   "viewport": "mobile-390",
-   "scenarioId": "sc-visit-checkout-mobile-390",
-   "checkpoint": "final",
-   "intentRef": "I-15",
-   "summary": "<footer> changed size from 390×107 to 390×123",
-   "explanation": "<footer> changed size from 390×107 to 390×123",
-   "recommendedAction": "No action needed; this matches the stated intent.",
-   "region": {
-    "x": 0,
-    "y": 974,
-    "width": 390,
-    "height": 123
-   },
-   "selector": "body/div[1]/footer[1]",
-   "environmentalCause": null,
-   "rules": [
-    "intent_ref_accepted"
-   ],
-   "proposed": "intended_change",
-   "evidence": {
-    "production": 12,
-    "preview": 18
-   }
-  },
-  {
-   "id": "F-017",
-   "category": "visual",
-   "kind": "spacing_change",
-   "classification": "intended_change",
-   "severity": "info",
-   "confidence": 0.85,
-   "route": "/checkout",
-   "viewport": "mobile-390",
-   "scenarioId": "sc-visit-checkout-mobile-390",
-   "checkpoint": "final",
-   "intentRef": "I-15",
-   "summary": "Spacing of <footer> changed: padding-bottom 24px → 32px; padding-top 24px → 32px",
-   "explanation": "Spacing of <footer> changed: padding-bottom 24px → 32px; padding-top 24px → 32px",
-   "recommendedAction": "No action needed; this matches the stated intent.",
-   "region": {
-    "x": 0,
-    "y": 974,
-    "width": 390,
-    "height": 123
-   },
-   "selector": "body/div[1]/footer[1]",
-   "environmentalCause": null,
-   "rules": [
-    "intent_ref_accepted"
-   ],
-   "proposed": "intended_change",
-   "evidence": {
-    "production": 12,
-    "preview": 18
-   }
-  },
-  {
-   "id": "F-018",
-   "category": "visual",
-   "kind": "layout_shift",
-   "classification": "unintended_change",
-   "severity": "medium",
-   "confidence": 0.8,
-   "route": "/checkout",
-   "viewport": "mobile-390",
-   "scenarioId": "sc-visit-checkout-mobile-390",
-   "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "<div> moved 5px up",
-   "explanation": "<div> moved 5px up",
-   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
-   "region": {
-    "x": 0,
-    "y": 1007,
-    "width": 390,
-    "height": 58
-   },
-   "selector": "body/div[1]/footer[1]/div[1]",
-   "environmentalCause": null,
-   "rules": [],
-   "proposed": "unintended_change",
-   "evidence": {
-    "production": 6,
-    "preview": 9
-   }
-  },
-  {
-   "id": "F-019",
-   "category": "visual",
-   "kind": "document_size_change",
-   "classification": "intended_change",
-   "severity": "info",
-   "confidence": 0.7,
-   "route": "/checkout",
-   "viewport": "mobile-390",
-   "scenarioId": "sc-visit-checkout-mobile-390",
-   "checkpoint": "final",
-   "intentRef": "I-15",
-   "summary": "Page size changed from 390×1094 to 390×1097 CSS pixels",
-   "explanation": "Page size changed from 390×1094 to 390×1097 CSS pixels",
-   "recommendedAction": "No action needed; this matches the stated intent.",
-   "region": {
-    "x": 0,
-    "y": 1094,
-    "width": 390,
-    "height": 3
+    "x": 774,
+    "y": 643,
+    "width": 32,
+    "height": 11
    },
    "selector": null,
    "environmentalCause": null,
-   "rules": [
-    "intent_ref_accepted"
-   ],
-   "proposed": "intended_change",
+   "rules": [],
+   "proposed": "unintended_change",
    "evidence": {
     "production": 2,
     "preview": 3
    }
   },
   {
-   "id": "F-020",
+   "id": "F-004",
+   "category": "visual",
+   "kind": "layout_shift",
+   "classification": "intended_change",
+   "severity": "info",
+   "confidence": 0.85,
+   "route": "/checkout",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-visit-checkout-desktop-1440",
+   "checkpoint": "final",
+   "intentRef": "I-15",
+   "summary": "<footer> moved 16px up; also size change, spacing change",
+   "explanation": "<footer> moved 16px up; also size change, spacing change",
+   "recommendedAction": "No action needed; this matches the stated intent.",
+   "region": {
+    "x": 0,
+    "y": 789.3,
+    "width": 1440,
+    "height": 110.7
+   },
+   "selector": "body/div[1]/footer[1]",
+   "environmentalCause": null,
+   "rules": [
+    "intent_ref_accepted"
+   ],
+   "proposed": "intended_change",
+   "evidence": {
+    "production": 12,
+    "preview": 18
+   }
+  },
+  {
+   "id": "F-005",
+   "category": "visual",
+   "kind": "layout_shift",
+   "classification": "unintended_change",
+   "severity": "medium",
+   "confidence": 0.8,
+   "route": "/checkout",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-visit-checkout-desktop-1440",
+   "checkpoint": "final",
+   "intentRef": "none",
+   "summary": "<div> moved 8px up; also layout shift",
+   "explanation": "<div> moved 8px up; also layout shift",
+   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
+   "region": {
+    "x": 96,
+    "y": 822.3,
+    "width": 1248,
+    "height": 45.7
+   },
+   "selector": "body/div[1]/footer[1]/div[1]",
+   "environmentalCause": null,
+   "rules": [],
+   "proposed": "unintended_change",
+   "evidence": {
+    "production": 12,
+    "preview": 18
+   }
+  },
+  {
+   "id": "F-006",
    "category": "dom",
    "kind": "text_change",
    "classification": "environmental_difference",
    "severity": "info",
    "confidence": 0.9,
    "route": "/checkout",
-   "viewport": "mobile-390",
-   "scenarioId": "sc-visit-checkout-mobile-390",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"10:57:02\" to \"10:56:46\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"10:57:02\" to \"10:56:46\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"14:03:37\" to \"14:03:16\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"14:03:37\" to \"14:03:16\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
-    "x": 314,
-    "y": 1042,
-    "width": 60,
-    "height": 17
+    "x": 1261.3,
+    "y": 834.3,
+    "width": 58.7,
+    "height": 21.7
    },
    "selector": "[data-testid=\"now\"]",
    "environmentalCause": "masked_dynamic",
@@ -1230,7 +813,252 @@
    }
   },
   {
-   "id": "F-021",
+   "id": "F-007",
+   "category": "visual",
+   "kind": "overlay",
+   "classification": "unintended_change",
+   "severity": "medium",
+   "confidence": 0.8,
+   "route": "/checkout",
+   "viewport": "mobile-390",
+   "scenarioId": "sc-visit-checkout-mobile-390",
+   "checkpoint": "final",
+   "intentRef": "none",
+   "summary": "p \"Free delivery on orders over £40.\" (position absolute) overlaps 1 control(s) in preview that it does not overlap in production; also layout shift, size change",
+   "explanation": "p \"Free delivery on orders over £40.\" (position absolute) overlaps 1 control(s) in preview that it does not overlap in production; also layout shift, size change",
+   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
+   "region": {
+    "x": 121,
+    "y": 775.7,
+    "width": 228,
+    "height": 59.4
+   },
+   "selector": "body/div[1]/main[1]/div[1]/div[2]/section[1]/form[1]/p[1]",
+   "environmentalCause": null,
+   "rules": [],
+   "proposed": "unintended_change",
+   "evidence": {
+    "production": 6,
+    "preview": 9
+   }
+  },
+  {
+   "id": "F-008",
+   "category": "visual",
+   "kind": "layout_shift",
+   "classification": "unintended_change",
+   "severity": "medium",
+   "confidence": 0.8,
+   "route": "/checkout",
+   "viewport": "mobile-390",
+   "scenarioId": "sc-visit-checkout-mobile-390",
+   "checkpoint": "final",
+   "intentRef": "none",
+   "summary": "<svg> moved 66.53px up and 80px right",
+   "explanation": "<svg> moved 66.53px up and 80px right",
+   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
+   "region": {
+    "x": 135,
+    "y": 797.4,
+    "width": 16,
+    "height": 16
+   },
+   "selector": "body/div[1]/main[1]/div[1]/div[2]/section[1]/form[1]/p[1]/svg[1]",
+   "environmentalCause": null,
+   "rules": [],
+   "proposed": "unintended_change",
+   "evidence": {
+    "production": 6,
+    "preview": 9
+   }
+  },
+  {
+   "id": "F-009",
+   "category": "visual",
+   "kind": "pixel_change",
+   "classification": "unintended_change",
+   "severity": "medium",
+   "confidence": 0.8,
+   "route": "/checkout",
+   "viewport": "mobile-390",
+   "scenarioId": "sc-visit-checkout-mobile-390",
+   "checkpoint": "final",
+   "intentRef": "none",
+   "summary": "Pixels differ at 349,849 (24×12) with no structural difference accounting for it",
+   "explanation": "Pixels differ at 349,849 (24×12) with no structural difference accounting for it",
+   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
+   "region": {
+    "x": 349,
+    "y": 849,
+    "width": 24,
+    "height": 12
+   },
+   "selector": null,
+   "environmentalCause": null,
+   "rules": [],
+   "proposed": "unintended_change",
+   "evidence": {
+    "production": 2,
+    "preview": 3
+   }
+  },
+  {
+   "id": "F-010",
+   "category": "visual",
+   "kind": "layout_shift",
+   "classification": "unintended_change",
+   "severity": "medium",
+   "confidence": 0.8,
+   "route": "/checkout",
+   "viewport": "mobile-390",
+   "scenarioId": "sc-visit-checkout-mobile-390",
+   "checkpoint": "final",
+   "intentRef": "none",
+   "summary": "region \"Order summary\" moved 15.68px up; also spacing change",
+   "explanation": "region \"Order summary\" moved 15.68px up; also spacing change",
+   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
+   "region": {
+    "x": 16,
+    "y": 932.1,
+    "width": 358,
+    "height": 437.9
+   },
+   "selector": "body/div[1]/main[1]/div[1]/div[2]/section[2]",
+   "environmentalCause": null,
+   "rules": [],
+   "proposed": "unintended_change",
+   "evidence": {
+    "production": 6,
+    "preview": 9
+   }
+  },
+  {
+   "id": "F-011",
+   "category": "visual",
+   "kind": "layout_shift",
+   "classification": "intended_change",
+   "severity": "info",
+   "confidence": 0.85,
+   "route": "/checkout",
+   "viewport": "mobile-390",
+   "scenarioId": "sc-visit-checkout-mobile-390",
+   "checkpoint": "final",
+   "intentRef": "I-15",
+   "summary": "<footer> moved 15.69px up; also size change, spacing change",
+   "explanation": "<footer> moved 15.69px up; also size change, spacing change",
+   "recommendedAction": "No action needed; this matches the stated intent.",
+   "region": {
+    "x": 0,
+    "y": 1417.9,
+    "width": 390,
+    "height": 165.1
+   },
+   "selector": "body/div[1]/footer[1]",
+   "environmentalCause": null,
+   "rules": [
+    "intent_ref_accepted"
+   ],
+   "proposed": "intended_change",
+   "evidence": {
+    "production": 12,
+    "preview": 18
+   }
+  },
+  {
+   "id": "F-012",
+   "category": "visual",
+   "kind": "layout_shift",
+   "classification": "unintended_change",
+   "severity": "medium",
+   "confidence": 0.8,
+   "route": "/checkout",
+   "viewport": "mobile-390",
+   "scenarioId": "sc-visit-checkout-mobile-390",
+   "checkpoint": "final",
+   "intentRef": "none",
+   "summary": "<div> moved 7.69px up; also layout shift",
+   "explanation": "<div> moved 7.69px up; also layout shift",
+   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
+   "region": {
+    "x": 0,
+    "y": 1450.9,
+    "width": 390,
+    "height": 100.1
+   },
+   "selector": "body/div[1]/footer[1]/div[1]",
+   "environmentalCause": null,
+   "rules": [],
+   "proposed": "unintended_change",
+   "evidence": {
+    "production": 12,
+    "preview": 18
+   }
+  },
+  {
+   "id": "F-013",
+   "category": "dom",
+   "kind": "text_change",
+   "classification": "environmental_difference",
+   "severity": "info",
+   "confidence": 0.9,
+   "route": "/checkout",
+   "viewport": "mobile-390",
+   "scenarioId": "sc-visit-checkout-mobile-390",
+   "checkpoint": "final",
+   "intentRef": "none",
+   "summary": "Text of [data-testid=\"now\"] changed from \"14:03:40\" to \"14:03:17\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"14:03:40\" to \"14:03:17\"",
+   "recommendedAction": "No action needed; this difference does not come from the pull request.",
+   "region": {
+    "x": 103.6,
+    "y": 1529.3,
+    "width": 58.7,
+    "height": 21.7
+   },
+   "selector": "[data-testid=\"now\"]",
+   "environmentalCause": "masked_dynamic",
+   "rules": [
+    "environmental_cause:masked_dynamic",
+    "proposal_overridden:unintended_change"
+   ],
+   "proposed": "unintended_change",
+   "evidence": {
+    "production": 1,
+    "preview": 1
+   }
+  },
+  {
+   "id": "F-014",
+   "category": "visual",
+   "kind": "pixel_change",
+   "classification": "unintended_change",
+   "severity": "medium",
+   "confidence": 0.8,
+   "route": "/checkout",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-form-checkout-place-order-desktop-1440",
+   "checkpoint": "filled",
+   "intentRef": "none",
+   "summary": "Pixels differ at 774,643 (32×11) with no structural difference accounting for it",
+   "explanation": "Pixels differ at 774,643 (32×11) with no structural difference accounting for it",
+   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
+   "region": {
+    "x": 774,
+    "y": 643,
+    "width": 32,
+    "height": 11
+   },
+   "selector": null,
+   "environmentalCause": null,
+   "rules": [],
+   "proposed": "unintended_change",
+   "evidence": {
+    "production": 2,
+    "preview": 3
+   }
+  },
+  {
+   "id": "F-015",
    "category": "dom",
    "kind": "text_change",
    "classification": "environmental_difference",
@@ -1241,14 +1069,14 @@
    "scenarioId": "sc-form-checkout-place-order-desktop-1440",
    "checkpoint": "filled",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"10:57:05\" to \"10:56:48\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"10:57:05\" to \"10:56:48\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"14:03:43\" to \"14:03:19\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"14:03:43\" to \"14:03:19\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
-    "x": 1184,
-    "y": 845,
-    "width": 60,
-    "height": 17
+    "x": 1261.3,
+    "y": 834.3,
+    "width": 58.7,
+    "height": 21.7
    },
    "selector": "[data-testid=\"now\"]",
    "environmentalCause": "masked_dynamic",
@@ -1263,6 +1091,194 @@
    }
   },
   {
+   "id": "F-016",
+   "category": "visual",
+   "kind": "pixel_change",
+   "classification": "unintended_change",
+   "severity": "medium",
+   "confidence": 0.8,
+   "route": "/checkout",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-form-checkout-place-order-desktop-1440",
+   "checkpoint": "pre-step-5",
+   "intentRef": "none",
+   "summary": "Pixels differ at 774,643 (32×11) with no structural difference accounting for it",
+   "explanation": "Pixels differ at 774,643 (32×11) with no structural difference accounting for it",
+   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
+   "region": {
+    "x": 774,
+    "y": 643,
+    "width": 32,
+    "height": 11
+   },
+   "selector": null,
+   "environmentalCause": null,
+   "rules": [],
+   "proposed": "unintended_change",
+   "evidence": {
+    "production": 2,
+    "preview": 3
+   }
+  },
+  {
+   "id": "F-017",
+   "category": "visual",
+   "kind": "pixel_change",
+   "classification": "unintended_change",
+   "severity": "medium",
+   "confidence": 0.8,
+   "route": "/checkout",
+   "viewport": "mobile-390",
+   "scenarioId": "sc-form-checkout-place-order-mobile-390",
+   "checkpoint": "filled",
+   "intentRef": "none",
+   "summary": "Pixels differ at 349,849 (24×12) with no structural difference accounting for it",
+   "explanation": "Pixels differ at 349,849 (24×12) with no structural difference accounting for it",
+   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
+   "region": {
+    "x": 349,
+    "y": 849,
+    "width": 24,
+    "height": 12
+   },
+   "selector": null,
+   "environmentalCause": null,
+   "rules": [],
+   "proposed": "unintended_change",
+   "evidence": {
+    "production": 2,
+    "preview": 3
+   }
+  },
+  {
+   "id": "F-018",
+   "category": "dom",
+   "kind": "text_change",
+   "classification": "environmental_difference",
+   "severity": "info",
+   "confidence": 0.9,
+   "route": "/checkout",
+   "viewport": "mobile-390",
+   "scenarioId": "sc-form-checkout-place-order-mobile-390",
+   "checkpoint": "filled",
+   "intentRef": "none",
+   "summary": "Text of [data-testid=\"now\"] changed from \"14:03:47\" to \"14:03:22\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"14:03:47\" to \"14:03:22\"",
+   "recommendedAction": "No action needed; this difference does not come from the pull request.",
+   "region": {
+    "x": 103.6,
+    "y": 1529.3,
+    "width": 58.7,
+    "height": 21.7
+   },
+   "selector": "[data-testid=\"now\"]",
+   "environmentalCause": "masked_dynamic",
+   "rules": [
+    "environmental_cause:masked_dynamic",
+    "proposal_overridden:unintended_change"
+   ],
+   "proposed": "unintended_change",
+   "evidence": {
+    "production": 2,
+    "preview": 2
+   }
+  },
+  {
+   "id": "F-019",
+   "category": "visual",
+   "kind": "pixel_change",
+   "classification": "unintended_change",
+   "severity": "medium",
+   "confidence": 0.8,
+   "route": "/checkout",
+   "viewport": "mobile-390",
+   "scenarioId": "sc-form-checkout-place-order-mobile-390",
+   "checkpoint": "pre-step-5",
+   "intentRef": "none",
+   "summary": "Pixels differ at 349,849 (24×12) with no structural difference accounting for it",
+   "explanation": "Pixels differ at 349,849 (24×12) with no structural difference accounting for it",
+   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
+   "region": {
+    "x": 349,
+    "y": 849,
+    "width": 24,
+    "height": 12
+   },
+   "selector": null,
+   "environmentalCause": null,
+   "rules": [],
+   "proposed": "unintended_change",
+   "evidence": {
+    "production": 2,
+    "preview": 3
+   }
+  },
+  {
+   "id": "F-020",
+   "category": "visual",
+   "kind": "document_size_change",
+   "classification": "intended_change",
+   "severity": "info",
+   "confidence": 0.7,
+   "route": "/checkout",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-nav-checkout-desktop-1440",
+   "checkpoint": "final",
+   "intentRef": "I-15",
+   "summary": "Page size changed from 1440×1927 to 1440×1943 CSS pixels",
+   "explanation": "Page size changed from 1440×1927 to 1440×1943 CSS pixels",
+   "recommendedAction": "No action needed; this matches the stated intent.",
+   "region": {
+    "x": 0,
+    "y": 1927,
+    "width": 1440,
+    "height": 16
+   },
+   "selector": null,
+   "environmentalCause": null,
+   "rules": [
+    "intent_ref_accepted"
+   ],
+   "proposed": "intended_change",
+   "evidence": {
+    "production": 2,
+    "preview": 3
+   }
+  },
+  {
+   "id": "F-021",
+   "category": "dom",
+   "kind": "text_change",
+   "classification": "environmental_difference",
+   "severity": "info",
+   "confidence": 0.9,
+   "route": "/checkout",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-nav-checkout-desktop-1440",
+   "checkpoint": "final",
+   "intentRef": "none",
+   "summary": "Text of [data-testid=\"now\"] changed from \"14:03:50\" to \"14:03:24\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"14:03:50\" to \"14:03:24\"",
+   "recommendedAction": "No action needed; this difference does not come from the pull request.",
+   "region": {
+    "x": 1261.3,
+    "y": 1877,
+    "width": 58.7,
+    "height": 21.7
+   },
+   "selector": "[data-testid=\"now\"]",
+   "environmentalCause": "masked_dynamic",
+   "rules": [
+    "environmental_cause:masked_dynamic",
+    "proposal_overridden:unintended_change"
+   ],
+   "proposed": "unintended_change",
+   "evidence": {
+    "production": 1,
+    "preview": 1
+   }
+  },
+  {
    "id": "F-022",
    "category": "visual",
    "kind": "document_size_change",
@@ -1271,17 +1287,17 @@
    "confidence": 0.7,
    "route": "/checkout",
    "viewport": "mobile-390",
-   "scenarioId": "sc-form-checkout-place-order-mobile-390",
-   "checkpoint": "filled",
+   "scenarioId": "sc-nav-checkout-mobile-390",
+   "checkpoint": "final",
    "intentRef": "I-15",
-   "summary": "Page size changed from 390×1094 to 390×1097 CSS pixels",
-   "explanation": "Page size changed from 390×1094 to 390×1097 CSS pixels",
+   "summary": "Page size changed from 390×2773 to 390×2789 CSS pixels",
+   "explanation": "Page size changed from 390×2773 to 390×2789 CSS pixels",
    "recommendedAction": "No action needed; this matches the stated intent.",
    "region": {
     "x": 0,
-    "y": 1094,
+    "y": 2773,
     "width": 390,
-    "height": 3
+    "height": 16
    },
    "selector": null,
    "environmentalCause": null,
@@ -1303,176 +1319,17 @@
    "confidence": 0.9,
    "route": "/checkout",
    "viewport": "mobile-390",
-   "scenarioId": "sc-form-checkout-place-order-mobile-390",
-   "checkpoint": "filled",
+   "scenarioId": "sc-nav-checkout-mobile-390",
+   "checkpoint": "final",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"10:57:08\" to \"10:56:50\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"10:57:08\" to \"10:56:50\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"14:03:54\" to \"14:03:25\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"14:03:54\" to \"14:03:25\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
-    "x": 314,
-    "y": 1042,
-    "width": 60,
-    "height": 17
-   },
-   "selector": "[data-testid=\"now\"]",
-   "environmentalCause": "masked_dynamic",
-   "rules": [
-    "environmental_cause:masked_dynamic",
-    "proposal_overridden:unintended_change"
-   ],
-   "proposed": "unintended_change",
-   "evidence": {
-    "production": 2,
-    "preview": 2
-   }
-  },
-  {
-   "id": "F-024",
-   "category": "visual",
-   "kind": "document_size_change",
-   "classification": "intended_change",
-   "severity": "info",
-   "confidence": 0.7,
-   "route": "/checkout",
-   "viewport": "mobile-390",
-   "scenarioId": "sc-form-checkout-place-order-mobile-390",
-   "checkpoint": "pre-step-5",
-   "intentRef": "I-15",
-   "summary": "Page size changed from 390×1094 to 390×1097 CSS pixels",
-   "explanation": "Page size changed from 390×1094 to 390×1097 CSS pixels",
-   "recommendedAction": "No action needed; this matches the stated intent.",
-   "region": {
-    "x": 0,
-    "y": 1094,
-    "width": 390,
-    "height": 3
-   },
-   "selector": null,
-   "environmentalCause": null,
-   "rules": [
-    "intent_ref_accepted"
-   ],
-   "proposed": "intended_change",
-   "evidence": {
-    "production": 2,
-    "preview": 3
-   }
-  },
-  {
-   "id": "F-025",
-   "category": "visual",
-   "kind": "size_change",
-   "classification": "unintended_change",
-   "severity": "medium",
-   "confidence": 0.8,
-   "route": "/checkout",
-   "viewport": "desktop-1440",
-   "scenarioId": "sc-nav-checkout-desktop-1440",
-   "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "<main> changed size from 1440×755 to 1440×743.28",
-   "explanation": "<main> changed size from 1440×755 to 1440×743.28",
-   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
-   "region": {
-    "x": 0,
-    "y": 67,
-    "width": 1440,
-    "height": 743.3
-   },
-   "selector": "body/div[1]/main[1]",
-   "environmentalCause": null,
-   "rules": [],
-   "proposed": "unintended_change",
-   "evidence": {
-    "production": 2,
-    "preview": 3
-   }
-  },
-  {
-   "id": "F-026",
-   "category": "visual",
-   "kind": "layout_shift",
-   "classification": "intended_change",
-   "severity": "info",
-   "confidence": 0.85,
-   "route": "/checkout",
-   "viewport": "desktop-1440",
-   "scenarioId": "sc-nav-checkout-desktop-1440",
-   "checkpoint": "final",
-   "intentRef": "I-15",
-   "summary": "<footer> moved 11.72px up",
-   "explanation": "<footer> moved 11.72px up",
-   "recommendedAction": "No action needed; this matches the stated intent.",
-   "region": {
-    "x": 0,
-    "y": 810.3,
-    "width": 1440,
-    "height": 94
-   },
-   "selector": "body/div[1]/footer[1]",
-   "environmentalCause": null,
-   "rules": [
-    "intent_ref_accepted"
-   ],
-   "proposed": "intended_change",
-   "evidence": {
-    "production": 2,
-    "preview": 3
-   }
-  },
-  {
-   "id": "F-027",
-   "category": "visual",
-   "kind": "document_size_change",
-   "classification": "intended_change",
-   "severity": "info",
-   "confidence": 0.7,
-   "route": "/checkout",
-   "viewport": "desktop-1440",
-   "scenarioId": "sc-nav-checkout-desktop-1440",
-   "checkpoint": "final",
-   "intentRef": "I-15",
-   "summary": "Page size changed from 1440×900 to 1440×904 CSS pixels",
-   "explanation": "Page size changed from 1440×900 to 1440×904 CSS pixels",
-   "recommendedAction": "No action needed; this matches the stated intent.",
-   "region": {
-    "x": 0,
-    "y": 900,
-    "width": 1440,
-    "height": 4
-   },
-   "selector": null,
-   "environmentalCause": null,
-   "rules": [
-    "intent_ref_accepted"
-   ],
-   "proposed": "intended_change",
-   "evidence": {
-    "production": 2,
-    "preview": 3
-   }
-  },
-  {
-   "id": "F-028",
-   "category": "dom",
-   "kind": "text_change",
-   "classification": "environmental_difference",
-   "severity": "info",
-   "confidence": 0.9,
-   "route": "/checkout",
-   "viewport": "desktop-1440",
-   "scenarioId": "sc-nav-checkout-desktop-1440",
-   "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"10:57:11\" to \"10:56:51\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"10:57:11\" to \"10:56:51\"",
-   "recommendedAction": "No action needed; this difference does not come from the pull request.",
-   "region": {
-    "x": 1184,
-    "y": 849.3,
-    "width": 60,
-    "height": 17
+    "x": 103.6,
+    "y": 2735,
+    "width": 58.7,
+    "height": 21.7
    },
    "selector": "[data-testid=\"now\"]",
    "environmentalCause": "masked_dynamic",
@@ -1487,33 +1344,198 @@
    }
   },
   {
-   "id": "F-029",
+   "id": "F-024",
    "category": "visual",
-   "kind": "layout_shift",
-   "classification": "unintended_change",
-   "severity": "medium",
-   "confidence": 0.8,
+   "kind": "document_size_change",
+   "classification": "intended_change",
+   "severity": "info",
+   "confidence": 0.7,
    "route": "/checkout",
-   "viewport": "mobile-390",
-   "scenarioId": "sc-nav-checkout-mobile-390",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-nav-checkout-pricing-desktop-1440",
    "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "<div> moved 8px down",
-   "explanation": "<div> moved 8px down",
-   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
+   "intentRef": "I-15",
+   "summary": "Page size changed from 1440×1636 to 1440×1652 CSS pixels",
+   "explanation": "Page size changed from 1440×1636 to 1440×1652 CSS pixels",
+   "recommendedAction": "No action needed; this matches the stated intent.",
    "region": {
     "x": 0,
-    "y": 2236.1,
-    "width": 390,
-    "height": 58
+    "y": 1636,
+    "width": 1440,
+    "height": 16
    },
-   "selector": "body/div[1]/footer[1]/div[1]",
+   "selector": null,
    "environmentalCause": null,
-   "rules": [],
+   "rules": [
+    "intent_ref_accepted"
+   ],
+   "proposed": "intended_change",
+   "evidence": {
+    "production": 2,
+    "preview": 3
+   }
+  },
+  {
+   "id": "F-025",
+   "category": "dom",
+   "kind": "text_change",
+   "classification": "environmental_difference",
+   "severity": "info",
+   "confidence": 0.9,
+   "route": "/checkout",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-nav-checkout-pricing-desktop-1440",
+   "checkpoint": "final",
+   "intentRef": "none",
+   "summary": "Text of [data-testid=\"now\"] changed from \"14:03:58\" to \"14:03:31\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"14:03:58\" to \"14:03:31\"",
+   "recommendedAction": "No action needed; this difference does not come from the pull request.",
+   "region": {
+    "x": 1261.3,
+    "y": 1586.2,
+    "width": 58.7,
+    "height": 21.7
+   },
+   "selector": "[data-testid=\"now\"]",
+   "environmentalCause": "masked_dynamic",
+   "rules": [
+    "environmental_cause:masked_dynamic",
+    "proposal_overridden:unintended_change"
+   ],
    "proposed": "unintended_change",
    "evidence": {
-    "production": 6,
-    "preview": 9
+    "production": 1,
+    "preview": 1
+   }
+  },
+  {
+   "id": "F-026",
+   "category": "visual",
+   "kind": "document_size_change",
+   "classification": "intended_change",
+   "severity": "info",
+   "confidence": 0.7,
+   "route": "/checkout",
+   "viewport": "mobile-390",
+   "scenarioId": "sc-nav-checkout-pricing-mobile-390",
+   "checkpoint": "final",
+   "intentRef": "I-15",
+   "summary": "Page size changed from 390×2652 to 390×2668 CSS pixels",
+   "explanation": "Page size changed from 390×2652 to 390×2668 CSS pixels",
+   "recommendedAction": "No action needed; this matches the stated intent.",
+   "region": {
+    "x": 0,
+    "y": 2652,
+    "width": 390,
+    "height": 16
+   },
+   "selector": null,
+   "environmentalCause": null,
+   "rules": [
+    "intent_ref_accepted"
+   ],
+   "proposed": "intended_change",
+   "evidence": {
+    "production": 2,
+    "preview": 3
+   }
+  },
+  {
+   "id": "F-027",
+   "category": "dom",
+   "kind": "text_change",
+   "classification": "environmental_difference",
+   "severity": "info",
+   "confidence": 0.9,
+   "route": "/checkout",
+   "viewport": "mobile-390",
+   "scenarioId": "sc-nav-checkout-pricing-mobile-390",
+   "checkpoint": "final",
+   "intentRef": "none",
+   "summary": "Text of [data-testid=\"now\"] changed from \"14:04:00\" to \"14:03:32\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"14:04:00\" to \"14:03:32\"",
+   "recommendedAction": "No action needed; this difference does not come from the pull request.",
+   "region": {
+    "x": 103.6,
+    "y": 2614.3,
+    "width": 58.7,
+    "height": 21.7
+   },
+   "selector": "[data-testid=\"now\"]",
+   "environmentalCause": "masked_dynamic",
+   "rules": [
+    "environmental_cause:masked_dynamic",
+    "proposal_overridden:unintended_change"
+   ],
+   "proposed": "unintended_change",
+   "evidence": {
+    "production": 1,
+    "preview": 1
+   }
+  },
+  {
+   "id": "F-028",
+   "category": "visual",
+   "kind": "document_size_change",
+   "classification": "intended_change",
+   "severity": "info",
+   "confidence": 0.7,
+   "route": "/checkout",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-nav-checkout-products-desktop-1440",
+   "checkpoint": "final",
+   "intentRef": "I-15",
+   "summary": "Page size changed from 1440×1306 to 1440×1322 CSS pixels",
+   "explanation": "Page size changed from 1440×1306 to 1440×1322 CSS pixels",
+   "recommendedAction": "No action needed; this matches the stated intent.",
+   "region": {
+    "x": 0,
+    "y": 1306,
+    "width": 1440,
+    "height": 16
+   },
+   "selector": null,
+   "environmentalCause": null,
+   "rules": [
+    "intent_ref_accepted"
+   ],
+   "proposed": "intended_change",
+   "evidence": {
+    "production": 2,
+    "preview": 3
+   }
+  },
+  {
+   "id": "F-029",
+   "category": "dom",
+   "kind": "text_change",
+   "classification": "environmental_difference",
+   "severity": "info",
+   "confidence": 0.9,
+   "route": "/checkout",
+   "viewport": "desktop-1440",
+   "scenarioId": "sc-nav-checkout-products-desktop-1440",
+   "checkpoint": "final",
+   "intentRef": "none",
+   "summary": "Text of [data-testid=\"now\"] changed from \"14:04:04\" to \"14:03:33\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"14:04:04\" to \"14:03:33\"",
+   "recommendedAction": "No action needed; this difference does not come from the pull request.",
+   "region": {
+    "x": 1261.3,
+    "y": 1256.6,
+    "width": 58.7,
+    "height": 21.7
+   },
+   "selector": "[data-testid=\"now\"]",
+   "environmentalCause": "masked_dynamic",
+   "rules": [
+    "environmental_cause:masked_dynamic",
+    "proposal_overridden:unintended_change"
+   ],
+   "proposed": "unintended_change",
+   "evidence": {
+    "production": 1,
+    "preview": 1
    }
   },
   {
@@ -1525,15 +1547,15 @@
    "confidence": 0.7,
    "route": "/checkout",
    "viewport": "mobile-390",
-   "scenarioId": "sc-nav-checkout-mobile-390",
+   "scenarioId": "sc-nav-checkout-products-mobile-390",
    "checkpoint": "final",
    "intentRef": "I-15",
-   "summary": "Page size changed from 390×2310 to 390×2326 CSS pixels",
-   "explanation": "Page size changed from 390×2310 to 390×2326 CSS pixels",
+   "summary": "Page size changed from 390×1910 to 390×1926 CSS pixels",
+   "explanation": "Page size changed from 390×1910 to 390×1926 CSS pixels",
    "recommendedAction": "No action needed; this matches the stated intent.",
    "region": {
     "x": 0,
-    "y": 2310,
+    "y": 1910,
     "width": 390,
     "height": 16
    },
@@ -1557,307 +1579,17 @@
    "confidence": 0.9,
    "route": "/checkout",
    "viewport": "mobile-390",
-   "scenarioId": "sc-nav-checkout-mobile-390",
-   "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"10:57:14\" to \"10:56:53\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"10:57:14\" to \"10:56:53\"",
-   "recommendedAction": "No action needed; this difference does not come from the pull request.",
-   "region": {
-    "x": 314,
-    "y": 2271.1,
-    "width": 60,
-    "height": 17
-   },
-   "selector": "[data-testid=\"now\"]",
-   "environmentalCause": "masked_dynamic",
-   "rules": [
-    "environmental_cause:masked_dynamic",
-    "proposal_overridden:unintended_change"
-   ],
-   "proposed": "unintended_change",
-   "evidence": {
-    "production": 1,
-    "preview": 1
-   }
-  },
-  {
-   "id": "F-032",
-   "category": "visual",
-   "kind": "layout_shift",
-   "classification": "unintended_change",
-   "severity": "medium",
-   "confidence": 0.8,
-   "route": "/checkout",
-   "viewport": "desktop-1440",
-   "scenarioId": "sc-nav-checkout-pricing-desktop-1440",
-   "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "<div> moved 8px down",
-   "explanation": "<div> moved 8px down",
-   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
-   "region": {
-    "x": 180,
-    "y": 1350.3,
-    "width": 1080,
-    "height": 29
-   },
-   "selector": "body/div[1]/footer[1]/div[1]",
-   "environmentalCause": null,
-   "rules": [],
-   "proposed": "unintended_change",
-   "evidence": {
-    "production": 4,
-    "preview": 6
-   }
-  },
-  {
-   "id": "F-033",
-   "category": "visual",
-   "kind": "document_size_change",
-   "classification": "intended_change",
-   "severity": "info",
-   "confidence": 0.7,
-   "route": "/checkout",
-   "viewport": "desktop-1440",
-   "scenarioId": "sc-nav-checkout-pricing-desktop-1440",
-   "checkpoint": "final",
-   "intentRef": "I-15",
-   "summary": "Page size changed from 1440×1395 to 1440×1411 CSS pixels",
-   "explanation": "Page size changed from 1440×1395 to 1440×1411 CSS pixels",
-   "recommendedAction": "No action needed; this matches the stated intent.",
-   "region": {
-    "x": 0,
-    "y": 1395,
-    "width": 1440,
-    "height": 16
-   },
-   "selector": null,
-   "environmentalCause": null,
-   "rules": [
-    "intent_ref_accepted"
-   ],
-   "proposed": "intended_change",
-   "evidence": {
-    "production": 2,
-    "preview": 3
-   }
-  },
-  {
-   "id": "F-034",
-   "category": "dom",
-   "kind": "text_change",
-   "classification": "environmental_difference",
-   "severity": "info",
-   "confidence": 0.9,
-   "route": "/checkout",
-   "viewport": "desktop-1440",
-   "scenarioId": "sc-nav-checkout-pricing-desktop-1440",
-   "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"10:57:17\" to \"10:56:54\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"10:57:17\" to \"10:56:54\"",
-   "recommendedAction": "No action needed; this difference does not come from the pull request.",
-   "region": {
-    "x": 1184,
-    "y": 1356.3,
-    "width": 60,
-    "height": 17
-   },
-   "selector": "[data-testid=\"now\"]",
-   "environmentalCause": "masked_dynamic",
-   "rules": [
-    "environmental_cause:masked_dynamic",
-    "proposal_overridden:unintended_change"
-   ],
-   "proposed": "unintended_change",
-   "evidence": {
-    "production": 1,
-    "preview": 1
-   }
-  },
-  {
-   "id": "F-035",
-   "category": "visual",
-   "kind": "document_size_change",
-   "classification": "intended_change",
-   "severity": "info",
-   "confidence": 0.7,
-   "route": "/checkout",
-   "viewport": "mobile-390",
-   "scenarioId": "sc-nav-checkout-pricing-mobile-390",
-   "checkpoint": "final",
-   "intentRef": "I-15",
-   "summary": "Page size changed from 390×2352 to 390×2368 CSS pixels",
-   "explanation": "Page size changed from 390×2352 to 390×2368 CSS pixels",
-   "recommendedAction": "No action needed; this matches the stated intent.",
-   "region": {
-    "x": 0,
-    "y": 2352,
-    "width": 390,
-    "height": 16
-   },
-   "selector": null,
-   "environmentalCause": null,
-   "rules": [
-    "intent_ref_accepted"
-   ],
-   "proposed": "intended_change",
-   "evidence": {
-    "production": 2,
-    "preview": 3
-   }
-  },
-  {
-   "id": "F-036",
-   "category": "dom",
-   "kind": "text_change",
-   "classification": "environmental_difference",
-   "severity": "info",
-   "confidence": 0.9,
-   "route": "/checkout",
-   "viewport": "mobile-390",
-   "scenarioId": "sc-nav-checkout-pricing-mobile-390",
-   "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"10:57:20\" to \"10:56:55\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"10:57:20\" to \"10:56:55\"",
-   "recommendedAction": "No action needed; this difference does not come from the pull request.",
-   "region": {
-    "x": 314,
-    "y": 2313.3,
-    "width": 60,
-    "height": 17
-   },
-   "selector": "[data-testid=\"now\"]",
-   "environmentalCause": "masked_dynamic",
-   "rules": [
-    "environmental_cause:masked_dynamic",
-    "proposal_overridden:unintended_change"
-   ],
-   "proposed": "unintended_change",
-   "evidence": {
-    "production": 1,
-    "preview": 1
-   }
-  },
-  {
-   "id": "F-037",
-   "category": "visual",
-   "kind": "document_size_change",
-   "classification": "intended_change",
-   "severity": "info",
-   "confidence": 0.7,
-   "route": "/checkout",
-   "viewport": "desktop-1440",
-   "scenarioId": "sc-nav-checkout-products-desktop-1440",
-   "checkpoint": "final",
-   "intentRef": "I-15",
-   "summary": "Page size changed from 1440×1023 to 1440×1039 CSS pixels",
-   "explanation": "Page size changed from 1440×1023 to 1440×1039 CSS pixels",
-   "recommendedAction": "No action needed; this matches the stated intent.",
-   "region": {
-    "x": 0,
-    "y": 1023,
-    "width": 1440,
-    "height": 16
-   },
-   "selector": null,
-   "environmentalCause": null,
-   "rules": [
-    "intent_ref_accepted"
-   ],
-   "proposed": "intended_change",
-   "evidence": {
-    "production": 2,
-    "preview": 3
-   }
-  },
-  {
-   "id": "F-038",
-   "category": "dom",
-   "kind": "text_change",
-   "classification": "environmental_difference",
-   "severity": "info",
-   "confidence": 0.9,
-   "route": "/checkout",
-   "viewport": "desktop-1440",
-   "scenarioId": "sc-nav-checkout-products-desktop-1440",
-   "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"10:57:22\" to \"10:56:57\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"10:57:22\" to \"10:56:57\"",
-   "recommendedAction": "No action needed; this difference does not come from the pull request.",
-   "region": {
-    "x": 1184,
-    "y": 983.8,
-    "width": 60,
-    "height": 17
-   },
-   "selector": "[data-testid=\"now\"]",
-   "environmentalCause": "masked_dynamic",
-   "rules": [
-    "environmental_cause:masked_dynamic",
-    "proposal_overridden:unintended_change"
-   ],
-   "proposed": "unintended_change",
-   "evidence": {
-    "production": 1,
-    "preview": 1
-   }
-  },
-  {
-   "id": "F-039",
-   "category": "visual",
-   "kind": "document_size_change",
-   "classification": "intended_change",
-   "severity": "info",
-   "confidence": 0.7,
-   "route": "/checkout",
-   "viewport": "mobile-390",
-   "scenarioId": "sc-nav-checkout-products-mobile-390",
-   "checkpoint": "final",
-   "intentRef": "I-15",
-   "summary": "Page size changed from 390×3740 to 390×3756 CSS pixels",
-   "explanation": "Page size changed from 390×3740 to 390×3756 CSS pixels",
-   "recommendedAction": "No action needed; this matches the stated intent.",
-   "region": {
-    "x": 0,
-    "y": 3740,
-    "width": 390,
-    "height": 16
-   },
-   "selector": null,
-   "environmentalCause": null,
-   "rules": [
-    "intent_ref_accepted"
-   ],
-   "proposed": "intended_change",
-   "evidence": {
-    "production": 2,
-    "preview": 3
-   }
-  },
-  {
-   "id": "F-040",
-   "category": "dom",
-   "kind": "text_change",
-   "classification": "environmental_difference",
-   "severity": "info",
-   "confidence": 0.9,
-   "route": "/checkout",
-   "viewport": "mobile-390",
    "scenarioId": "sc-nav-checkout-products-mobile-390",
    "checkpoint": "final",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"10:57:25\" to \"10:56:58\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"10:57:25\" to \"10:56:58\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"14:04:07\" to \"14:03:36\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"14:04:07\" to \"14:03:36\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
-    "x": 314,
-    "y": 3700.7,
-    "width": 60,
-    "height": 17
+    "x": 103.6,
+    "y": 1872.3,
+    "width": 58.7,
+    "height": 21.7
    },
    "selector": "[data-testid=\"now\"]",
    "environmentalCause": "masked_dynamic",
@@ -1873,17 +1605,17 @@
   }
  ],
  "tally": {
-  "total": 40,
-  "intended": 15,
-  "unintended": 15,
+  "total": 31,
+  "intended": 8,
+  "unintended": 13,
   "regression": 0,
   "inconclusive": 0,
   "environmental": 10
  },
  "sceneTally": {
-  "total": 10,
-  "intended": 3,
-  "unintended": 6,
+  "total": 6,
+  "intended": 1,
+  "unintended": 4,
   "regression": 0,
   "inconclusive": 0,
   "environmental": 1
@@ -1892,11 +1624,11 @@
   "desktop-1440",
   "mobile-390"
  ],
- "evidenceCount": 277,
+ "evidenceCount": 276,
  "browser": "local-chromium 159.0.8154.6",
  "diff": {
-  "visualRatio": 0.012008487654320988,
-  "domMoved": 28,
+  "visualRatio": 0.03537345679012346,
+  "domMoved": 59,
   "domOnlyProduction": 0,
   "domOnlyPreview": 0,
   "axNew": 0

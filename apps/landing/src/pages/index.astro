@@ -197,7 +197,6 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <canvas id="gl" aria-hidden="true"></canvas>
 
     <header class="site-head">
       <div class="wrap bar">
@@ -251,7 +250,7 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
               <li><span class="g t-ambient" aria-hidden="true">≈</span><span><b>{count('environmental_difference')} environmental</b> — a clock, masked as noise</span></li>
             </ul>
           </div>
-          <figure class="scan" data-scan data-crop={`0,0,${W},${H}`} data-crop-narrow={`150,60,1120,840`}>
+          <figure class="scan" data-scan data-crop={`0,0,${W},${H}`} data-crop-narrow={`104,60,1120,840`}>
             <div class="scan-head" aria-hidden="true">
               <span class="side prev"><i></i><b>Preview</b> {shas.preview}</span>
               <span class="x" data-scan-x>x —</span>
@@ -260,6 +259,7 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
             <div class="scan-frame" data-frame role="img" aria-label={`The production and preview captures of ${specimen.route} from pull request ${pr.number}, registered on top of each other. A scan line divides them: production on one side, the preview on the other, with the ${scene.length} differences Yomorai found lit where the line has passed — ${heroTags.map((t) => `${t.head}: ${t.text}`).join('; ')}.`}>
               <canvas class="l-prev" data-layer="preview"></canvas>
               <div class="l-regions" aria-hidden="true">
+                {heroTags.map((t) => t.from && Math.hypot(t.from.x - t.box.x, t.from.y - t.box.y) >= 4 && <i class={`rbox from t-${tone(t.classification)}`} data-rbox={t.id} data-box={[t.from.x, t.from.y, t.from.width, t.from.height].join(',')}></i>)}
                 {heroTags.map((t) => <i class={`rbox t-${tone(t.classification)}`} data-rbox={t.id} data-box={[t.box.x, t.box.y, t.box.width, t.box.height].join(',')}></i>)}
               </div>
               <div class="l-prod" data-prod><canvas data-layer="production"></canvas></div>
@@ -360,6 +360,7 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
             </div>
             <div class="capture-stage stage live" data-stage="capture">
               <Still name="cap-start" class="poster" alt="" />
+              <canvas id="gl" aria-hidden="true"></canvas>
               <svg class="leaders" aria-hidden="true"></svg>
               <div class="tags" aria-hidden="true"></div>
               <p class="stage-cap" aria-hidden="true"><span><b>{specimen.route}</b> · {specimen.viewport.name}</span><span data-stage-p>p 0.00</span></p>
@@ -451,7 +452,7 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
               <div class="slab-wrap">
                 <p class="cap label">Pinned in the capture · preview <span class="mono">{shas.preview}</span></p>
                 <div class="slab" data-slab>
-                  <img class="base" src={'/' + specimen.textures.preview} width={W} height={H} alt={`Preview capture of ${specimen.route}, darkened, with every difference lit`} loading="lazy" decoding="async" />
+                  <img class="base" src={'/' + specimen.textures.preview} width={W} height={H} alt={`Preview capture of ${specimen.route}, dimmed, with every difference lit`} loading="lazy" decoding="async" />
                   <img class="lit" src={'/' + scan.glow} width={W / 2} height={H / 2} alt="" loading="lazy" decoding="async" />
                   <img class="lit" src={'/' + scan.lit} width={W} height={H} alt="" loading="lazy" decoding="async" />
                   {scene.filter((d) => d.region).map((d) => <i class={`hl t-${tone(d.classification)}`} data-hl={d.id} style={box(d.region!)}></i>)}
@@ -535,7 +536,8 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
                 </div>
                 <article class="comment" aria-label="Review comment, rendered from the stored report">
                   <header><span><b>yomorai</b> commented</span><span>{when(review.generatedAt)}</span></header>
-                  <div class="body md" tabindex="0" role="region" aria-label="Comment body" set:html={commentHtml}></div>
+                  <div class="body md" id="comment-body" role="region" aria-label="Comment body" set:html={commentHtml}></div>
+                  <footer><button class="btn small ghost" type="button" aria-expanded="false" aria-controls="comment-body" data-comment-more>Show the whole comment</button></footer>
                 </article>
               </div>
             </div>
@@ -546,7 +548,7 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
                 {scene.filter((d) => d.region).map((d) => <i class={`hl t-${tone(d.classification)}`} data-hl={d.id} style={box(d.region!)}></i>)}
               </div>
               <div class="prov">
-                <p><b>Rendered from the stored report, not a screenshot.</b> Captured from a local review of the sample application (variant: {review.variant}). The sample storefront has no public repository, so the commit identifiers are the fixed ones the local review helper assigns. Model proposals were replayed from the repository's authored evaluation fixture; the deterministic gate made every decision.</p>
+                <p><b>Rendered from the stored report, not a screenshot.</b> Captured from a local review of the sample application (variant: {review.variant}). The sample storefront has no public repository, so each commit identifier is the content hash of that build. Model proposals were replayed from the repository's authored evaluation fixture; the deterministic gate made every decision.</p>
                 <dl>
                   <dt>review</dt><dd>{review.reviewId}</dd>
                   <dt>base</dt><dd>{pr.baseSha.slice(0, 12)}</dd>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button } from '../components/Button';
 import { FiltersDialog } from '../components/FiltersDialog';
+import { SlidersIcon } from '../components/Icons';
 import { ProductCard } from '../components/ProductCard';
 import type { Category, Product } from '../data/products';
 import { products } from '../data/products';
@@ -43,30 +44,37 @@ export function Products() {
 
   return (
     <>
-      <h1>Products</h1>
-      <div className="toolbar">
-        <div className="field">
-          <label className="field__label" htmlFor="sort">
-            Sort by
-          </label>
-          <select
-            id="sort"
-            className="field__input"
-            value={order}
-            onChange={(event) => setOrder(event.target.value as SortOrder)}
-          >
-            <option value="name">Name</option>
-            <option value="price-asc">Price low to high</option>
-            <option value="price-desc">Price high to low</option>
-          </select>
-        </div>
-        <Button variant="secondary" onClick={() => setFiltersOpen(true)}>
-          Open filters
-        </Button>
+      <div className="page-head">
+        <p className="eyebrow">The shop</p>
+        <h1>Products</h1>
+        <p className="lead">Eight things we use every day, from the first coffee to the last lamp switched off.</p>
       </div>
-      <p className="result-count" data-testid="result-count">
-        {visible.length} {visible.length === 1 ? 'product' : 'products'}
-      </p>
+      <div className="toolbar">
+        <p className="result-count" data-testid="result-count">
+          {visible.length} {visible.length === 1 ? 'product' : 'products'}
+        </p>
+        <div className="toolbar__controls">
+          <div className="field">
+            <label className="field__label" htmlFor="sort">
+              Sort by
+            </label>
+            <select
+              id="sort"
+              className="field__input"
+              value={order}
+              onChange={(event) => setOrder(event.target.value as SortOrder)}
+            >
+              <option value="name">Name</option>
+              <option value="price-asc">Price low to high</option>
+              <option value="price-desc">Price high to low</option>
+            </select>
+          </div>
+          <Button variant="secondary" onClick={() => setFiltersOpen(true)}>
+            <SlidersIcon />
+            Open filters
+          </Button>
+        </div>
+      </div>
       {recentName ? <p className="muted">Recently viewed: {recentName}</p> : null}
       <ul className="card-grid" data-testid="product-grid">
         {visible.map((product) => (

@@ -3,10 +3,10 @@
  * build-evidence.ts exported (screenshots, the diff mask, DOM snapshots and
  * findings) and writes:
  *
- *   public/evidence/derived/scan-lit.png   the diff mask, each pixel coloured by the
- *                                          classification of the finding whose region holds it
- *                                          (smallest region wins), dilated by 1px for display
- *   public/evidence/derived/scan-glow.png  the same, blurred at half size (the glow)
+ *   public/evidence/derived/scan-lit.png   each finding's region, outlined (1.5px) and tinted in the
+ *                                          colour of its classification; moved elements also get a
+ *                                          dashed outline where they were in production and an arrow
+ *   public/evidence/derived/scan-glow.png  the outlines, blurred at half size (a small, faint halo)
  *   src/data/scan.json                     the finding tags the hero and the capture scene print
  *
  * and records each derived file, with its SHA-256 and sources, in provenance.json.
@@ -47,30 +47,60 @@ const COLOUR: Record<Cls, [number, number, number]> = {
 const mask = PNG.sync.read(readFileSync(join(pub, specimen.textures.mask)));
 const W = mask.width, H = mask.height;
 
-// Every finding owns its preview region and, when it moved, its production box too.
-const owners = specimen.differences.flatMap((d) => [d.region, d.productionBox].filter(Boolean).map((b) => ({ d, b: b as Box, area: (b as Box).width * (b as Box).height })))
-  .sort((a, b) => a.area - b.area);
-const ownerAt = (x: number, y: number) => owners.find((o) => x >= o.b.x - 2 && x <= o.b.x + o.b.width + 2 && y >= o.b.y - 2 && y <= o.b.y + o.b.height + 2)?.d.classification ?? 'unintended_change';
-
-const on = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H && mask.data[(y * W + x) * 4 + 3]! > 0;
+// Each finding with a region is drawn as a precise mark, never as the changed pixels themselves (which
+// would print both captures' text on top of each other): a light tint over its preview region, a crisp
+// outline around it and, when the element moved, a thin dashed outline where it was in production with
+// a small arrow to where it is now. Larger regions first, so the smallest owns the pixels it shares.
+const TINT = 0.12;
 const lit = new PNG({ width: W, height: H });
-for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-  let hit = false;
-  for (let dy = -1; dy <= 1 && !hit; dy++) for (let dx = -1; dx <= 1 && !hit; dx++) hit = on(x + dx, y + dy);
-  if (!hit) continue;
-  const [r, g, b] = COLOUR[ownerAt(x, y)];
-  const o = (y * W + x) * 4;
-  lit.data[o] = r; lit.data[o + 1] = g; lit.data[o + 2] = b; lit.data[o + 3] = on(x, y) ? 255 : 150;
+const put = (x: number, y: number, c: [number, number, number], a: number) => {
+  x = Math.round(x); y = Math.round(y);
+  if (x < 0 || y < 0 || x >= W || y >= H || a <= 0) return;
+  const o = (y * W + x) * 4; const da = lit.data[o + 3]! / 255; const oa = a + da * (1 - a);
+  for (let k = 0; k < 3; k++) lit.data[o + k] = Math.round((c[k]! * a + lit.data[o + k]! * da * (1 - a)) / Math.max(oa, 1e-6));
+  lit.data[o + 3] = Math.round(oa * 255);
+};
+const marks = specimen.differences.filter((d) => d.region).map((d) => ({ d, r: d.region!, area: d.region!.width * d.region!.height })).sort((a, b) => b.area - a.area);
+const seen = new Set<string>();
+for (const { d, r } of marks) {
+  const key = [r.x, r.y, r.width, r.height].map(Math.round).join(',');
+  if (seen.has(key)) continue; seen.add(key);
+  const c = COLOUR[d.classification];
+  const x0 = Math.round(r.x), y0 = Math.round(r.y), x1 = Math.min(W, Math.round(r.x + r.width)), y1 = Math.min(H, Math.round(r.y + r.height));
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const e = Math.min(x - x0, x1 - 1 - x, y - y0, y1 - 1 - y);
+    // 1.5px outline: one full pixel, one half-covered pixel; the tint inside.
+    put(x, y, c, e < 1 ? 1 : e < 2 ? 0.5 : TINT);
+  }
+}
+// Where moved elements were in production: dashed 1px outline and an arrow to the new position.
+const movedSeen = new Set<string>();
+for (const { d, r } of marks) {
+  const f = d.productionBox; if (!f) continue;
+  if (Math.hypot(r.x - f.x, r.y - f.y) < 4) continue;
+  const key = [f.x, f.y, f.width, f.height].map(Math.round).join(',');
+  if (movedSeen.has(key)) continue; movedSeen.add(key);
+  const c = COLOUR[d.classification];
+  const x0 = Math.round(f.x), y0 = Math.round(f.y), x1 = Math.min(W - 1, Math.round(f.x + f.width) - 1), y1 = Math.min(H - 1, Math.round(f.y + f.height) - 1);
+  const dash = (i: number) => i % 9 < 5;
+  for (let x = x0; x <= x1; x++) { if (dash(x - x0)) { put(x, y0, c, 0.7); put(x, y1, c, 0.7); } }
+  for (let y = y0; y <= y1; y++) { if (dash(y - y0)) { put(x0, y, c, 0.7); put(x1, y, c, 0.7); } }
+  // Arrow from the production box's top edge to the preview's, a quarter of the way along.
+  const ax = f.x + Math.min(f.width, r.width) * 0.25, ay = f.y;
+  const bx = r.x + Math.min(f.width, r.width) * 0.25, by = r.y;
+  const len = Math.hypot(bx - ax, by - ay); const ux = (bx - ax) / len, uy = (by - ay) / len;
+  for (let t = 0; t <= len; t += 0.5) put(ax + ux * t, ay + uy * t, c, 0.9);
+  for (const s of [-1, 1]) for (let t = 0; t <= 6; t += 0.5) put(bx - ux * t + -uy * s * t * 0.6, by - uy * t + ux * s * t * 0.6, c, 0.9);
 }
 
-// Glow: half size, three box blurs (≈ gaussian), premultiplied so the colours do not darken at the edges.
+// Halo: the outlines only, at half size, a small blur at low strength (no bloom).
 const gw = W / 2, gh = H / 2;
 let acc = new Float32Array(gw * gh * 4);
 for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
   const o = (y * gw + x) * 4;
   for (let k = 0; k < 4; k++) {
     const sx = x * 2 + (k & 1), sy = y * 2 + (k >> 1);
-    const i = (sy * W + sx) * 4; const a = lit.data[i + 3]! / 255;
+    const i = (sy * W + sx) * 4; const a = lit.data[i + 3]! / 255 > 0.4 ? lit.data[i + 3]! / 255 : 0;
     acc[o] += lit.data[i]! * a / 4; acc[o + 1] += lit.data[i + 1]! * a / 4; acc[o + 2] += lit.data[i + 2]! * a / 4; acc[o + 3] += a / 4;
   }
 }
@@ -86,41 +116,35 @@ const blur = (src: Float32Array, r: number, horizontal: boolean) => {
   }
   return dst;
 };
-for (let i = 0; i < 3; i++) { acc = blur(acc, 6, true); acc = blur(acc, 6, false); }
+for (let i = 0; i < 2; i++) { acc = blur(acc, 2, true); acc = blur(acc, 2, false); }
 const glow = new PNG({ width: gw, height: gh });
 for (let i = 0; i < gw * gh; i++) {
   const a = acc[i * 4 + 3]!; const o = i * 4;
-  const boost = Math.min(1, a * 2.6);
   if (a <= 0.0005) continue;
   glow.data[o] = Math.min(255, acc[o]! / a); glow.data[o + 1] = Math.min(255, acc[o + 1]! / a); glow.data[o + 2] = Math.min(255, acc[o + 2]! / a);
-  glow.data[o + 3] = Math.round(255 * boost);
+  glow.data[o + 3] = Math.round(255 * Math.min(0.3, a * 0.6));
 }
 
 const write = (name: string, png: PNG) => { const b = PNG.sync.write(png); writeFileSync(join(outDir, name), b); return createHash('sha256').update(b).digest('hex'); };
 const litSha = write('scan-lit.png', lit);
 const glowSha = write('scan-glow.png', glow);
 
-// The hero's scanned side, composed once here instead of in the browser: the preview darkened and
-// desaturated, then the glow and the lit differences added with a screen blend.
+// The hero's scanned side, composed once here instead of in the browser: the preview, slightly dimmed and
+// desaturated so it reads as the scanned side of the line. The marks are drawn over it in HTML, crisp at any size.
 const prev = PNG.sync.read(readFileSync(join(pub, specimen.textures.preview)));
 const comp = new PNG({ width: W, height: H });
-const screen = (a: number, b: number) => 255 - ((255 - a) * (255 - b)) / 255;
 for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
   const o = (y * W + x) * 4;
   const r = prev.data[o]!, g = prev.data[o + 1]!, b = prev.data[o + 2]!;
   const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  let c = [r, g, b].map((v) => (l + (v - l) * 0.5) * 0.34);
-  const gi = ((y >> 1) * gw + (x >> 1)) * 4; const ga = (glow.data[gi + 3]! / 255) * 0.9;
-  c = c.map((v, k) => screen(v, glow.data[gi + k]! * ga));
-  const la = lit.data[o + 3]! / 255;
-  c = c.map((v, k) => screen(v, lit.data[o + k]! * la));
+  const c = [r, g, b].map((v) => Math.round((l + (v - l) * 0.85) * 0.8));
   comp.data[o] = c[0]!; comp.data[o + 1] = c[1]!; comp.data[o + 2] = c[2]!; comp.data[o + 3] = 255;
 }
 const compSha = write('scan-preview.png', comp);
 
 // ---- Tags: one per element that changed, printed from the findings.
 const GLYPH: Record<Cls, string> = { unintended_change: '▲', confirmed_regression: '■', intended_change: '●', environmental_difference: '≈', inconclusive: '◌' };
-const KIND: Record<string, string> = { layout_shift: 'layout shift', overlay: 'overlay', spacing_change: 'spacing', size_change: 'size', text_change: 'text', colour_change: 'colour' };
+const KIND: Record<string, string> = { pixel_change: 'pixels', layout_shift: 'layout shift', overlay: 'overlay', spacing_change: 'spacing', size_change: 'size', text_change: 'text', colour_change: 'colour' };
 const quoted = (s: string) => /"([^"]+)"/.exec(s)?.[1] ?? null;
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
 const intersects = (a: Box, b: number[]) => a.x < b[0]! + b[2]! && a.x + a.width > b[0]! && a.y < b[1]! + b[3]! && a.y + a.height > b[1]!;
@@ -133,7 +157,12 @@ function text(d: Diff): string {
     }
     case 'spacing_change': { const m = /(padding|margin)-\w+ ([\d.]+px) → ([\d.]+px)/.exec(d.summary); const el = /<(\w+)>/.exec(d.summary)?.[1]; return m ? `${el ? `<${el}>` : `“${name}”`} ${m[1]} ${m[2]} → ${m[3]}` : clip(d.summary, 48); }
     case 'text_change': { const m = /from "([^"]+)" to "([^"]+)"/.exec(d.summary); return m ? `clock ${m[1]} → ${m[2]}` : clip(d.summary, 48); }
-    default: { const s = d.summary.replace(/^region /, '').replace(/"([^"]+)"/, '“$1”'); return clip(s.startsWith('<div>') && d.selector?.includes('footer') ? '<footer> ' + s : s, 48); }
+    case 'pixel_change': { const m = /\((\d+)×(\d+)\)/.exec(d.summary); return m ? `${m[1]}×${m[2]} px changed, no DOM change` : clip(d.summary, 48); }
+    default: {
+      // The headline of the summary only; the other kinds of the same element are listed on the finding itself.
+      const s = d.summary.replace(/;\s*also .*$/, '').replace(/^region /, '').replace(/"([^"]+)"/, '“$1”');
+      return clip(s.startsWith('<div>') && d.selector?.includes('footer') ? '<footer> ' + s : s, 48);
+    }
   }
 }
 // One tag per changed element: the most telling finding of each.
@@ -153,15 +182,15 @@ const tags = [...groups.values()].map((list) => {
 writeFileSync(join(dataDir, 'scan.json'), JSON.stringify({ lit: 'evidence/derived/scan-lit.png', glow: 'evidence/derived/scan-glow.png', scanned: 'evidence/derived/scan-preview.png', glowScale: 2, tags }, null, 1));
 
 // ---- Provenance.
-const from = [evId(specimen.textures.mask)];
+const from = [evId(specimen.textures.mask), evId('evidence/production-dom.json'), evId('evidence/preview-dom.json')];
 const derived = provenance.derived.filter((d) => !d.file.startsWith('evidence/derived/'));
 derived.push(
-  { file: 'evidence/derived/scan-lit.png', sha256: litSha, from, note: 'diff mask, coloured by the classification of the finding whose region holds each pixel, dilated by 1px for display' },
-  { file: 'evidence/derived/scan-glow.png', sha256: glowSha, from, note: 'scan-lit.png at half size, blurred: the glow drawn around differences' },
-  { file: 'evidence/derived/scan-preview.png', sha256: compSha, from: [evId(specimen.textures.preview), ...from], note: 'the preview screenshot darkened and desaturated, with scan-glow.png and scan-lit.png screen-blended over it: the scanned side of the hero' },
+  { file: 'evidence/derived/scan-lit.png', sha256: litSha, from, note: 'each finding region outlined and tinted in the colour of its classification; moved elements also outlined (dashed) where they were in production' },
+  { file: 'evidence/derived/scan-glow.png', sha256: glowSha, from, note: 'the outlines of scan-lit.png at half size, blurred: a faint halo' },
+  { file: 'evidence/derived/scan-preview.png', sha256: compSha, from: [evId(specimen.textures.preview)], note: 'the preview screenshot, slightly dimmed and desaturated: the scanned side of the hero' },
 );
 provenance.derived = derived;
-const note = 'Files under evidence/derived/ are display derivatives of the exported evidence made by apps/landing/scripts/derive.ts (colour, dilation, blur); each lists its sources.';
+const note = 'Files under evidence/derived/ are display derivatives of the exported evidence made by apps/landing/scripts/derive.ts (outlines, tint, blur); each lists its sources.';
 if (!provenance.notes.includes(note)) provenance.notes.push(note);
 for (const p of [join(dataDir, 'provenance.json'), join(pub, 'evidence', 'provenance.json')]) writeFileSync(p, JSON.stringify(provenance, null, 1));
 console.warn('derived', 'scan-lit.png', 'scan-glow.png', tags.length, 'tags:', tags.map((t) => `${t.id} ${t.text}`).join(' | '));

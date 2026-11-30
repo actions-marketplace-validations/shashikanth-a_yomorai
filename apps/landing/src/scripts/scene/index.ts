@@ -78,7 +78,7 @@ export async function start(): Promise<void> {
   const capture = new Capture();
   const boundary = new Boundary();
   const postC = new Post(), postB = new Post();
-  postB.strength = 0.8;
+  postB.strength = 0.3;
 
   const capEl = $('[data-stage="capture"]'), boundaryEl = $('[data-stage="boundary"]');
   const visible = new Set<Element>();
@@ -104,9 +104,11 @@ export async function start(): Promise<void> {
   add('layer', `Production · ${counts.shas.production}`, null, '#9AA5AF', 10, (o) => capture.anchor('P', 0, 0, 0, o), () => st().prodIn * (1 - st().prodOut), 'l');
   add('layer', `Preview · ${counts.shas.preview}`, null, '#E6ECF0', 11, (o) => capture.anchor('Q', 0, 1440, 900, o), () => st().prodIn * (1 - st().prodOut) * (narrowMQ.matches ? 0 : 1));
   for (const n of axLabels) add('node', `${n.role} · ${n.name}`, null, '#F5D98B', 40, (o) => capture.anchor('Q', 2, n.b[0]! + n.b[2]! / 2, n.b[1]! + n.b[3]! / 2, o), () => st().axTags * (narrowMQ.matches ? 0 : 1));
+  let unintended = 0;
   scan.tags.forEach((t, i) => {
     const moved = t.classification !== 'environmental_difference';
-    const prio = t.classification === 'unintended_change' ? 0 : 5;
+    // On phones only the first two unintended findings get a tag; the rail lists every one.
+    const prio = t.classification === 'unintended_change' ? (unintended++ < 2 ? 0 : 1) : 5;
     add('', `${t.glyph} ${t.head}`, t.text, TONE[t.classification]!, prio + i * 0.1, (o) => {
       const s = st(); const layer = s.sep > 0.05 ? 1 : 0;
       return capture.anchor('Q', layer, t.box.x + Math.min(t.box.width, 60) / 2, t.box.y, o, moved ? s.payoff * 1.1 : 0);
@@ -151,46 +153,54 @@ export async function start(): Promise<void> {
   addEventListener('scroll', () => { walkFromScroll(); kick(); }, { passive: true });
 
   // ---- Render loop: runs only while a stage is on screen, the tab is visible and something changes.
-  const resize = () => {
-    const w = innerWidth, h = innerHeight;
-    if (w === size.w && h === size.h) return;
-    size = { w, h }; renderer.setSize(w, h, true);
-    measureTags(); measureB();
+  // The canvas lives inside the stage it is drawing (absolutely positioned, clipped by the stage's
+  // overflow), so it scrolls and releases with that stage and can never cover another chapter.
+  // It moves to the other stage only when that one comes on screen.
+  const resize = (w: number, h: number) => {
+    if (w === size.w && h === size.h) return false;
+    size = { w, h }; renderer.setSize(w, h, false);
+    return true;
   };
-  addEventListener('resize', () => { resize(); kick(); });
-  resize();
-  const rectOf = (el: HTMLElement | null) => {
-    if (!el || !visible.has(el)) return null;
+  addEventListener('resize', () => { measureTags(); measureB(); kick(); });
+  const onScreen = (el: HTMLElement | null) => {
+    if (!el || !visible.has(el)) return 0;
     const r = el.getBoundingClientRect();
-    if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > size.h) return null;
-    return r;
+    if (r.width < 2 || r.height < 2) return 0;
+    return Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
   };
   const frame = (now: number, force = false) => {
     raf = 0;
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     u += (uTo - u) * (1 - Math.exp(-dt * 5));
     const p = trigger ? proxy.p : 0;
-    const rc = rectOf(capEl), rb = rectOf(boundaryEl);
-    const needC = rc && (force || Math.abs(p - lastP) > 1e-5 || capture.hot !== null);
-    const needB = rb && (force || Math.abs(u - lastU) > 1e-4);
-    if (!needC && !needB) return;
+    const vc = onScreen(capEl), vb = onScreen(boundaryEl);
+    const owner = vc <= 0 && vb <= 0 ? null : vc >= vb ? capEl : boundaryEl;
+    if (owner && canvas.parentElement !== owner) {
+      owner.insertBefore(canvas, owner.querySelector('.leaders'));
+      lastP = lastU = -1; force = true;
+    }
+    if (!owner) return;
+    if (resize(owner.clientWidth, owner.clientHeight)) force = true;
+    const vp = { x: 0, y: 0, w: size.w, h: size.h };
+    const isC = owner === capEl;
+    const need = force || (isC ? Math.abs(p - lastP) > 1e-5 || capture.hot !== null : Math.abs(u - lastU) > 1e-4);
+    if (!need) return;
     renderer.setScissorTest(false); renderer.setRenderTarget(null); renderer.setClearColor(0x000000, 0); renderer.clear();
-    if (rc) {
+    if (isC) {
       lastP = p;
-      postC.setSize(Math.round(rc.width * dpr), Math.round(rc.height * dpr));
-      capture.setViewportHeight(rc.height * dpr);
-      capture.apply(p, rc.width / rc.height, narrowMQ.matches);
-      postC.render(renderer, capture.scene, capture.camera, { x: rc.left, y: size.h - rc.bottom, w: rc.width, h: rc.height }, p * 7.13);
-      placeTags(tags, capture.camera, rc.width, rc.height, leaders);
+      postC.setSize(Math.round(vp.w * dpr), Math.round(vp.h * dpr));
+      capture.setViewportHeight(vp.h * dpr);
+      capture.apply(p, vp.w / vp.h, narrowMQ.matches);
+      postC.render(renderer, capture.scene, capture.camera, vp, p * 7.13);
+      placeTags(tags, capture.camera, vp.w, vp.h, leaders);
       rail?.(p);
       if (pLabel) pLabel.textContent = `p ${p.toFixed(2)}`;
-    }
-    if (rb) {
+    } else {
       lastU = u;
-      boundary.set(u); boundary.frame(rb.width / rb.height);
-      postB.setSize(Math.round(rb.width * dpr), Math.round(rb.height * dpr));
-      postB.render(renderer, boundary.scene, boundary.camera, { x: rb.left, y: size.h - rb.bottom, w: rb.width, h: rb.height }, u);
-      placeTags(bTags, boundary.camera, rb.width, rb.height, null);
+      boundary.set(u); boundary.frame(vp.w / vp.h);
+      postB.setSize(Math.round(vp.w * dpr), Math.round(vp.h * dpr));
+      postB.render(renderer, boundary.scene, boundary.camera, vp, u);
+      placeTags(bTags, boundary.camera, vp.w, vp.h, null);
       const step = Math.min(5, Math.floor(u + 0.02));
       if (step !== lastStep && userHold < 0) { lastStep = step; document.dispatchEvent(new CustomEvent('yo:step-scroll', { detail: { i: step } })); }
     }

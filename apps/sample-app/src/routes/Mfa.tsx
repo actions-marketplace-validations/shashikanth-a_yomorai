@@ -23,9 +23,10 @@ export function Mfa() {
   }
 
   return (
-    <>
+    <div className="narrow panel">
+      <p className="eyebrow">Security</p>
       <h1>Two-step verification</h1>
-      <p className="lead">Enter the 6-digit code from your authenticator app.</p>
+      <p className="muted">Enter the 6-digit code from your authenticator app.</p>
       {state === 'verified' ? (
         <p className="status" role="status" id="mfa-ok">
           Verified
@@ -56,6 +57,6 @@ export function Mfa() {
           </div>
         </form>
       )}
-    </>
+    </div>
   );
 }

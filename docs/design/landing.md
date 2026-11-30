@@ -301,3 +301,25 @@ Depth cues are transform/opacity only and run on scroll timelines on the composi
 ### R2.5 Stills
 
 `scripts/render-stills.ts` renders the capture at the start, at each rail step's moment and at the end, plus the boundary, from the live scene on the real GPU. They are the first frame of the stage and the whole of the reduced-motion, no-WebGL and Save-Data path.
+
+## Revision 3 — precise marks, one canvas per stage
+
+Owner review of revision 2 found two problems. Everything below supersedes R2.1 and R2.2 where they disagree.
+
+### R3.1 The shared canvas lives inside its stage
+
+Defect: after scrolling past the capture chapter, the 3D capture stage stayed on screen and covered the next chapter (Compare). Cause: the one WebGL canvas was `position: fixed` over the whole viewport and the render loop only redrew when the timeline value `p` changed. Once `p` reached 1 at the end of the pinned range it stopped changing, so the last frame stayed on the fixed canvas at its old screen position while the stage itself scrolled away; nothing cleared it when the stage left the viewport either.
+
+Rule now: the canvas is a child of the stage it is drawing (`position: absolute; inset: 0`, clipped by the stage's `overflow: hidden`, sized to the stage), so it pins, releases and scrolls with that stage on the compositor and cannot paint outside it. When the other stage comes on screen the canvas moves into that stage and redraws there; only one stage is ever on screen at a time. Verified with real wheel input, top to bottom and back, at 1840×1150, 1440×900 and 1280×720, and guarded by `[LAND-005] no 3D stage overlaps another chapter while scrolling`.
+
+Related: the review comment in Report was a 640 px scroll box with `overscroll-behavior: contain`, which trapped the wheel mid-page. It is now a clipped preview with a "Show the whole comment" button.
+
+### R3.2 Differences are marked, not lit
+
+The neon treatment (wide bloom, blurred glow bands, the diff mask screen-blended over a darkened page, film grain) read as noisy and doubled the text inside changed regions, because the diff mask contains both captures' glyphs. Rules now:
+
+- A difference is a crisp 1.5 px outline in its classification colour around its region, with a solid tint at about 12% inside; the page underneath stays legible. A moved element also gets a thin dashed outline where it was in production and a small arrow to where it is now. Never the changed pixels themselves.
+- Labels are clean chips (solid dark fill, 1 px border, mono type). At most a very small, faint halo around lines (half-resolution, one short blur pass, strength 0.22 in the capture scene); no wide bloom, no glow trails; threads are thin and translucent.
+- No film grain on the page or in the 3D composite.
+- Hero: the scanned side is the preview slightly dimmed (`derive.ts` → `scan-preview.png`); region outlines are HTML, snapped to device pixels. Compare: the lens shows each 8 px cell above tolerance as a light tint and each connected region as an outline over the preview, not the raw heat pixels. Classify and Report: the preview, dimmed, with `scan-lit.png` (outline + tint) over it.
+- The dark stage, floor, contact shadow and depth stay.

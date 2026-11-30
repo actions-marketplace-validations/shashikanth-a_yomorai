@@ -9,7 +9,8 @@ export function CaptchaLogin() {
   const [password, setPassword] = useState('');
 
   return (
-    <>
+    <div className="narrow panel">
+      <p className="eyebrow">Your account</p>
       <h1>Sign in with verification</h1>
       <form className="form" onSubmit={(event) => event.preventDefault()}>
         <Field
@@ -40,6 +41,6 @@ export function CaptchaLogin() {
         </div>
         <p className="muted">Sign-in stays unavailable until the challenge above is completed.</p>
       </form>
-    </>
+    </div>
   );
 }
