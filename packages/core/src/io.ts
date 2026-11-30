@@ -1,0 +1,321 @@
+/**
+ * The engine's I/O ports. Every host (Cloudflare Worker, CLI, tests) supplies
+ * implementations; nothing in the engine imports a platform (DEPLOYOPS-003).
+ */
+import type {
+  AuditInput, AuditRecord, AxeResult, AxTree, ChangedFile, Deployment, DomSnapshot, Environment, EvidenceGap, EvidenceItem, EvidenceKind,
+  Finding, FocusOrder, IntentRecord, PerfMeasurement, Permission, PullRequestInfo, RepoConfig, ResourceTiming, Review, ReviewReport,
+  RuntimeEvent, Scenario, StepOutcomes, TestCandidate, UsageEvent, ViewportProfile,
+} from '@yomorai/schemas';
+import type { Span } from '@yomorai/telemetry';
+import type { StageResultStore } from './stage-runner.ts';
+
+/* ------------------------------------------------------------------ storage */
+
+/**
+ * Content-addressed, write-once object storage (STORE-002, STORE-003).
+ * The key is the SHA-256 of the bytes. `put` verifies that, never overwrites,
+ * and reports whether the object was new.
+ */
+export interface BlobStore {
+  put(sha256: string, bytes: Uint8Array, contentType: string): Promise<{ created: boolean }>;
+  /** Returns the bytes exactly as stored, or null. Does not verify; use readVerified for that. */
+  get(sha256: string): Promise<Uint8Array | null>;
+  has(sha256: string): Promise<boolean>;
+  delete(sha256: string): Promise<void>;
+}
+
+export interface Page<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+export interface UsageSummary {
+  repository: string;
+  month: string;
+  totalUsd: number;
+  byMeter: { meter: string; subject: string; quantity: number; costUsd: number }[];
+  byReview: { reviewId: string; costUsd: number }[];
+}
+
+export interface StoredAuthProfile {
+  repository: string;
+  environment: Environment;
+  profileId: string;
+  /** JSON of an EncryptedBlob (packages/security). Never plaintext. */
+  encrypted: string;
+  keyVersion: string;
+  updatedAt: string;
+}
+
+export interface ApiTokenRecord {
+  id: string;
+  repository: string;
+  name: string;
+  tokenHash: string;
+  scopes: string[];
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+
+/** Structured metadata (STORE-001). One implementation over SQLite serves D1 and local files. */
+export interface MetadataStore extends StageResultStore {
+  /** Apply pending migrations; returns the schema version reached. */
+  migrate(): Promise<number>;
+  /** Current and expected schema versions (DEPLOYOPS-005). */
+  schemaStatus(): Promise<{ current: number; expected: number; upToDate: boolean }>;
+
+  saveReview(review: Review): Promise<void>;
+  getReview(reviewId: string): Promise<Review | null>;
+  listReviews(filter: { repository: string; prNumber?: number; limit?: number; cursor?: string | null }): Promise<Page<Review>>;
+
+  /** Write-once per id (STORE-003): a second put with the same id and different content rejects. */
+  putEvidence(item: EvidenceItem): Promise<void>;
+  getEvidence(evidenceId: string): Promise<EvidenceItem | null>;
+  listEvidence(reviewId: string, filter?: { kind?: EvidenceKind; scenarioId?: string; environment?: Environment }): Promise<EvidenceItem[]>;
+  /** Evidence whose retention has passed (STORE-004). */
+  listExpiredEvidence(nowIso: string, limit: number): Promise<EvidenceItem[]>;
+  /** Mark evidence as expired after its blob was deleted; the row stays so findings can show `evidence_expired`. */
+  markEvidenceExpired(evidenceId: string, atIso: string): Promise<void>;
+  /** True if any unexpired evidence row still references this blob. */
+  blobReferenced(sha256: string): Promise<boolean>;
+
+  saveDeployments(reviewId: string, deployments: Deployment[]): Promise<void>;
+  saveIntent(reviewId: string, intent: IntentRecord): Promise<void>;
+  saveScenarios(reviewId: string, scenarios: Scenario[]): Promise<void>;
+  saveGaps(reviewId: string, gaps: EvidenceGap[]): Promise<void>;
+  saveFindings(reviewId: string, findings: Finding[]): Promise<void>;
+  listFindings(reviewId: string): Promise<Finding[]>;
+  saveReport(report: ReviewReport): Promise<void>;
+  getReport(reviewId: string): Promise<ReviewReport | null>;
+
+  saveTestCandidates(candidates: TestCandidate[]): Promise<void>;
+  getTestCandidate(id: string): Promise<TestCandidate | null>;
+  listTestCandidates(filter: { reviewId?: string; repository?: string }): Promise<TestCandidate[]>;
+  updateTestCandidate(id: string, patch: Pick<TestCandidate, 'state' | 'decidedBy' | 'decidedAt'>): Promise<void>;
+
+  appendUsage(events: UsageEvent[], repository: string): Promise<void>;
+  usageSummary(repository: string, month: string): Promise<UsageSummary>;
+
+  /** AUDIT-003: append-only, hash-chained. Assigns seq, prevHash and hash. */
+  appendAudit(record: AuditInput): Promise<AuditRecord>;
+  listAudit(filter: { repository?: string; limit?: number; beforeSeq?: number }): Promise<AuditRecord[]>;
+  /** Verify the whole chain; reports the first break. */
+  verifyAudit(): Promise<{ ok: true; records: number } | { ok: false; brokenAtSeq: number; reason: string }>;
+
+  saveConfig(repository: string, version: string, config: RepoConfig, author: string): Promise<void>;
+  getConfig(repository: string, version?: string): Promise<{ version: string; config: RepoConfig; author: string; savedAt: string } | null>;
+
+  putAuthProfile(profile: StoredAuthProfile): Promise<void>;
+  getAuthProfile(repository: string, environment: Environment, profileId: string): Promise<StoredAuthProfile | null>;
+  listAuthProfiles(repository: string): Promise<Omit<StoredAuthProfile, 'encrypted'>[]>;
+
+  putApiToken(token: ApiTokenRecord): Promise<void>;
+  findApiToken(tokenHash: string): Promise<ApiTokenRecord | null>;
+  listApiTokens(repository: string): Promise<ApiTokenRecord[]>;
+  revokeApiToken(id: string, atIso: string): Promise<void>;
+  touchApiToken(id: string, atIso: string): Promise<void>;
+
+  /** Opaque host state (coordinator and ledger snapshots for hosts without their own durable storage). */
+  getState(key: string): Promise<string | null>;
+  putState(key: string, value: string): Promise<void>;
+}
+
+/** Secrets the deployment holds. Values are never logged, stored in evidence, or sent to a model. */
+export interface SecretStore {
+  get(name: string): Promise<string | null>;
+}
+
+/* ------------------------------------------------------------------- GitHub */
+
+export interface CheckRunInput {
+  repository: string;
+  headSha: string;
+  name: string;
+  status: 'queued' | 'in_progress' | 'completed';
+  conclusion?: 'success' | 'failure' | 'neutral' | 'cancelled' | 'action_required';
+  title: string;
+  summary: string;
+  text?: string;
+  detailsUrl?: string;
+  /** Buttons shown on the check (max 3). `identifier` comes back in the check_run.requested_action webhook. */
+  actions?: { label: string; description: string; identifier: string }[];
+  /** Stable id so that updates address the same check run. */
+  externalId: string;
+}
+
+export interface GitHubDeploymentInfo {
+  id: number;
+  sha: string;
+  environment: string;
+  createdAt: string;
+  statuses: { state: string; environmentUrl: string | null; createdAt: string }[];
+}
+
+export interface PrComment {
+  id: number;
+  author: string;
+  authorIsBot: boolean;
+  body: string;
+  createdAt: string;
+}
+
+/** GitHub as the engine needs it (GH-001..004). Implemented over the REST API with an installation token. */
+export interface GitHubPort {
+  getPullRequest(repository: string, prNumber: number): Promise<PullRequestInfo & { updatedAtMs: number; open: boolean }>;
+  listChangedFiles(repository: string, prNumber: number): Promise<ChangedFile[]>;
+  /** The user's live permission on the repository (AUTHZ-004). */
+  getPermission(repository: string, user: string): Promise<Permission>;
+  getRepository(repository: string): Promise<{ defaultBranch: string; isOrgRepo: boolean; private: boolean }>;
+  /** File content at a ref, or null when it does not exist. */
+  getFile(repository: string, path: string, ref: string): Promise<string | null>;
+  /** All file paths at a ref (recursive tree). */
+  listFiles(repository: string, ref: string): Promise<string[]>;
+  listDeployments(repository: string, sha: string): Promise<GitHubDeploymentInfo[]>;
+  listComments(repository: string, prNumber: number): Promise<PrComment[]>;
+  /** Create the check run, or update the existing one with the same externalId on that SHA. Returns its id. */
+  upsertCheckRun(input: CheckRunInput): Promise<number>;
+  /** Create or edit the single comment carrying this hidden marker (GH-002). Returns its id. */
+  upsertComment(repository: string, prNumber: number, marker: string, body: string): Promise<number>;
+  /** Open a pull request that adds files on a new branch. Never touches an existing branch (TESTGEN-004). */
+  openPullRequestWithFiles(input: { repository: string; baseBranch: string; newBranch: string; title: string; body: string; files: { path: string; content: string }[] }): Promise<{ number: number; url: string }>;
+}
+
+/* -------------------------------------------------------------- deployments */
+
+export interface DiscoveryContext {
+  repository: string;
+  prNumber: number;
+  headSha: string;
+  baseSha: string;
+  environment: Environment;
+  config: RepoConfig['environments'][Environment];
+  github: GitHubPort;
+  secrets: SecretStore;
+  fetch: typeof fetch;
+}
+
+export interface DeploymentCandidate {
+  url: string;
+  provider: string;
+  deploymentId: string;
+  /** The commit the provider says this deployment was built from; null if it does not say. */
+  sha: string | null;
+  /** Where the URL came from, for provenance (DEPLOY-003). */
+  source: string;
+  ready: boolean;
+}
+
+/** One way of finding deployments (DEPLOY-001). */
+export interface DeploymentProvider {
+  readonly type: string;
+  discover(ctx: DiscoveryContext, source: RepoConfig['environments'][Environment]['discovery'][number]): Promise<DeploymentCandidate[]>;
+}
+
+/* ------------------------------------------------------------------ browser */
+
+export interface CapturedCheckpoint {
+  name: string;
+  /** Index of the step after which the capture was taken. */
+  afterStep: number;
+  screenshot: Uint8Array | null;
+  screenshotNote?: string;
+  dom: DomSnapshot | null;
+  axTree: AxTree | null;
+  focusOrder: FocusOrder | null;
+  axe: AxeResult | null;
+  /** Kinds that could not be captured, with the reason (BROWSER-004). */
+  missing: { kind: EvidenceKind; reason: string }[];
+}
+
+export interface ExecutionResult {
+  executionId: string;
+  environment: Environment;
+  scenarioId: string;
+  browserProvider: string;
+  browserVersion: string;
+  startedAt: string;
+  endedAt: string;
+  steps: StepOutcomes;
+  checkpoints: CapturedCheckpoint[];
+  runtime: RuntimeEvent[];
+  resources: ResourceTiming;
+  /** Requests stopped by the production guard, navigation allowlist or WebSocket guard. */
+  blocked: RuntimeEvent[];
+  /** Index of the first step that tried to send a guarded request, if any (SCEN-008). */
+  firstGuardedStep: number | null;
+  authChallenge: 'captcha' | 'mfa' | null;
+  browserSeconds: number;
+}
+
+export interface ExecutionRequest {
+  executionId: string;
+  environment: Environment;
+  baseUrl: string;
+  scenario: Scenario;
+  viewport: ViewportProfile;
+  viewportName: string;
+  allowedOrigins: string[];
+  safeRequests: RepoConfig['environments'][Environment]['safeRequests'];
+  analysis: RepoConfig['analysis'];
+  /** Steps are executed up to, not including, this index (SCEN-008). */
+  stopBefore: number | null;
+  /** Decrypted state for this execution only; applied to declared origins only (AUTH-006). */
+  auth: { origins: string[]; storageState: unknown } | null;
+  /** Dry run: mutating requests are reported and blocked in every environment, to learn `firstGuardedStep`. */
+  probeGuardedRequests?: boolean;
+  signal?: AbortSignal;
+  span?: Span;
+}
+
+/** A source of isolated browser contexts (BROWSER-001, BROWSER-006). */
+export interface BrowserProvider {
+  readonly name: string;
+  /** Run one scenario in a fresh context that is destroyed afterwards, whatever happens. */
+  execute(request: ExecutionRequest): Promise<ExecutionResult>;
+  close(): Promise<void>;
+}
+
+/** Lighthouse runner (PERF-001, PERF-005). Separate from the scenario browser. */
+export interface PerformanceProvider {
+  readonly name: string;
+  measure(input: { url: string; formFactor: 'desktop' | 'mobile'; runs: number; interaction?: Scenario['steps']; signal?: AbortSignal }): Promise<PerfMeasurement>;
+}
+
+/* ------------------------------------------------------------------- models */
+
+export type ModelContent = { type: 'text'; text: string } | { type: 'image'; mediaType: 'image/png' | 'image/jpeg'; data: Uint8Array };
+
+export interface ModelRequest {
+  system: string;
+  messages: { role: 'user' | 'assistant'; content: ModelContent[] }[];
+  /** Ask for a JSON object. The adapter uses the provider's JSON mode where it exists. */
+  json: boolean;
+  maxOutputTokens: number;
+  temperature?: number;
+  signal?: AbortSignal;
+}
+
+export interface ModelResponse {
+  text: string;
+  model: string;
+  usage: { inputTokens: number; outputTokens: number };
+}
+
+export interface ModelCapabilities {
+  reachable: boolean;
+  modelFound: boolean;
+  imageInput: boolean;
+  jsonOutput: boolean;
+  detail: string;
+}
+
+/** One configured model (MODEL-001). */
+export interface ModelProvider {
+  readonly provider: string;
+  readonly model: string;
+  complete(request: ModelRequest): Promise<ModelResponse>;
+  /** MODEL-002: verify the model exists and supports what its role needs. */
+  probe(): Promise<ModelCapabilities>;
+}
