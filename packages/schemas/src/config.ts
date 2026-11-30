@@ -103,6 +103,11 @@ export const AuthProfile = z.strictObject({
   login: LoginFlow.optional(),
   /** Minutes to wait for a human before failing (AUTH-002). */
   humanTimeoutMinutes: z.number().int().min(1).max(1440).default(30),
+  /**
+   * The profile that plays the same role in the other environment. A scenario
+   * naming either profile then runs signed in on both sides and is compared.
+   */
+  counterpart: Id.optional(),
 });
 export type AuthProfile = z.infer<typeof AuthProfile>;
 
@@ -226,6 +231,12 @@ export const RepoConfig = z.strictObject({
       issue(['authProfiles', name, 'readOnly'], 'production authentication profiles must declare readOnly: true');
     }
     if (p.mode === 'authenticated' && !p.login) issue(['authProfiles', name, 'login'], 'authenticated profiles need a login flow');
+    if (p.counterpart !== undefined) {
+      const other = cfg.authProfiles[p.counterpart];
+      if (!other) issue(['authProfiles', name, 'counterpart'], 'unknown authentication profile "' + p.counterpart + '"');
+      else if (other.environment === p.environment) issue(['authProfiles', name, 'counterpart'], 'the counterpart must be a profile for the other environment');
+      else if (other.counterpart !== undefined && other.counterpart !== name) issue(['authProfiles', name, 'counterpart'], 'profile "' + p.counterpart + '" names a different counterpart');
+    }
     const allowed = new Set(cfg.environments[p.environment].origins);
     p.origins.forEach((o, i) => allowed.has(o) || issue(['authProfiles', name, 'origins', i], `origin ${o} is not in the ${p.environment} allowlist`));
   }

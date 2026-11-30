@@ -134,6 +134,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'authProfiles.<name>.login.path': 'Path of the sign-in page.',
   'authProfiles.<name>.login.steps': 'Steps that sign in. `{{credentials.<key>}}` in the `text` of a `type` step is replaced by the stored credential of that name.',
   'authProfiles.<name>.login.success': 'Selector that exists only when signed in.',
+  'authProfiles.<name>.counterpart': 'The profile for the other environment that plays the same role. A scenario naming either profile then signs in on both sides and is compared; without one, a signed-in scenario runs in one environment only.',
   'authProfiles.<name>.humanTimeoutMinutes': 'How long a `human_assisted` login waits for a person before the review fails with `human_auth_timeout`.',
 
   analysis: 'Thresholds and exclusions of the deterministic analyses.',

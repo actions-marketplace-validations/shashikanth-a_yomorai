@@ -10,7 +10,7 @@ import {
 } from '@yomorai/core';
 import { discoverDeployment } from '@yomorai/deployments';
 import { analyzePullRequest, matchRoutePath, routesFromSitemap } from '@yomorai/intent';
-import { applyGuardedStep, deriveFromPage, equivalence, planScenarios, prioritise, runnableIn, viewportProfiles, type KnownRoute } from '@yomorai/scenarios';
+import { applyGuardedStep, deriveFromPage, equivalence, planScenarios, prioritise, profileFor, runnableIn, viewportProfiles, type KnownRoute } from '@yomorai/scenarios';
 import {
   AxeResult, AxTree, DomSnapshot, FocusOrder, RuntimeEvents, StepOutcomes, YomoraiError, type ClassificationProposal, type Deployment,
   type Environment, type EvidenceGap, type EvidenceKind, type Finding, type IntentRecord, type Observation, type PerfComparison,
@@ -185,7 +185,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
     const deployment = d[environment];
     const env = config.environments[environment];
     const executionId = deps.ids.next('ex');
-    const auth = scenario.authProfile && deps.auth ? await deps.auth.stateFor({ reviewId, repository: target.repository, environment, profileId: scenario.authProfile, baseUrl: deployment.url, executionId }) : null;
+    const profileId = profileFor(scenario, environment, config);
+    const auth = profileId && deps.auth ? await deps.auth.stateFor({ reviewId, repository: target.repository, environment, profileId, baseUrl: deployment.url, executionId }) : null;
     const span = opts.span?.child('browser: ' + scenario.name + ' (' + environment + ')', { type: 'tool', input: { scenario: scenario.id, viewport: scenario.viewport, environment, pass: opts.pass } });
     const estimate = costOf(prices, 'browser_seconds', deps.browser.name, EXECUTION_BUDGET_SECONDS);
     try {

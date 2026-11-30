@@ -227,11 +227,25 @@ export function runnableIn(scenario: Scenario, environment: Environment, config:
   const missing = scenario.requires.filter((seed) => !config.environments[environment].seedSets.includes(seed));
   if (missing.length) return { run: false, status: 'precondition_unavailable', reason: environment + ' does not provide seed set ' + missing.join(', ') };
   if (scenario.authProfile) {
-    const profile = config.authProfiles[scenario.authProfile];
     if (review.isFork && !config.trust.forks.allowAuthenticatedProfiles) return { run: false, status: 'not_authorized', reason: 'authenticated profiles are not used for pull requests from forks' };
-    if (profile && profile.environment !== environment) return { run: false, status: 'precondition_unavailable', reason: 'authentication profile ' + scenario.authProfile + ' is for ' + profile.environment };
+    if (profileFor(scenario, environment, config) === null) return { run: false, status: 'precondition_unavailable', reason: 'authentication profile ' + scenario.authProfile + ' has no counterpart for ' + environment };
   }
   return { run: true };
+}
+
+/**
+ * The profile a scenario signs in with in one environment: the named profile
+ * when it belongs to that environment, otherwise its declared counterpart.
+ * Returns null when the scenario cannot be signed in there.
+ */
+export function profileFor(scenario: Pick<Scenario, 'authProfile'>, environment: Environment, config: RepoConfig): string | null {
+  const name = scenario.authProfile;
+  if (!name) return null;
+  const profile = config.authProfiles[name];
+  if (!profile) return null;
+  if (profile.environment === environment) return name;
+  const counterpart = profile.counterpart ?? Object.entries(config.authProfiles).find(([, p]) => p.counterpart === name)?.[0];
+  return counterpart && config.authProfiles[counterpart]?.environment === environment ? counterpart : null;
 }
 
 /**

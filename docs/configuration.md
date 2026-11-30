@@ -223,6 +223,7 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | `authProfiles.<name>.login.steps` | [step](#scenario-steps)[], at least 1 | required | Steps that sign in. `{{credentials.<key>}}` in the `text` of a `type` step is replaced by the stored credential of that name. |
 | `authProfiles.<name>.login.success` | string | required | Selector that exists only when signed in. |
 | `authProfiles.<name>.humanTimeoutMinutes` | integer 1–1440 | `30` | How long a `human_assisted` login waits for a person before the review fails with `human_auth_timeout`. |
+| `authProfiles.<name>.counterpart` | id |  | The profile for the other environment that plays the same role. A scenario naming either profile then signs in on both sides and is compared; without one, a signed-in scenario runs in one environment only. |
 
 ### `analysis`
 

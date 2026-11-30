@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RepoConfig, Scenario, type DomNode, type DomSnapshot, type IntentRecord, type RepoConfigInput } from '@yomorai/schemas';
 import { sampleConfig } from '../../schemas/src/testing.ts';
-import { applyDenylist, applyGuardedStep, deriveFromPage, equivalence, isDestructive, planScenarios, prioritise, runnableIn, validateProposed, type KnownRoute } from './index.ts';
+import { applyDenylist, applyGuardedStep, deriveFromPage, equivalence, isDestructive, planScenarios, prioritise, profileFor, runnableIn, validateProposed, type KnownRoute } from './index.ts';
 
 const cfg = (over: Partial<RepoConfigInput> = {}) => RepoConfig.parse(sampleConfig(over));
 
@@ -82,6 +82,34 @@ describe('equivalence and preconditions', () => {
     expect(runnableIn(s, 'preview', config, { isFork: false })).toEqual({ run: true });
     const open = cfg({ authProfiles: { member: profile }, trust: { forks: { allow: true, allowAuthenticatedProfiles: true } } });
     expect(runnableIn(s, 'preview', open, { isFork: true })).toEqual({ run: true });
+  });
+});
+
+describe('signed-in comparison', () => {
+  it('[SCEN-002, AUTH-001] a scenario naming one profile signs in with its counterpart in the other environment, and is compared', () => {
+    const login = { path: '/login', steps: [{ action: 'click' as const, target: { role: 'button', name: 'Sign in' } }], success: '#account' };
+    const config = cfg({
+      authProfiles: {
+        member: { mode: 'authenticated', environment: 'preview', origins: ['https://preview.example.com'], login, counterpart: 'member-prod' },
+        'member-prod': { mode: 'authenticated', environment: 'production', origins: ['https://app.example.com'], login, readOnly: true },
+      },
+    });
+    const s = planScenarios({ config, intent: intent([{ path: '/account', impact: 'direct' }]), routes: [{ path: '/account', authProfile: 'member' }] }).scenarios[0]!;
+    expect(runnableIn(s, 'preview', config, { isFork: false })).toEqual({ run: true });
+    expect(runnableIn(s, 'production', config, { isFork: false })).toEqual({ run: true });
+    expect(profileFor(s, 'preview', config)).toBe('member');
+    expect(profileFor(s, 'production', config)).toBe('member-prod');
+    // Without a counterpart the scenario cannot be signed in to production.
+    const lone = cfg({ authProfiles: { member: { mode: 'authenticated', environment: 'preview', origins: ['https://preview.example.com'], login } } });
+    expect(runnableIn(s, 'production', lone, { isFork: false })).toMatchObject({ run: false, status: 'precondition_unavailable' });
+  });
+
+  it('[DASH-002] a counterpart must exist and belong to the other environment', () => {
+    const login = { path: '/login', steps: [{ action: 'click' as const, target: { text: 'x' } }], success: '#a' };
+    const bad = RepoConfig.safeParse(sampleConfig({ authProfiles: { a: { mode: 'authenticated', environment: 'preview', origins: ['https://preview.example.com'], login, counterpart: 'b' }, b: { mode: 'authenticated', environment: 'preview', origins: ['https://preview.example.com'], login } } }));
+    expect(bad.success).toBe(false);
+    const missing = RepoConfig.safeParse(sampleConfig({ authProfiles: { a: { mode: 'authenticated', environment: 'preview', origins: ['https://preview.example.com'], login, counterpart: 'ghost' } } }));
+    expect(missing.success).toBe(false);
   });
 });
 

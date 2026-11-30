@@ -68,10 +68,9 @@ models.
 - Origins are exact; there are no patterns. Preview systems that give each
   deployment its own hostname (Cloudflare Pages' `<hash>.<project>.pages.dev`)
   are rejected with `origin_not_allowed` unless that hostname is listed.
-- A scenario or route that names an authentication profile runs only in the
-  profile's environment; the other environment reports it
-  `precondition_unavailable`. Authenticated pages are therefore not compared
-  between production and preview.
+- A signed-in scenario is compared between production and preview only when
+  its profile declares a `counterpart` for the other environment; otherwise it
+  runs in one environment and the other reports `precondition_unavailable`.
 - Human-assisted sign-in is not available on the Cloudflare deployment (no
   remote live-view channel); a review that needs it fails there.
 - `yomorai review` and the MCP server do not use authentication profiles.

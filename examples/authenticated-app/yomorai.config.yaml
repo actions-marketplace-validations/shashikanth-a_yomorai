@@ -41,6 +41,8 @@ authProfiles:
   preview-user:
     mode: authenticated
     environment: preview
+    # Signs in as the production viewer's counterpart, so signed-in pages are compared on both sides.
+    counterpart: production-viewer
     origins: [https://staging.example.com]
     login:
       path: /login
