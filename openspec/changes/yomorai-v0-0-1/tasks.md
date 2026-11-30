@@ -66,21 +66,21 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 ## 9. Browser execution and performance providers
 
 - [ ] 9.1 Implement `BrowserProvider` for local Playwright and Browser Run (`@cloudflare/playwright`), per-execution contexts (service workers blocked, determinism controls, readiness waits), browser-version capture, launch retry, account-level limiter DO [BROWSER-001, BROWSER-002, BROWSER-003, BROWSER-006, LIFE-005]; verify the same scenario fixture runs on both providers in the adapter conformance suite
-- [ ] 9.2 Implement fail-closed production guard (method allowlist, WebSocket blocking, form submission blocking, probe check) navigation allowlist, and an executor that holds no GitHub or orchestration credentials and exposes no privileged page bindings [SCEN-003, BROWSER-007, BROWSER-008]; verify adversarial e2e tests against sample-app POST, fetch, sendBeacon, form submit, WebSocket, redirect, and a page calling the Yomorai API
-- [ ] 9.3 Implement evidence capture (screenshot with height cap, DOM snapshot with geometry/styles, AX tree, focus order, console/pageerror/network, resource timing) with full metadata and content hashes [BROWSER-004, BROWSER-005]; verify capture tests assert every evidence kind or a recorded reason
+- [x] 9.2 Implement fail-closed production guard (method allowlist, WebSocket blocking, form submission blocking, probe check) navigation allowlist, and an executor that holds no GitHub or orchestration credentials and exposes no privileged page bindings [SCEN-003, BROWSER-007, BROWSER-008]; verify adversarial e2e tests against sample-app POST, fetch, sendBeacon, form submit, WebSocket, redirect, and a page calling the Yomorai API
+- [x] 9.3 Implement evidence capture (screenshot with height cap, DOM snapshot with geometry/styles, AX tree, focus order, console/pageerror/network, resource timing) with full metadata and content hashes [BROWSER-004, BROWSER-005]; verify capture tests assert every evidence kind or a recorded reason
 - [ ] 9.4 Build `apps/perf-runner` (Node Lighthouse, interleaved runs, presets, timespan INP) as Container image and in-process library; implement gated `cdp-browser-run` option with comparability conformance test [PERF-001, PERF-002, PERF-005]; verify runner produces metrics for sample-app and the CDP option is enabled only if its conformance test passes (result documented)
-- [ ] 9.5 Isolation conformance: fast-check against `isolation` model plus e2e test running two PR executions concurrently checking no cookie/storage leakage [BROWSER-006, AUTH-006, VERIFY-004]; verify both pass
+- [x] 9.5 Isolation conformance: fast-check against `isolation` model plus e2e test running two PR executions concurrently checking no cookie/storage leakage [BROWSER-006, AUTH-006, VERIFY-004]; verify both pass
 
 ## 10. Storage, evidence and audit
 
-- [ ] 10.1 Implement Kysely storage with D1 and SQLite dialects, migrations, schema-version guard [STORE-001, DEPLOYOPS-005]; verify migration tests on both dialects and 503 behaviour when behind
-- [ ] 10.2 Implement content-addressed blob store (R2, filesystem) with write-once and hash verification on read [STORE-002, STORE-003]; verify tamper and overwrite tests
-- [ ] 10.3 Implement retention job and `evidence_expired` handling; export archive with hash manifest [STORE-004, STORE-005]; verify expiry and export-hash tests
-- [ ] 10.4 Implement hash-chained audit log, event coverage and `audit verify` [AUDIT-001..003]; verify tests for modified, deleted and reordered records and that no secret appears in records
+- [x] 10.1 Implement Kysely storage with D1 and SQLite dialects, migrations, schema-version guard [STORE-001, DEPLOYOPS-005]; verify migration tests on both dialects and 503 behaviour when behind
+- [x] 10.2 Implement content-addressed blob store (R2, filesystem) with write-once and hash verification on read [STORE-002, STORE-003]; verify tamper and overwrite tests
+- [x] 10.3 Implement retention job and `evidence_expired` handling; export archive with hash manifest [STORE-004, STORE-005]; verify expiry and export-hash tests
+- [x] 10.4 Implement hash-chained audit log, event coverage and `audit verify` [AUDIT-001..003]; verify tests for modified, deleted and reordered records and that no secret appears in records
 
 ## 11. Deployment discovery
 
-- [ ] 11.1 Implement providers: GitHub Deployments/status, deployment comments (pattern), Cloudflare Pages, Cloudflare Workers versions, configured URLs; SHA binding; origin allowlist; readiness and build-ID check; production SHA recording [DEPLOY-001..006]; verify contract tests with recorded API responses for each provider including stale, mismatched and off-allowlist cases
+- [x] 11.1 Implement providers: GitHub Deployments/status, deployment comments (pattern), Cloudflare Pages, Cloudflare Workers versions, configured URLs; SHA binding; origin allowlist; readiness and build-ID check; production SHA recording [DEPLOY-001..006]; verify contract tests with recorded API responses for each provider including stale, mismatched and off-allowlist cases
 
 ## 12. Intent analysis and scenario planning
 
@@ -115,7 +115,7 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 ## 17. Cloudflare orchestration and GitHub integration
 
 - [ ] 17.1 Implement `apps/worker`: Hono routes, `RepoAgent` (state, approvals, dedupe, ledger, WebSocket), `ReviewWorkflow` stages wiring the engine, Cron retention, Containers binding to perf-runner [LIFE-*, D2]; verify Miniflare integration tests run the full pipeline on recorded fixtures
-- [ ] 17.2 Implement GitHub client: App auth, check runs with requested actions, comment command parsing, single consolidated comment upsert, minimal-permission manifests (default and test-export variant) [GH-001, GH-002, GH-004, AUTHZ-006]; verify contract tests with recorded GitHub API fixtures and a manifest permission test
+- [x] 17.2 Implement GitHub client: App auth, check runs with requested actions, comment command parsing, single consolidated comment upsert, minimal-permission manifests (default and test-export variant) [GH-001, GH-002, GH-004, AUTHZ-006]; verify contract tests with recorded GitHub API fixtures and a manifest permission test
 - [ ] 17.3 Implement publication stage with atomic stale/cancel check in RepoAgent [LIFE-007, GH-003]; verify integration test where head moves during review results in no publication
 - [ ] 17.4 Implement remote API with scoped API tokens for CLI/MCP and dashboard session auth with server-side permission checks [CLI-003, DASH-001]; verify API contract tests including 403 paths
 

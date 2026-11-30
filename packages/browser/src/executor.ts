@@ -1,0 +1,477 @@
+/// <reference lib="dom" />
+import type { Browser, BrowserContext, Locator, Page, Request, Route } from 'playwright';
+import type { BrowserProvider, CapturedCheckpoint, ExecutionRequest, ExecutionResult } from '@yomorai/core';
+import {
+  AxTree, DomSnapshot, YomoraiError, type AxeResult, type AxNode, type FocusOrder, type RuntimeEvent, type ScenarioStep, type StepOutcome,
+  type Target,
+} from '@yomorai/schemas';
+import { decideRequest, isMutating, originOf, restrictStorageState, wouldBeGuardedInProduction } from './guard.ts';
+import { collectDom, collectResources, describeFocus, detectChallenge, dialogOpen, NO_MOTION_CSS } from './page-scripts.ts';
+
+/**
+ * Runs one scenario in one environment (BROWSER-001..008, SCEN-003, SCEN-008).
+ *
+ * Types come from Playwright, as types only: the Cloudflare Browser Run fork
+ * and local Chromium both implement this API, and the host supplies whichever
+ * `launch` function it has. Nothing is exposed into the page: no bindings, no
+ * functions, no credentials API (BROWSER-008).
+ */
+
+export interface PlaywrightProviderOptions {
+  name: string;
+  /** Open a browser. Called once; contexts are created per execution. */
+  launch(): Promise<Browser>;
+  /** Source of axe-core, evaluated in the page for audits. Omit to skip audits. */
+  axeSource?: string;
+  now?: () => number;
+  stepTimeoutMs?: number;
+  navigationTimeoutMs?: number;
+  /**
+   * Browser permissions granted to every context. Only needed by tests whose
+   * pages talk to other servers on the loopback interface.
+   */
+  permissions?: string[];
+}
+
+const GUARD_PROBE_PATH = '/__yomorai_guard_probe__';
+const iso = (ms: number) => new Date(ms).toISOString();
+
+function locate(page: Page, t: Target): Locator {
+  if ('role' in t) return page.getByRole(t.role as Parameters<Page['getByRole']>[0], { name: t.name, exact: t.exact }).first();
+  if ('label' in t) return page.getByLabel(t.label).first();
+  if ('testId' in t) return page.getByTestId(t.testId).first();
+  if ('placeholder' in t) return page.getByPlaceholder(t.placeholder).first();
+  if ('text' in t) return page.getByText(t.text).first();
+  return page.locator(t.css).first();
+}
+
+function classifyError(error: unknown): { outcome: StepOutcome['outcome']; message: string } {
+  const message = (error instanceof Error ? error.message : String(error)).split('\n')[0]!.slice(0, 300);
+  if (/Timeout .* exceeded|TimeoutError/i.test(String(error))) {
+    if (/waiting for (locator|getBy)|to be visible|resolved to 0 elements|element\(s\) not found/i.test(String(error))) return { outcome: 'element_not_found', message };
+    if (/not (enabled|visible|stable|editable)|intercepts pointer events|outside of the viewport/i.test(String(error))) return { outcome: 'not_actionable', message };
+    return { outcome: 'timed_out', message };
+  }
+  if (/net::ERR_BLOCKED_BY_CLIENT|net::ERR_ABORTED|net::ERR_FAILED/i.test(String(error))) return { outcome: 'blocked', message };
+  return { outcome: 'error', message };
+}
+
+export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserProvider {
+  const now = o.now ?? (() => Date.now());
+  const stepTimeout = o.stepTimeoutMs ?? 8000;
+  const navTimeout = o.navigationTimeoutMs ?? 30_000;
+  let browserPromise: Promise<Browser> | null = null;
+  const browser = () => (browserPromise ??= o.launch());
+
+  async function execute(req: ExecutionRequest): Promise<ExecutionResult> {
+    const startedMs = now();
+    const b = await browser();
+    const runtime: RuntimeEvent[] = [];
+    const blocked: RuntimeEvent[] = [];
+    const checkpoints: CapturedCheckpoint[] = [];
+    const outcomes: StepOutcome[] = [];
+    let currentStep: number | null = null;
+    let firstGuardedStep: number | null = null;
+    let probeBlocked = false;
+    let authChallenge: ExecutionResult['authChallenge'] = null;
+    let resources: ExecutionResult['resources'] = { entries: [] };
+    let context: BrowserContext | null = null;
+    const production = req.environment === 'production';
+    const policy = { environment: req.environment, allowedOrigins: req.allowedOrigins, safeRequests: req.safeRequests };
+    const event = (e: Omit<RuntimeEvent, 'timestamp' | 'stepIndex'>, list = runtime) =>
+      void list.push({ ...e, message: e.message.slice(0, 1000), stepIndex: currentStep, timestamp: iso(now()) });
+    const noteGuarded = () => {
+      if (firstGuardedStep === null && currentStep !== null) firstGuardedStep = currentStep;
+    };
+
+    try {
+      // BROWSER-006: a fresh context for this execution only. No state is shared with any other.
+      const auth = req.auth ? restrictStorageState(req.auth.storageState, req.auth.origins) : undefined;
+      context = await b.newContext({
+        viewport: { width: req.viewport.width, height: req.viewport.height },
+        deviceScaleFactor: req.viewport.deviceScaleFactor,
+        isMobile: req.viewport.isMobile,
+        hasTouch: req.viewport.hasTouch,
+        ...(req.viewport.userAgent ? { userAgent: req.viewport.userAgent } : {}),
+        locale: 'en-US',
+        timezoneId: 'UTC',
+        reducedMotion: 'reduce',
+        // Requests handled by a service worker would bypass request interception.
+        serviceWorkers: 'block',
+        ...(auth ? { storageState: auth as NonNullable<Parameters<Browser['newContext']>[0]>['storageState'] } : {}),
+      });
+      if (o.permissions?.length) await context.grantPermissions(o.permissions);
+      context.setDefaultTimeout(stepTimeout);
+      context.setDefaultNavigationTimeout(navTimeout);
+      await context.addInitScript((css: string) => {
+        const add = () => {
+          const style = document.createElement('style');
+          style.setAttribute('data-yomorai', 'no-motion');
+          style.textContent = css;
+          (document.head ?? document.documentElement).appendChild(style);
+        };
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add, { once: true });
+        else add();
+      }, NO_MOTION_CSS);
+
+      // SCEN-003 / BROWSER-007: every request passes the guard before it leaves the browser.
+      await context.route('**/*', async (route: Route, request: Request) => {
+        const url = request.url();
+        const method = request.method();
+        const mainNav = request.isNavigationRequest() && request.frame().parentFrame() === null;
+        if (url.endsWith(GUARD_PROBE_PATH)) {
+          probeBlocked = true;
+          return route.abort('blockedbyclient');
+        }
+        const decision = decideRequest({ method, url, isMainFrameNavigation: mainNav }, policy);
+        if (decision.action === 'block') {
+          const by = decision.by;
+          event({ type: by === 'production_guard' ? 'request_blocked' : 'navigation_blocked', message: decision.reason, url, method, blockedBy: by }, blocked);
+          if (by === 'production_guard') noteGuarded();
+          return route.abort('blockedbyclient');
+        }
+        if (!production && req.guardPreview && wouldBeGuardedInProduction({ method, url }, req.allowedOrigins, req.guardPreview)) noteGuarded();
+        if (mainNav) {
+          // A server redirect is not re-intercepted, so follow it by hand and check where it leads.
+          try {
+            const response = await route.fetch({ maxRedirects: 0 });
+            const location = response.headers()['location'];
+            if (response.status() >= 300 && response.status() < 400 && location) {
+              const target = new URL(location, url).toString();
+              const next = decideRequest({ method: 'GET', url: target, isMainFrameNavigation: true }, policy);
+              if (next.action === 'block') {
+                event({ type: 'navigation_blocked', message: 'redirect: ' + next.reason, url: target, method: 'GET', blockedBy: 'navigation_allowlist' }, blocked);
+                return route.abort('blockedbyclient');
+              }
+            }
+            return route.fulfill({ response });
+          } catch {
+            return route.continue();
+          }
+        }
+        return route.continue();
+      });
+
+      // Production WebSockets are closed before they connect: a socket can change state like any POST.
+      if (production) {
+        const routeWs = (context as BrowserContext & { routeWebSocket?: BrowserContext['routeWebSocket'] }).routeWebSocket;
+        if (typeof routeWs !== 'function') throw new YomoraiError('production_guard_failed', 'This browser provider cannot intercept WebSockets, so production cannot be guarded.');
+        await routeWs.call(context, /.*/, (ws) => {
+          const origin = originOf(ws.url().replace(/^ws/, 'http'));
+          if (origin && req.allowedOrigins.includes(origin)) {
+            event({ type: 'request_blocked', message: 'WebSocket to production is blocked', url: ws.url(), method: 'WEBSOCKET', blockedBy: 'websocket_guard' }, blocked);
+            noteGuarded();
+            void ws.close({ code: 1008, reason: 'blocked' });
+          } else ws.connectToServer();
+        });
+      }
+
+      const page = await context.newPage();
+      page.on('console', (m) => {
+        const type = m.type();
+        if (type !== 'error' && type !== 'warning') return;
+        const text = m.text();
+        if (/Content Security Policy|Content-Security-Policy/i.test(text)) event({ type: 'csp_violation', message: text, url: m.location().url });
+        else if (/ERR_BLOCKED_BY_CLIENT/.test(text)) return;
+        else event({ type: type === 'error' ? 'console_error' : 'console_warning', message: text, url: m.location().url });
+      });
+      page.on('pageerror', (e) => event({ type: /unhandled.*rejection/i.test(e.message) ? 'unhandled_rejection' : 'page_error', message: e.message, stack: (e.stack ?? '').slice(0, 2000), url: page.url() }));
+      page.on('requestfailed', (r) => {
+        const failure = r.failure()?.errorText ?? 'failed';
+        if (/ERR_BLOCKED_BY_CLIENT|ERR_ABORTED/.test(failure)) return;
+        event({ type: 'request_failed', message: failure, url: r.url(), method: r.method() });
+      });
+      page.on('response', (r) => {
+        if (r.status() >= 400) event({ type: 'http_error', message: 'HTTP ' + r.status(), url: r.url(), status: r.status(), method: r.request().method() });
+      });
+
+      // Fail closed: prove the guard is intercepting before production is touched.
+      if (production) {
+        await page.goto('about:blank');
+        await page.evaluate((u) => fetch(u, { method: 'POST', mode: 'no-cors' }).then(() => true, () => false), req.baseUrl.replace(/\/+$/, '') + GUARD_PROBE_PATH).catch(() => false);
+        if (!probeBlocked) throw new YomoraiError('production_guard_failed', 'The production request guard did not intercept a test request; the execution was aborted before production was contacted.');
+      }
+
+      const ready = async () => {
+        await page.waitForLoadState('load', { timeout: navTimeout }).catch(() => {});
+        await page.waitForLoadState('networkidle', { timeout: 6000 }).catch(() => {});
+        // An application may expose its own readiness flag; wait for it if it does.
+        await page.waitForFunction(() => (window as unknown as { __APP_READY__?: boolean }).__APP_READY__ !== false, undefined, { timeout: 6000 }).catch(() => {});
+      };
+
+      const capture = async (name: string, afterStep: number, final: boolean): Promise<void> => {
+        const cp: CapturedCheckpoint = { name, afterStep, screenshot: null, dom: null, axTree: null, focusOrder: null, axe: null, missing: [] };
+        const miss = (kind: CapturedCheckpoint['missing'][number]['kind'], error: unknown) =>
+          void cp.missing.push({ kind, reason: (error instanceof Error ? error.message : String(error)).split('\n')[0]!.slice(0, 200) });
+        await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
+        try {
+          cp.dom = DomSnapshot.parse(await page.evaluate(collectDom, 6000));
+        } catch (error) {
+          miss('dom_snapshot', error);
+        }
+        try {
+          const max = req.analysis.visual.maxScreenshotHeight;
+          const height = cp.dom?.document.height ?? 0;
+          if (height > max) {
+            cp.screenshot = await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide', clip: { x: 0, y: 0, width: req.viewport.width, height: max } });
+            cp.screenshotNote = 'page is ' + Math.round(height) + 'px tall; captured the first ' + max + 'px';
+          } else cp.screenshot = await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' });
+        } catch (error) {
+          miss('screenshot', error);
+        }
+        try {
+          const cdp = await context!.newCDPSession(page);
+          const { nodes } = (await cdp.send('Accessibility.getFullAXTree')) as unknown as { nodes: Record<string, unknown>[] };
+          await cdp.detach().catch(() => {});
+          cp.axTree = AxTree.parse({ nodes: mapAxNodes(nodes) });
+        } catch (error) {
+          miss('ax_tree', error);
+        }
+        if (o.axeSource && req.audits?.axe !== false) {
+          try {
+            await page.evaluate(o.axeSource);
+            cp.axe = (await page.evaluate(async () => {
+              const axe = (window as unknown as { axe: { run: (c: unknown, o: unknown) => Promise<Record<string, unknown>>; version: string } }).axe;
+              const r = (await axe.run(document, { resultTypes: ['violations'] })) as { violations: { id: string; impact: string | null; help: string; helpUrl: string; nodes: { target: unknown[]; html: string; failureSummary?: string }[] }[]; incomplete: unknown[]; passes: unknown[] };
+              return {
+                engine: 'axe-core ' + axe.version,
+                violations: r.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, helpUrl: v.helpUrl, nodes: v.nodes.map((n) => ({ target: n.target.map(String).join(' '), html: n.html.slice(0, 300), failureSummary: (n.failureSummary ?? '').slice(0, 500) })) })),
+                incomplete: r.incomplete.length,
+                passes: r.passes.length,
+              };
+            })) as AxeResult;
+          } catch (error) {
+            miss('axe', error);
+          }
+        } else if (!o.axeSource) cp.missing.push({ kind: 'axe', reason: 'no accessibility audit engine configured for this provider' });
+        // The focus walk moves focus, so it runs only when no further steps follow.
+        if (final && req.audits?.focusOrder !== false) {
+          try {
+            cp.focusOrder = await walkFocus(page);
+          } catch (error) {
+            miss('focus_order', error);
+          }
+        }
+        checkpoints.push(cp);
+      };
+
+      const base = req.baseUrl.replace(/\/+$/, '');
+      const steps = req.scenario.steps;
+      let stoppedBefore: number | null = null;
+      let completed = true;
+      const before = new Set(req.checkpointBefore ?? []);
+
+      for (let i = 0; i < steps.length; i++) {
+        if (req.signal?.aborted) throw new YomoraiError('cancelled', 'The execution was cancelled.');
+        const step = steps[i]!;
+        if (req.stopBefore !== null && i >= req.stopBefore) {
+          // SCEN-008: production runs up to, not including, the first state-changing step.
+          stoppedBefore = i;
+          completed = false;
+          await capture('pre-step-' + i, i - 1, false);
+          for (let j = i; j < steps.length; j++) outcomes.push({ index: j, action: steps[j]!.action, outcome: 'not_run', url: page.url(), dialogOpen: false, durationMs: 0, message: 'not executed in production: follows a state-changing step' });
+          break;
+        }
+        if (before.has(i)) await capture('pre-step-' + i, i - 1, false);
+        if (production && req.scenario.removedInProduction.includes(i)) {
+          outcomes.push({ index: i, action: step.action, outcome: 'not_run', url: page.url(), dialogOpen: false, durationMs: 0, message: 'removed for safety in production' });
+          continue;
+        }
+        currentStep = i;
+        const t0 = now();
+        const blockedBefore = blocked.length;
+        let outcome: StepOutcome['outcome'] = 'succeeded';
+        let message: string | undefined;
+        try {
+          await runStep(page, step, base, ready, stepTimeout);
+          if (step.action === 'checkpoint') await capture(step.name, i, false);
+        } catch (error) {
+          const c = error instanceof StepAssertionError ? { outcome: 'assertion_failed' as const, message: error.message } : classifyError(error);
+          outcome = c.outcome;
+          message = c.message;
+        }
+        // Let requests triggered by the step reach the guard before judging it.
+        await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+        const guardHit = blocked.slice(blockedBefore).some((e) => e.blockedBy === 'production_guard' || e.blockedBy === 'websocket_guard');
+        if (guardHit) {
+          outcome = 'blocked';
+          message = 'blocked_by_production_guard';
+        }
+        outcomes.push({ index: i, action: step.action, outcome, url: page.url(), dialogOpen: await page.evaluate(dialogOpen).catch(() => false), durationMs: now() - t0, ...(message ? { message } : {}) });
+        authChallenge ??= await page.evaluate(detectChallenge).catch(() => null);
+        if (guardHit) {
+          // The page is now in a state production data could not have produced; stop here.
+          completed = false;
+          for (let j = i + 1; j < steps.length; j++) outcomes.push({ index: j, action: steps[j]!.action, outcome: 'not_run', url: page.url(), dialogOpen: false, durationMs: 0, message: 'not executed: an earlier step was blocked by the production guard' });
+          break;
+        }
+        if (outcome !== 'succeeded' && (step.action === 'navigate' || outcome === 'error')) {
+          completed = false;
+          for (let j = i + 1; j < steps.length; j++) outcomes.push({ index: j, action: steps[j]!.action, outcome: 'not_run', url: page.url(), dialogOpen: false, durationMs: 0, message: 'not executed: an earlier step failed' });
+          break;
+        }
+      }
+      currentStep = null;
+      if (stoppedBefore === null) await capture('final', steps.length - 1, true);
+      resources = { entries: await page.evaluate(collectResources).catch(() => []) };
+
+      return {
+        executionId: req.executionId,
+        environment: req.environment,
+        scenarioId: req.scenario.id,
+        browserProvider: o.name,
+        browserVersion: b.version(),
+        startedAt: iso(startedMs),
+        endedAt: iso(now()),
+        steps: { steps: outcomes, completed: completed && outcomes.every((s) => s.outcome === 'succeeded'), stoppedBefore },
+        checkpoints,
+        runtime,
+        resources,
+        blocked,
+        firstGuardedStep,
+        authChallenge,
+        browserSeconds: Math.max(0, (now() - startedMs) / 1000),
+      };
+    } finally {
+      // BROWSER-006: destroyed on success, failure and cancellation alike.
+      await context?.close().catch(() => {});
+    }
+  }
+
+  return {
+    name: o.name,
+    execute,
+    async close() {
+      const p = browserPromise;
+      browserPromise = null;
+      if (p) await (await p).close().catch(() => {});
+    },
+  };
+}
+
+class StepAssertionError extends Error {}
+
+async function runStep(page: Page, step: ScenarioStep, base: string, ready: () => Promise<void>, timeout: number): Promise<void> {
+  switch (step.action) {
+    case 'navigate':
+      await page.goto(base + step.path, { waitUntil: 'load' });
+      await ready();
+      return;
+    case 'waitFor':
+      if (step.state === 'ready' || !step.target) return ready();
+      await locate(page, step.target).waitFor({ state: step.state === 'hidden' ? 'hidden' : 'visible', timeout: step.timeoutMs ?? timeout });
+      return;
+    case 'scroll':
+      if (step.target) await locate(page, step.target).scrollIntoViewIfNeeded();
+      else await page.evaluate((to) => window.scrollTo(0, to === 'bottom' ? document.documentElement.scrollHeight : 0), step.to ?? 'bottom');
+      return;
+    case 'click':
+    case 'submit':
+      await locate(page, step.target).click();
+      return;
+    case 'hover':
+      await locate(page, step.target).hover();
+      return;
+    case 'type': {
+      const l = locate(page, step.target);
+      if (step.clear) await l.fill(step.text);
+      else await l.pressSequentially(step.text);
+      return;
+    }
+    case 'select':
+      await locate(page, step.target).selectOption(step.value);
+      return;
+    case 'check':
+      await locate(page, step.target).setChecked(step.checked);
+      return;
+    case 'press':
+      if (step.target) await locate(page, step.target).press(step.key);
+      else await page.keyboard.press(step.key);
+      return;
+    case 'checkpoint':
+      return;
+    case 'assert': {
+      const e = step.expect;
+      const fail = (m: string) => {
+        throw new StepAssertionError(m);
+      };
+      if (e.kind === 'visible') await locate(page, e.target).waitFor({ state: 'visible', timeout }).catch(() => fail('expected element to be visible'));
+      else if (e.kind === 'hidden') await locate(page, e.target).waitFor({ state: 'hidden', timeout }).catch(() => fail('expected element to be hidden'));
+      else if (e.kind === 'text') {
+        const text = await locate(page, e.target).innerText({ timeout }).catch(() => null);
+        if (text === null) fail('expected element with text was not found');
+        else if (!text.includes(e.contains)) fail('expected text to contain "' + e.contains.slice(0, 80) + '"');
+      } else if (e.kind === 'url') {
+        await page.waitForURL((u) => new RegExp(e.matches).test(u.pathname + u.search), { timeout }).catch(() => fail('expected URL to match ' + e.matches + ', got ' + new URL(page.url()).pathname));
+      } else {
+        const deadline = Date.now() + timeout;
+        while ((await page.evaluate(dialogOpen)) !== e.open) {
+          if (Date.now() > deadline) fail('expected a dialog to be ' + (e.open ? 'open' : 'closed'));
+          await page.waitForTimeout(100);
+        }
+      }
+      return;
+    }
+  }
+}
+
+async function walkFocus(page: Page): Promise<FocusOrder> {
+  const stops: FocusOrder['stops'] = [];
+  const seen = new Set<string>();
+  let truncated = false;
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
+  for (let i = 0; i < 100; i++) {
+    await page.keyboard.press('Tab');
+    const f = await page.evaluate(describeFocus);
+    if (!f) {
+      if (stops.length) break;
+      continue;
+    }
+    if (seen.has(f.path)) break;
+    seen.add(f.path);
+    stops.push({ index: stops.length, ...f });
+    if (i === 99) truncated = true;
+  }
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.()).catch(() => {});
+  return { stops, truncated };
+}
+
+/** Map Chrome's accessibility tree to the stored form, dropping ignored nodes. */
+export function mapAxNodes(nodes: Record<string, unknown>[]): AxNode[] {
+  type Raw = { nodeId: string; ignored?: boolean; parentId?: string; role?: { value?: unknown }; name?: { value?: unknown }; description?: { value?: unknown }; value?: { value?: unknown }; properties?: { name: string; value?: { value?: unknown } }[] };
+  const raw = nodes as unknown as Raw[];
+  const byId = new Map(raw.map((n) => [n.nodeId, n]));
+  const SKIP_ROLES = new Set(['none', 'generic', 'InlineTextBox', 'StaticText', 'LineBreak', 'presentation']);
+  const keep = (n: Raw) => !n.ignored && !SKIP_ROLES.has(String(n.role?.value ?? ''));
+  const keptParent = (n: Raw): string | null => {
+    let p = n.parentId ? byId.get(n.parentId) : undefined;
+    while (p && !keep(p)) p = p.parentId ? byId.get(p.parentId) : undefined;
+    return p ? p.nodeId : null;
+  };
+  const out: AxNode[] = [];
+  for (const n of raw) {
+    if (!keep(n)) continue;
+    const props = new Map((n.properties ?? []).map((p) => [p.name, p.value?.value]));
+    const states: string[] = [];
+    for (const s of ['disabled', 'expanded', 'checked', 'pressed', 'selected', 'required', 'invalid', 'hidden', 'modal', 'readonly']) {
+      const v = props.get(s);
+      if (v !== undefined && v !== false && v !== 'false') states.push(v === true || v === 'true' ? s : s + '=' + String(v));
+    }
+    const level = props.get('level');
+    out.push({
+      id: n.nodeId,
+      parent: keptParent(n),
+      role: String(n.role?.value ?? ''),
+      name: String(n.name?.value ?? ''),
+      description: String(n.description?.value ?? ''),
+      value: String(n.value?.value ?? ''),
+      focusable: props.get('focusable') === true,
+      states,
+      ...(typeof level === 'number' ? { level } : {}),
+      domId: null,
+    });
+  }
+  return out;
+}
+
+export { isMutating };

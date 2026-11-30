@@ -263,8 +263,16 @@ export interface ExecutionRequest {
   stopBefore: number | null;
   /** Decrypted state for this execution only; applied to declared origins only (AUTH-006). */
   auth: { origins: string[]; storageState: unknown } | null;
-  /** Dry run: mutating requests are reported and blocked in every environment, to learn `firstGuardedStep`. */
-  probeGuardedRequests?: boolean;
+  /**
+   * Preview only: report the first step that sends a request production would
+   * guard (SCEN-008). The request is judged as if sent to `productionOrigin`
+   * against production's safe-request allowlist. Nothing is blocked in preview.
+   */
+  guardPreview?: { productionOrigin: string; safeRequests: RepoConfig['environments'][Environment]['safeRequests'] };
+  /** Capture a checkpoint named `pre-step-<i>` before executing each of these step indexes. */
+  checkpointBefore?: number[];
+  /** Run the accessibility audit and focus-order walk at checkpoints. */
+  audits?: { axe: boolean; focusOrder: boolean };
   signal?: AbortSignal;
   span?: Span;
 }

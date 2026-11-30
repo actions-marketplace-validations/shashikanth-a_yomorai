@@ -32,6 +32,7 @@ export default defineConfig({
       project('property', ['verification/model-based/**/*.test.ts'], { testTimeout: 120_000 }),
       project('integration', ['verification/conformance/**/*.test.ts'], { testTimeout: 120_000 }),
       project('security', ['verification/adversarial/**/*.test.ts']),
+      project('e2e', ['verification/e2e/**/*.test.ts'], { testTimeout: 180_000, hookTimeout: 240_000, fileParallelism: false }),
     ],
   },
 });
