@@ -136,12 +136,12 @@ Conventions: every test title carries the requirement ID(s) it verifies, e.g. `[
 
 ## 21. Dashboard
 
-- [ ] 21.1 Implement app shell, GitHub sign-in, repository list, permission-aware UI and design tokens shared with landing where appropriate per `docs/design/dashboard.md` [DASH-001, DASH-008, DASH-009]; verify Playwright tests for read-only vs maintainer users
-- [ ] 21.2 Implement repository configuration screens validated by shared schemas (policies, environments, allowlists, routes, auth profiles without secret reveal, triggers, retention, budgets) [DASH-002]; verify form tests for valid and invalid inputs
-- [ ] 21.3 Implement review list and review detail with live stage progress via WebSocket, intent record, grouped findings, evidence gaps, skipped scenarios and cost [DASH-003, DASH-007]; verify e2e test sees stage updates within 5s and empty states show no sample data
-- [ ] 21.4 Implement evidence viewer (side-by-side, swipe, onion-skin, diff overlay, synchronized zoom, DOM/AX panes, steps, console/network, perf, diff hunk, Observed vs AI assessment, provenance with hash verification status) [DASH-004, DASH-009, DOM-004, CLASS-006, STORE-002]; verify Playwright tests for each mode and integrity-failure display, and a review of both flagship screens against the design specification checklist
-- [ ] 21.5 Implement test candidate management and usage/budget views [DASH-005, DASH-006]; verify approve/reject/export flows and 80% budget warning
-- [ ] 21.6 Accessibility and responsiveness pass [DASH-008]; verify axe reports no serious/critical violations on all screens at 375px and 1440px
+- [x] 21.1 Implement app shell, GitHub sign-in, repository list, permission-aware UI and design tokens shared with landing where appropriate per `docs/design/dashboard.md` [DASH-001, DASH-008, DASH-009]; verify Playwright tests for read-only vs maintainer users
+- [x] 21.2 Implement repository configuration screens validated by shared schemas (policies, environments, allowlists, routes, auth profiles without secret reveal, triggers, retention, budgets) [DASH-002]; verify form tests for valid and invalid inputs
+- [x] 21.3 Implement review list and review detail with live stage progress via WebSocket, intent record, grouped findings, evidence gaps, skipped scenarios and cost [DASH-003, DASH-007]; verify e2e test sees stage updates within 5s and empty states show no sample data
+- [x] 21.4 Implement evidence viewer (side-by-side, swipe, onion-skin, diff overlay, synchronized zoom, DOM/AX panes, steps, console/network, perf, diff hunk, Observed vs AI assessment, provenance with hash verification status) [DASH-004, DASH-009, DOM-004, CLASS-006, STORE-002]; verify Playwright tests for each mode and integrity-failure display, and a review of both flagship screens against the design specification checklist
+- [x] 21.5 Implement test candidate management and usage/budget views [DASH-005, DASH-006]; verify approve/reject/export flows and 80% budget warning
+- [x] 21.6 Accessibility and responsiveness pass [DASH-008]; verify axe reports no serious/critical violations on all screens at 375px and 1440px
 
 ## 22. Landing site
 

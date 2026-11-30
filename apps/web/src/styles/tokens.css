@@ -1,0 +1,72 @@
+/* Tokens shared with the landing page (docs/design/landing.md §3). */
+@font-face { font-family: 'Instrument Serif'; src: url('/fonts/instrument-serif-regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Instrument Serif'; src: url('/fonts/instrument-serif-italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Geist'; src: url('/fonts/geist-var.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Geist Mono'; src: url('/fonts/geist-mono-var.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; }
+
+:root {
+  --serif: 'Instrument Serif', 'Times New Roman', serif;
+  --sans: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --bar: 48px;
+  --rail: 64px;
+  --radius: 4px;
+  /* The raw palette. */
+  --paper: #ECEEEA; --ink: #0F1412; --ink-muted: #56605A; --rule-paper: #C9CEC8;
+  --night: #0A0C0B; --bone: #E6E9E4; --bone-muted: #9AA39D;
+  --signal-raw: #FF4A1C; --signal-ink: #B8330A;
+}
+
+/* night: the evidence surface, and the default. */
+:root, [data-theme='night'] {
+  color-scheme: dark;
+  --bg: #0A0C0B;
+  --surface: #0F1211;
+  --surface-2: #151918;
+  --surface-3: #1C211F;
+  --rule: #232927;
+  --rule-strong: #3A423E;
+  --text: #E6E9E4;
+  --muted: #9AA39D;
+  --signal: #FF4A1C;
+  --signal-text: #FF4A1C;
+  --signal-wash: rgba(255, 74, 28, .12);
+  --intended: #5FD0A0;
+  --caution: #F2B33D;
+  --caution-wash: rgba(242, 179, 61, .1);
+  --ambient: #9DB0C2;
+  --primary-bg: #E6E9E4;
+  --primary-fg: #0A0C0B;
+  --stage-bg: #060707;
+  --shadow: 0 16px 48px rgba(0, 0, 0, .6);
+  --added: #5FD0A0;
+  --added-wash: rgba(95, 208, 160, .1);
+  --removed-wash: rgba(255, 74, 28, .1);
+}
+
+[data-theme='paper'] {
+  color-scheme: light;
+  --bg: #ECEEEA;
+  --surface: #F3F4F1;
+  --surface-2: #E8EAE6;
+  --surface-3: #DDE1DB;
+  --rule: #C9CEC8;
+  --rule-strong: #9BA39C;
+  --text: #0F1412;
+  --muted: #56605A;
+  --signal: #FF4A1C;
+  --signal-text: #B8330A;
+  --signal-wash: rgba(255, 74, 28, .1);
+  --intended: #1F6B4A;
+  --caution: #8A5A00;
+  --caution-wash: rgba(138, 90, 0, .1);
+  --ambient: #4A5A6A;
+  --primary-bg: #0F1412;
+  --primary-fg: #ECEEEA;
+  --stage-bg: #D9DDD7;
+  --shadow: 0 16px 48px rgba(15, 20, 18, .18);
+  --added: #1F6B4A;
+  --added-wash: rgba(31, 107, 74, .1);
+  --removed-wash: rgba(184, 51, 10, .09);
+}

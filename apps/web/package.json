@@ -5,7 +5,12 @@
   "license": "MIT",
   "private": true,
   "type": "module",
-  "scripts": {},
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tests/tsconfig.json",
+    "test": "vite build && playwright test -c playwright.config.ts"
+  },
   "dependencies": {
     "@tanstack/react-query": "^5.108.4",
     "react": "^19.3.1",
