@@ -1,0 +1,100 @@
+import type {
+  BlobStore, BrowserProvider, Clock, CoordinatorPort, DeploymentProvider, GitHubPort, IdGenerator, MetadataStore, ModelProvider, OpResult,
+  PerformanceProvider, ReserveResult, ScopeLimit, SecretStore,
+} from '@yomorai/core';
+import type { Deployment, Environment, PullRequestInfo, RepoConfig, ReviewReport, ReviewTarget, Scenario, Category } from '@yomorai/schemas';
+import type { Logger, Metrics, Tracer } from '@yomorai/telemetry';
+
+/** The coordinator as the engine uses it; calls may cross a process boundary. */
+export interface EngineCoordinator extends CoordinatorPort {
+  authorizePublication(reviewId: string): Promise<{ ok: true; sha: string } | { ok: false; reason: string }>;
+  complete(reviewId: string, opts?: { partial?: boolean }): Promise<OpResult>;
+  setPartial(reviewId: string): Promise<void>;
+  awaitHumanAuth(reviewId: string): Promise<OpResult>;
+}
+
+export interface LedgerPort {
+  reserve(input: { opId: string; reviewId: string; amountUsd: number; scopes: ScopeLimit[] }): Promise<ReserveResult>;
+  settle(opId: string, actualUsd: number): Promise<void>;
+  releaseAll(reviewId: string): Promise<void>;
+}
+
+/** Supplies decrypted browser state for one execution (AUTH-001..006). */
+export interface AuthResolver {
+  /**
+   * Returns the state for this profile in this environment, performing the
+   * login or waiting for a human as the profile requires. Returns null for
+   * public scenarios. Throws `auth_challenge_detected` or `human_auth_timeout`.
+   */
+  stateFor(input: { reviewId: string; repository: string; environment: Environment; profileId: string; baseUrl: string; executionId: string }): Promise<{ origins: string[]; storageState: unknown } | null>;
+}
+
+/** Publishes the finished report. GitHub for the Worker; the terminal for the CLI. */
+export type Publisher = (input: { report: ReviewReport; reviewId: string; target: ReviewTarget; partial: boolean }) => Promise<void>;
+
+export interface EngineDeps {
+  store: MetadataStore;
+  blobs: BlobStore;
+  secrets: SecretStore;
+  github: GitHubPort | null;
+  browser: BrowserProvider;
+  performance: PerformanceProvider | null;
+  models: { visual: ModelProvider | null; reasoning: ModelProvider | null };
+  coordinator: EngineCoordinator;
+  ledger: LedgerPort;
+  auth: AuthResolver | null;
+  publish: Publisher;
+  clock: Clock;
+  ids: IdGenerator;
+  sleep(ms: number): Promise<void>;
+  fetch: typeof fetch;
+  logger: Logger;
+  metrics?: Metrics;
+  tracer?: Tracer;
+  deploymentProviders?: Record<string, DeploymentProvider>;
+  installationId: string;
+  /** Every configured secret value, for redaction. */
+  secretValues: string[];
+  /** Produces test candidates from verified scenarios; returns how many it stored (TESTGEN-001). */
+  generateTests?: (ctx: { input: ReviewInput; runs: ScenarioRuns[]; deployments: { production: Deployment; preview: Deployment } }) => Promise<number>;
+}
+
+export interface ReviewInput {
+  reviewId: string;
+  traceId: string;
+  target: ReviewTarget;
+  pr: PullRequestInfo;
+  config: RepoConfig;
+  isFork: boolean;
+  /** Source files at the head commit, for impact analysis. Empty when unavailable. */
+  files: Record<string, string>;
+  /** Known deployments, bypassing discovery (CLI `--production` / `--preview`). */
+  deployments?: { production: Deployment; preview: Deployment };
+  /** Restrict what is analysed (CLI `--categories`, `--routes`, `--viewports`). */
+  only?: { categories?: Category[]; routes?: string[]; viewports?: string[] };
+}
+
+export interface RunRef {
+  executionId: string;
+  /** Evidence id by `<checkpoint>:<kind>`. */
+  index: Record<string, string>;
+  checkpoints: string[];
+  firstGuardedStep: number | null;
+  browserVersion: string;
+  authenticated: boolean;
+  completed: boolean;
+  stoppedBefore: number | null;
+  authChallenge: string | null;
+  navigationFailed: boolean;
+}
+
+export interface ScenarioRuns {
+  scenario: Scenario;
+  preview: RunRef | null;
+  production: RunRef | null;
+  productionSecond: RunRef | null;
+  /** Why an environment did not run this scenario, if it did not. */
+  skipped: Partial<Record<Environment, { status: Scenario['status']; reason: string }>>;
+}
+
+export const ALL_CATEGORIES: Category[] = ['visual', 'dom', 'accessibility', 'functional', 'performance', 'runtime'];

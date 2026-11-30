@@ -1,0 +1,13 @@
+{
+  "name": "@yomorai/engine",
+  "version": "0.0.1",
+  "description": "The review pipeline: runs a review end to end on any host",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

@@ -103,16 +103,7 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
       if (o.permissions?.length) await context.grantPermissions(o.permissions);
       context.setDefaultTimeout(stepTimeout);
       context.setDefaultNavigationTimeout(navTimeout);
-      await context.addInitScript((css: string) => {
-        const add = () => {
-          const style = document.createElement('style');
-          style.setAttribute('data-yomorai', 'no-motion');
-          style.textContent = css;
-          (document.head ?? document.documentElement).appendChild(style);
-        };
-        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add, { once: true });
-        else add();
-      }, NO_MOTION_CSS);
+      await context.addInitScript(pageCall(installNoMotion, NO_MOTION_CSS));
 
       // SCEN-003 / BROWSER-007: every request passes the guard before it leaves the browser.
       await context.route('**/*', async (route: Route, request: Request) => {
@@ -167,6 +158,21 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
       }
 
       const page = await context.newPage();
+      // Requests in flight, tracked directly: the driver's "network idle" is a one-time
+      // page-load event and says nothing about requests a later step triggers.
+      const inflight = new Set<Request>();
+      page.on('request', (r) => void inflight.add(r));
+      page.on('requestfinished', (r) => void inflight.delete(r));
+      page.on('requestfailed', (r) => void inflight.delete(r));
+      const settle = async (quietMs: number, maxMs: number) => {
+        const deadline = now() + maxMs;
+        let quietSince = now();
+        while (now() < deadline) {
+          if (inflight.size > 0) quietSince = now();
+          else if (now() - quietSince >= quietMs) return;
+          await page.waitForTimeout(50);
+        }
+      };
       page.on('console', (m) => {
         const type = m.type();
         if (type !== 'error' && type !== 'warning') return;
@@ -194,7 +200,7 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
 
       const ready = async () => {
         await page.waitForLoadState('load', { timeout: navTimeout }).catch(() => {});
-        await page.waitForLoadState('networkidle', { timeout: 6000 }).catch(() => {});
+        await settle(400, 8000);
         // An application may expose its own readiness flag; wait for it if it does.
         await page.waitForFunction(() => (window as unknown as { __APP_READY__?: boolean }).__APP_READY__ !== false, undefined, { timeout: 6000 }).catch(() => {});
       };
@@ -205,7 +211,7 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
           void cp.missing.push({ kind, reason: (error instanceof Error ? error.message : String(error)).split('\n')[0]!.slice(0, 200) });
         await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
         try {
-          cp.dom = DomSnapshot.parse(await page.evaluate(collectDom, 6000));
+          cp.dom = DomSnapshot.parse(await inPage(page, collectDom, 6000));
         } catch (error) {
           miss('dom_snapshot', error);
         }
@@ -290,15 +296,15 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
           outcome = c.outcome;
           message = c.message;
         }
-        // Let requests triggered by the step reach the guard before judging it.
-        await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+        // Let requests triggered by the step start, reach the guard and finish before judging it.
+        if (step.action !== 'checkpoint' && step.action !== 'assert' && step.action !== 'waitFor') await settle(250, 5000);
         const guardHit = blocked.slice(blockedBefore).some((e) => e.blockedBy === 'production_guard' || e.blockedBy === 'websocket_guard');
         if (guardHit) {
           outcome = 'blocked';
           message = 'blocked_by_production_guard';
         }
-        outcomes.push({ index: i, action: step.action, outcome, url: page.url(), dialogOpen: await page.evaluate(dialogOpen).catch(() => false), durationMs: now() - t0, ...(message ? { message } : {}) });
-        authChallenge ??= await page.evaluate(detectChallenge).catch(() => null);
+        outcomes.push({ index: i, action: step.action, outcome, url: page.url(), dialogOpen: await inPage(page, dialogOpen).catch(() => false), durationMs: now() - t0, ...(message ? { message } : {}) });
+        authChallenge ??= await inPage(page, detectChallenge).catch(() => null);
         if (guardHit) {
           // The page is now in a state production data could not have produced; stop here.
           completed = false;
@@ -313,7 +319,7 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
       }
       currentStep = null;
       if (stoppedBefore === null) await capture('final', steps.length - 1, true);
-      resources = { entries: await page.evaluate(collectResources).catch(() => []) };
+      resources = { entries: await inPage(page, collectResources).catch(() => []) };
 
       return {
         executionId: req.executionId,
@@ -349,7 +355,31 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
   };
 }
 
+/** Adds the motion-disabling style sheet as soon as the document exists. */
+function installNoMotion(css: string): void {
+  const add = () => {
+    const style = document.createElement('style');
+    style.setAttribute('data-yomorai', 'no-motion');
+    style.textContent = css;
+    (document.head ?? document.documentElement).appendChild(style);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add, { once: true });
+  else add();
+}
+
 class StepAssertionError extends Error {}
+
+/**
+ * Source of a self-contained call of `fn` for evaluation in the page.
+ * Bundlers may wrap named inner functions in a helper (`__name`) that exists
+ * only in the bundle; the page gets its own no-op definition, so the same
+ * code works however the host was built.
+ */
+export function pageCall<A, R>(fn: (arg: A) => R, arg?: A): string {
+  return '(() => { const __name = (f) => f; return (' + fn.toString() + ')(' + (arg === undefined ? '' : JSON.stringify(arg)) + '); })()';
+}
+
+const inPage = <A, R>(page: Page, fn: (arg: A) => R, arg?: A): Promise<Awaited<R>> => page.evaluate(pageCall(fn, arg)) as Promise<Awaited<R>>;
 
 async function runStep(page: Page, step: ScenarioStep, base: string, ready: () => Promise<void>, timeout: number): Promise<void> {
   switch (step.action) {
@@ -405,7 +435,7 @@ async function runStep(page: Page, step: ScenarioStep, base: string, ready: () =
         await page.waitForURL((u) => new RegExp(e.matches).test(u.pathname + u.search), { timeout }).catch(() => fail('expected URL to match ' + e.matches + ', got ' + new URL(page.url()).pathname));
       } else {
         const deadline = Date.now() + timeout;
-        while ((await page.evaluate(dialogOpen)) !== e.open) {
+        while ((await inPage(page, dialogOpen)) !== e.open) {
           if (Date.now() > deadline) fail('expected a dialog to be ' + (e.open ? 'open' : 'closed'));
           await page.waitForTimeout(100);
         }
@@ -422,7 +452,7 @@ async function walkFocus(page: Page): Promise<FocusOrder> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
   for (let i = 0; i < 100; i++) {
     await page.keyboard.press('Tab');
-    const f = await page.evaluate(describeFocus);
+    const f = await inPage(page, describeFocus);
     if (!f) {
       if (stops.length) break;
       continue;

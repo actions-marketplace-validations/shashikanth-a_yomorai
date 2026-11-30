@@ -283,6 +283,8 @@ export function deriveFromPage(input: { base: Scenario; dom: DomSnapshot; config
   for (const form of nodes.filter((n) => n.tag === 'form' && n.visible)) {
     if (forms >= limit.forms) break;
     const inside = descendants(form.id).filter(usable);
+    // A sign-in form needs a real test identity (an authentication profile); made-up credentials only produce noise.
+    if (inside.some((n) => n.tag === 'input' && n.attrs.type === 'password')) continue;
     const steps: ScenarioStep[] = [];
     for (const f of inside) {
       const target = stableTarget(f);

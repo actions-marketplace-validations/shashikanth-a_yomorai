@@ -105,6 +105,8 @@ importers:
 
   packages/deployments: {}
 
+  packages/engine: {}
+
   packages/github: {}
 
   packages/intent: {}
