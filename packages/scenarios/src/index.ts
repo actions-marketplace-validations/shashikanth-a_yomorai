@@ -147,8 +147,47 @@ export function planScenarios(input: PlanInput): Plan {
   out.push(...proposed.valid);
 
   const { scenarios, omitted } = prioritise(dedupe(out).map((s) => applyDenylist(s, config.analysis.destructiveDenylist)), config.budgets.limits.maxScenarios);
-  return { scenarios, omitted, invalid: proposed.invalid };
+  // SCEN-010: a known route that is neither affected nor critical is listed as not planned, with the reason.
+  const visited = new Set(out.map((s) => s.route));
+  const notAffected: Scenario[] = [];
+  for (const route of input.routes) {
+    const path = route.visit ?? route.path;
+    if (visited.has(path) || path.includes(':') || path.includes('*')) continue;
+    for (const viewport of viewportsFor(config, route.viewports)) {
+      const configured = config.routes.include.some((r) => r.path === route.path);
+      const s = make({ kind: 'visit', name: 'Visit ' + path, route: path, viewport, authProfile: route.authProfile, sources: [configured ? 'configured' : 'discovered_navigation'], impact: 'speculative', requires: route.requires, steps: [{ action: 'navigate', path }] });
+      notAffected.push({ ...s, status: 'not_affected', notes: ['not planned: the pull request does not affect this route and it is not configured as critical'] });
+    }
+  }
+  return { scenarios, omitted: [...omitted, ...notAffected], invalid: proposed.invalid };
 }
+
+/**
+ * SCEN-010: at most `max` derived scenarios per route and viewport, taken in turn from each kind of
+ * discovered control (form, control, select, link) so that one kind cannot crowd out the others.
+ * The rest is returned with status `per_route_limit`.
+ */
+export function limitDerived(derived: Scenario[], max: number): { kept: Scenario[]; omitted: Scenario[] } {
+  const kindOf = (s: Scenario) => s.id.split('-')[1] ?? '';
+  const byKind = new Map<string, Scenario[]>();
+  for (const s of derived) byKind.set(kindOf(s), [...(byKind.get(kindOf(s)) ?? []), s]);
+  const kept: Scenario[] = [];
+  for (let round = 0; kept.length < max; round++) {
+    let any = false;
+    for (const list of byKind.values()) {
+      if (round >= list.length) continue;
+      any = true;
+      if (kept.length < max) kept.push(list[round]!);
+    }
+    if (!any) break;
+  }
+  const keep = new Set(kept.map((s) => s.id));
+  const omitted = derived.filter((s) => !keep.has(s.id)).map((s) => ({ ...s, status: 'per_route_limit' as const, notes: [...s.notes, 'not run: at most ' + max + ' derived scenario(s) per route and viewport (budgets.limits.maxDerivedPerRoute)'] }));
+  return { kept: derived.filter((s) => keep.has(s.id)), omitted };
+}
+
+/** Whether an omitted scenario makes a review partial: left out by the limit, yes; left out by scoping (SCEN-010), no. */
+export const countsAsPartial = (s: Pick<Scenario, 'status'>): boolean => s.status !== 'not_affected' && s.status !== 'per_route_limit';
 
 /** Merge scenarios that are the same steps on the same route and viewport, keeping every source. */
 export function dedupe(scenarios: Scenario[]): Scenario[] {

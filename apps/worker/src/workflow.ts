@@ -1,36 +1,45 @@
 import { AgentWorkflow, type AgentWorkflowEvent, type AgentWorkflowStep } from 'agents/workflows';
-import { launch } from '@cloudflare/playwright';
+import { NonRetryableError } from 'cloudflare:workflows';
+import { acquire, connect, launch } from '@cloudflare/playwright';
+import pixelmatchSource from './generated/pixelmatch.txt';
 import axeSource from './generated/axe.min.txt';
 import { browserRunProvider } from '@yomorai/adapters-cloudflare';
+import type { BrowserProvider } from '@yomorai/core';
+import { chooseDerived } from '@yomorai/engine';
 import type { EngineCoordinator, LedgerPort } from '@yomorai/engine';
 import type { Review } from '@yomorai/schemas';
 import { publishReviewCheck } from './checks.ts';
 import { settingsOf, type Env } from './env.ts';
 import { clock, evidenceOf, githubOf, inputsOf, loggerOf, performanceOf, redactedValues, secretsOf, storeOf } from './platform.ts';
-import type { RepoAgent, ReviewWorkflowParams } from './repo-agent.ts';
-import { prepareReview, runPrepared, type EnginePorts, type Prepared } from './review-run.ts';
+import { BROWSER_KEEP_ALIVE_MS, type RepoAgent, type ReviewWorkflowParams } from './repo-agent.ts';
+import { permanentlyFailing, plannedScenarios, prepareReview, probeDeployments, runPreparedBatch, runPreparedUntil, type EnginePorts, type Prepared } from './review-run.ts';
+import { runReviewSteps, type StepRuntime } from './review-steps.ts';
+import { contextsPerBrowserOf, type SlotAnswer } from './browser-slots.ts';
 
 /**
  * One Workflow instance per review (design D2), started by the repository's
  * agent when the review becomes `running`.
  *
- * Steps:
- *   prepare   read configuration from the default branch, the pull request,
- *             its changed files and the head commit's source; store them as
- *             one object and return only its key
- *   review    run the engine. The engine records each of its twelve stages
- *             in the database as it completes, so when this step is retried
- *             (an isolate was evicted, a provider failed mid-stage) it enters
- *             the engine again and continues at the first unfinished stage
- *             (LIFE-008). Nothing large is returned from a step: results are
- *             in D1 and R2 (step results are limited to 1 MiB)
- *   finish    release what the review still holds in the ledger, drop the
- *             prepared input, and show the final state on the check run when
- *             the review ended without a report
+ * Steps (LIFE-013; the orchestration itself is in review-steps.ts):
+ *   prepare                 read configuration from the default branch, the pull request,
+ *                           its changed files and the head commit's source; store them as
+ *                           one object and return only its key
+ *   deployments:probe:<n>   are the deployments ready? Between probes the Workflow sleeps
+ *                           durably (`deployments:wait:<n>`); no step waits
+ *   stage:<name>            one engine stage per step. The engine records each stage, and
+ *                           each finished execution and comparison, in the database, so a
+ *                           retried step repeats only unfinished work (LIFE-008)
+ *   exec:<wave>:<n>         browser work per batch of scenarios, fanned out in parallel; each
+ *                           holds one of the repository's browser slots (BROWSER-012)
+ *   finish                  release what the review still holds in the ledger, drop the
+ *                           prepared input, and show the final state on the check run when
+ *                           the review ended without a report
  *
- * Every step sets its own timeout and retries; the defaults are not relied on.
+ * Every step sets its own timeout (at most 30 minutes) and retries; permanent failures end the
+ * Workflow without retries (LIFE-014). Nothing large is returned from a step: results are in D1
+ * and R2 (step results are limited to 1 MiB).
  * https://developers.cloudflare.com/workflows/build/sleeping-and-retrying/
- * https://developers.cloudflare.com/agents/api-reference/run-workflows/
+ * https://developers.cloudflare.com/workflows/build/rules-of-workflows/
  */
 
 /** The agent's RPC surface as the workflow uses it. */
@@ -46,6 +55,11 @@ interface AgentRpc {
   setPartial: EngineCoordinator['setPartial'];
   awaitHumanAuth: EngineCoordinator['awaitHumanAuth'];
   resumeFromHumanAuth(reviewId: string, actor: string): ReturnType<EngineCoordinator['awaitHumanAuth']>;
+  acquireBrowser(holder: string): Promise<SlotAnswer>;
+  releaseBrowser(holder: string): Promise<void>;
+  takeSession(): Promise<string | null>;
+  giveSession(sessionId: string): Promise<void>;
+  dropSession(sessionId: string): Promise<void>;
 }
 
 interface LedgerRpc extends LedgerPort {
@@ -89,38 +103,91 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
       });
       outcome = { status: 'failed', reason: message };
     } else {
-      outcome = await step.do(
-        'review',
-        // The engine enforces the configured duration itself; the step only needs to outlast it.
-        { retries: { limit: 5, delay: '20 seconds', backoff: 'exponential' }, timeout: `${prepared.maxDurationMinutes + 10} minutes` },
-        async () => {
-          const browser = browserRunProvider(env.BROWSER, { launch: launch as never, axeSource, keepAliveMs: 600_000 });
-          const ports: EnginePorts = {
-            store: storeOf(env),
-            blobs: evidenceOf(env),
-            secrets: secretsOf(env),
-            github,
-            browser,
-            performance: performanceOf(env),
-            coordinator,
-            ledger: { reserve: (input) => ledger.reserve(input), settle: (opId, usd) => ledger.settle(opId, usd), releaseAll: (id) => ledger.releaseAll(id) },
-            clock,
-            logger,
-            fetch: (input, init) => fetch(input, init),
-            installationId,
-            secretValues: redactedValues(env),
-            settings: settingsOf(env),
-            dashboardUrl: env.DASHBOARD_URL ?? null,
-            ai: env.AI ?? null,
-          };
-          try {
-            return await runPrepared(ports, inputs, prepared.inputKey);
-          } finally {
-            // LIFE-006: whatever happened, no remote browser outlives the step.
-            await browser.close().catch(() => {});
+      const inputKey = prepared.inputKey;
+      /**
+       * A step's browser: it holds one of the repository's slots, waiting in line for it (BROWSER-012),
+       * reconnects a warm session when one is free, and gives slot and session back when the step ends.
+       * Steps that need no browser (every record is already there) never take a slot.
+       */
+      const portsFor = (holder: string): { ports: EnginePorts; done: () => Promise<void> } => {
+        let slot = false;
+        const remote = browserRunProvider(env.BROWSER, {
+          launch: launch as never,
+          acquire: acquire as never,
+          connect: connect as never,
+          sessions: { take: () => agent.takeSession(), give: (id) => agent.giveSession(id), drop: (id) => agent.dropSession(id) },
+          axeSource,
+          pixelmatchSource,
+          keepAliveMs: BROWSER_KEEP_ALIVE_MS,
+        });
+        const take = async () => {
+          if (slot) return;
+          for (;;) {
+            const answer = await agent.acquireBrowser(holder);
+            if (answer.granted) break;
+            await new Promise((resolve) => setTimeout(resolve, 2000));
           }
-        },
-      );
+          slot = true;
+        };
+        const browser: BrowserProvider = {
+          name: remote.name,
+          execute: async (request) => (await take(), remote.execute(request)),
+          diffImages: async (request) => (await take(), remote.diffImages!(request)),
+          close: () => remote.close(),
+        };
+        const ports: EnginePorts = {
+          store: storeOf(env),
+          blobs: evidenceOf(env),
+          secrets: secretsOf(env),
+          github,
+          browser,
+          performance: performanceOf(env),
+          coordinator,
+          ledger: { reserve: (input) => ledger.reserve(input), settle: (opId, usd) => ledger.settle(opId, usd), releaseAll: (id) => ledger.releaseAll(id) },
+          clock,
+          logger,
+          fetch: (input, init) => fetch(input, init),
+          installationId,
+          secretValues: redactedValues(env),
+          settings: settingsOf(env),
+          dashboardUrl: env.DASHBOARD_URL ?? null,
+          ai: env.AI ?? null,
+          executionPool: contextsPerBrowserOf(env),
+          comparePixelsInBrowser: true,
+        };
+        return {
+          ports,
+          done: async () => {
+            // LIFE-006: no remote browser outlives the step; a healthy session stays warm for the next one.
+            await remote.close().catch(() => {});
+            if (slot) await agent.releaseBrowser(holder);
+          },
+        };
+      };
+      const withPorts = async <T>(holder: string, run: (ports: EnginePorts) => Promise<T>): Promise<T> => {
+        const { ports, done } = portsFor(reviewId + ':' + holder);
+        try {
+          return await permanentlyFailing(() => run(ports), (e) => new NonRetryableError(e.message, e.code));
+        } finally {
+          await done();
+        }
+      };
+      const startedAt = Date.now();
+      const runtime: StepRuntime = {
+        do: (name, config, run) => step.do(name, config as never, run as never) as never,
+        sleep: (name, ms) => step.sleep(name, ms),
+      };
+      outcome = await runReviewSteps(runtime, {
+        probeDeployments: () => probeDeployments({ github, secrets: secretsOf(env), fetch: (input, init) => fetch(input, init), clock }, inputs, inputKey, startedAt),
+        runUntil: (stage) => withPorts('stage:' + stage, (ports) => runPreparedUntil(ports, inputs, inputKey, stage)),
+        planned: () => withPorts('plan', async (ports) => {
+          const { scenarios, config } = await plannedScenarios(ports, inputs, inputKey);
+          return { scenarios, maxScenarios: config.budgets.limits.maxScenarios, maxDerivedPerRoute: config.budgets.limits.maxDerivedPerRoute };
+        }),
+        runBatch: (name, scenarios) => withPorts('exec:' + name, (ports) => runPreparedBatch(ports, inputs, inputKey, scenarios, 'batch:' + name)),
+        chooseDerived: (planned, found, limits) => chooseDerived(planned, found, limits).run,
+        now: () => Date.now(),
+      });
     }
 
     await step.do('finish', { retries: { limit: 4, delay: '5 seconds', backoff: 'exponential' }, timeout: '2 minutes' }, async () => {

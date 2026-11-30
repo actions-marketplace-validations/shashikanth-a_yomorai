@@ -6,7 +6,7 @@ import type { PixelDiff } from './diff.ts';
 import { area, coveredRatio, overlapArea, sameBox } from './geometry.ts';
 import { collectMasks } from './masks.ts';
 import type { MaskedRegion } from './masks.ts';
-import { decodePng, encodePng } from './png.ts';
+import { decodePng, encodePng, pngSize } from './png.ts';
 import type { Raster } from './png.ts';
 import { structuralSignals } from './structural.ts';
 import type { StructuralDraft } from './structural.ts';
@@ -35,7 +35,12 @@ export interface CompareVisualResult {
   observations: Observation[];
   /** Differing pixels over unmasked pixels; 0 when `comparable` is false. */
   diffRatio: number;
-  diffMaskPng: Uint8Array | null;
+  /**
+   * Encodes the difference mask as PNG: red where pixels differ, transparent elsewhere. Null when nothing
+   * differs. Encoding is deferred to the caller, who stores the mask only when it supports an observation
+   * (VISUAL-006).
+   */
+  diffMask: (() => Uint8Array) | null;
   /** Bounding boxes of changed areas, CSS pixels. Empty when the ratio is within `ignoreRatio`. */
   regions: Box[];
   masked: MaskedRegion[];
@@ -47,6 +52,28 @@ export interface CompareVisualResult {
 
 /** Unexplained regions beyond this many are summarised in one observation instead of one each. */
 const MAX_PIXEL_OBSERVATIONS = 30;
+
+type Size = { width: number; height: number };
+
+/** A pixel comparison's outcome, however it was computed. */
+export interface DiffOutcome {
+  width: number;
+  height: number;
+  diffPixels: number;
+  diffRatio: number;
+  regions: PixelDiff['regions'];
+  padded: boolean;
+  /** The difference mask as PNG, encoded on demand; null when nothing differs. */
+  encode: (() => Uint8Array) | null;
+}
+
+/**
+ * VISUAL-006: a pixel comparison done elsewhere (inside the browser), given PNG bytes. It must apply the
+ * reference algorithm (`diffCore`); only where it runs differs.
+ */
+export type PixelEngine = (req: { a: Uint8Array; b: Uint8Array; maskBoxes: { box: Box; scale: number }[]; threshold: number; scale: number; mask: boolean }) => Promise<{
+  width: number; height: number; diffPixels: number; diffRatio: number; regions: PixelDiff['regions']; padded: boolean; maskPng: Uint8Array | null;
+}>;
 
 function decode(capture: VisualCapture | null | undefined, environment: 'production' | 'preview', label: string, gaps: AnalysisGap[]): Raster | null {
   if (!capture || !capture.png) {
@@ -61,24 +88,44 @@ function decode(capture: VisualCapture | null | undefined, environment: 'product
   }
 }
 
-const scaleOf = (raster: Raster | null, dom: DomSnapshot | null): number | null =>
+/** The image's size from its header alone; a gap when there is no usable image. */
+function sizeOf(capture: VisualCapture | null | undefined, environment: 'production' | 'preview', label: string, gaps: AnalysisGap[]): Size | null {
+  if (!capture || !capture.png) {
+    gaps.push({ kind: 'screenshot', environment, reason: `${label} screenshot is missing` });
+    return null;
+  }
+  const size = pngSize(capture.png);
+  if (!size) gaps.push({ kind: 'screenshot', environment, reason: `${label} screenshot could not be decoded: not a PNG image` });
+  return size;
+}
+
+const scaleOf = (raster: Size | null, dom: DomSnapshot | null): number | null =>
   raster && dom && dom.viewport.width > 0 ? raster.width / dom.viewport.width : null;
 
-/**
- * VISUAL-001..003: pixel comparison with masking, plus structural signals from
- * the two DOM snapshots. Missing input yields gaps, never observations.
- */
-export function compareVisual(input: CompareVisualInput): CompareVisualResult {
+interface Prepared {
+  gaps: AnalysisGap[];
+  notes: string[];
+  prodDom: DomSnapshot | null;
+  prevDom: DomSnapshot | null;
+  secondDom: DomSnapshot | null;
+  prodMasks: ReturnType<typeof collectMasks> | null;
+  prevMasks: ReturnType<typeof collectMasks> | null;
+  secondMasks: ReturnType<typeof collectMasks> | null;
+  masked: MaskedRegion[];
+  prodScale: number;
+  prevScale: number;
+  maskBoxes: { box: Box; scale: number }[];
+  prod: Size | null;
+  prev: Size | null;
+  second: Size | null;
+}
+
+function prepare(input: CompareVisualInput, gaps: AnalysisGap[], sizes: { prod: Size | null; prev: Size | null; second: Size | null }): Prepared {
   const { config } = input;
-  const gaps: AnalysisGap[] = [];
   const notes: string[] = [];
   const prodDom = input.production?.dom ?? null;
   const prevDom = input.preview?.dom ?? null;
   const secondDom = input.productionSecondPass?.dom ?? null;
-
-  const prod = decode(input.production, 'production', 'production', gaps);
-  const prev = decode(input.preview, 'preview', 'preview', gaps);
-  const second = input.productionSecondPass ? decode(input.productionSecondPass, 'production', 'second-pass production', gaps) : null;
   if (!prodDom) gaps.push({ kind: 'dom_snapshot', environment: 'production', reason: 'production DOM snapshot is missing; masks and structural signals are incomplete' });
   if (!prevDom) gaps.push({ kind: 'dom_snapshot', environment: 'preview', reason: 'preview DOM snapshot is missing; masks and structural signals are incomplete' });
 
@@ -94,22 +141,70 @@ export function compareVisual(input: CompareVisualInput): CompareVisualResult {
   const unsupported = [...new Set([...(prodMasks?.unsupportedSelectors ?? []), ...(prevMasks?.unsupportedSelectors ?? [])])];
   if (unsupported.length > 0) notes.push(`mask selectors outside the supported subset were not applied: ${unsupported.join(', ')}`);
 
-  const prodScale = scaleOf(prod, prodDom) ?? scaleOf(prev, prevDom) ?? 1;
-  const prevScale = scaleOf(prev, prevDom) ?? prodScale;
+  const prodScale = scaleOf(sizes.prod, prodDom) ?? scaleOf(sizes.prev, prevDom) ?? 1;
+  const prevScale = scaleOf(sizes.prev, prevDom) ?? prodScale;
   if (prodScale !== prevScale) notes.push(`device scale differs: production ${prodScale}, preview ${prevScale}`);
   const scaled = (list: MaskedRegion[] | undefined, scale: number) => (list ?? []).map((m) => ({ box: m.box, scale }));
   const maskBoxes = [...scaled(prodMasks?.masked, prodScale), ...scaled(prevMasks?.masked, prevScale), ...scaled(secondMasks?.masked, prodScale)];
+  return { gaps, notes, prodDom, prevDom, secondDom, prodMasks, prevMasks, secondMasks, masked, prodScale, prevScale, maskBoxes, ...sizes };
+}
+
+const outcomeOf = (d: PixelDiff): DiffOutcome => ({ width: d.width, height: d.height, diffPixels: d.diffPixels, diffRatio: d.diffRatio, regions: d.regions, padded: d.padded, encode: d.diffPixels > 0 ? maskEncoder(d) : null });
+
+/**
+ * VISUAL-001..003: pixel comparison with masking, plus structural signals from
+ * the two DOM snapshots. Missing input yields gaps, never observations.
+ */
+export function compareVisual(input: CompareVisualInput): CompareVisualResult {
+  const { config } = input;
+  const gaps: AnalysisGap[] = [];
+  const prod = decode(input.production, 'production', 'production', gaps);
+  const prev = decode(input.preview, 'preview', 'preview', gaps);
+  const second = input.productionSecondPass ? decode(input.productionSecondPass, 'production', 'second-pass production', gaps) : null;
+  const p = prepare(input, gaps, { prod, prev, second });
   const run = (a: Raster, b: Raster, scale: number): PixelDiff =>
-    diffRasters(a, b, maskBoxes.length > 0 ? rasteriseMask(Math.max(a.width, b.width), Math.max(a.height, b.height), maskBoxes) : null, { threshold: config.pixelThreshold, scale });
+    diffRasters(a, b, p.maskBoxes.length > 0 ? rasteriseMask(Math.max(a.width, b.width), Math.max(a.height, b.height), p.maskBoxes) : null, { threshold: config.pixelThreshold, scale });
+  const main = prod && prev ? outcomeOf(run(prod, prev, p.prevScale)) : null;
+  const self = prod && second ? outcomeOf(run(prod, second, p.prodScale)) : null;
+  return interpret(input, p, main, self);
+}
+
+/**
+ * VISUAL-006: the same comparison with the pixel work done by `engine` (inside the browser). Images are
+ * not decoded here at all: their sizes come from the PNG headers.
+ */
+export async function compareVisualWith(input: CompareVisualInput, engine: PixelEngine): Promise<CompareVisualResult> {
+  const { config } = input;
+  const gaps: AnalysisGap[] = [];
+  const prodSize = sizeOf(input.production, 'production', 'production', gaps);
+  const prevSize = sizeOf(input.preview, 'preview', 'preview', gaps);
+  const secondSize = input.productionSecondPass ? sizeOf(input.productionSecondPass, 'production', 'second-pass production', gaps) : null;
+  const p = prepare(input, gaps, { prod: prodSize, prev: prevSize, second: secondSize });
+  const run = async (a: Uint8Array, b: Uint8Array, scale: number, mask: boolean): Promise<DiffOutcome> => {
+    const r = await engine({ a, b, maskBoxes: p.maskBoxes, threshold: config.pixelThreshold, scale, mask });
+    const png = r.maskPng;
+    return { width: r.width, height: r.height, diffPixels: r.diffPixels, diffRatio: r.diffRatio, regions: r.regions, padded: r.padded, encode: png ? () => png : null };
+  };
+  const [main, self] = await Promise.all([
+    prodSize && prevSize ? run(input.production!.png!, input.preview!.png!, p.prevScale, true) : Promise.resolve(null),
+    prodSize && secondSize ? run(input.production!.png!, input.productionSecondPass!.png!, p.prodScale, false) : Promise.resolve(null),
+  ]);
+  return interpret(input, p, main, self);
+}
+
+function interpret(input: CompareVisualInput, p: Prepared, main: DiffOutcome | null, self: DiffOutcome | null): CompareVisualResult {
+  const { config } = input;
+  const { gaps, notes, prodDom, prevDom, secondDom, prodMasks, prevMasks, secondMasks, masked, prodScale, prevScale } = p;
+  const prod = p.prod;
+  const prev = p.prev;
 
   // --- pixels (VISUAL-001)
   const comparable = prod !== null && prev !== null;
   const drafts: ObservationDraft[] = [];
-  let diff: PixelDiff | null = null;
+  const diff: DiffOutcome | null = main;
   let regions: { box: Box; diffPixels: number }[] = [];
   let sizeBands: Box[] = [];
-  if (prod && prev) {
-    diff = run(prod, prev, prevScale);
+  if (prod && prev && diff) {
     if (diff.diffRatio > config.ignoreRatio) regions = diff.regions.map((r) => ({ box: toCss(r.box, prevScale), diffPixels: r.diffPixels }));
     if (diff.padded) {
       const before = { width: prod.width / prodScale, height: prod.height / prodScale };
@@ -136,7 +231,7 @@ export function compareVisual(input: CompareVisualInput): CompareVisualResult {
 
   // --- same-environment variance (CLASS-010)
   let selfRegions: Box[] = [];
-  if (prod && second) selfRegions = run(prod, second, prodScale).regions.map((r) => toCss(r.box, prodScale));
+  if (self) selfRegions = self.regions.map((r) => toCss(r.box, prodScale));
   else if (!input.productionSecondPass) notes.push('no second production capture: same-environment variance was not measured');
   const selfVariant = (box: Box): boolean => area(box) > 0 && selfRegions.reduce((sum, s) => sum + overlapArea(box, s), 0) / area(box) > 0.5;
 
@@ -218,11 +313,16 @@ export function compareVisual(input: CompareVisualInput): CompareVisualResult {
   return {
     observations: finalizeObservations(drafts, input.context, input.evidence, input.idPrefix),
     diffRatio: diff?.diffRatio ?? 0,
-    diffMaskPng: diff && diff.diffPixels > 0 ? encodePng({ width: diff.width, height: diff.height, data: diff.output }) : null,
+    diffMask: diff?.encode ?? null,
     regions: regions.map((r) => r.box),
     masked,
     gaps,
     comparable,
     ...(notes.length > 0 ? { note: notes.join('; ') } : {}),
   };
+}
+
+function maskEncoder(diff: PixelDiff): () => Uint8Array {
+  let png: Uint8Array | null = null;
+  return () => (png ??= encodePng({ width: diff.width, height: diff.height, data: diff.output }));
 }

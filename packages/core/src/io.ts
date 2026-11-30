@@ -227,7 +227,11 @@ export interface CapturedCheckpoint {
   axe: AxeResult | null;
   /** Kinds that could not be captured, with the reason (BROWSER-004). */
   missing: { kind: EvidenceKind; reason: string }[];
+  /** BROWSER-010: the readiness signal the capture followed, when a wait preceded it. */
+  readiness?: Readiness;
 }
+
+export type Readiness = 'app_signal' | 'network_idle' | 'timeout' | 'quiet_window';
 
 export interface ExecutionResult {
   executionId: string;
@@ -247,6 +251,8 @@ export interface ExecutionResult {
   firstGuardedStep: number | null;
   authChallenge: 'captcha' | 'mfa' | null;
   browserSeconds: number;
+  /** `variance`: only screenshots and DOM snapshots were captured (BROWSER-013). */
+  capture?: 'full' | 'variance';
   /** Present only when `captureStorageState` was requested. Never stored as evidence. */
   storageState?: unknown;
 }
@@ -277,8 +283,36 @@ export interface ExecutionRequest {
   captureStorageState?: boolean;
   /** Run the accessibility audit and focus-order walk at checkpoints. */
   audits?: { axe: boolean; focusOrder: boolean };
+  /**
+   * `variance` (the second production pass, BROWSER-013): capture only what self-variance compares,
+   * a screenshot and a DOM snapshot per checkpoint; no accessibility tree, audit, focus walk or timing.
+   */
+  capture?: 'full' | 'variance';
   signal?: AbortSignal;
   span?: Span;
+}
+
+/** A pixel comparison run inside the browser (VISUAL-006): the images go in as PNG, the verdict comes back. */
+export interface ImageDiffRequest {
+  a: Uint8Array;
+  b: Uint8Array;
+  /** CSS-pixel boxes excluded from the comparison, each with its device scale. */
+  maskBoxes: { box: { x: number; y: number; width: number; height: number }; scale: number }[];
+  threshold: number;
+  scale: number;
+  /** Also return the difference mask as PNG. */
+  mask: boolean;
+}
+
+export interface ImageDiffResult {
+  width: number;
+  height: number;
+  diffPixels: number;
+  maskedPixels: number;
+  diffRatio: number;
+  regions: { box: { x: number; y: number; width: number; height: number }; diffPixels: number }[];
+  padded: boolean;
+  maskPng: Uint8Array | null;
 }
 
 /** A source of isolated browser contexts (BROWSER-001, BROWSER-006). */
@@ -286,6 +320,11 @@ export interface BrowserProvider {
   readonly name: string;
   /** Run one scenario in a fresh context that is destroyed afterwards, whatever happens. */
   execute(request: ExecutionRequest): Promise<ExecutionResult>;
+  /**
+   * VISUAL-006: compare two screenshots inside the browser, with the same algorithm as the reference
+   * comparator, so the comparison's CPU is spent there rather than in a Worker step. Optional.
+   */
+  diffImages?(request: ImageDiffRequest): Promise<ImageDiffResult>;
   close(): Promise<void>;
 }
 

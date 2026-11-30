@@ -83,6 +83,10 @@ export const ScenarioStatus = z.enum([
   'precondition_unavailable',
   'not_authorized',
   'skipped_limit',
+  /** SCEN-010: a known route the pull request does not affect and no configuration marks critical. */
+  'not_affected',
+  /** SCEN-010: a derived scenario beyond `maxDerivedPerRoute` for its route and viewport. */
+  'per_route_limit',
   'failed',
   'invalid',
 ]);
@@ -116,5 +120,7 @@ export const StepOutcome = z.strictObject({
   dialogOpen: z.boolean(),
   durationMs: z.number(),
   message: z.string().optional(),
+  /** BROWSER-010: the signal that ended the wait for readiness after this step, when one was awaited. */
+  readiness: z.enum(['app_signal', 'network_idle', 'timeout', 'quiet_window']).optional(),
 });
 export type StepOutcome = z.infer<typeof StepOutcome>;

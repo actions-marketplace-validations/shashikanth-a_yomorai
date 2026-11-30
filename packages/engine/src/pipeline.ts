@@ -2,7 +2,7 @@ import { describeVisual, inferIntent, proposeClassifications, type CallHooks, ty
 import { compareAxe, compareAxTree, compareDom, compareFocusOrder, matchNodes } from '@yomorai/analysis-dom';
 import { comparePerformance } from '@yomorai/analysis-perf';
 import { compareRuntime, compareSteps } from '@yomorai/analysis-runtime';
-import { collectMasks, compareVisual } from '@yomorai/analysis-visual';
+import { collectMasks, compareVisual, compareVisualWith, type CompareVisualInput } from '@yomorai/analysis-visual';
 import { persistExecution } from '@yomorai/browser';
 import {
   buildFinding, conclude, costOf, decide, DEFAULT_PRICES, runStage, scopesFor, skipStage, usageEvents, validVisualDescriptions, type StageHost,
@@ -10,16 +10,18 @@ import {
 } from '@yomorai/core';
 import { discoverDeployment } from '@yomorai/deployments';
 import { analyzePullRequest, matchRoutePath, routesFromSitemap } from '@yomorai/intent';
-import { applyGuardedStep, deriveFromPage, equivalence, planScenarios, prioritise, profileFor, runnableIn, viewportProfiles, type KnownRoute } from '@yomorai/scenarios';
+import { applyGuardedStep, countsAsPartial, deriveFromPage, equivalence, limitDerived, planScenarios, profileFor, runnableIn, viewportProfiles, type KnownRoute } from '@yomorai/scenarios';
 import {
   AxeResult, AxTree, DomSnapshot, FocusOrder, RuntimeEvents, StepOutcomes, YomoraiError, type ClassificationProposal, type Deployment,
   type Environment, type EvidenceGap, type EvidenceKind, type Finding, type IntentRecord, type Observation, type PerfComparison,
-  type PerfMeasurement, type ReviewReport, type Scenario, type VisualDescription, type Category,
+  type PerfMeasurement, type ReviewReport, type Scenario, type StageName, type VisualDescription, type Category,
 } from '@yomorai/schemas';
 import { createRedactor, sha256Hex, utf8 } from '@yomorai/security';
 import { expiryFor, readVerified } from '@yomorai/storage';
 import { noopTracer, stableSpanId, type Span } from '@yomorai/telemetry';
-import { ALL_CATEGORIES, type EngineDeps, type ReviewInput, type RunRef, type ScenarioRuns } from './context.ts';
+import { ALL_CATEGORIES, DEFAULT_EXECUTION_POOL, type EngineDeps, type ReviewInput, type RunRef, type ScenarioRuns } from './context.ts';
+import { chooseDerived, derivationPlan } from './derive.ts';
+import { derivedIds, Semaphore } from './pool.ts';
 import { aggregateObservations } from './aggregate.ts';
 import { cropPng } from './crop.ts';
 import { attemptMeasurement, performanceStatus, type PerfStageSummary } from './perf.ts';
@@ -34,9 +36,23 @@ import { attemptMeasurement, performanceStatus, type PerfStageSummary } from './
  */
 
 export interface ReviewOutcome {
-  status: 'succeeded' | 'stopped' | 'failed';
+  /** `paused`: the run stopped where `RunOptions` asked it to; the review itself goes on in a later call. */
+  status: 'succeeded' | 'stopped' | 'failed' | 'paused';
   reason?: string;
   report: ReviewReport | null;
+  /** With `until: 'plan_scenarios'`: the planned scenarios. */
+  planned?: Scenario[];
+  /** With `batch`: what each visit of the batch found (SCEN-007), by visit id. */
+  derived?: Record<string, Scenario[]>;
+}
+
+/**
+ * How much of a review one call runs (LIFE-013). Without options the whole review runs. The Workflow runs
+ * one stage per step (`until`), and the browser work as batch steps (`batch`) before the browser stages.
+ */
+export interface RunOptions {
+  until?: StageName;
+  batch?: { scenarios: Scenario[]; generation: string };
 }
 
 interface DeploymentsResult {
@@ -49,7 +65,7 @@ const dec = new TextDecoder();
 const MAX_VISUAL_ITEMS = 8;
 const EXECUTION_BUDGET_SECONDS = 90;
 
-export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<ReviewOutcome> {
+export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunOptions = {}): Promise<ReviewOutcome> {
   const { config, reviewId, target } = input;
   const redactor = createRedactor(deps.secretValues);
   const prices = config.budgets.prices ?? DEFAULT_PRICES;
@@ -75,7 +91,6 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
     deadlineMs: deps.clock.now() + config.budgets.limits.maxDurationMinutes * 60_000,
   };
   const wants = (c: Category) => !input.only?.categories || input.only.categories.includes(c);
-  let opSeq = 0;
   /** BUDGET-001: usage is recorded as it happens, so a restarted review keeps what it already spent. */
   const addUsage = async (lines: UsageLine[]) => {
     const events = usageEvents({ reviewId, lines, prices, clock: deps.clock, ids: deps.ids });
@@ -85,9 +100,14 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
   /* --------------------------------------------------------------- budget */
 
   const scopes = () => scopesFor({ reviewId, repository: target.repository, installationId: deps.installationId, nowMs: deps.clock.now(), budgets: config.budgets });
-  /** BUDGET-002/003: reserve the estimated maximum, run, settle with what was used. */
-  async function metered<T>(name: string, attempt: number, estimateUsd: number, run: () => Promise<{ value: T; lines: UsageLine[] }>): Promise<T> {
-    const opId = reviewId + ':' + name + ':' + attempt + ':' + ++opSeq;
+  /**
+   * BUDGET-002/003: reserve the estimated maximum, run, settle with what was used.
+   * LIFE-014: an operation is keyed by stable identifiers (review, stage, scenario, environment, pass,
+   * batch), never by a counter, so a retried stage reserves and settles each operation under the key its
+   * first attempt used: a reservation the first attempt left open is settled by the retry, not held twice.
+   */
+  async function metered<T>(name: string, estimateUsd: number, run: () => Promise<{ value: T; lines: UsageLine[] }>): Promise<T> {
+    const opId = reviewId + ':' + name;
     const reserved = await deps.ledger.reserve({ opId, reviewId, amountUsd: estimateUsd, scopes: scopes() });
     if (!reserved.ok) {
       throw new YomoraiError('budget_exhausted', 'The ' + reserved.scope.split(':')[0] + ' budget cannot cover ' + name + ' (needs up to $' + reserved.requestedUsd.toFixed(4) + ', $' + reserved.remainingUsd.toFixed(4) + ' left).');
@@ -102,27 +122,31 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       throw error;
     }
   }
-  const modelHooks = (name: string, attempt: number): CallHooks => ({
-    reserve: async (e) => {
-      const opId = reviewId + ':' + name + ':' + attempt + ':' + ++opSeq;
-      const amountUsd = costOf(prices, 'model_input_tokens', e.model, e.inputTokens) + costOf(prices, 'model_output_tokens', e.model, e.outputTokens);
-      const r = await deps.ledger.reserve({ opId, reviewId, amountUsd, scopes: scopes() });
-      if (!r.ok) throw new YomoraiError('budget_exhausted', 'The ' + r.scope.split(':')[0] + ' budget cannot cover a model call.');
-      return opId;
-    },
-    settle: async (opId, u) => {
-      if (!opId) return;
-      await addUsage([{ meter: 'model_input_tokens', subject: u.model, quantity: u.inputTokens }, { meter: 'model_output_tokens', subject: u.model, quantity: u.outputTokens }]);
-      await deps.ledger.settle(opId, costOf(prices, 'model_input_tokens', u.model, u.inputTokens) + costOf(prices, 'model_output_tokens', u.model, u.outputTokens));
-    },
-  });
-  const taskContext = (provider: NonNullable<EngineDeps['models']['reasoning']>, role: 'visual' | 'reasoning', name: string, attempt: number, span?: Span): TaskContext => ({
+  /** Hooks for one model operation (`intent`, `classify:b2`, ...); each try of the call (MODEL-003) is reserved on its own. */
+  const modelHooks = (name: string): CallHooks => {
+    let tries = 0;
+    return {
+      reserve: async (e) => {
+        const opId = reviewId + ':model:' + name + ':' + ++tries;
+        const amountUsd = costOf(prices, 'model_input_tokens', e.model, e.inputTokens) + costOf(prices, 'model_output_tokens', e.model, e.outputTokens);
+        const r = await deps.ledger.reserve({ opId, reviewId, amountUsd, scopes: scopes() });
+        if (!r.ok) throw new YomoraiError('budget_exhausted', 'The ' + r.scope.split(':')[0] + ' budget cannot cover a model call.');
+        return opId;
+      },
+      settle: async (opId, u) => {
+        if (!opId) return;
+        await addUsage([{ meter: 'model_input_tokens', subject: u.model, quantity: u.inputTokens }, { meter: 'model_output_tokens', subject: u.model, quantity: u.outputTokens }]);
+        await deps.ledger.settle(opId, costOf(prices, 'model_input_tokens', u.model, u.inputTokens) + costOf(prices, 'model_output_tokens', u.model, u.outputTokens));
+      },
+    };
+  };
+  const taskContext = (provider: NonNullable<EngineDeps['models']['reasoning']>, role: 'visual' | 'reasoning', name: string, span?: Span): TaskContext => ({
     provider,
     redactor,
     maxRetries: config.models.maxRetries,
     retention: config.models.retention,
     maxOutputTokens: config.models[role]?.maxOutputTokens ?? 2000,
-    hooks: modelHooks(name, attempt),
+    hooks: modelHooks(name),
     span,
   });
 
@@ -140,10 +164,10 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
     const b = await bytesOf(evidenceId);
     return b ? parse(JSON.parse(dec.decode(b))) : null;
   };
-  async function storeJson(kind: EvidenceKind, value: unknown, meta: { environment: Environment; route: string; viewport: string; scenarioId: string; checkpoint: string; deployment: Deployment; contentType?: string; bytes?: Uint8Array }): Promise<string> {
+  async function storeJson(kind: EvidenceKind, value: unknown, meta: { environment: Environment; route: string; viewport: string; scenarioId: string; checkpoint: string; deployment: Deployment; contentType?: string; bytes?: Uint8Array; ids?: { next(prefix: string): string } }): Promise<string> {
     const data = meta.bytes ?? utf8(JSON.stringify(redactor.redactValue(value)));
     const sha256 = await sha256Hex(data);
-    const id = deps.ids.next('ev');
+    const id = (meta.ids ?? deps.ids).next('ev');
     await deps.blobs.put(sha256, data, meta.contentType ?? 'application/json');
     await deps.store.putEvidence({
       id,
@@ -182,16 +206,30 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
   /* ------------------------------------------------------------ execution */
 
   const profiles = viewportProfiles(config);
-  async function execute(scenario: Scenario, environment: Environment, d: DeploymentsResult, opts: { pass: number; attempt: number; stopBefore: number | null; guardPreview: boolean; span?: Span }): Promise<{ ref: RunRef; gaps: EvidenceGap[]; dom: DomSnapshot | null }> {
+  let affectedPaths: string[] = [];
+  const intentPaths = () => affectedPaths;
+
+  /** One browser execution as later stages see it. `dom` stays in memory; the stored record keeps its evidence id. */
+  interface ExecOut {
+    ref: RunRef;
+    gaps: EvidenceGap[];
+    domEvidence: string | null;
+    dom?: DomSnapshot | null;
+  }
+
+  async function execute(scenario: Scenario, environment: Environment, d: DeploymentsResult, opts: { pass: number; attempt: number; stopBefore: number | null; guardPreview: boolean; key: string; seed: string; signal: AbortSignal; span?: Span }): Promise<ExecOut> {
     const deployment = d[environment];
     const env = config.environments[environment];
-    const executionId = deps.ids.next('ex');
+    // Identifiers derive from the execution's own key, so concurrent executions get the same identifiers
+    // whatever order they finish in, and the report does not depend on scheduling.
+    const ids = derivedIds(opts.seed);
+    const executionId = 'ex_' + ids.token;
     const profileId = profileFor(scenario, environment, config);
     const auth = profileId && deps.auth ? await deps.auth.stateFor({ reviewId, repository: target.repository, environment, profileId, baseUrl: deployment.url, executionId }) : null;
     const span = opts.span?.child('browser: ' + scenario.name + ' (' + environment + ')', { type: 'tool', input: { scenario: scenario.id, viewport: scenario.viewport, environment, pass: opts.pass } });
     const estimate = costOf(prices, 'browser_seconds', deps.browser.name, EXECUTION_BUDGET_SECONDS);
     try {
-      const result = await metered('browser:' + scenario.id + ':' + environment + ':' + opts.pass, opts.attempt, estimate, async () => {
+      const result = await metered('browser:' + opts.key, estimate, async () => {
         const r = await deps.browser.execute({
           executionId,
           environment,
@@ -206,7 +244,10 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
           auth,
           ...(opts.guardPreview ? { guardPreview: { productionOrigin: new URL(d.production.url).origin, safeRequests: config.environments.production.safeRequests } } : {}),
           ...(environment === 'preview' && scenario.productionStopBefore !== null ? { checkpointBefore: [scenario.productionStopBefore] } : {}),
-          audits: { axe: wants('accessibility'), focusOrder: wants('accessibility') && opts.pass === 1 },
+          // BROWSER-013: the second production pass captures only what self-variance compares.
+          audits: { axe: wants('accessibility') && opts.pass === 1, focusOrder: wants('accessibility') && opts.pass === 1 },
+          ...(opts.pass === 2 ? { capture: 'variance' as const } : {}),
+          signal: opts.signal,
           span,
         });
         return { value: r, lines: [{ meter: 'browser_seconds' as const, subject: r.browserProvider, quantity: r.browserSeconds }] };
@@ -216,7 +257,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
         provenance: { reviewId, repository: target.repository, prNumber: target.prNumber, commitSha: deployment.sha ?? (environment === 'preview' ? target.headSha : target.baseSha), deploymentId: deployment.deploymentId, route: scenario.route, viewport: scenario.viewport, pass: opts.pass, attempt: opts.attempt },
         blobs: deps.blobs,
         store: deps.store,
-        ids: deps.ids,
+        ids,
         redactor,
         expiresAt,
       });
@@ -232,6 +273,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       }
       span?.end({ output: { completed: result.steps.completed, checkpoints: result.checkpoints.map((c) => c.name), blocked: result.blocked.length, runtimeEvents: result.runtime.length } });
       const nav = result.steps.steps.find((s) => s.action === 'navigate');
+      const last = result.checkpoints.at(-1);
       return {
         ref: {
           executionId,
@@ -246,7 +288,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
           navigationFailed: Boolean(nav && nav.outcome !== 'succeeded'),
         },
         gaps: persisted.gaps,
-        dom: result.checkpoints.at(-1)?.dom ?? null,
+        domEvidence: last ? persisted.index[last.name + ':dom_snapshot'] ?? null : null,
+        dom: last?.dom ?? null,
       };
     } catch (error) {
       span?.end({ level: 'ERROR', statusMessage: error instanceof Error ? error.message : String(error) });
@@ -254,9 +297,313 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
     }
   }
 
+  /*
+   * BROWSER-009: one bounded, dependency-driven pool for the review's executions. A scenario's production
+   * passes start as soon as its own preview has finished (SCEN-008) while previews of other scenarios fill
+   * the free slots; pass 2 follows pass 1 (CLASS-010); each scenario is compared as soon as its executions
+   * have landed (VISUAL-006). Every finished execution and comparison is recorded as a part of its stage,
+   * so a restarted review repeats only unfinished work (LIFE-008). Results are assembled in plan order,
+   * never in completion order, and identifiers derive from stable keys, so the report does not depend on
+   * how the pool happened to schedule the work.
+   */
+  const pool = new Semaphore(config.budgets.limits.maxConcurrentExecutions ?? deps.concurrency?.executions ?? DEFAULT_EXECUTION_POOL);
+  const halted = new AbortController();
+  let haltReason: string | null = null;
+  /** Aborted when a stage fails, so that nothing it started keeps running behind the failure. */
+  let wave = new AbortController();
+  const executions = new Map<string, Promise<ExecOut>>();
+  const failedKeys = new Set<string>();
+  const launches = new Map<string, number>();
+  /** Fixed by the first stage of this invocation that launches anything; part of every derived identifier. */
+  let generation: string | null = null;
+  const seedOf = (key: string) => {
+    const n = launches.get(key) ?? 0;
+    launches.set(key, n + 1);
+    return reviewId + '|' + key + '|' + generation + '|' + n;
+  };
+  const halt = async (reason: string, cancel: boolean) => {
+    if (haltReason) return;
+    haltReason = reason;
+    halted.abort();
+    // BUDGET-004: the review is cancelled with the reason, and executions in flight are stopped; their contexts close as they end.
+    if (cancel) await deps.coordinator.cancel({ reviewId, reason, actor: { type: 'system', id: 'orchestrator' } });
+  };
+  const haltError = () => new YomoraiError('cancelled', 'The review stopped: ' + (haltReason ?? 'cancelled') + '.', { details: { reason: haltReason } });
+  const deadlineTimer = host.deadlineMs === undefined ? null : setTimeout(() => void halt('duration_limit', true).catch(() => {}), Math.max(0, host.deadlineMs - deps.clock.now()));
+  (deadlineTimer as { unref?: () => void } | null)?.unref?.();
+
+  /** Before every execution: nothing starts after a stop, a supersession or the duration limit. */
+  async function admit(): Promise<void> {
+    if (halted.signal.aborted) throw haltError();
+    if (host.deadlineMs !== undefined && deps.clock.now() > host.deadlineMs) {
+      await halt('duration_limit', true);
+      throw haltError();
+    }
+    const cp = await deps.coordinator.checkpoint(reviewId);
+    if (cp.action !== 'continue') {
+      await halt(cp.reason, false);
+      throw haltError();
+    }
+  }
+
+  const execKey = (scenario: Scenario, environment: Environment, pass: number) => scenario.id + ':' + environment + ':' + pass;
+  function launch(stage: 'execute_preview' | 'execute_production', key: string, ctx: { attempt: number }, run: (seed: string, signal: AbortSignal) => Promise<ExecOut>): Promise<ExecOut> {
+    const known = executions.get(key);
+    if (known) return known;
+    generation ??= stage + ':' + ctx.attempt;
+    const signal = AbortSignal.any([halted.signal, wave.signal]);
+    const promise = (async () => {
+      const stored = await deps.store.getPart?.(reviewId, stage, key);
+      if (stored) return stored.value as ExecOut;
+      const out = await pool.run(async () => {
+        await admit();
+        return run(seedOf(key), signal);
+      });
+      const { dom: _inMemory, ...record } = out;
+      await deps.store.putPart?.(reviewId, stage, key, record);
+      return out;
+    })();
+    executions.set(key, promise);
+    promise.catch(() => failedKeys.add(key));
+    return promise;
+  }
+  /** A retried stage starts again what failed in an earlier attempt. */
+  const forgetFailures = () => {
+    for (const key of failedKeys) executions.delete(key);
+    failedKeys.clear();
+  };
+  /** Awaits `work`; on a failure, stops everything else this attempt started before rethrowing. */
+  async function together<T>(work: Promise<T>): Promise<T> {
+    try {
+      return await work;
+    } catch (error) {
+      wave.abort();
+      await Promise.allSettled([...executions.values(), ...comparisons.values(), ...productions.values()]);
+      wave = new AbortController();
+      throw error;
+    }
+  }
+
+  /** A scenario after its production passes (stage 5's result for it), with production's capture gaps. */
+  const productions = new Map<string, Promise<{ run: ScenarioRuns; gaps: EvidenceGap[] }>>();
+  function produce(run: ScenarioRuns, d: DeploymentsResult, ctx: { attempt: number; span?: Span }): Promise<{ run: ScenarioRuns; gaps: EvidenceGap[] }> {
+    const known = productions.get(run.scenario.id);
+    if (known) return known;
+    const promise = (async () => {
+      if (!run.preview) return { run, gaps: [] };
+      const can = runnableIn(run.scenario, 'production', config, { isFork: input.isFork });
+      if (!can.run) return { run: { ...run, scenario: { ...run.scenario, status: can.status, notes: [...run.scenario.notes, can.reason] }, skipped: { ...run.skipped, production: { status: can.status, reason: can.reason } } }, gaps: [] };
+      const stopBefore = run.scenario.productionStopBefore;
+      const pass = (n: number) => {
+        const key = execKey(run.scenario, 'production', n);
+        return launch('execute_production', key, ctx, (seed, signal) => execute(run.scenario, 'production', d, { pass: n, attempt: ctx.attempt, stopBefore, guardPreview: false, key, seed, signal, span: ctx.span }));
+      };
+      const first = await pass(1);
+      let second: RunRef | null = null;
+      if (wants('visual') && !first.ref.navigationFailed) second = (await pass(2)).ref;
+      const same = equivalence(
+        { scenarioId: run.scenario.id, viewport: run.scenario.viewport, browserVersion: first.ref.browserVersion, authenticated: first.ref.authenticated },
+        { scenarioId: run.scenario.id, viewport: run.scenario.viewport, browserVersion: run.preview.browserVersion, authenticated: run.preview.authenticated },
+      );
+      // SCEN-002: a route that only exists in preview, or runs that are not equivalent, are not compared.
+      const status: Scenario['status'] = first.ref.navigationFailed || !same.comparable ? 'preview_only' : run.scenario.status === 'planned' ? 'compared' : run.scenario.status;
+      const notes = !same.comparable ? [...run.scenario.notes, 'not compared: ' + same.reason] : first.ref.navigationFailed ? [...run.scenario.notes, 'not compared: the route could not be opened in production'] : run.scenario.notes;
+      return { run: { ...run, scenario: { ...run.scenario, status, notes }, production: status === 'preview_only' ? null : first.ref, productionSecond: status === 'preview_only' ? null : second }, gaps: first.gaps };
+    })();
+    productions.set(run.scenario.id, promise);
+    promise.catch(() => productions.delete(run.scenario.id));
+    return promise;
+  }
+
+  /** One scenario's deterministic comparison (stage 6's result for it). */
+  interface ScenarioComparison {
+    observations: Observation[];
+    gaps: EvidenceGap[];
+    ignored: { key: string; message: string; rule: string; count: number }[];
+    masked: ReviewReport['maskedRegions'];
+    diffMasks: Record<string, string>;
+  }
+  const comparisons = new Map<string, Promise<ScenarioComparison>>();
+  function compared(run: ScenarioRuns, d: DeploymentsResult): Promise<ScenarioComparison> {
+    const known = comparisons.get(run.scenario.id);
+    if (known) return known;
+    const promise = (async () => {
+      const key = 'scenario:' + run.scenario.id;
+      const stored = await deps.store.getPart?.(reviewId, 'compare', key);
+      if (stored) return stored.value as ScenarioComparison;
+      generation ??= 'compare';
+      const value = await compareScenario(run, d, derivedIds(seedOf(key)));
+      await deps.store.putPart?.(reviewId, 'compare', key, value);
+      return value;
+    })();
+    comparisons.set(run.scenario.id, promise);
+    promise.catch(() => comparisons.delete(run.scenario.id));
+    return promise;
+  }
+
+  async function compareScenario(run: ScenarioRuns, d: DeploymentsResult, ids: { next(prefix: string): string }): Promise<ScenarioComparison> {
+    const observations: Observation[] = [];
+    const gaps: EvidenceGap[] = [];
+    const ignored = new Map<string, { key: string; message: string; rule: string; count: number }>();
+    const masked: ReviewReport['maskedRegions'] = [];
+    const diffMasks: Record<string, string> = {};
+    const { scenario, preview, production, productionSecond } = run;
+    if (!preview) return { observations, gaps, ignored: [], masked, diffMasks };
+    const prefix = 'obs-' + scenario.id;
+    const final = (ref: RunRef | null) => ref?.checkpoints.at(-1) ?? 'final';
+    const refs = (cp: string, kinds: EvidenceKind[]) => ({
+      productionEvidence: kinds.map((k) => production?.index[cp + ':' + k]).filter((x): x is string => Boolean(x)),
+      previewEvidence: kinds.map((k) => preview.index[cp + ':' + k]).filter((x): x is string => Boolean(x)),
+    });
+    const addGaps = (list: { kind: EvidenceKind; environment: Environment; reason: string }[], checkpoint: string) => {
+      // A scenario that did not run in production has no production evidence by design, not by failure.
+      for (const g of list) if (production || g.environment === 'preview') gaps.push({ ...g, scenarioId: scenario.id, checkpoint });
+    };
+
+    // Checkpoints both environments captured are compared; the rest is preview-only.
+    const common = production ? preview.checkpoints.filter((c) => production.checkpoints.includes(c)) : [];
+    for (const cp of common) {
+      const context = { route: scenario.route, viewport: scenario.viewport, scenarioId: scenario.id, checkpoint: cp };
+      const id = (kind: string) => prefix + '-' + cp + '-' + kind;
+      const [prodDom, prevDom] = [await jsonOf(production!.index[cp + ':dom_snapshot'], (v) => DomSnapshot.parse(v)), await jsonOf(preview.index[cp + ':dom_snapshot'], (v) => DomSnapshot.parse(v))];
+
+      if (wants('visual')) {
+        const second = productionSecond?.checkpoints.includes(cp) ? productionSecond : null;
+        const visualInput: CompareVisualInput = {
+          production: { png: await bytesOf(production!.index[cp + ':screenshot']), dom: prodDom },
+          productionSecondPass: second ? { png: await bytesOf(second.index[cp + ':screenshot']), dom: await jsonOf(second.index[cp + ':dom_snapshot'], (x) => DomSnapshot.parse(x)) } : null,
+          preview: { png: await bytesOf(preview.index[cp + ':screenshot']), dom: prevDom },
+          config: config.analysis.visual,
+          context,
+          evidence: refs(cp, ['screenshot', 'dom_snapshot']),
+          idPrefix: id('visual'),
+        };
+        // VISUAL-006: where the host asks for it (the Worker), the pixels are compared inside the browser.
+        const v = deps.comparePixelsInBrowser && deps.browser.diffImages ? await compareVisualWith(visualInput, (r) => deps.browser.diffImages!(r)) : compareVisual(visualInput);
+        addGaps(v.gaps, cp);
+        for (const m of v.masked) masked.push({ route: scenario.route, viewport: scenario.viewport, selector: m.selector, reason: m.reason });
+        // VISUAL-006: the difference mask is encoded only when it is stored.
+        if (v.observations.length && v.diffMask) {
+          const maskId = await storeJson('diff_mask', null, { environment: 'preview', route: scenario.route, viewport: scenario.viewport, scenarioId: scenario.id, checkpoint: cp, deployment: d.preview, contentType: 'image/png', bytes: v.diffMask(), ids });
+          diffMasks[scenario.id + ':' + cp] = maskId;
+          for (const o of v.observations) o.previewEvidence = [...o.previewEvidence, maskId];
+        }
+        observations.push(...v.observations);
+      }
+      // VISUAL-002 applies to structure as well: a change inside a masked or dynamic region is not a finding about the PR.
+      const maskBoxes = [prodDom, prevDom].flatMap((dom) => (dom ? collectMasks(dom, config.analysis.visual).masked.map((m) => m.box) : []));
+      const dynamic = (list: Observation[]) => list.map((o) => (o.region && !o.environmentalCause && maskBoxes.some((m) => inside(o.region!, m)) ? { ...o, environmentalCause: 'masked_dynamic' as const, severityHint: 'info' as const, deterministicFailure: false } : o));
+      if (wants('dom')) {
+        const r = compareDom({ production: prodDom, preview: prevDom, context, evidence: refs(cp, ['dom_snapshot']), idPrefix: id('dom') });
+        addGaps(r.gaps, cp);
+        observations.push(...dynamic(r.observations));
+      }
+      if (wants('accessibility')) {
+        const pairs = prodDom && prevDom ? matchNodes(prodDom, prevDom).pairs : undefined;
+        const ax = compareAxTree({ production: await jsonOf(production!.index[cp + ':ax_tree'], (v) => AxTree.parse(v)), preview: await jsonOf(preview.index[cp + ':ax_tree'], (v) => AxTree.parse(v)), ...(pairs ? { domPairs: pairs } : {}), context, evidence: refs(cp, ['ax_tree']), idPrefix: id('ax') });
+        const axe = compareAxe({ production: await jsonOf(production!.index[cp + ':axe'], (v) => AxeResult.parse(v)), preview: await jsonOf(preview.index[cp + ':axe'], (v) => AxeResult.parse(v)), context, evidence: refs(cp, ['axe']), idPrefix: id('axe') });
+        addGaps([...ax.gaps, ...axe.gaps], cp);
+        observations.push(...dynamic(ax.observations), ...axe.observations.filter((o) => o.kind !== 'axe_violation_resolved'));
+        if (production!.index[cp + ':focus_order'] && preview.index[cp + ':focus_order']) {
+          const f = compareFocusOrder({ production: await jsonOf(production!.index[cp + ':focus_order'], (v) => FocusOrder.parse(v)), preview: await jsonOf(preview.index[cp + ':focus_order'], (v) => FocusOrder.parse(v)), context, evidence: refs(cp, ['focus_order']), idPrefix: id('focus') });
+          observations.push(...f.observations);
+        }
+      }
+    }
+
+    const cpP = final(preview);
+    const context = { route: scenario.route, viewport: scenario.viewport, scenarioId: scenario.id, checkpoint: cpP };
+    const exec = (ref: RunRef | null, kind: EvidenceKind) => (ref ? ref.index[final(ref) + ':' + kind] : undefined);
+    const execRefs = (kind: EvidenceKind) => ({ productionEvidence: [exec(production, kind)].filter((x): x is string => Boolean(x)), previewEvidence: [exec(preview, kind)].filter((x): x is string => Boolean(x)) });
+    const previewEvents = await jsonOf(exec(preview, 'runtime_events'), (v) => RuntimeEvents.parse(v).events);
+    if (wants('runtime') && production) {
+      const r = compareRuntime({
+        production: await jsonOf(exec(production, 'runtime_events'), (v) => RuntimeEvents.parse(v).events),
+        preview: previewEvents,
+        ignore: config.analysis.runtime.ignore,
+        productionStoppedBefore: production.stoppedBefore,
+        context,
+        evidence: execRefs('runtime_events'),
+        idPrefix: prefix + '-runtime',
+      });
+      addGaps(r.gaps, cpP);
+      observations.push(...r.observations.filter((o) => !o.kind.startsWith('resolved_')));
+      for (const g of r.ignored) {
+        const key = g.rule + '|' + g.message;
+        ignored.set(key, { key, message: g.message, rule: g.rule, count: (ignored.get(key)?.count ?? 0) + g.count });
+      }
+    }
+    if (wants('functional') && production) {
+      const r = compareSteps({
+        production: await jsonOf(exec(production, 'step_outcomes'), (v) => StepOutcomes.parse(v)),
+        preview: await jsonOf(exec(preview, 'step_outcomes'), (v) => StepOutcomes.parse(v)),
+        scenario,
+        previewRuntime: previewEvents,
+        context,
+        evidence: execRefs('step_outcomes'),
+        idPrefix: prefix + '-steps',
+      });
+      addGaps(r.gaps, cpP);
+      observations.push(...r.observations.filter((o) => o.kind !== 'resolved_interaction'));
+    }
+    // When an interaction itself failed, what differs afterwards (controls that never appeared,
+    // focus stops that are gone) is a consequence of that failure, not a set of separate findings.
+    const failure = observations.find((o) => o.category === 'functional' && o.deterministicFailure && !o.previewOnly);
+    if (failure) {
+      for (let i = 0; i < observations.length; i++) {
+        const o = observations[i]!;
+        if (o.category === 'functional' || o.category === 'runtime' || o.environmentalCause) continue;
+        observations[i] = { ...o, severityHint: 'info', deterministicFailure: false, summary: 'After the failed interaction: ' + o.summary, facts: { ...o.facts, consequenceOf: failure.kind } };
+      }
+    }
+    return { observations, gaps, ignored: [...ignored.values()], masked, diffMasks };
+  }
+
+  /**
+   * The preview of one scenario, then (without waiting for them) its production passes and comparison.
+   * A visit that is the first of its route and viewport derives further scenarios from its page (SCEN-007),
+   * at most `maxDerivedPerRoute` of them (SCEN-010), and reports them through `onFound`.
+   */
+  function previewAndFollow(scenario: Scenario, d: DeploymentsResult, ctx: { attempt: number; span?: Span }, planned: Scenario[], onFound: (visit: Scenario, kept: Scenario[], omitted: Scenario[]) => void, follow: Promise<unknown>[]): Promise<ScenarioRuns> {
+    const can = runnableIn(scenario, 'preview', config, { isFork: input.isFork });
+    if (!can.run) return Promise.resolve({ scenario: { ...scenario, status: can.status, notes: [...scenario.notes, can.reason] }, preview: null, production: null, productionSecond: null, skipped: { preview: { status: can.status, reason: can.reason } } });
+    const key = execKey(scenario, 'preview', 1);
+    return launch('execute_preview', key, ctx, (seed, signal) => execute(scenario, 'preview', d, { pass: 1, attempt: ctx.attempt, stopBefore: null, guardPreview: true, key, seed, signal, span: ctx.span })).then(async (out) => {
+      const run: ScenarioRuns = { scenario: applyGuardedStep(scenario, out.ref.firstGuardedStep), preview: out.ref, production: null, productionSecond: null, skipped: {} };
+      // Production and comparison of this scenario proceed now; stages 5 and 6 collect their results.
+      const after = produce(run, d, ctx).then((p) => compared(p.run, d));
+      after.catch(() => {});
+      follow.push(after);
+      const { visits } = derivationPlan(planned, config.budgets.limits);
+      if (wants('functional') && scenario.steps.length === 1 && visits.get(scenario.route + '|' + scenario.viewport) === scenario.id) {
+        const dom = out.dom ?? (await jsonOf(out.domEvidence ?? undefined, (v) => DomSnapshot.parse(v)));
+        if (dom) {
+          const plannedIds = new Set(planned.map((s) => s.id));
+          const derived = deriveFromPage({ base: scenario, dom, config, affectedPaths: intentPaths() }).filter((x) => !plannedIds.has(x.id));
+          const limited = limitDerived(derived, config.budgets.limits.maxDerivedPerRoute);
+          onFound(scenario, limited.kept, limited.omitted);
+        }
+      }
+      return run;
+    });
+  }
+
   /* =============================================================== stages */
 
   try {
+    // MODEL-007: intent inference needs only the pull request and the known routes, so it starts beside
+    // deployment discovery. With sitemap discovery the known routes come from the preview, so it waits.
+    type IntentCall = { ok: true; r: Awaited<ReturnType<typeof inferIntent>> } | { ok: false; error: unknown };
+    let earlyIntent: Promise<IntentCall> | null = null;
+    if (deps.models.reasoning && !config.routes.discover.includes('sitemap') && opts.until !== 'discover_deployments' && !opts.batch && !(await deps.store.get(reviewId, 'analyze_intent'))) {
+      const first = analyzePullRequest({ pr: input.pr, files: input.files, routesConfig: config.routes });
+      earlyIntent = inferIntent(taskContext(deps.models.reasoning, 'reasoning', 'intent', root), {
+        pr: input.pr,
+        knownRoutes: knownRoutes(config, first.routes.map((r) => r.path)).map((k) => k.path),
+        directRoutes: first.intent.affectedRoutes.filter((x) => x.impact === 'direct').map((x) => x.path),
+      }).then((r): IntentCall => ({ ok: true, r }), (error: unknown): IntentCall => ({ ok: false, error }));
+    }
+
     // 1. Deployments
     const s1 = await runStage<DeploymentsResult>(host, reviewId, 'discover_deployments', async () => {
       if (input.deployments) return { ...input.deployments, baseline: input.deployments.production.sha === null ? 'unknown' : input.deployments.production.sha === target.baseSha ? 'matches_base' : 'differs_from_base' };
@@ -278,11 +625,12 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       return result;
     });
     if (s1.status !== 'succeeded') return finish(s1);
+    if (opts.until === 'discover_deployments') return pause();
     const d = s1.value;
     if (input.deployments) await deps.store.saveDeployments(reviewId, [d.production, d.preview]);
 
     // 2. Intent
-    const s2 = await runStage<{ intent: IntentRecord; routes: KnownRoute[]; note: string | null }>(host, reviewId, 'analyze_intent', async ({ attempt, span }) => {
+    const s2 = await runStage<{ intent: IntentRecord; routes: KnownRoute[]; note: string | null }>(host, reviewId, 'analyze_intent', async ({ span }) => {
       let sitemapPaths: string[] | undefined;
       if (config.routes.discover.includes('sitemap')) {
         try {
@@ -298,7 +646,10 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       let note: string | null = null;
       if (deps.models.reasoning) {
         try {
-          const r = await inferIntent(taskContext(deps.models.reasoning, 'reasoning', 'intent', attempt, span), {
+          const early = earlyIntent ? await earlyIntent : null;
+          earlyIntent = null;
+          if (early && !early.ok) throw early.error;
+          const r = early?.ok ? early.r : await inferIntent(taskContext(deps.models.reasoning, 'reasoning', 'intent', span), {
             pr: input.pr,
             knownRoutes: known.map((k) => k.path),
             directRoutes: first.intent.affectedRoutes.filter((x) => x.impact === 'direct').map((x) => x.path),
@@ -315,7 +666,9 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       return { intent: analysis.intent, routes: known, note };
     });
     if (s2.status !== 'succeeded') return finish(s2);
+    if (opts.until === 'analyze_intent') return pause();
     const { intent, routes } = s2.value;
+    affectedPaths = intent.affectedRoutes.map((r) => r.path);
 
     // 3. Scenarios
     const s3 = await runStage<{ scenarios: Scenario[]; omitted: Scenario[] }>(host, reviewId, 'plan_scenarios', async () => {
@@ -336,200 +689,81 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       return { scenarios: plan.scenarios, omitted: plan.omitted };
     });
     if (s3.status !== 'succeeded') return finish(s3);
+    if (opts.until === 'plan_scenarios') return pause({ planned: s3.value.scenarios });
+
+    // Workflow batch step (LIFE-013): run these scenarios' executions and comparisons, record them, report
+    // what visits found, and leave every stage to its own step.
+    if (opts.batch) {
+      generation = opts.batch.generation;
+      const found: Record<string, Scenario[]> = {};
+      const follow: Promise<unknown>[] = [];
+      await together(Promise.all(opts.batch.scenarios.map((scenario) =>
+        previewAndFollow(scenario, d, { attempt: 1 }, s3.value.scenarios, (visit, kept) => void (found[visit.id] = kept), follow),
+      )));
+      await together(Promise.all(follow));
+      return pause({ derived: found });
+    }
 
     // 4. Preview. It runs first: it shows which step changes state, so production can stop before it (SCEN-008).
+    //    Each scenario's production passes and comparison follow its preview at once, beside other previews.
     const s4 = await runStage<{ runs: ScenarioRuns[]; omitted: Scenario[]; gaps: EvidenceGap[] }>(host, reviewId, 'execute_preview', async ({ attempt, span }) => {
-      const runs: ScenarioRuns[] = [];
-      const gaps: EvidenceGap[] = [];
-      const affected = intent.affectedRoutes.map((r) => r.path);
-      const queue = [...s3.value.scenarios];
-      const derivedFrom = new Set<string>();
-      let omitted = [...s3.value.omitted];
-      for (let i = 0; i < queue.length; i++) {
-        const scenario = queue[i]!;
-        const can = runnableIn(scenario, 'preview', config, { isFork: input.isFork });
-        if (!can.run) {
-          runs.push({ scenario: { ...scenario, status: can.status, notes: [...scenario.notes, can.reason] }, preview: null, production: null, productionSecond: null, skipped: { preview: { status: can.status, reason: can.reason } } });
-          continue;
-        }
-        const out = await execute(scenario, 'preview', d, { pass: 1, attempt, stopBefore: null, guardPreview: true, span });
-        gaps.push(...out.gaps);
-        runs.push({ scenario: applyGuardedStep(scenario, out.ref.firstGuardedStep), preview: out.ref, production: null, productionSecond: null, skipped: {} });
-        // SCEN-007: what the visit found on the page becomes further scenarios, within the limit.
-        const key = scenario.route + '|' + scenario.viewport;
-        if (scenario.steps.length === 1 && out.dom && !derivedFrom.has(key) && wants('functional')) {
-          derivedFrom.add(key);
-          const derived = deriveFromPage({ base: scenario, dom: out.dom, config, affectedPaths: affected }).filter((x) => !queue.some((q) => q.id === x.id));
-          const room = prioritise([...queue.slice(i + 1), ...derived], Math.max(0, config.budgets.limits.maxScenarios - (i + 1)));
-          queue.splice(i + 1, queue.length, ...room.scenarios);
-          omitted = [...omitted, ...room.omitted];
-        }
-      }
+      forgetFailures();
+      const ctx = { attempt, span };
+      const planned = s3.value.scenarios;
+      const { fitsAlways } = derivationPlan(planned, config.budgets.limits);
+      const found: Record<string, Scenario[]> = {};
+      const perRoute = new Map<string, Scenario[]>();
+      const previews = new Map<string, Promise<ScenarioRuns>>();
+      const start = (scenario: Scenario) => {
+        if (!previews.has(scenario.id)) previews.set(scenario.id, previewAndFollow(scenario, d, ctx, planned, onFound, []));
+        return previews.get(scenario.id)!;
+      };
+      const onFound = (visit: Scenario, kept: Scenario[], omitted: Scenario[]) => {
+        found[visit.id] = kept;
+        perRoute.set(visit.id, omitted);
+        if (fitsAlways) kept.forEach(start);
+      };
+      await together(Promise.all(planned.map(start)));
+      // SCEN-005/010: derived scenarios that do not all fit are chosen by priority once every visit has run.
+      const chosen = chooseDerived(planned, found, config.budgets.limits);
+      chosen.run.forEach(start);
+      const all = await together(Promise.all([...previews.values()]));
+      // Plan order: by priority, then id; never by completion order.
+      const runs = all.sort((x, y) => y.scenario.priority - x.scenario.priority || x.scenario.id.localeCompare(y.scenario.id));
+      const omitted = [...s3.value.omitted, ...planned.flatMap((s) => perRoute.get(s.id) ?? []), ...chosen.omitted];
+      const gaps = (await Promise.all(runs.map((r) => (r.preview ? executions.get(execKey(r.scenario, 'preview', 1)) : undefined)))).flatMap((o) => o?.gaps ?? []);
       await deps.store.saveScenarios(reviewId, [...runs.map((r) => r.scenario), ...omitted]);
       return { runs, omitted, gaps };
     });
     if (s4.status !== 'succeeded') return finish(s4);
+    if (opts.until === 'execute_preview') return pause();
 
     // 5. Production, twice: the second pass measures what varies without any change (CLASS-010).
     const s5 = await runStage<{ runs: ScenarioRuns[]; gaps: EvidenceGap[] }>(host, reviewId, 'execute_production', async ({ attempt, span }) => {
-      const gaps: EvidenceGap[] = [];
-      const runs: ScenarioRuns[] = [];
-      for (const run of s4.value.runs) {
-        if (!run.preview) {
-          runs.push(run);
-          continue;
-        }
-        const can = runnableIn(run.scenario, 'production', config, { isFork: input.isFork });
-        if (!can.run) {
-          runs.push({ ...run, scenario: { ...run.scenario, status: can.status, notes: [...run.scenario.notes, can.reason] }, skipped: { ...run.skipped, production: { status: can.status, reason: can.reason } } });
-          continue;
-        }
-        const opts = { attempt, stopBefore: run.scenario.productionStopBefore, guardPreview: false, span };
-        const first = await execute(run.scenario, 'production', d, { ...opts, pass: 1 });
-        gaps.push(...first.gaps);
-        let second: RunRef | null = null;
-        if (wants('visual') && !first.ref.navigationFailed) {
-          const again = await execute(run.scenario, 'production', d, { ...opts, pass: 2 });
-          second = again.ref;
-        }
-        const same = equivalence(
-          { scenarioId: run.scenario.id, viewport: run.scenario.viewport, browserVersion: first.ref.browserVersion, authenticated: first.ref.authenticated },
-          { scenarioId: run.scenario.id, viewport: run.scenario.viewport, browserVersion: run.preview.browserVersion, authenticated: run.preview.authenticated },
-        );
-        // SCEN-002: a route that only exists in preview, or runs that are not equivalent, are not compared.
-        const status: Scenario['status'] = first.ref.navigationFailed || !same.comparable ? 'preview_only' : run.scenario.status === 'planned' ? 'compared' : run.scenario.status;
-        const notes = !same.comparable ? [...run.scenario.notes, 'not compared: ' + same.reason] : first.ref.navigationFailed ? [...run.scenario.notes, 'not compared: the route could not be opened in production'] : run.scenario.notes;
-        runs.push({ ...run, scenario: { ...run.scenario, status, notes }, production: status === 'preview_only' ? null : first.ref, productionSecond: status === 'preview_only' ? null : second });
-      }
+      forgetFailures();
+      const produced = await together(Promise.all(s4.value.runs.map((run) => produce(run, d, { attempt, span }))));
+      const runs = produced.map((p) => p.run);
       await deps.store.saveScenarios(reviewId, [...runs.map((r) => r.scenario), ...s4.value.omitted]);
-      return { runs, gaps };
+      return { runs, gaps: produced.flatMap((p) => p.gaps) };
     });
     if (s5.status !== 'succeeded') return finish(s5);
+    if (opts.until === 'execute_production') return pause();
     const runs = s5.value.runs;
 
-    // 6. Deterministic comparison
+    // 6. Deterministic comparison, assembled in scenario order whatever order the comparisons finished in.
     const s6 = await runStage<{ observations: Observation[]; gaps: EvidenceGap[]; ignored: ReviewReport['ignoredRuntimeEvents']; masked: ReviewReport['maskedRegions']; diffMasks: Record<string, string> }>(host, reviewId, 'compare', async () => {
-      const observations: Observation[] = [];
-      const gaps: EvidenceGap[] = [...s4.value.gaps, ...s5.value.gaps];
+      const results = await together(Promise.all(runs.map((run) => compared(run, d))));
+      const observations = results.flatMap((r) => r.observations);
+      const gaps: EvidenceGap[] = [...s4.value.gaps, ...s5.value.gaps, ...results.flatMap((r) => r.gaps)];
       const ignored = new Map<string, { message: string; rule: string; count: number }>();
-      const masked: ReviewReport['maskedRegions'] = [];
-      const diffMasks: Record<string, string> = {};
-      for (const run of runs) {
-        const { scenario, preview, production, productionSecond } = run;
-        if (!preview) continue;
-        const prefix = 'obs-' + scenario.id;
-        const scenarioStart = observations.length;
-        const final = (ref: RunRef | null) => ref?.checkpoints.at(-1) ?? 'final';
-        const refs = (cp: string, kinds: EvidenceKind[]) => ({
-          productionEvidence: kinds.map((k) => production?.index[cp + ':' + k]).filter((x): x is string => Boolean(x)),
-          previewEvidence: kinds.map((k) => preview.index[cp + ':' + k]).filter((x): x is string => Boolean(x)),
-        });
-        const addGaps = (list: { kind: EvidenceKind; environment: Environment; reason: string }[], checkpoint: string) => {
-          // A scenario that did not run in production has no production evidence by design, not by failure.
-          for (const g of list) if (production || g.environment === 'preview') gaps.push({ ...g, scenarioId: scenario.id, checkpoint });
-        };
-
-        // Checkpoints both environments captured are compared; the rest is preview-only.
-        const common = production ? preview.checkpoints.filter((c) => production.checkpoints.includes(c)) : [];
-        for (const cp of common) {
-          const context = { route: scenario.route, viewport: scenario.viewport, scenarioId: scenario.id, checkpoint: cp };
-          const id = (kind: string) => prefix + '-' + cp + '-' + kind;
-          const [prodDom, prevDom] = [await jsonOf(production!.index[cp + ':dom_snapshot'], (v) => DomSnapshot.parse(v)), await jsonOf(preview.index[cp + ':dom_snapshot'], (v) => DomSnapshot.parse(v))];
-
-          if (wants('visual')) {
-            const second = productionSecond?.checkpoints.includes(cp) ? productionSecond : null;
-            const v = compareVisual({
-              production: { png: await bytesOf(production!.index[cp + ':screenshot']), dom: prodDom },
-              productionSecondPass: second ? { png: await bytesOf(second.index[cp + ':screenshot']), dom: await jsonOf(second.index[cp + ':dom_snapshot'], (x) => DomSnapshot.parse(x)) } : null,
-              preview: { png: await bytesOf(preview.index[cp + ':screenshot']), dom: prevDom },
-              config: config.analysis.visual,
-              context,
-              evidence: refs(cp, ['screenshot', 'dom_snapshot']),
-              idPrefix: id('visual'),
-            });
-            addGaps(v.gaps, cp);
-            for (const m of v.masked) masked.push({ route: scenario.route, viewport: scenario.viewport, selector: m.selector, reason: m.reason });
-            if (v.diffMaskPng && v.observations.length) {
-              const maskId = await storeJson('diff_mask', null, { environment: 'preview', route: scenario.route, viewport: scenario.viewport, scenarioId: scenario.id, checkpoint: cp, deployment: d.preview, contentType: 'image/png', bytes: v.diffMaskPng });
-              diffMasks[scenario.id + ':' + cp] = maskId;
-              for (const o of v.observations) o.previewEvidence = [...o.previewEvidence, maskId];
-            }
-            observations.push(...v.observations);
-          }
-          // VISUAL-002 applies to structure as well: a change inside a masked or dynamic region is not a finding about the PR.
-          const maskBoxes = [prodDom, prevDom].flatMap((dom) => (dom ? collectMasks(dom, config.analysis.visual).masked.map((m) => m.box) : []));
-          const dynamic = (list: Observation[]) => list.map((o) => (o.region && !o.environmentalCause && maskBoxes.some((m) => inside(o.region!, m)) ? { ...o, environmentalCause: 'masked_dynamic' as const, severityHint: 'info' as const, deterministicFailure: false } : o));
-          if (wants('dom')) {
-            const r = compareDom({ production: prodDom, preview: prevDom, context, evidence: refs(cp, ['dom_snapshot']), idPrefix: id('dom') });
-            addGaps(r.gaps, cp);
-            observations.push(...dynamic(r.observations));
-          }
-          if (wants('accessibility')) {
-            const pairs = prodDom && prevDom ? matchNodes(prodDom, prevDom).pairs : undefined;
-            const ax = compareAxTree({ production: await jsonOf(production!.index[cp + ':ax_tree'], (v) => AxTree.parse(v)), preview: await jsonOf(preview.index[cp + ':ax_tree'], (v) => AxTree.parse(v)), ...(pairs ? { domPairs: pairs } : {}), context, evidence: refs(cp, ['ax_tree']), idPrefix: id('ax') });
-            const axe = compareAxe({ production: await jsonOf(production!.index[cp + ':axe'], (v) => AxeResult.parse(v)), preview: await jsonOf(preview.index[cp + ':axe'], (v) => AxeResult.parse(v)), context, evidence: refs(cp, ['axe']), idPrefix: id('axe') });
-            addGaps([...ax.gaps, ...axe.gaps], cp);
-            observations.push(...dynamic(ax.observations), ...axe.observations.filter((o) => o.kind !== 'axe_violation_resolved'));
-            if (production!.index[cp + ':focus_order'] && preview.index[cp + ':focus_order']) {
-              const f = compareFocusOrder({ production: await jsonOf(production!.index[cp + ':focus_order'], (v) => FocusOrder.parse(v)), preview: await jsonOf(preview.index[cp + ':focus_order'], (v) => FocusOrder.parse(v)), context, evidence: refs(cp, ['focus_order']), idPrefix: id('focus') });
-              observations.push(...f.observations);
-            }
-          }
-        }
-
-        const cpP = final(preview);
-        const context = { route: scenario.route, viewport: scenario.viewport, scenarioId: scenario.id, checkpoint: cpP };
-        const exec = (ref: RunRef | null, kind: EvidenceKind) => (ref ? ref.index[final(ref) + ':' + kind] : undefined);
-        const execRefs = (kind: EvidenceKind) => ({ productionEvidence: [exec(production, kind)].filter((x): x is string => Boolean(x)), previewEvidence: [exec(preview, kind)].filter((x): x is string => Boolean(x)) });
-        const previewEvents = await jsonOf(exec(preview, 'runtime_events'), (v) => RuntimeEvents.parse(v).events);
-        if (wants('runtime') && production) {
-          const r = compareRuntime({
-            production: await jsonOf(exec(production, 'runtime_events'), (v) => RuntimeEvents.parse(v).events),
-            preview: previewEvents,
-            ignore: config.analysis.runtime.ignore,
-            productionStoppedBefore: production.stoppedBefore,
-            context,
-            evidence: execRefs('runtime_events'),
-            idPrefix: prefix + '-runtime',
-          });
-          addGaps(r.gaps, cpP);
-          observations.push(...r.observations.filter((o) => !o.kind.startsWith('resolved_')));
-          for (const g of r.ignored) {
-            const key = g.rule + '|' + g.message;
-            ignored.set(key, { message: g.message, rule: g.rule, count: (ignored.get(key)?.count ?? 0) + g.count });
-          }
-        }
-        if (wants('functional') && production) {
-          const r = compareSteps({
-            production: await jsonOf(exec(production, 'step_outcomes'), (v) => StepOutcomes.parse(v)),
-            preview: await jsonOf(exec(preview, 'step_outcomes'), (v) => StepOutcomes.parse(v)),
-            scenario,
-            previewRuntime: previewEvents,
-            context,
-            evidence: execRefs('step_outcomes'),
-            idPrefix: prefix + '-steps',
-          });
-          addGaps(r.gaps, cpP);
-          observations.push(...r.observations.filter((o) => o.kind !== 'resolved_interaction'));
-        }
-        // When an interaction itself failed, what differs afterwards (controls that never appeared,
-        // focus stops that are gone) is a consequence of that failure, not a set of separate findings.
-        const mine = observations.slice(scenarioStart);
-        const failure = mine.find((o) => o.category === 'functional' && o.deterministicFailure && !o.previewOnly);
-        if (failure) {
-          for (let i = scenarioStart; i < observations.length; i++) {
-            const o = observations[i]!;
-            if (o.category === 'functional' || o.category === 'runtime' || o.environmentalCause) continue;
-            observations[i] = { ...o, severityHint: 'info', deterministicFailure: false, summary: 'After the failed interaction: ' + o.summary, facts: { ...o.facts, consequenceOf: failure.kind } };
-          }
-        }
-      }
+      for (const g of results.flatMap((r) => r.ignored)) ignored.set(g.key, { message: g.message, rule: g.rule, count: (ignored.get(g.key)?.count ?? 0) + g.count });
       // Ids must be unique across the review; analyses number within their own prefix.
       const seen = new Set<string>();
       const unique = aggregateObservations(observations.filter((o) => (seen.has(o.id) ? false : Boolean(seen.add(o.id))))).map((o, i) => ({ ...o, id: 'O-' + String(i + 1).padStart(3, '0') }));
-      return { observations: unique, gaps: dedupeGaps(gaps), ignored: [...ignored.values()], masked: dedupeMasked(masked), diffMasks };
+      return { observations: unique, gaps: dedupeGaps(gaps), ignored: [...ignored.values()], masked: dedupeMasked(results.flatMap((r) => r.masked)), diffMasks: Object.assign({}, ...results.map((r) => r.diffMasks)) as Record<string, string> };
     });
     if (s6.status !== 'succeeded') return finish(s6);
+    if (opts.until === 'compare') return pause();
 
     // 7. Performance (separate provider, PERF-005)
     const perfRoutes = config.routes.include.filter((r) => r.performance).slice(0, config.budgets.limits.maxPerformanceRoutes);
@@ -538,7 +772,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       await skipStage(host, reviewId, 'measure_performance', !wants('performance') ? 'not requested' : perfRoutes.length === 0 ? 'no routes are configured for performance measurement' : 'no performance provider is configured');
     } else {
       const provider = deps.performance;
-      const s7 = await runStage<typeof perf>(host, reviewId, 'measure_performance', async ({ attempt, span }) => {
+      const s7 = await runStage<typeof perf>(host, reviewId, 'measure_performance', async ({ span }) => {
         const comparisons: PerfComparison[] = [];
         const observations: Observation[] = [];
         const summary: PerfStageSummary = { okRuns: 0, errors: [] };
@@ -551,7 +785,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
             for (let i = 0; i < runsPerEnv; i++) {
               for (const environment of ['production', 'preview'] as const) {
                 const url = d[environment].url.replace(/\/+$/, '') + route.path;
-                const one = await metered('perf:' + route.path + ':' + formFactor + ':' + environment + ':' + i, attempt, costOf(prices, 'perf_runner_seconds', provider.name, 90), async () => {
+                const one = await metered('perf:' + route.path + ':' + formFactor + ':' + environment + ':' + i, costOf(prices, 'perf_runner_seconds', provider.name, 90), async () => {
                   const t0 = deps.clock.now();
                   const tried = await attemptMeasurement(provider, { url, formFactor, runs: 1, ...(route.interactionForInp ? { interaction: route.interactionForInp } : {}) });
                   summary.okRuns += tried.okRuns;
@@ -581,6 +815,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       else if (s7.status === 'stopped') return finish(s7);
       else return finish(s7);
     }
+    if (opts.until === 'measure_performance') return pause();
     const observations = [...s6.value.observations, ...perf.observations];
 
     // 8. Visual description (a model describes; it does not judge, VISUAL-004)
@@ -591,7 +826,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       await skipStage(host, reviewId, 'describe_visual', !deps.models.visual ? 'no visual model is configured' : 'no visual differences to describe');
     } else {
       const model = deps.models.visual;
-      const s8 = await runStage<{ descriptions: VisualDescription[]; rejected: number; note: string | null }>(host, reviewId, 'describe_visual', async ({ attempt, span }) => {
+      const s8 = await runStage<{ descriptions: VisualDescription[]; rejected: number; note: string | null }>(host, reviewId, 'describe_visual', async ({ span }) => {
         const items: VisualItem[] = [];
         for (const o of visualObs) {
           const [prodId, prevId] = [o.productionEvidence[0], o.previewEvidence[0]];
@@ -608,7 +843,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
         }
         if (!items.length) return { descriptions: [], rejected: 0, note: null };
         try {
-          const r = await describeVisual(taskContext(model, 'visual', 'visual', attempt, span), items);
+          const r = await describeVisual(taskContext(model, 'visual', 'visual', span), items);
           await saveModelIo([r.io], d);
           // VISUAL-005: a description may cite only evidence that exists for this review.
           const checked = validVisualDescriptions(r.value, new Set(items.map((i) => i.observation.id)), await evidenceIds());
@@ -625,14 +860,17 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       visualNote = s8.value.note;
     }
 
+    if (opts.until === 'describe_visual') return pause();
+
     // 9. Classification: a model proposes, the gate decides (CLASS-003)
-    const s9 = await runStage<{ findings: Finding[]; unassessed: number }>(host, reviewId, 'classify', async ({ attempt, span }) => {
+    const s9 = await runStage<{ findings: Finding[]; unassessed: number }>(host, reviewId, 'classify', async ({ span }) => {
       const proposals = new Map<string, ClassificationProposal>();
       let source: { model: string; promptVersion: string } | null = null;
       let unassessed = 0;
       if (deps.models.reasoning && observations.length) {
         try {
-          const r = await proposeClassifications(taskContext(deps.models.reasoning, 'reasoning', 'classify', attempt, span), { observations, intent, visual: descriptions });
+          // MODEL-007: batches run concurrently up to the per-role bound, each reserved and recorded on its own.
+          const r = await proposeClassifications(taskContext(deps.models.reasoning, 'reasoning', 'classify', span), { observations, intent, visual: descriptions }, { concurrency: config.models.maxConcurrentCalls, hooksFor: (batch) => modelHooks('classify:b' + batch) });
           await saveModelIo(r.io, d);
           for (const p of r.proposals) proposals.set(p.observationId, p);
           unassessed = r.failedObservationIds.length;
@@ -658,6 +896,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       return { findings, unassessed };
     });
     if (s9.status !== 'succeeded') return finish(s9);
+    if (opts.until === 'classify') return pause();
     const findings = s9.value.findings;
 
     // 10. Test candidates are produced by the host's generator when one is supplied.
@@ -675,9 +914,15 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       testCandidates = s10.value.count;
     }
 
+    if (opts.until === 'generate_tests') return pause();
+
     // 11. Report
     const s11 = await runStage<ReviewReport>(host, reviewId, 'report', async () => {
-      const skippedScenarios = runs.filter((r) => !r.preview || !r.production).length + s4.value.omitted.length;
+      // SCEN-010: routes the pull request does not affect, and derived scenarios beyond the per-route limit, are
+      // listed with their reason; they are scoping by design and do not make the review partial. Scenarios
+      // left out by the scenario limit do.
+      const leftOut = s4.value.omitted.filter(countsAsPartial);
+      const skippedScenarios = runs.filter((r) => !r.preview || !r.production).length + leftOut.length;
       const gapCount = s6.value.gaps.length;
       const partialReasons: string[] = [];
       if (s2.value.note) partialReasons.push(s2.value.note);
@@ -689,7 +934,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       if (!runs.some((r) => r.preview && r.production) && intent.affectedComponents.length > 0) partialReasons.push('application files changed but no scenario could be compared; configure routes or scenarios for them');
       const partial = partialReasons.length > 0 || gapCount > 0 || skippedScenarios > 0;
       if (gapCount) partialReasons.push(gapCount + ' piece(s) of evidence could not be captured');
-      if (s4.value.omitted.length) partialReasons.push(s4.value.omitted.length + ' scenario(s) were left out by the scenario limit');
+      if (leftOut.length) partialReasons.push(leftOut.length + ' scenario(s) were left out by the scenario limit');
       const spent = (await deps.store.usageSummary(target.repository, new Date(deps.clock.now()).toISOString().slice(0, 7))).byReview.find((r) => r.reviewId === reviewId)?.costUsd ?? 0;
       const categories: ReviewReport['categories'] = {};
       for (const c of ALL_CATEGORIES) {
@@ -723,6 +968,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
       return report;
     });
     if (s11.status !== 'succeeded') return finish(s11);
+    if (opts.until === 'report') return pause();
     const report = s11.value;
 
     // 12. Publication: only with the coordinator's permit, and only from here (LIFE-007, GH-003).
@@ -738,17 +984,31 @@ export async function runReview(deps: EngineDeps, input: ReviewInput): Promise<R
     await deps.publish({ report, reviewId, target, partial: report.partial });
     await deps.coordinator.stageFinished(reviewId, 'publish', { status: 'succeeded' });
     await deps.coordinator.complete(reviewId, { partial: report.partial });
+    if (deadlineTimer) clearTimeout(deadlineTimer);
     root.end({ output: { conclusion: report.conclusion, findings: findings.length, partial: report.partial, costUsd: report.costUsd } });
     await tracer.flush();
     return { status: 'succeeded', report };
   } catch (error) {
+    if (deadlineTimer) clearTimeout(deadlineTimer);
     root.end({ level: 'ERROR', statusMessage: error instanceof Error ? error.message : String(error) });
     await deps.ledger.releaseAll(reviewId).catch(() => {});
     await tracer.flush();
     throw error;
   }
 
+  async function pause(extra: Pick<ReviewOutcome, 'planned' | 'derived'> = {}): Promise<ReviewOutcome> {
+    if (deadlineTimer) clearTimeout(deadlineTimer);
+    await Promise.allSettled([...executions.values(), ...comparisons.values(), ...productions.values()]);
+    root.end({ output: { status: 'paused', until: opts.until ?? 'batch' } });
+    await tracer.flush();
+    return { status: 'paused', report: null, ...extra };
+  }
+
   async function finish(result: { status: 'stopped'; reason: string } | { status: 'failed'; code: string; message: string } | { status: 'succeeded' }): Promise<ReviewOutcome> {
+    if (deadlineTimer) clearTimeout(deadlineTimer);
+    // Nothing this review started keeps running behind a stop or a failure (BROWSER-006, LIFE-006).
+    wave.abort();
+    await Promise.allSettled([...executions.values(), ...comparisons.values(), ...productions.values()]);
     // A stopped or failed review releases whatever it still holds reserved (BUDGET-003).
     await deps.ledger.releaseAll(reviewId).catch(() => {});
     const reason = result.status === 'stopped' ? result.reason : result.status === 'failed' ? result.code + ': ' + result.message : '';

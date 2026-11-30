@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RepoConfig, Scenario, type DomNode, type DomSnapshot, type IntentRecord, type RepoConfigInput } from '@yomorai/schemas';
 import { sampleConfig } from '../../schemas/src/testing.ts';
-import { applyDenylist, applyGuardedStep, deriveFromPage, equivalence, isDestructive, planScenarios, prioritise, profileFor, runnableIn, validateProposed, type KnownRoute } from './index.ts';
+import { applyDenylist, applyGuardedStep, countsAsPartial, deriveFromPage, equivalence, isDestructive, limitDerived, planScenarios, prioritise, profileFor, runnableIn, validateProposed, type KnownRoute } from './index.ts';
 
 const cfg = (over: Partial<RepoConfigInput> = {}) => RepoConfig.parse(sampleConfig(over));
 
@@ -219,5 +219,39 @@ describe('scenario sources', () => {
     const configured = plan.scenarios.find((s) => s.sources.includes('configured') && s.route === '/products')!;
     const visit = plan.scenarios.find((s) => s.sources.includes('changed_route') && s.route === '/products')!;
     expect(configured.priority).toBeGreaterThan(visit.priority);
+  });
+});
+
+describe('diff-scoped planning', () => {
+  it('[SCEN-010] a footer change rendered on 3 of 11 routes plans those 3 and the critical route; the others are listed as not affected, never as passed', () => {
+    const all: KnownRoute[] = [...['/', '/a', '/b', '/c', '/d', '/e', '/f', '/g', '/h', '/i'].map((path): KnownRoute => ({ path })), { path: '/pricing', critical: true }];
+    const plan = planScenarios({ config: cfg({ defaultViewports: ['desktop-1440'] }), intent: intent([{ path: '/a', impact: 'direct' }, { path: '/b', impact: 'direct' }, { path: '/c', impact: 'direct' }]), routes: all });
+    expect(new Set(plan.scenarios.map((s) => s.route))).toEqual(new Set(['/a', '/b', '/c', '/pricing']));
+    const notAffected = plan.omitted.filter((s) => s.status === 'not_affected');
+    expect(notAffected.map((s) => s.route).sort()).toEqual(['/', '/d', '/e', '/f', '/g', '/h', '/i']);
+    for (const s of notAffected) expect(s.notes.join(' ')).toContain('does not affect');
+    // Scoping is listed, but does not make a review partial; the scenario limit does.
+    expect(notAffected.every((s) => !countsAsPartial(s))).toBe(true);
+    expect(countsAsPartial({ status: 'skipped_limit' })).toBe(true);
+  });
+
+  it('[SCEN-010] at most maxDerivedPerRoute derived scenarios per route and viewport, taken in turn from each kind; the rest are listed with reason per_route_limit', () => {
+    const base = planScenarios({ config: cfg(), intent: intent([{ path: '/products', impact: 'direct' }]), routes }).scenarios.find((s) => s.route === '/products' && s.steps.length === 1)!;
+    const form = node({ tag: 'form', name: 'Search' });
+    const dom = snapshot([
+      form,
+      node({ tag: 'input', parent: form.id, attrs: { type: 'search', id: 'q' }, interactive: true }),
+      node({ tag: 'button', parent: form.id, attrs: { type: 'submit' }, role: 'button', name: 'Search', interactive: true }),
+      node({ tag: 'button', attrs: { 'aria-expanded': 'false' }, role: 'button', name: 'Open filters', interactive: true }),
+      node({ tag: 'button', attrs: { 'aria-haspopup': 'menu' }, role: 'button', name: 'Sort menu', interactive: true }),
+    ]);
+    const derived = deriveFromPage({ base, dom, config: cfg(), affectedPaths: [] });
+    expect(derived).toHaveLength(3);
+    const limited = limitDerived(derived, 2);
+    expect(limited.kept.map((s) => s.sources[0])).toEqual(['discovered_form', 'discovered_control']);
+    expect(limited.omitted).toHaveLength(1);
+    expect(limited.omitted[0]).toMatchObject({ status: 'per_route_limit', name: 'Activate: Sort menu' });
+    expect(limitDerived(derived, 0).kept).toEqual([]);
+    expect(limitDerived(derived, 10).kept).toHaveLength(3);
   });
 });

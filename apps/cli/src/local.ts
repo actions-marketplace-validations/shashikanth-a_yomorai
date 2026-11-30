@@ -431,7 +431,7 @@ export async function runLocalReview(p: LocalReviewParams): Promise<LocalReviewR
     return {
       ...result,
       reviewId: outcome.reviewId,
-      status: outcome.status,
+      status: outcome.status === 'paused' ? 'stopped' : outcome.status,
       reason: outcome.reason ?? null,
       failedStage: outcome.status === 'succeeded' ? null : failedStage,
       errorCode: review?.failure?.code ?? null,

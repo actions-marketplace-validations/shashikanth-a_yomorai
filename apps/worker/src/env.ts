@@ -24,6 +24,12 @@ export interface Env {
   LANGFUSE_BASE_URL?: string;
   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT?: string;
   YOMORAI_PROFILE_KEY_VERSION?: string;
+  /** BROWSER-012: remote browsers one repository may hold at once (default 2). */
+  BROWSERS_PER_REPOSITORY?: string;
+  /** The account's documented Browser Run concurrency (Free 3, Paid 200); the per-repository limit never exceeds it. */
+  BROWSER_ACCOUNT_LIMIT?: string;
+  /** Contexts per remote browser (BROWSER-009, default 4). */
+  CONTEXTS_PER_BROWSER?: string;
 
   /* secrets */
   GITHUB_APP_ID?: string;
@@ -50,3 +56,4 @@ export function settingsOf(env: object): Record<string, string | undefined> {
   for (const [key, value] of Object.entries(env)) if (typeof value === 'string' && value !== '') out[key] = value;
   return out;
 }
+

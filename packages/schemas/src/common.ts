@@ -56,6 +56,7 @@ export const ErrorCode = z.enum([
   'deployment_not_ready',
   'origin_not_allowed',
   'provider_unavailable',
+  'browser_unavailable',
   'model_unavailable',
   'invalid_model_output',
   'prompt_blocked',

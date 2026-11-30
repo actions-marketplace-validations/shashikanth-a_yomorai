@@ -209,10 +209,16 @@ describe('human-assisted profiles', () => {
   it('[AUTH-002] with nobody signing in, the wait ends as human_auth_timeout and the browser is closed', async () => {
     const visible = await chromium.launch({ headless: true });
     try {
+      // The timeout is ended by hand, but only once the resolver has started waiting for it. The sign-in
+      // URL is visible as soon as navigation commits, before the page's `load` (fonts, images) completes
+      // and before the wait begins; ending a timer that does not exist yet would leave the review waiting.
       let expire: () => void = () => {};
-      const s = await setup(profiles(1), { humanAuth: localHeadedChannel({ launch: async () => visible }), sleep: () => new Promise<void>((r) => (expire = r)) });
+      let timerStarted: () => void = () => {};
+      const waiting = new Promise<void>((r) => (timerStarted = r));
+      const s = await setup(profiles(1), { humanAuth: localHeadedChannel({ launch: async () => visible }), sleep: () => new Promise<void>((r) => ((expire = r), timerStarted())) });
       const pending = s.resolver.stateFor(ask({ profileId: 'sso' })).catch((e: unknown) => e);
       await expect.poll(() => visible.contexts()[0]?.pages()[0]?.url() ?? '', { timeout: 20_000 }).toContain('/login');
+      await waiting;
       expire();
       expect(await pending).toMatchObject({ code: 'human_auth_timeout' });
       await expect.poll(() => visible.isConnected(), { timeout: 10_000 }).toBe(false);

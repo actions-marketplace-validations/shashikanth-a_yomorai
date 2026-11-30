@@ -125,6 +125,22 @@ export const AnalysisConfig = z.object({
     dynamicDetectors: z.boolean().default(true),
     maxScreenshotHeight: z.number().int().min(1000).max(20000).default(10000),
   }).default({ pixelThreshold: 0.1, ignoreRatio: 0.0005, shiftPx: 4, masks: [], dynamicDetectors: true, maxScreenshotHeight: 10000 }),
+  /**
+   * BROWSER-010: when a page counts as ready after navigation and after each step. `events` waits for an
+   * application signal when one is configured, otherwise for network idle observed from request events;
+   * `legacy` restores the fixed quiet windows of earlier versions.
+   */
+  readiness: z.strictObject({
+    mode: z.enum(['events', 'legacy']).default('events'),
+    /** Wait for `window.__APP_READY__ === true` instead of network idle. */
+    appSignal: z.boolean().default(false),
+    /** Wait for this selector to be visible instead of network idle. */
+    selector: z.string().min(1).optional(),
+    /** How long the network must stay idle (no request in flight, none started) to count as idle. */
+    quietMs: z.number().int().min(0).max(2000).default(150),
+    /** Longest wait after a navigation; capture proceeds afterwards and records `timeout`. */
+    maxWaitMs: z.number().int().min(500).max(60000).default(8000),
+  }).default({ mode: 'events', appSignal: false, quietMs: 150, maxWaitMs: 8000 }),
   performance: z.object({
     runs: z.number().int().min(1).max(15).default(5),
     thresholds: z.object({
@@ -163,6 +179,8 @@ export const ModelsConfig = z.object({
   reasoning: ModelRole.optional(),
   retention: z.enum(['full', 'metadata_only', 'none']).default('metadata_only'),
   maxRetries: z.number().int().min(0).max(3).default(1),
+  /** MODEL-007: independent calls of one role in flight at once. */
+  maxConcurrentCalls: z.number().int().min(1).max(8).default(3),
 });
 
 export const RetentionConfig = z.object({
@@ -194,7 +212,11 @@ export const BudgetConfig = z.object({
     maxViewports: z.number().int().min(1).max(10).default(2),
     maxPerformanceRoutes: z.number().int().min(0).max(50).default(3),
     maxDurationMinutes: z.number().int().min(1).max(240).default(30),
-  }).default({ maxScenarios: 25, maxViewports: 2, maxPerformanceRoutes: 3, maxDurationMinutes: 30 }),
+    /** SCEN-010: scenarios derived from discovered controls per route and viewport. */
+    maxDerivedPerRoute: z.number().int().min(0).max(10).default(2),
+    /** BROWSER-009: browser executions in flight at once. Unset: the host's default (4 locally, 2 on CI runners). */
+    maxConcurrentExecutions: z.number().int().min(1).max(16).optional(),
+  }).default({ maxScenarios: 25, maxViewports: 2, maxPerformanceRoutes: 3, maxDurationMinutes: 30, maxDerivedPerRoute: 2 }),
   prices: PriceTable.optional(),
 });
 

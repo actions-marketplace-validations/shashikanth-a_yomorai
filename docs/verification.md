@@ -18,8 +18,8 @@ fail at all.
 |---|---|---|
 | approval | 65 | `ApprovalsOnlyForHead` |
 | execution | 160,041 | `AtMostOneLive` |
-| budget | 3,320 | `WithinBudget` |
-| isolation | 18,688 | `ContextDestroyedOnEnd` |
+| budget | 23,900 | `WithinBudget` |
+| isolation | 868,608 | `ContextDestroyedOnEnd` |
 | classification | 1,056 | `IncomparableNoPerfVerdict` |
 
 **What they establish:** the protocol *designs* keep their invariants in every

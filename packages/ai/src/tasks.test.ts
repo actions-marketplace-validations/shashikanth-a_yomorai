@@ -95,3 +95,37 @@ describe('classification task', () => {
     }
   });
 });
+
+describe('parallel classification batches', () => {
+  it('[MODEL-007] seven batches with a bound of 3: at most 3 calls in flight, each batch reserved on its own, results equal to one after another', async () => {
+    const intent: IntentRecord = {
+      summary: 's', items: [], affectedRoutes: [], affectedComponents: [], dataDependencies: [], navigation: [],
+      uncertainty: { level: 'low', reasons: [], openQuestions: [] }, suspiciousContent: [], inferredBy: { model: null, promptVersion: null },
+    };
+    const observations = Array.from({ length: 7 * 12 }, (_, i) => sampleObservation({ id: 'O-' + String(i + 1).padStart(3, '0'), productionEvidence: ['ev_p'], previewEvidence: ['ev_v'] }));
+    let inFlight = 0;
+    let peak = 0;
+    // Replies take different times, so batches finish out of order.
+    const reply = async (request: { messages: { content: { type: string; text?: string }[] }[] }) => {
+      const ids = [...JSON.stringify(request.messages).matchAll(/O-\d{3}/g)].map((m) => m[0]);
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await new Promise((r) => setTimeout(r, (Number(ids[0]!.slice(2)) * 7) % 13));
+      inFlight--;
+      return JSON.stringify({ proposals: [...new Set(ids)].map((observationId) => ({ observationId, classification: 'unintended_change', severity: 'low', confidence: 0.6, intentRef: null, explanation: 'x', recommendedAction: 'y', evidenceRefs: ['ev_v'] })) });
+    };
+    const reserved: string[] = [];
+    const hooksFor = (batch: number) => ({ reserve: async () => (reserved.push('b' + batch), 'b' + batch), settle: async () => {} });
+    const parallel = await proposeClassifications(ctx(new ScriptedModel('reasoning', [reply])), { observations, intent, visual: [] }, { concurrency: 3, hooksFor });
+    expect(peak).toBe(3);
+    expect(reserved.sort()).toEqual(['b0', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6']);
+    expect(parallel.io).toHaveLength(7);
+    inFlight = 0;
+    peak = 0;
+    const sequential = await proposeClassifications(ctx(new ScriptedModel('reasoning', [reply])), { observations, intent, visual: [] });
+    expect(peak).toBe(1);
+    expect(parallel.proposals).toEqual(sequential.proposals);
+    expect(parallel.failedObservationIds).toEqual(sequential.failedObservationIds);
+    expect(parallel.proposals.map((p) => p.observationId)).toEqual(observations.map((o) => o.id));
+  });
+});

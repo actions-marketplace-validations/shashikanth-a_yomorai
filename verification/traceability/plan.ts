@@ -31,6 +31,7 @@ export const MODEL: Record<string, { model: string; module: string; checks: stri
   'BUDGET-003': { model: 'budget', module: 'Budget', checks: ['WithinBudget', 'IdleHoldsNothing', 'ReservationsEventuallySettle'] },
   'BUDGET-005': { model: 'budget', module: 'Budget', checks: ['WithinBudget'] },
   'BROWSER-006': { model: 'isolation', module: 'Isolation', checks: ['ContextSingleOwner', 'ContextDestroyedOnEnd'] },
+  'BROWSER-009': { model: 'isolation', module: 'Isolation', checks: ['ContextSingleOwner', 'ContextDestroyedOnEnd', 'RunningEventuallyEnds'] },
   'AUTH-004': { model: 'isolation', module: 'Isolation', checks: ['NoSecretAcrossRepoEnv'] },
   'AUTH-006': { model: 'isolation', module: 'Isolation', checks: ['NoCookieOutsideOrigin'] },
   'CLASS-003': { model: 'classification', module: 'Classification', checks: ['ConfirmedNeedsCompleteEvidence', 'IntendedNeedsIntentRef', 'LabelIsFinal'] },
@@ -74,7 +75,7 @@ export const E2E = new Set([
 
 /** Where evidence of each method lives. The report maps test files to methods with this. */
 export const METHOD_LOCATIONS: Record<Exclude<Method, 'model' | 'mutation'>, string[]> = {
-  acceptance: ['packages/', 'apps/', 'scripts/', 'verification/acceptance/', 'verification/traceability/'],
+  acceptance: ['packages/', 'apps/', 'scripts/', 'verification/acceptance/', 'verification/traceability/', 'verification/benchmarks/'],
   integration: ['verification/contracts/', 'verification/conformance/'],
   e2e: ['verification/e2e/', 'apps/web/tests/', 'apps/landing/tests/', 'apps/sample-app/e2e/'],
   property: ['verification/model-based/'],

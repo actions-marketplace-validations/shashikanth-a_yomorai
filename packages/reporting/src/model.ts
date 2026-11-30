@@ -37,6 +37,8 @@ export const SCENARIO_STATUS_LABELS: Record<ScenarioStatus, string> = {
   precondition_unavailable: 'Skipped (a precondition was unavailable)',
   not_authorized: 'Skipped (not authorized)',
   skipped_limit: 'Skipped (left out by the scenario limit)',
+  not_affected: 'Not planned (the pull request does not affect this route)',
+  per_route_limit: 'Not run (beyond the derived scenarios allowed per route)',
   failed: 'Did not complete',
   invalid: 'Not run (invalid scenario)',
 };

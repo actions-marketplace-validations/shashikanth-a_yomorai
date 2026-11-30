@@ -14,10 +14,10 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ManualClock, monthKey, SequentialIds, type BlobStore, type BrowserProvider, type ExecutionRequest, type ExecutionResult } from '@yomorai/core';
-import type { LedgerPort } from '@yomorai/engine';
+import { chooseDerived, type LedgerPort } from '@yomorai/engine';
 import { FakeGitHub } from '@yomorai/github';
 import { CHECK_NAME } from '@yomorai/reporting';
-import { STAGES, type AuditRecord, type Review, type ReviewEvent } from '@yomorai/schemas';
+import { STAGES, YomoraiError, type AuditRecord, type Review, type ReviewEvent } from '@yomorai/schemas';
 import { signWebhookBody } from '@yomorai/security';
 import { SqlMetadataStore } from '@yomorai/storage';
 import { noopLogger } from '@yomorai/telemetry';
@@ -26,7 +26,9 @@ import { R2BlobStore, type R2BucketLike } from '../../packages/adapters-cloudfla
 import { memoryKv, sqlKv, type SqlStorageLike } from '../../apps/worker/src/kv.ts';
 import { LedgerCore } from '../../apps/worker/src/ledger-core.ts';
 import { RepoCore, type RepoSetup } from '../../apps/worker/src/repo-core.ts';
-import { collectSourceFiles, prepareReview, runPrepared, type EnginePorts } from '../../apps/worker/src/review-run.ts';
+import { collectSourceFiles, permanentlyFailing, plannedScenarios, prepareReview, probeDeployments, runPrepared, runPreparedBatch, runPreparedUntil, type EnginePorts } from '../../apps/worker/src/review-run.ts';
+import { BATCH_SIZE, chunk, runReviewSteps, type ReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
+import { BrowserSlots, browserLimitOf } from '../../apps/worker/src/browser-slots.ts';
 import { openSession, sealSession } from '../../apps/worker/src/session.ts';
 import { handleWebhook, type WebhookContext, type WebhookResponse } from '../../apps/worker/src/webhook.ts';
 import { sha } from '../../packages/core/src/testing.ts';
@@ -648,7 +650,8 @@ describe('worker: running a review', () => {
     void runPrepared(w.ports({ browser: first }), w.inputs, prepared.inputKey);
     await atProduction;
     expect(first.executions.map((e) => e.environment)).toEqual(['preview', 'production']);
-    expect((await w.agent.getReview(review.id))!.stages.find((s) => s.stage === 'execute_production')).toMatchObject({ status: 'running', attempts: 1 });
+    // Production started as soon as the preview it depends on had finished (BROWSER-009); the preview stage then completes.
+    await expect.poll(async () => (await w.agent.getReview(review.id))!.stages.find((s) => s.stage === 'execute_production')).toMatchObject({ status: 'running', attempts: 1 });
 
     // The workflow retries the step in a new isolate; the agent was evicted in between too.
     w.evict();
@@ -665,8 +668,12 @@ describe('worker: running a review', () => {
     expect(resumed.stages.find((s) => s.stage === 'execute_preview')).toMatchObject({ status: 'succeeded', attempts: 1 });
     expect(resumed.stages.find((s) => s.stage === 'execute_production')).toMatchObject({ status: 'succeeded', attempts: 2 });
     expect((await w.audit()).filter((r) => r.action === 'result_published')).toHaveLength(1);
-    // What the abandoned attempt had reserved is still held until the workflow's last step closes the review in the ledger.
-    expect(w.ledger.usage(['review:' + review.id])['review:' + review.id]!.reservedUsd).toBeGreaterThan(0);
+    // LIFE-014: the retried execution reserved under the key the abandoned attempt used, so the reservation that
+    // attempt left open was settled by the retry: one reservation per execution, and nothing stays held.
+    const reservations = [...w.ledgerDisk.keys()].filter((k) => k.startsWith('res:' + review.id + ':browser:'));
+    expect(reservations.filter((k) => k.endsWith(':production:1'))).toHaveLength(1);
+    expect(new Set(reservations).size).toBe(reservations.length);
+    expect(w.ledger.usage(['review:' + review.id])['review:' + review.id]).toMatchObject({ reservedUsd: 0 });
     w.ledger.closeReview(review.id);
     expect(w.ledger.usage(['review:' + review.id])['review:' + review.id]).toMatchObject({ reservedUsd: 0 });
   });
@@ -712,6 +719,214 @@ describe('worker: running a review', () => {
     // A workflow that dies afterwards does not turn the cancelled review into a failed one (LIFE-002).
     await w.agent.workflowFailed(review.id, 'boom');
     expect((await w.agent.getReview(review.id))!.state).toBe('cancelled');
+  });
+});
+
+/* ----------------------------------------------------- Workflow steps */
+
+/**
+ * The Workflows step runtime as far as the review needs it: a step's result is kept under its name and
+ * never recomputed; `evict()` makes the instance disappear, losing the results of steps still running,
+ * as when the platform evicts it. A new `run` with the same memory replays finished steps from memory.
+ */
+function stepRuntime() {
+  const memory = new Map<string, unknown>();
+  const log: { name: string; start: number; end: number }[] = [];
+  let evicted = false;
+  class Evicted extends Error {}
+  let onEvict: (() => void)[] = [];
+  const runtime: StepRuntime = {
+    async do(name, config, run) {
+      expect(Number(/^(\d+) minutes$/.exec(config.timeout)?.[1] ?? 0)).toBeLessThanOrEqual(30);
+      if (memory.has(name)) return structuredClone(memory.get(name)) as never;
+      if (evicted) throw new Evicted();
+      const start = performance.now();
+      // Eviction ends the instance: whatever a step was still doing is lost with it.
+      const value = await Promise.race([run(), new Promise<never>((_, reject) => onEvict.push(() => reject(new Evicted())))]);
+      if (evicted) throw new Evicted();
+      memory.set(name, structuredClone(value));
+      log.push({ name, start, end: performance.now() });
+      return value;
+    },
+    async sleep(name) {
+      if (evicted) throw new Evicted();
+      log.push({ name, start: performance.now(), end: performance.now() });
+    },
+  };
+  const evict = () => {
+    evicted = true;
+    for (const f of onEvict) f();
+    onEvict = [];
+  };
+  return { runtime, memory, log, evict, resume: () => void (evicted = false), Evicted };
+}
+
+const MANY_ROUTES = ['/', '/a', '/b', '/c', '/d', '/e', '/f', '/g', '/h'];
+const CONFIG_MANY = CONFIG.replace('routes: { discover: [], include: [{ path: /, critical: true }] }', 'routes: { discover: [], include: [' + MANY_ROUTES.map((p) => '{ path: "' + p + '", critical: true }').join(', ') + '] }');
+
+describe('worker: review as Workflow steps', () => {
+  async function approvedMany(): Promise<{ review: Review; inputKey: string }> {
+    w.github.setFiles(REPO, 'main', { 'yomorai.config.yaml': CONFIG_MANY });
+    const review = await opened(w, 1);
+    w.github.setFiles(REPO, sha(1), { 'src/App.tsx': 'export const App = () => null;\n' });
+    expect((await w.deliver('issue_comment', commentPayload('maint-mia', '/yomorai approve ' + sha(1)))).body.outcome).toBe('approved_and_started');
+    const prepared = await prepareReview({ github: w.github, store: w.store, inputs: w.inputs, logger: noopLogger }, review);
+    if (!prepared.ok) throw new Error(prepared.message);
+    return { review, inputKey: prepared.inputKey };
+  }
+  const steps = (inputKey: string, portsFor: (holder: string) => EnginePorts, batches: string[] = []): ReviewSteps => ({
+    probeDeployments: () => probeDeployments({ github: w.github, secrets: { get: async () => null }, fetch: w.ports().fetch, clock: w.clock }, w.inputs, inputKey, w.clock.now()),
+    runUntil: (stage) => runPreparedUntil(portsFor('stage:' + stage), w.inputs, inputKey, stage),
+    planned: async () => {
+      const { scenarios, config } = await plannedScenarios(portsFor('plan'), w.inputs, inputKey);
+      return { scenarios, maxScenarios: config.budgets.limits.maxScenarios, maxDerivedPerRoute: config.budgets.limits.maxDerivedPerRoute };
+    },
+    runBatch: (name, scenarios) => (batches.push(name), runPreparedBatch(portsFor('exec:' + name), w.inputs, inputKey, scenarios, 'batch:' + name)),
+    chooseDerived: (planned, found, limits) => chooseDerived(planned, found, limits).run,
+    now: () => w.clock.now(),
+  });
+
+  it('[LIFE-013] each stage is its own named step, browser work runs as parallel batch steps, and after eviction only the unfinished batch runs again', async () => {
+    const { review, inputKey } = await approvedMany();
+    const s = stepRuntime();
+    // First life: the last batch's browser never answers, and the instance is evicted once the other batches finished.
+    const lastBatch = new Set<string>();
+    const hanging = scriptedBrowser((r) => (lastBatch.has(r.scenario.id) ? new Promise<void>(() => {}) : new Promise<void>((resolve) => setTimeout(resolve, 15))));
+    const batches: string[] = [];
+    const first = steps(inputKey, () => w.ports({ browser: hanging }), batches);
+    const planned = await first.planned();
+    const groups = chunk(planned.scenarios, BATCH_SIZE);
+    expect(groups.length).toBe(3);
+    for (const sc of groups[2]!) lastBatch.add(sc.id);
+    const done = new Set<string>();
+    const watching = { ...first, runBatch: async (name: string, list: typeof planned.scenarios) => {
+      const r = await first.runBatch(name, list);
+      done.add(name);
+      // Evicted just after the second batch's result was kept.
+      if (done.size === 2) setTimeout(s.evict, 0);
+      return r;
+    } };
+    await expect(runReviewSteps(s.runtime, watching)).rejects.toBeInstanceOf(s.Evicted);
+    expect([...s.memory.keys()].filter((k) => k.startsWith('exec:')).sort()).toEqual(['exec:w1:0', 'exec:w1:1']);
+    // The two batches that finished ran at the same time.
+    const [a, b] = s.log.filter((l) => l.name.startsWith('exec:'));
+    expect(Math.max(a!.start, b!.start)).toBeLessThan(Math.min(a!.end, b!.end));
+
+    // Second life: the agent and ledger are rebuilt from storage; finished steps come from the step memory.
+    w.evict();
+    s.resume();
+    const fresh = scriptedBrowser();
+    const rerun: string[] = [];
+    const outcome = await runReviewSteps(s.runtime, steps(inputKey, () => w.ports({ browser: fresh }), rerun));
+    expect(outcome.status).toBe('succeeded');
+    expect(rerun).toEqual(['w1:2']);
+    // Only the unfinished batch's scenarios ran in the browser (the rest are generated tests' self-checks, a later stage).
+    const reviewed = new Set(planned.scenarios.map((x) => x.id));
+    // (Self-checks of generated tests run without audits; review executions always audit, BROWSER-004.)
+    expect(new Set(fresh.executions.filter((e) => reviewed.has(e.scenario.id) && e.audits?.axe !== false).map((e) => e.scenario.id))).toEqual(lastBatch);
+    // Deterministic step names, one per stage, in order, after the deployment probe.
+    const stageSteps = [...s.memory.keys()].filter((k) => k.startsWith('stage:')).map((k) => k.slice(6));
+    expect(stageSteps).toEqual([...STAGES]);
+    expect([...s.memory.keys()][0]).toBe('deployments:probe:1');
+    const done2 = (await w.agent.getReview(review.id))!;
+    expect(done2.state).toBe('succeeded');
+    expect((await w.audit()).filter((r) => r.action === 'result_published')).toHaveLength(1);
+  });
+
+  it('[LIFE-013] a preview that is not ready yet is polled with durable sleep between steps; no step waits', async () => {
+    const { inputKey } = await approvedMany();
+    currentPreviewBuild = sha(9);
+    const s = stepRuntime();
+    let probes = 0;
+    const base = steps(inputKey, () => w.ports());
+    const r: ReviewSteps = { ...base, probeDeployments: async () => {
+      const p = await base.probeDeployments();
+      if (++probes === 3) currentPreviewBuild = sha(1);
+      return p;
+    } };
+    const outcome = await runReviewSteps(s.runtime, r);
+    expect(outcome.status).toBe('succeeded');
+    const names = s.log.map((l) => l.name);
+    expect(names.slice(0, 7)).toEqual(['deployments:probe:1', 'deployments:wait:1', 'deployments:probe:2', 'deployments:wait:2', 'deployments:probe:3', 'deployments:wait:3', 'deployments:probe:4']);
+  });
+
+  it('[LIFE-014] a permanent failure ends the step without retries, and a retried batch reserves under the same operation keys', async () => {
+    const wrapped: string[] = [];
+    class NonRetryable extends Error {}
+    const permanent = await permanentlyFailing(async () => { throw new YomoraiError('invalid_config', 'bad config'); }, (e) => (wrapped.push(e.code), new NonRetryable(e.message))).catch((e: unknown) => e);
+    expect(permanent).toBeInstanceOf(NonRetryable);
+    const transient = await permanentlyFailing(async () => { throw new YomoraiError('provider_unavailable', 'try later', { retryable: true }); }, (e) => (wrapped.push(e.code), new NonRetryable(e.message))).catch((e: unknown) => e);
+    expect(transient).toBeInstanceOf(YomoraiError);
+    expect(wrapped).toEqual(['invalid_config']);
+
+    const { review, inputKey } = await approvedMany();
+    const planned = await steps(inputKey, () => w.ports()).planned();
+    const batch = chunk(planned.scenarios, BATCH_SIZE)[0]!;
+    // The first attempt dies in the middle of its batch; the step is retried in a new isolate.
+    let calls = 0;
+    const dying = scriptedBrowser(() => (++calls > 2 ? new Promise<void>(() => {}) : Promise.resolve()));
+    void runPreparedBatch(w.ports({ browser: dying }), w.inputs, inputKey, batch, 'batch:w1:0');
+    await expect.poll(() => calls).toBeGreaterThan(2);
+    const keysBefore = new Set([...w.ledgerDisk.keys()].filter((k) => k.startsWith('res:' + review.id + ':browser:')));
+    w.evict();
+    await runPreparedBatch(w.ports(), w.inputs, inputKey, batch, 'batch:w1:0');
+    const keysAfter = [...w.ledgerDisk.keys()].filter((k) => k.startsWith('res:' + review.id + ':browser:'));
+    // Every reservation of the first attempt was taken up again under its own key; none was made twice.
+    for (const k of keysBefore) expect(keysAfter).toContain(k);
+    expect(new Set(keysAfter).size).toBe(keysAfter.length);
+    expect(keysAfter.length).toBe(batch.length * 3);
+  });
+});
+
+describe('worker: browser slots of a repository', () => {
+  it('[BROWSER-012] two reviews of one repository never hold more browsers than its limit, and waiting reviews are served in order', async () => {
+    expect(browserLimitOf({ BROWSERS_PER_REPOSITORY: '3', BROWSER_ACCOUNT_LIMIT: '200' })).toBe(3);
+    expect(browserLimitOf({ BROWSERS_PER_REPOSITORY: '8', BROWSER_ACCOUNT_LIMIT: '3' })).toBe(3);
+    const disk = new Map<string, string>();
+    const slots = new BrowserSlots(memoryKv(disk), { limit: 3, leaseMs: 60_000, keepAliveMs: 600_000 });
+    let held = 0;
+    let peak = 0;
+    const served: string[] = [];
+    // Two reviews, each wanting 2 browsers at once for a few rounds of work.
+    const holder = async (name: string, rounds: number) => {
+      for (let i = 0; i < rounds; i++) {
+        while (!slots.acquire(name, 0).granted) await new Promise((r) => setTimeout(r, 1));
+        served.push(name);
+        held++;
+        peak = Math.max(peak, held);
+        await new Promise((r) => setTimeout(r, 3));
+        held--;
+        slots.release(name);
+      }
+    };
+    await Promise.all([holder('rev-a:b0', 3), holder('rev-a:b1', 3), holder('rev-b:b0', 3), holder('rev-b:b1', 3)]);
+    expect(peak).toBeLessThanOrEqual(3);
+    expect(served).toHaveLength(12);
+    // In order: with every slot taken, places in line are served first come, first served.
+    const line = new BrowserSlots(memoryKv(new Map()), { limit: 1, leaseMs: 60_000, keepAliveMs: 600_000 });
+    expect(line.acquire('one', 0)).toEqual({ granted: true });
+    expect(line.acquire('two', 0)).toEqual({ granted: false, position: 1 });
+    expect(line.acquire('three', 0)).toEqual({ granted: false, position: 2 });
+    line.release('one');
+    expect(line.acquire('three', 0)).toEqual({ granted: false, position: 2 });
+    expect(line.acquire('two', 0)).toEqual({ granted: true });
+    // A holder that died gives its slot up when its lease runs out.
+    expect(line.acquire('three', 61_000)).toEqual({ granted: true });
+  });
+
+  it('[BROWSER-011, BROWSER-012] warm sessions are reused one holder at a time, and a failed or stale one is never offered again', () => {
+    const slots = new BrowserSlots(memoryKv(new Map()), { limit: 2, leaseMs: 60_000, keepAliveMs: 600_000 });
+    expect(slots.takeSession(0)).toBeNull();
+    slots.giveSession('s1', 0);
+    slots.giveSession('s2', 0);
+    const taken = slots.takeSession(1000);
+    expect(['s1', 's2']).toContain(taken);
+    expect(slots.freeSessions()).toBe(1);
+    slots.dropSession(taken === 's1' ? 's2' : 's1');
+    expect(slots.takeSession(1000)).toBeNull();
+    // Idle past its keep-alive, the service has closed it.
+    slots.giveSession('s3', 0);
+    expect(slots.takeSession(600_000)).toBeNull();
   });
 });
 

@@ -1,0 +1,89 @@
+import type { Scenario, StageName } from '@yomorai/schemas';
+
+/**
+ * How one review runs as Workflow steps (LIFE-013, LIFE-014), without the Workflows runtime around it.
+ *
+ * - Every engine stage is its own named step, `stage:<name>`. The engine records each stage's result,
+ *   so a step that is retried, or a Workflow resumed after eviction, repeats only what did not finish.
+ * - The browser work is split into steps per scenario batch, `exec:<wave>:<n>`, fanned out at once with
+ *   `Promise.all`. Each batch step runs its scenarios' previews, then their production passes and their
+ *   comparisons, on one browser with several contexts, and records every finished execution and
+ *   comparison. The stage steps that follow assemble those records in plan order.
+ * - Scenarios derived from what the first wave's visits found run in a second wave; which ones run is
+ *   decided from the first wave's results by the same rule the engine applies (SCEN-007, SCEN-010).
+ * - Deployments that are not ready yet are polled between steps with durable sleep: no step stays open
+ *   while waiting.
+ * - Step names are deterministic, every step's timeout is at most 30 minutes, and permanent failures
+ *   (invalid configuration, missing authorization, a stale review) are not retried.
+ */
+
+export interface StepConfig {
+  retries: { limit: number; delay: string; backoff: 'constant' | 'linear' | 'exponential' };
+  timeout: string;
+}
+
+/** The part of `WorkflowStep` this uses. */
+export interface StepRuntime {
+  do<T>(name: string, config: StepConfig, run: () => Promise<T>): Promise<T>;
+  sleep(name: string, durationMs: number): Promise<void>;
+}
+
+export type StageRun = { status: 'paused' | 'succeeded' | 'stopped' | 'failed'; reason?: string };
+
+export interface ReviewSteps {
+  /** Are both deployments discoverable and ready? Checked once, never waited for inside the step. */
+  probeDeployments(): Promise<{ ready: true } | { ready: false; retryInMs: number; deadlineMs: number }>;
+  /** Run the engine up to and including `stage`. */
+  runUntil(stage: StageName): Promise<StageRun>;
+  /** The scenarios the plan stage chose (after it has run). */
+  planned(): Promise<{ scenarios: Scenario[]; maxScenarios: number; maxDerivedPerRoute: number }>;
+  /** Run one batch: previews, production passes and comparisons of `scenarios`; visits report what they found. */
+  runBatch(name: string, scenarios: Scenario[]): Promise<{ derived: Record<string, Scenario[]> }>;
+  /** The derived scenarios that run, chosen from what every visit found. */
+  chooseDerived(planned: Scenario[], found: Record<string, Scenario[]>, limits: { maxScenarios: number; maxDerivedPerRoute: number }): Scenario[];
+  now(): number;
+}
+
+/** Steps are bounded well under the platform's guidance of 30 minutes. */
+export const STEP_TIMEOUT = '25 minutes';
+export const BATCH_SIZE = 4;
+const STAGE_RETRIES: StepConfig['retries'] = { limit: 3, delay: '10 seconds', backoff: 'exponential' };
+const BATCH_RETRIES: StepConfig['retries'] = { limit: 3, delay: '15 seconds', backoff: 'exponential' };
+
+/** Engine stages in order; the browser stages are preceded by their batch steps. */
+const BEFORE_BROWSER: StageName[] = ['analyze_intent', 'plan_scenarios'];
+const AFTER_BROWSER: StageName[] = ['execute_preview', 'execute_production', 'compare', 'measure_performance', 'describe_visual', 'classify', 'generate_tests', 'report', 'publish'];
+
+export const chunk = <T>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+
+export async function runReviewSteps(step: StepRuntime, r: ReviewSteps): Promise<StageRun> {
+  const stage = (name: StageName) => step.do('stage:' + name, { retries: STAGE_RETRIES, timeout: STEP_TIMEOUT }, () => r.runUntil(name));
+  const stopped = (o: StageRun) => o.status === 'stopped' || o.status === 'failed' || o.status === 'succeeded';
+
+  // Deployments: poll with durable sleep until ready or the readiness deadline; then the stage decides.
+  for (let n = 1; ; n++) {
+    const probe = await step.do('deployments:probe:' + n, { retries: STAGE_RETRIES, timeout: '2 minutes' }, () => r.probeDeployments());
+    if (probe.ready || r.now() >= probe.deadlineMs) break;
+    await step.sleep('deployments:wait:' + n, Math.min(probe.retryInMs, Math.max(1000, probe.deadlineMs - r.now())));
+  }
+  for (const name of ['discover_deployments', ...BEFORE_BROWSER] as StageName[]) {
+    const o = await stage(name);
+    if (stopped(o)) return o;
+  }
+
+  // Browser work: first wave, the planned scenarios; second wave, what their visits found.
+  const plan = await step.do('plan:read', { retries: STAGE_RETRIES, timeout: '2 minutes' }, () => r.planned());
+  const batch = (wave: string, scenarios: Scenario[]) =>
+    Promise.all(chunk(scenarios, BATCH_SIZE).map((list, i) => step.do('exec:' + wave + ':' + i, { retries: BATCH_RETRIES, timeout: STEP_TIMEOUT }, () => r.runBatch(wave + ':' + i, list))));
+  const first = await batch('w1', plan.scenarios);
+  const found = Object.assign({}, ...first.map((b) => b.derived)) as Record<string, Scenario[]>;
+  const derived = r.chooseDerived(plan.scenarios, found, plan);
+  if (derived.length) await batch('w2', derived);
+
+  let last: StageRun = { status: 'paused' };
+  for (const name of AFTER_BROWSER) {
+    last = await stage(name);
+    if (stopped(last)) return last;
+  }
+  return last;
+}

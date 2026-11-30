@@ -14,14 +14,14 @@ The script downloads `tla2tools.jar` v1.8.0 (checksum-pinned) and needs Java 11 
 
 **What these models establish, and what they do not.** They show that the *design* of each protocol keeps its invariants over every reachable state within the stated bounds. They say nothing by themselves about the TypeScript implementation. Implementation conformance is separate evidence: property-based tests that drive the real code with generated event sequences and compare it with a transcription of each model's `Next` relation (VERIFY-004).
 
-## Results (2026-11-30, tla2tools 1.8.0)
+## Results (2026-12-01, tla2tools 1.8.0)
 
 | Model | `MC.cfg` | Distinct states | `MC_bug.cfg` counterexample |
 |---|---|---|---|
 | approval | pass | 65 | `ApprovalsOnlyForHead` violated |
 | execution | pass | 160,041 | `AtMostOneLive` violated |
-| budget | pass | 3,320 | `WithinBudget` violated |
-| isolation | pass | 18,688 | `ContextDestroyedOnEnd` violated |
+| budget | pass | 23,900 | `WithinBudget` violated |
+| isolation | pass | 868,608 | `ContextDestroyedOnEnd` violated |
 | classification | pass | 47,232 | `IncomparableNoPerfVerdict` violated |
 | classification (`MC_bug_confidence.cfg`) | — | — | `DeterministicSeverityKept` violated |
 | classification (`MC_bug_intent.cfg`) | — | — | `FailureIntendedOnlyByExplicitItem` violated |
@@ -61,7 +61,7 @@ Requirements: BUDGET-002, BUDGET-003, BUDGET-005.
 - **Actions:** `Reserve(r, c)`, `Deny(r)`, `Settle(r, a)`.
 - **Invariants:** `WithinBudget`, `NoOpWithoutReservation`, `IdleHoldsNothing`.
 - **Liveness:** `ReservationsEventuallySettle`.
-- **Bounds:** limit 5, 3 concurrent reviews, costs 1–3, 2 operations each.
+- **Bounds:** limit 5, 3 concurrent reviews, costs 1–3, 4 operations each. Operations in flight at once inside one review (the execution pool, BROWSER-009, and parallel model calls, MODEL-007) have the same shape as concurrent reviews, so the operations bound equals the default pool size.
 - **Assumptions:** actual cost never exceeds the reserved estimated maximum; reservation is atomic per budget scope.
 - **Abstraction limits:** one budget scope (the real system checks per-review, per-repository and per-installation scopes together); integer costs; no calendar-month rollover.
 - **Bug variant:** reservation succeeds without checking the limit.
@@ -74,7 +74,7 @@ Requirements: BROWSER-006, AUTH-004, AUTH-006.
 - **Actions:** `Launch(e, c)`, `LoadProfile(c)`, `End(c)`.
 - **Invariants:** `ContextSingleOwner`, `NoSecretAcrossRepoEnv`, `NoCookieOutsideOrigin`, `ContextDestroyedOnEnd`.
 - **Liveness:** `RunningEventuallyEnds`.
-- **Bounds:** 2 repositories × 2 environments × 2 PRs (8 executions), 2 contexts.
+- **Bounds:** 2 repositories × 2 environments × 2 PRs (8 executions), 4 contexts: the default execution pool (BROWSER-009) runs 4 executions at once in one browser, each in its own context.
 - **Assumptions:** the browser's context boundary is sound; `End` covers success, failure and cancellation.
 - **Abstraction limits:** an origin is identified with its environment; page behaviour inside a context is not modelled, so this model does not cover exfiltration by page scripts (covered by BROWSER-007/008 tests instead).
 - **Bug variant:** contexts return to the pool without being destroyed.

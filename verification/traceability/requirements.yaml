@@ -251,12 +251,20 @@ requirements:
     methods:
       - acceptance
       - e2e
+      - model
+      - property
     artifacts:
       - kind: acceptance
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[BROWSER-009]"
       - kind: e2e
         where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[BROWSER-009]"
+      - kind: model
+        where: formal/isolation/Isolation.tla
+        ref: ContextSingleOwner, ContextDestroyedOnEnd, RunningEventuallyEnds
+      - kind: property
+        where: verification/model-based/
         ref: "[BROWSER-009]"
     tasks:
       - "2.1"

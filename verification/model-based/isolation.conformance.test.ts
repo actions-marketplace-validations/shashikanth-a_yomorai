@@ -35,7 +35,7 @@ interface Exec {
 }
 
 const exec: fc.Arbitrary<Exec> = fc.record({ repo: fc.constantFrom(...REPOS), env: fc.constantFrom(...ENVS), pr: fc.constantFrom(...PRS), withProfile: fc.boolean() });
-const rounds = fc.array(fc.array(exec, { minLength: 1, maxLength: 3 }), { minLength: 1, maxLength: 3 });
+const rounds = fc.array(fc.array(exec, { minLength: 1, maxLength: 4 }), { minLength: 1, maxLength: 3 });
 
 let server: Server;
 let port: number;

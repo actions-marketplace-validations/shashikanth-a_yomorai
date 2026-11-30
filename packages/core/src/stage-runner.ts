@@ -32,7 +32,17 @@ export interface CoordinatorPort {
 export interface StageResultStore {
   get(reviewId: string, stage: StageName): Promise<{ value: unknown } | null>;
   put(reviewId: string, stage: StageName, value: unknown): Promise<void>;
+  /**
+   * Results of finished parts of a stage (one browser execution, one scenario's comparison), so that a
+   * restarted stage repeats only the parts that did not finish (LIFE-008, BROWSER-009). Optional: without
+   * them a restarted stage repeats all of its work.
+   */
+  getPart?(reviewId: string, stage: StageName, part: string): Promise<{ value: unknown } | null>;
+  putPart?(reviewId: string, stage: StageName, part: string, value: unknown): Promise<void>;
 }
+
+/** Part names: stable identifiers such as `<scenario>:<environment>:<pass>`. */
+export const PART_NAME = /^[A-Za-z0-9_.:|-]{1,200}$/;
 
 export class MemoryStageResults implements StageResultStore {
   private readonly m = new Map<string, unknown>();
@@ -42,6 +52,14 @@ export class MemoryStageResults implements StageResultStore {
   }
   async put(reviewId: string, stage: StageName, value: unknown) {
     this.m.set(reviewId + ':' + stage, structuredClone(value));
+  }
+  async getPart(reviewId: string, stage: StageName, part: string) {
+    const k = reviewId + ':' + stage + '#' + part;
+    return this.m.has(k) ? { value: structuredClone(this.m.get(k)) } : null;
+  }
+  async putPart(reviewId: string, stage: StageName, part: string, value: unknown) {
+    if (!PART_NAME.test(part)) throw new YomoraiError('internal', 'invalid stage part name: ' + part.slice(0, 80));
+    this.m.set(reviewId + ':' + stage + '#' + part, structuredClone(value));
   }
 }
 

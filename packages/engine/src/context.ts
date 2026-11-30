@@ -57,6 +57,14 @@ export interface EngineDeps {
   installationId: string;
   /** Every configured secret value, for redaction. */
   secretValues: string[];
+  /**
+   * Host defaults for concurrency (BROWSER-009, MODEL-007). `executions`: browser executions in flight at
+   * once, 4 locally and 2 on hosted CI runners; the repository's `budgets.limits.maxConcurrentExecutions`
+   * takes precedence.
+   */
+  concurrency?: { executions?: number };
+  /** VISUAL-006: compare screenshots inside the browser (`BrowserProvider.diffImages`) to keep the host's CPU free. */
+  comparePixelsInBrowser?: boolean;
   /** Produces test candidates from verified scenarios; returns how many it stored (TESTGEN-001). */
   generateTests?: (ctx: { input: ReviewInput; runs: ScenarioRuns[]; deployments: { production: Deployment; preview: Deployment } }) => Promise<number>;
 }
@@ -100,3 +108,6 @@ export interface ScenarioRuns {
 }
 
 export const ALL_CATEGORIES: Category[] = ['visual', 'dom', 'accessibility', 'functional', 'performance', 'runtime'];
+
+/** BROWSER-009: executions in flight at once when neither the host nor the configuration says otherwise (the measured knee). */
+export const DEFAULT_EXECUTION_POOL = 4;

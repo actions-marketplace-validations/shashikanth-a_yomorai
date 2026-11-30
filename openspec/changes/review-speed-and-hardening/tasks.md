@@ -47,31 +47,40 @@
   Raise `Ctxs` in `formal/isolation/MC.cfg` to 4 and the operations-per-review bound in `formal/budget`. Measure Browser Run throughput at 4, 6 and 8 contexts per session.
 
   Verify that the property tests show at most N executions in flight and that no production run starts before its preview, that TLC passes, and that the golden suite is unchanged.
-- [ ] 2.2 Replace fixed quiet windows with event-driven readiness and a bounded fallback (D5), recording the signal used [BROWSER-010]. Verify with browser e2e tests for an application signal, network idle and a chatty page, and the golden suite unchanged.
-- [ ] 2.3 Compare each scenario as soon as its executions land. Decode each PNG once and encode diff masks only when stored [VISUAL-006]. Verify that the acceptance test shows scenario A compared before scenario B finishes, that golden observations are identical, and that compare CPU on the typical review drops by at least half.
-- [ ] 2.4 Diff-scoped planning: affected and critical routes only, and `scenarios.maxDerivedPerRoute`, default 2 [SCEN-010]. Everything left out is listed with a reason. Verify with the scenario-planning e2e test and the omitted-reasons acceptance test.
-- [ ] 2.5 Make production pass 2 capture only screenshots and DOM, and inject the accessibility engine once per page [BROWSER-013]. Verify that pass 2 evidence contains no accessibility or timing items and that self-variance results on the golden suite are unchanged.
-- [ ] 2.6 Bounded parallel model calls per role (default 3), with intent inference running alongside deployment discovery [MODEL-007]. Verify that the acceptance test shows at most 3 calls in flight, a separate reservation per call, and results equal to sequential execution.
+  _Status:_ Done except the Browser Run throughput measurement at 4, 6 and 8 contexts per session, which needs the deployment; the local default (4) is the measured knee.
+- [x] 2.2 Replace fixed quiet windows with event-driven readiness and a bounded fallback (D5), recording the signal used [BROWSER-010]. Verify with browser e2e tests for an application signal, network idle and a chatty page, and the golden suite unchanged.
+- [x] 2.3 Compare each scenario as soon as its executions land. Decode each PNG once and encode diff masks only when stored [VISUAL-006]. Verify that the acceptance test shows scenario A compared before scenario B finishes, that golden observations are identical, and that compare CPU on the typical review drops by at least half.
+- [x] 2.4 Diff-scoped planning: affected and critical routes only, and `budgets.limits.maxDerivedPerRoute` (beside `maxScenarios`; `scenarios` is the list of configured scenarios), default 2 [SCEN-010]. Everything left out is listed with a reason. Verify with the scenario-planning e2e test and the omitted-reasons acceptance test.
+- [x] 2.5 Make production pass 2 capture only screenshots and DOM, and inject the accessibility engine once per page [BROWSER-013]. Verify that pass 2 evidence contains no accessibility or timing items and that self-variance results on the golden suite are unchanged.
+- [x] 2.6 Bounded parallel model calls per role (default 3), with intent inference running alongside deployment discovery [MODEL-007]. Verify that the acceptance test shows at most 3 calls in flight, a separate reservation per call, and results equal to sequential execution.
 - [ ] 2.7 Take performance measurement off the critical path, in its own durable step or on its own runners, and append its results when ready [PERF-006]. Verify that the e2e test publishes the report with performance pending and updates it, with PERF-003 interleaving unchanged.
-- [ ] 2.8 Add the latency benchmark for the reference review and its nightly threshold [VERIFY-009]. Verify that the typical 3 routes × 2 viewports review runs in under 60 s locally, recorded with the commit.
+  _Status:_ Not started: publishing a report with performance pending and updating it later needs a second publication path (GH-003, LIFE-007).
+- [x] 2.8 Add the latency benchmark for the reference review and its nightly threshold [VERIFY-009]. Verify that the typical 3 routes × 2 viewports review runs in under 60 s locally, recorded with the commit.
 
 ## 3. Speed and robustness on Cloudflare
 
 - [ ] 3.1 Split `ReviewWorkflow` into one `step.do` per stage and per scenario batch, fanned out with `Promise.all`, each step timing out in 30 minutes or less. Use `step.sleep` for deployment readiness and `step.waitForEvent` for human-assisted authentication [LIFE-013]. Verify that the worker integration test resumes only unfinished batches after eviction, and that a conformance check shows parallel steps overlapping in time.
-- [ ] 3.2 Throw non-retryable errors for invalid configuration, missing authorization and stale reviews. Key operations by stable identifiers, not by an in-memory counter [LIFE-014]. Verify with worker tests: one attempt for `invalid_config`, the same operation key on a retried batch.
-- [ ] 3.3 Browser session resilience [BROWSER-011]:
+  _Status:_ Done except `step.waitForEvent` for human-assisted authentication: the Worker has no channel yet to open a session for a person, so such profiles are still refused there.
+- [x] 3.2 Throw non-retryable errors for invalid configuration, missing authorization and stale reviews. Key operations by stable identifiers, not by an in-memory counter [LIFE-014]. Verify with worker tests: one attempt for `invalid_config`, the same operation key on a retried batch.
+- [x] 3.3 Browser session resilience [BROWSER-011]:
   - Never cache a failed or closed browser. Reset on disconnect.
   - Back off on 429 with `Retry-After` plus jitter, and treat launch errors as retryable.
   - Use warm sessions through `acquire`/`connect`, always with a new context.
 
   Verify with adapter contract tests for release-time disconnects and 429 responses.
-- [ ] 3.4 Per-repository browser slots and the warm-session list in the RepoAgent Durable Object, with no global singleton, fanned out over several browsers [BROWSER-012]. Move browser metering to session lifetime. Verify with worker integration tests: two reviews of one repository never exceed the limit, and waiting reviews proceed in order.
+- [x] 3.4 Per-repository browser slots and the warm-session list in the RepoAgent Durable Object, with no global singleton, fanned out over several browsers [BROWSER-012]. Move browser metering to session lifetime. Verify with worker integration tests: two reviews of one repository never exceed the limit, and waiting reviews proceed in order.
 - [ ] 3.5 Implement the production-baseline cache (D8) with its key, its invalidation rules and reuse provenance [STORE-006]. Add a small TLA+ model of cache validity against production deploys, with a planted bug. Verify with adversarial tests for each invalidation rule, TLC pass and counterexample, and a re-push e2e test that reuses production.
+  _Status:_ Not started.
 - [ ] 3.6 Add the opt-in pre-capture setting (default off): maintainer-only, audited, production-guarded, budgeted, documented as executing before pull-request approval [AUTHZ-008]. Verify with adversarial tests (default does nothing; a non-maintainer is refused; preview and PR code are never executed) and with the documentation test.
+  _Status:_ Not started (depends on 3.5).
 - [ ] 3.7 Run pixel comparison inside the browser or as WebAssembly, within per-batch steps [VISUAL-006]. Measure CPU per batch against the Worker limit. Verify that golden observations equal the reference comparator's and that measured step CPU is below the configured limit.
+  _Status:_ In-browser comparison done and equal to the reference on the golden variants; host CPU measured locally. The CPU per batch on Workers is measured on deployment.
 - [ ] 3.8 Opt into AI Gateway response caching for identical model requests, recorded as cached and skipped under retention `none` [MODEL-013]. Verify with a model-adapter contract test and a live cache-hit check against the configured provider.
+  _Status:_ Not started: no model request is routed through AI Gateway yet, and the live cache-hit check needs the deployment.
 - [ ] 3.9 Generate Smart Placement and an explicit CPU limit, and make `doctor` report a missing CPU limit [DEPLOYOPS-006]. Measure whether placement affects Workflow steps. Verify with the deployment acceptance test and the recorded measurement.
+  _Status:_ Placement, CPU limit and the `doctor` check done; whether placement affects Workflow steps is measured on deployment.
 - [ ] 3.10 Run the latency benchmark on the Cloudflare deployment [VERIFY-009]. Verify against the targets: 20–40 s for a fresh typical review, about 15 s for a re-push with unchanged production. Record the results with the commit.
+  _Status:_ Needs the deployment.
 
 ## 4. Model I/O hardening
 

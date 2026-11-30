@@ -20,7 +20,7 @@ describe('compareVisual: pixels', () => {
   it('[VISUAL-001] reports ratio 0 and no difference for identical renders', () => {
     const shot = png(W, H, [{ box: { x: 20, y: 20, width: 100, height: 40 }, colour: BLUE }]);
     const r = run({ production: { png: shot, dom: dom() }, preview: { png: shot, dom: dom() } });
-    expect(r).toMatchObject({ diffRatio: 0, observations: [], regions: [], diffMaskPng: null, comparable: true, gaps: [] });
+    expect(r).toMatchObject({ diffRatio: 0, observations: [], regions: [], diffMask: null, comparable: true, gaps: [] });
   });
 
   it('[VISUAL-001] produces a diff ratio, a diff mask and a bounding region for a changed area', () => {
@@ -30,7 +30,7 @@ describe('compareVisual: pixels', () => {
     expect(r.regions).toEqual([box]);
     expect(kinds(r)).toEqual(['pixel_change']);
     expect(r.observations[0]).toMatchObject({ id: 'vis-1', region: box, completeness: 1, deterministicFailure: false, environmentalCause: null });
-    const mask = decodePng(r.diffMaskPng!);
+    const mask = decodePng(r.diffMask!());
     expect([mask.width, mask.height]).toEqual([W, H]);
     expect(mask.data[(60 * W + 40) * 4 + 3]).toBe(255);
     expect(mask.data[3]).toBe(0);
@@ -106,7 +106,7 @@ describe('compareVisual: pixels', () => {
 
   it('[CLASS-004] returns a gap and no visual observation when a screenshot is missing or unreadable', () => {
     const missing = run({ production: { png: png(W, H), dom: dom() }, preview: { png: null, dom: dom() } });
-    expect(missing).toMatchObject({ observations: [], comparable: false, diffRatio: 0, diffMaskPng: null });
+    expect(missing).toMatchObject({ observations: [], comparable: false, diffRatio: 0, diffMask: null });
     expect(missing.gaps).toEqual([{ kind: 'screenshot', environment: 'preview', reason: expect.any(String) }]);
     const broken = run({ production: { png: new Uint8Array([1, 2, 3]), dom: dom() }, preview: { png: png(W, H), dom: dom() } });
     expect(broken.comparable).toBe(false);

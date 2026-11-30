@@ -193,12 +193,17 @@ export const CLASSIFY_BATCH = 12;
 export async function proposeClassifications(
   ctx: TaskContext,
   input: { observations: Observation[]; intent: IntentRecord; visual: VisualDescription[] },
+  opts: {
+    /** MODEL-007: batches in flight at once (default 1, one after another). */
+    concurrency?: number;
+    /** Budget hooks for one batch, so each batch is reserved and recorded under its own stable key. */
+    hooksFor?: (batch: number) => CallHooks;
+  } = {},
 ): Promise<{ proposals: ClassificationProposal[]; io: ModelIoRecord[]; failedObservationIds: string[] }> {
-  const proposals: ClassificationProposal[] = [];
-  const io: ModelIoRecord[] = [];
-  const failedObservationIds: string[] = [];
-  for (let i = 0; i < input.observations.length; i += CLASSIFY_BATCH) {
-    const batch = input.observations.slice(i, i + CLASSIFY_BATCH);
+  const batches: Observation[][] = [];
+  for (let i = 0; i < input.observations.length; i += CLASSIFY_BATCH) batches.push(input.observations.slice(i, i + CLASSIFY_BATCH));
+  type BatchResult = { proposals: ClassificationProposal[]; io: ModelIoRecord | null; failed: string[] };
+  const one = async (batch: Observation[], index: number): Promise<BatchResult> => {
     try {
       const r = await completeJson({
         task: 'classify findings',
@@ -209,25 +214,47 @@ export async function proposeClassifications(
         redactor: ctx.redactor,
         maxRetries: ctx.maxRetries,
         retention: ctx.retention,
-        hooks: ctx.hooks,
+        hooks: opts.hooksFor ? opts.hooksFor(index) : ctx.hooks,
         span: ctx.span,
       });
-      io.push(r.io);
       const ids = new Set(batch.map((o) => o.id));
       const seen = new Set<string>();
+      const proposals: ClassificationProposal[] = [];
       for (const p of r.value.proposals) {
         // One proposal per observation of this batch; anything else is ignored.
         if (!ids.has(p.observationId) || seen.has(p.observationId)) continue;
         seen.add(p.observationId);
         proposals.push(p);
       }
+      return { proposals, io: r.io, failed: [] };
     } catch (error) {
       const record = (error as { details?: { io?: ModelIoRecord } }).details?.io;
       if ((error as { code?: string }).code !== 'invalid_model_output') throw error;
       // MODEL-003: no result is fabricated; these observations are decided without an assessment.
-      if (record) io.push(record);
-      failedObservationIds.push(...batch.map((o) => o.id));
+      return { proposals: [], io: record ?? null, failed: batch.map((o) => o.id) };
     }
-  }
-  return { proposals, io, failedObservationIds };
+  };
+  // Batches are independent: they run up to the bound at once, and their results are assembled in batch
+  // order, so the outcome equals running them one after another (MODEL-007).
+  const limit = Math.max(1, opts.concurrency ?? 1);
+  const results: BatchResult[] = new Array(batches.length);
+  let next = 0;
+  let failure: { error: unknown } | null = null;
+  const worker = async () => {
+    while (next < batches.length && !failure) {
+      const index = next++;
+      try {
+        results[index] = await one(batches[index]!, index);
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, batches.length) }, worker));
+  if (failure) throw (failure as { error: unknown }).error;
+  return {
+    proposals: results.flatMap((r) => r.proposals),
+    io: results.flatMap((r) => (r.io ? [r.io] : [])),
+    failedObservationIds: results.flatMap((r) => r.failed),
+  };
 }

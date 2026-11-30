@@ -75,7 +75,7 @@ describe('visual analysis', () => {
       facts: { productionBox: payBox(100), previewBox: payBox(124), dx: 0, dy: 24, selector: 'button#pay' },
     });
     expect(r.diffRatio).toBeGreaterThan(0);
-    expect(r.diffMaskPng).toBeInstanceOf(Uint8Array);
+    expect(r.diffMask!()).toBeInstanceOf(Uint8Array);
   });
 
   it('[CLASS-004] a failed preview screenshot is an evidence gap and no visual finding', () => {

@@ -1,0 +1,48 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CI: 'true'
+
+jobs:
+  latency:
+    name: Review latency benchmark (VERIFY-009)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      # The previous night's result is the baseline: more than 20% slower fails, as does a total over 60 s.
+      - name: Restore the previous result
+        uses: actions/cache/restore@v4
+        with:
+          path: latency-baseline.json
+          key: latency-baseline-${{ github.run_id }}
+          restore-keys: latency-baseline-
+      - name: Run the benchmark
+        run: pnpm exec tsx verification/benchmarks/latency.ts --runs 3 --out verification/reports/latency.json --baseline latency-baseline.json
+      - name: Keep this result as the next baseline
+        if: success()
+        run: cp verification/reports/latency.json latency-baseline.json
+      - uses: actions/cache/save@v4
+        if: success()
+        with:
+          path: latency-baseline.json
+          key: latency-baseline-${{ github.run_id }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: latency-${{ github.sha }}
+          path: verification/reports/latency.json

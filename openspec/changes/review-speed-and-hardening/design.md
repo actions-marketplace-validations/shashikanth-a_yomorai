@@ -128,8 +128,11 @@ Default sizes:
 | Hosted CI runner | 2 | 4 vCPU |
 | Browser Run | 4–6 contexts per browser | — |
 
+**Determinism.** Results are assembled in plan order (priority, then id), never in completion order, and execution, evidence and difference-mask identifiers derive from stable keys (review, scenario, environment, pass) instead of a shared counter. A property test runs the same review with pools of 1 and 6 under generated completion orders and requires byte-identical reports.
+
 **Durability.**
-- Stages `execute_preview` and `execute_production` remain the published stage names.
+- Stages `execute_preview` and `execute_production` remain the published stage names. A scenario's production passes start inside `execute_preview` as soon as its preview has finished; `execute_production` collects them.
+- The coordinator is consulted before every execution, so nothing starts after a stop or a supersession; at the duration limit executions in flight are aborted and their contexts closed.
 - Per-execution result records let a restart resume per scenario.
 - The stage list in LIFE-003 does not change.
 
@@ -143,7 +146,8 @@ Default sizes:
 - A configured `__APP_READY__` or selector short-circuits the wait.
 - The post-step quiet window is not applied after a `navigate` step, because `ready()` already covered it.
 - The fallback quiet window is 150 ms, and the maximum wait is unchanged.
-- The readiness signal used is recorded per checkpoint, so variance caused by early capture can be traced.
+- The readiness signal used (`app_signal`, `network_idle`, `timeout`, or `quiet_window` in legacy mode) is recorded on each step outcome and checkpoint, so variance caused by early capture can be traced.
+- `analysis.readiness.mode: legacy` restores the fixed windows (rollback).
 
 ### D6. Comparison (VISUAL-006)
 
@@ -157,7 +161,9 @@ Default sizes:
 ### D7. Diff-scoped planning (SCEN-010)
 
 - Only directly affected routes, routes rendering a changed component, and configured critical routes are planned.
-- At most 2 derived scenarios per route and viewport (`scenarios.maxDerivedPerRoute`, default 2).
+- At most 2 derived scenarios per route and viewport (`budgets.limits.maxDerivedPerRoute`, default 2, 0–10), taken in turn from each kind of discovered control (form, control, select, link) so that one kind cannot crowd out the others. The key sits beside `maxScenarios` because `scenarios` is already the list of configured scenarios.
+- Derived scenarios fill the room the plan leaves under `maxScenarios` and never displace planned scenarios. When every visit's derived scenarios fit whatever the pages show, they start as soon as their visit's preview finishes; otherwise they compete by priority once every visit has run, so the choice never depends on completion order.
+- Omissions by scoping (`not_affected`, `per_route_limit`) are listed in the report but do not make it partial; omissions by the scenario limit (`skipped_limit`) still do.
 - Everything left out is listed as omitted with a reason.
 
 On the measured typical review this halves the executions.
@@ -194,9 +200,9 @@ On the measured typical review this halves the executions.
 
 **Steps.**
 - `ReviewWorkflow.run` calls one `step.do('stage:<name>')` per stage.
-- Browser stages fan out with `Promise.all` over `step.do('exec:<scenarioBatch>:<env>:<pass>')`, where a batch is about 4 scenarios.
+- Browser stages fan out with `Promise.all` over `step.do('exec:<wave>:<n>')`, where a batch is 4 scenarios. A batch step runs its scenarios' previews, then their production passes and comparisons, on one browser, so the preview-before-production dependency stays inside the step. Wave 1 is the plan; wave 2 is the derived scenarios chosen from wave 1's visits by the same rule as D7. The stage steps that follow collect the recorded parts.
 - Each step's timeout is 30 minutes or less.
-- Deployment readiness uses `step.sleep` between checks. Human-assisted authentication uses `step.waitForEvent` with an explicit timeout.
+- Deployment readiness is probed by a step that never waits (`deployments:probe:<n>`), with `step.sleep` between probes. Human-assisted authentication uses `step.waitForEvent` with an explicit timeout once the Worker has a channel to open a session for a person; until then a human-assisted profile is refused on the Worker as before.
 - Permanent errors throw `NonRetryableError` (LIFE-014).
 - Operation keys are derived from stable identifiers.
 
@@ -211,7 +217,9 @@ On the measured typical review this halves the executions.
 - A session that fails to connect, or reports closed, is dropped from the list and never retried. This matters because sessions also close when the browser service rolls out a release.
 - A launch answered with 429 waits for `Retry-After` plus jitter.
 
-**Billing.** Browser time is billed per session, so the usage meter moves from context lifetime to session lifetime.
+**Billing.** Browser time is billed per session, so the usage meter moves from context lifetime to session lifetime: while N executions share a browser, each is charged 1/N of the elapsed time, so the charges add up to the time the browser was busy.
+
+**Comparison on Workers (D6).** The Worker compares screenshots inside the browser: `diffCore`, the reference algorithm, is self-contained and serialised into a blank page of its own context with no network; the browser decodes the PNGs. On the golden variants all 87 comparisons equal the reference comparator's, and the host's CPU for them drops from 12.5 s to 3.8 s (local measurement; the Worker figure is to be measured on deployment).
 
 ### D11. Model calls (MODEL-007 … MODEL-013)
 

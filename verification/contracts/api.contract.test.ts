@@ -667,7 +667,7 @@ describe('API contract: usage', () => {
     expect(below).toMatchObject({ repository: REPO, month, totalUsd: 0.25, priceTableDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
     expect(below.byMeter).toEqual([{ meter: 'browser_seconds', subject: 'local-chromium', quantity: 10, costUsd: 0.25, unitPriceUsd: expect.any(Number) }]);
     expect(below.byReview).toEqual([{ reviewId: w.reviewId, prNumber: 7, costUsd: 0.25 }]);
-    expect(below.limits).toEqual({ maxScenarios: 25, maxViewports: 2, maxPerformanceRoutes: 3, maxDurationMinutes: 30 });
+    expect(below.limits).toEqual({ maxScenarios: 25, maxViewports: 2, maxPerformanceRoutes: 3, maxDurationMinutes: 30, maxDerivedPerRoute: 2 });
     const repoBudget = (u: UsageResponse) => u.budgets.find((b) => b.scope === 'repo:' + REPO + ':' + month)!;
     expect(repoBudget(below)).toMatchObject({ limitUsd: 10, committedUsd: 5, reservedUsd: 2.9, warning: false });
     expect(repoBudget(below).remainingUsd).toBeCloseTo(2.1, 6);

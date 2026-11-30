@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import type { Browser, BrowserContext, Locator, Page, Request, Route } from 'playwright';
-import type { BrowserProvider, CapturedCheckpoint, ExecutionRequest, ExecutionResult } from '@yomorai/core';
+import type { BrowserProvider, CapturedCheckpoint, ExecutionRequest, ExecutionResult, ImageDiffRequest, ImageDiffResult, Readiness } from '@yomorai/core';
+import { diffCore, rasteriseMask } from '@yomorai/analysis-visual';
 import {
   AxTree, DomSnapshot, YomoraiError, type AxeResult, type AxNode, type FocusOrder, type RuntimeEvent, type ScenarioStep, type StepOutcome,
   type Target,
@@ -23,6 +24,8 @@ export interface PlaywrightProviderOptions {
   launch(): Promise<Browser>;
   /** Source of axe-core, evaluated in the page for audits. Omit to skip audits. */
   axeSource?: string;
+  /** Source of the pixelmatch module, for comparing screenshots inside the browser (VISUAL-006). Omit to compare outside it. */
+  pixelmatchSource?: string;
   now?: () => number;
   stepTimeoutMs?: number;
   navigationTimeoutMs?: number;
@@ -61,11 +64,50 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
   const stepTimeout = o.stepTimeoutMs ?? 8000;
   const navTimeout = o.navigationTimeoutMs ?? 30_000;
   let browserPromise: Promise<Browser> | null = null;
-  const browser = () => (browserPromise ??= o.launch());
+  /**
+   * BROWSER-011: one browser for the provider's executions, but never a failed or closed one. A launch that
+   * failed is forgotten, so the next execution launches anew; a browser that disconnected (the service
+   * released it, or it crashed) is forgotten as soon as that is seen.
+   */
+  const browser = async (): Promise<Browser> => {
+    const current = browserPromise;
+    if (current) {
+      const b = await current.catch(() => null);
+      if (b && b.isConnected()) return b;
+      if (browserPromise === current) browserPromise = null;
+    }
+    const opening = o.launch().then((b) => {
+      b.once?.('disconnected', () => {
+        if (browserPromise === opening) browserPromise = null;
+      });
+      return b;
+    });
+    browserPromise = opening;
+    opening.catch(() => {
+      if (browserPromise === opening) browserPromise = null;
+    });
+    return opening;
+  };
+  /**
+   * Browser time is billed per browser, not per context (BROWSER-012): while N executions share the browser,
+   * each is charged 1/N of the elapsed time, so the executions' charges add up to the time the browser was busy.
+   */
+  let active = 0;
+  let lastTick = now();
+  const shares = new Set<{ seconds: number }>();
+  const tick = () => {
+    const t = now();
+    if (active > 0) for (const s of shares) s.seconds += (t - lastTick) / 1000 / active;
+    lastTick = t;
+  };
 
   async function execute(req: ExecutionRequest): Promise<ExecutionResult> {
     const startedMs = now();
     const b = await browser();
+    const share = { seconds: 0 };
+    tick();
+    active++;
+    shares.add(share);
     const runtime: RuntimeEvent[] = [];
     const blocked: RuntimeEvent[] = [];
     const checkpoints: CapturedCheckpoint[] = [];
@@ -161,18 +203,49 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
       // Requests in flight, tracked directly: the driver's "network idle" is a one-time
       // page-load event and says nothing about requests a later step triggers.
       const inflight = new Set<Request>();
-      page.on('request', (r) => void inflight.add(r));
-      page.on('requestfinished', (r) => void inflight.delete(r));
-      page.on('requestfailed', (r) => void inflight.delete(r));
-      const settle = async (quietMs: number, maxMs: number) => {
+      const watchers = new Set<() => void>();
+      const changed = () => watchers.forEach((w) => w());
+      page.on('request', (r) => (inflight.add(r), changed()));
+      page.on('requestfinished', (r) => (inflight.delete(r), changed()));
+      page.on('requestfailed', (r) => (inflight.delete(r), changed()));
+      const readiness = req.analysis.readiness ?? { mode: 'events' as const, appSignal: false, quietMs: 150, maxWaitMs: 8000 };
+      const legacy = readiness.mode === 'legacy';
+      /** Earlier versions' fixed quiet window, polled every 50 ms (readiness mode `legacy`). */
+      const settle = async (quietMs: number, maxMs: number): Promise<Readiness> => {
         const deadline = now() + maxMs;
         let quietSince = now();
         while (now() < deadline) {
           if (inflight.size > 0) quietSince = now();
-          else if (now() - quietSince >= quietMs) return;
+          else if (now() - quietSince >= quietMs) return 'quiet_window';
           await page.waitForTimeout(50);
         }
+        return 'timeout';
       };
+      /**
+       * BROWSER-010: network idle observed from request events, without polling. Idle means no request in
+       * flight and none started for `quietMs`; every request event restarts that window. Resolves with
+       * `timeout` when the page never goes idle within `maxMs` (a chatty page).
+       */
+      const networkIdle = (quietMs: number, maxMs: number): Promise<Readiness> =>
+        new Promise<Readiness>((resolve) => {
+          let quiet: ReturnType<typeof setTimeout> | undefined;
+          const done = (r: Readiness) => {
+            clearTimeout(quiet);
+            clearTimeout(limit);
+            watchers.delete(watch);
+            resolve(r);
+          };
+          const watch = () => {
+            clearTimeout(quiet);
+            quiet = inflight.size === 0 ? setTimeout(() => done('network_idle'), quietMs) : undefined;
+          };
+          const limit = setTimeout(() => done('timeout'), maxMs);
+          watchers.add(watch);
+          watch();
+        });
+      /** Readiness after a step other than a navigation (which `ready()` covers). */
+      const afterStep = (): Promise<Readiness> => (legacy ? settle(250, 5000) : networkIdle(readiness.quietMs, Math.min(5000, readiness.maxWaitMs)));
+      let lastReadiness: Readiness | undefined;
       page.on('console', (m) => {
         const type = m.type();
         if (type !== 'error' && type !== 'warning') return;
@@ -198,15 +271,27 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
         if (!probeBlocked) throw new YomoraiError('production_guard_failed', 'The production request guard did not intercept a test request; the execution was aborted before production was contacted.');
       }
 
-      const ready = async () => {
+      const ready = async (): Promise<void> => {
         await page.waitForLoadState('load', { timeout: navTimeout }).catch(() => {});
-        await settle(400, 8000);
+        if (legacy) {
+          lastReadiness = await settle(400, 8000);
+        } else if (readiness.appSignal || readiness.selector) {
+          // A configured application signal or selector ends the wait as soon as it holds.
+          const signalled = readiness.selector
+            ? page.locator(readiness.selector).first().waitFor({ state: 'visible', timeout: readiness.maxWaitMs })
+            : page.waitForFunction(() => (window as unknown as { __APP_READY__?: boolean }).__APP_READY__ === true, undefined, { timeout: readiness.maxWaitMs });
+          lastReadiness = await signalled.then(() => 'app_signal' as const, () => 'timeout' as const);
+          return;
+        } else {
+          lastReadiness = await networkIdle(readiness.quietMs, readiness.maxWaitMs);
+        }
         // An application may expose its own readiness flag; wait for it if it does.
         await page.waitForFunction(() => (window as unknown as { __APP_READY__?: boolean }).__APP_READY__ !== false, undefined, { timeout: 6000 }).catch(() => {});
       };
+      const variance = req.capture === 'variance';
 
       const capture = async (name: string, afterStep: number, final: boolean): Promise<void> => {
-        const cp: CapturedCheckpoint = { name, afterStep, screenshot: null, dom: null, axTree: null, focusOrder: null, axe: null, missing: [] };
+        const cp: CapturedCheckpoint = { name, afterStep, screenshot: null, dom: null, axTree: null, focusOrder: null, axe: null, missing: [], ...(lastReadiness ? { readiness: lastReadiness } : {}) };
         const miss = (kind: CapturedCheckpoint['missing'][number]['kind'], error: unknown) =>
           void cp.missing.push({ kind, reason: (error instanceof Error ? error.message : String(error)).split('\n')[0]!.slice(0, 200) });
         await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
@@ -225,6 +310,8 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
         } catch (error) {
           miss('screenshot', error);
         }
+        // BROWSER-013: the second production pass captures only what self-variance compares.
+        if (variance) return void checkpoints.push(cp);
         try {
           const cdp = await context!.newCDPSession(page);
           const { nodes } = (await cdp.send('Accessibility.getFullAXTree')) as unknown as { nodes: Record<string, unknown>[] };
@@ -235,7 +322,8 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
         }
         if (o.axeSource && req.audits?.axe !== false) {
           try {
-            await page.evaluate(o.axeSource);
+            // Injected once per document: a later checkpoint on the same page finds it there.
+            if (!(await page.evaluate('typeof window.axe === "object" && typeof window.axe.run === "function"'))) await page.evaluate(o.axeSource);
             cp.axe = (await page.evaluate(async () => {
               const axe = (window as unknown as { axe: { run: (c: unknown, o: unknown) => Promise<Record<string, unknown>>; version: string } }).axe;
               const r = (await axe.run(document, { resultTypes: ['violations'] })) as { violations: { id: string; impact: string | null; help: string; helpUrl: string; nodes: { target: unknown[]; html: string; failureSummary?: string }[] }[]; incomplete: unknown[]; passes: unknown[] };
@@ -296,14 +384,17 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
           outcome = c.outcome;
           message = c.message;
         }
-        // Let requests triggered by the step start, reach the guard and finish before judging it.
-        if (step.action !== 'checkpoint' && step.action !== 'assert' && step.action !== 'waitFor') await settle(250, 5000);
+        // Let requests triggered by the step start, reach the guard and finish before judging it. A navigation
+        // was already awaited by ready(); it is not awaited a second time (BROWSER-010), except in legacy mode.
+        let stepReadiness: Readiness | undefined;
+        if (step.action === 'navigate' && !legacy) stepReadiness = lastReadiness;
+        else if (step.action !== 'checkpoint' && step.action !== 'assert' && step.action !== 'waitFor') stepReadiness = lastReadiness = await afterStep();
         const guardHit = blocked.slice(blockedBefore).some((e) => e.blockedBy === 'production_guard' || e.blockedBy === 'websocket_guard');
         if (guardHit) {
           outcome = 'blocked';
           message = 'blocked_by_production_guard';
         }
-        outcomes.push({ index: i, action: step.action, outcome, url: page.url(), dialogOpen: await inPage(page, dialogOpen).catch(() => false), durationMs: now() - t0, ...(message ? { message } : {}) });
+        outcomes.push({ index: i, action: step.action, outcome, url: page.url(), dialogOpen: await inPage(page, dialogOpen).catch(() => false), durationMs: now() - t0, ...(message ? { message } : {}), ...(stepReadiness ? { readiness: stepReadiness } : {}) });
         authChallenge ??= await inPage(page, detectChallenge).catch(() => null);
         if (guardHit) {
           // The page is now in a state production data could not have produced; stop here.
@@ -319,7 +410,7 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
       }
       currentStep = null;
       if (stoppedBefore === null) await capture('final', steps.length - 1, true);
-      resources = { entries: await inPage(page, collectResources).catch(() => []) };
+      if (!variance) resources = { entries: await inPage(page, collectResources).catch(() => []) };
       const storageState = req.captureStorageState ? await context.storageState() : undefined;
 
       return {
@@ -337,22 +428,51 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
         blocked,
         firstGuardedStep,
         authChallenge,
-        browserSeconds: Math.max(0, (now() - startedMs) / 1000),
+        browserSeconds: (tick(), Math.max(0, share.seconds)),
+        capture: variance ? 'variance' : 'full',
         ...(storageState ? { storageState } : {}),
       };
     } finally {
       // BROWSER-006: destroyed on success, failure and cancellation alike.
       await context?.close().catch(() => {});
+      tick();
+      active--;
+      shares.delete(share);
+    }
+  }
+
+  /**
+   * VISUAL-006: the comparison runs in a blank page of its own context, with no network: the browser
+   * decodes both PNGs, and `diffCore` (the reference algorithm, serialised) compares them.
+   */
+  async function diffImages(req: ImageDiffRequest): Promise<ImageDiffResult> {
+    const b = await browser();
+    const scratch = await b.newContext({ serviceWorkers: 'block' });
+    try {
+      await scratch.route('**/*', (route) => route.abort('blockedbyclient'));
+      const page = await scratch.newPage();
+      const script = '(async (input) => {' +
+        'const pixelmatch = (() => {' + o.pixelmatchSource!.replace(/export\s+default\s+function\s+pixelmatch/, 'function pixelmatch') + '\n;return pixelmatch; })();' +
+        'const __name = (f) => f;' +
+        'const diffCore = ' + diffCore.toString() + ';' +
+        'const rasteriseMask = ' + rasteriseMask.toString() + ';' +
+        IN_PAGE_DIFF + '})';
+      const toB64 = (u: Uint8Array) => Buffer.from(u.buffer, u.byteOffset, u.byteLength).toString('base64');
+      const out = (await page.evaluate(script + '(' + JSON.stringify({ a: toB64(req.a), b: toB64(req.b), maskBoxes: req.maskBoxes, threshold: req.threshold, scale: req.scale, mask: req.mask }) + ')')) as Omit<ImageDiffResult, 'maskPng'> & { maskPng: string | null };
+      return { ...out, maskPng: out.maskPng === null ? null : new Uint8Array(Buffer.from(out.maskPng, 'base64')) };
+    } finally {
+      await scratch.close().catch(() => {});
     }
   }
 
   return {
     name: o.name,
     execute,
+    ...(o.pixelmatchSource ? { diffImages } : {}),
     async close() {
       const p = browserPromise;
       browserPromise = null;
-      if (p) await (await p).close().catch(() => {});
+      if (p) await (await p.catch(() => null))?.close().catch(() => {});
     },
   };
 }
@@ -510,3 +630,35 @@ export function mapAxNodes(nodes: Record<string, unknown>[]): AxNode[] {
 }
 
 export { isMutating };
+
+/**
+ * Body of the in-page comparison: decode both PNGs exactly (no colour conversion, no premultiplication;
+ * screenshots are opaque), build the ignore mask, run `diffCore`, and encode the mask only when asked.
+ */
+const IN_PAGE_DIFF = `
+  const decode = async (b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' });
+    ctx.drawImage(bitmap, 0, 0);
+    const data = ctx.getImageData(0, 0, bitmap.width, bitmap.height, { colorSpace: 'srgb' }).data;
+    return { width: bitmap.width, height: bitmap.height, data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) };
+  };
+  const a = await decode(input.a);
+  const b = await decode(input.b);
+  const w = Math.max(a.width, b.width), h = Math.max(a.height, b.height);
+  const ignore = input.maskBoxes.length ? rasteriseMask(w, h, input.maskBoxes) : null;
+  const d = diffCore(a, b, ignore, { threshold: input.threshold, scale: input.scale }, pixelmatch);
+  let maskPng = null;
+  if (input.mask && d.diffPixels > 0) {
+    const canvas = new OffscreenCanvas(d.width, d.height);
+    canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(d.output.buffer), d.width, d.height), 0, 0);
+    const blob = await canvas.convertToBlob({ type: 'image/png' });
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    maskPng = btoa(s);
+  }
+  return { width: d.width, height: d.height, diffPixels: d.diffPixels, maskedPixels: d.maskedPixels, diffRatio: d.diffRatio, regions: d.regions, padded: d.padded, maskPng };
+`;

@@ -91,6 +91,35 @@ means the stage is never run again (resuming after a restart). Retryable
 errors are retried up to 3 attempts with jittered exponential backoff (1 s to
 20 s).
 
+### Browser executions: one bounded pool
+
+Stages 4 to 6 share one dependency-driven pool of browser executions
+(`packages/engine/src/pipeline.ts`, `pool.ts`):
+
+- At most N executions are in flight, each in a fresh context of one browser:
+  `budgets.limits.maxConcurrentExecutions`, else the host default (4 locally,
+  2 when `CI` is set, 4 contexts per Browser Run browser). `1` is sequential.
+- A scenario's production pass 1 starts as soon as its own preview has
+  finished, pass 2 after pass 1, while previews of other scenarios fill the
+  free slots. Each scenario is compared as soon as its executions have landed.
+- Every finished execution and comparison is recorded as a part of its stage,
+  so a restarted review repeats only unfinished work. The stages then collect
+  the parts in plan order, never in completion order, and identifiers derive
+  from stable keys (review, scenario, environment, pass): the report is the
+  same whatever the pool's scheduling.
+- Before each execution the coordinator is consulted and the duration limit
+  checked; at the limit, executions in flight are stopped and their contexts
+  closed.
+- Readiness after a navigation and after each step is event-driven: a
+  configured application signal or selector, otherwise network idle observed
+  from request events, with a bounded wait (`analysis.readiness`).
+
+On Cloudflare the same work is split into Workflow steps: one `stage:<name>`
+step per stage, and `exec:<wave>:<n>` batch steps of four scenarios fanned
+out in parallel, each holding one of the repository's browser slots in its
+`RepoAgent` and comparing screenshots inside the browser
+(`apps/worker/src/review-steps.ts`).
+
 ## Coordinator and ledger: single writers
 
 ```mermaid

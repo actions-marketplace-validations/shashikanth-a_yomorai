@@ -27,7 +27,7 @@ export default defineConfig({
     outputFile: { junit: 'verification/reports/junit.xml' },
     projects: [
       project('unit', ['packages/*/src/**/*.test.ts', 'apps/*/src/**/*.test.ts', 'scripts/**/*.test.ts']),
-      project('acceptance', ['verification/acceptance/*.test.ts', 'verification/traceability/**/*.test.ts']),
+      project('acceptance', ['verification/acceptance/*.test.ts', 'verification/traceability/**/*.test.ts', 'verification/benchmarks/*.test.ts']),
       project('contract', ['verification/contracts/**/*.test.ts']),
       project('property', ['verification/model-based/**/*.test.ts'], { testTimeout: 120_000 }),
       project('integration', ['verification/conformance/**/*.test.ts'], { testTimeout: 120_000 }),

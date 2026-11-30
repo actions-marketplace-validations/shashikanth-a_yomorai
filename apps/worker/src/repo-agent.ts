@@ -1,10 +1,14 @@
 import { Agent } from 'agents';
 import { randomIds, type PullRequestEvent } from '@yomorai/core';
 import type { AuditInput, ErrorCode, StageName } from '@yomorai/schemas';
+import { browserLimitOf, BrowserSlots, type SlotAnswer } from './browser-slots.ts';
 import type { Env } from './env.ts';
 import { sqlKv } from './kv.ts';
 import { clock, loggerOf, storeOf } from './platform.ts';
 import { RepoCore, type RepoSetup } from './repo-core.ts';
+
+/** Keep-alive of warm Browser Run sessions: under the documented maximum. */
+export const BROWSER_KEEP_ALIVE_MS = 10 * 60_000;
 
 export interface ReviewWorkflowParams {
   reviewId: string;
@@ -33,6 +37,13 @@ type Core = InstanceType<typeof RepoCore>;
  */
 export class RepoAgent extends Agent<Env> {
   private built: Core | null = null;
+
+  private slotsBuilt: BrowserSlots | null = null;
+
+  /** BROWSER-012: the repository's browser slots and warm sessions, in this object's storage. */
+  private get slots(): BrowserSlots {
+    return (this.slotsBuilt ??= new BrowserSlots(sqlKv(this.ctx.storage.sql, 'yomorai_browsers'), { limit: browserLimitOf(this.env), leaseMs: 35 * 60_000, keepAliveMs: BROWSER_KEEP_ALIVE_MS }));
+  }
 
   private get core(): Core {
     return (this.built ??= new RepoCore({
@@ -78,6 +89,13 @@ export class RepoAgent extends Agent<Env> {
   requestReview(input: Parameters<Core['requestReview']>[0]) { return this.core.requestReview(input); }
   resumeFromHumanAuth(reviewId: string, actor: string) { return this.core.resumeFromHumanAuth(reviewId, actor); }
   startExecution(reviewId: string) { return this.core.startExecution(reviewId); }
+
+  /* RPC: browser slots and warm sessions (BROWSER-012) */
+  acquireBrowser(holder: string): SlotAnswer { return this.slots.acquire(holder, clock.now()); }
+  releaseBrowser(holder: string): void { this.slots.release(holder); }
+  takeSession(): string | null { return this.slots.takeSession(clock.now()); }
+  giveSession(sessionId: string): void { this.slots.giveSession(sessionId, clock.now()); }
+  dropSession(sessionId: string): void { this.slots.dropSession(sessionId); }
 
   /* RPC: the engine's coordinator port */
   checkpoint(reviewId: string) { return this.core.checkpoint(reviewId); }

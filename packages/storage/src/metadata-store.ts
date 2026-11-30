@@ -1,4 +1,4 @@
-import type { ApiTokenRecord, MetadataStore, Page, StoredAuthProfile, UsageSummary } from '@yomorai/core';
+import { PART_NAME, type ApiTokenRecord, type MetadataStore, type Page, type StoredAuthProfile, type UsageSummary } from '@yomorai/core';
 import {
   AuditRecord, Deployment, Environment, EvidenceGap, EvidenceItem, Finding, IntentRecord, RepoConfig, Review, ReviewReport,
   Scenario, StageName, TestCandidate, UsageEvent, YomoraiError,
@@ -738,6 +738,25 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
       `INSERT INTO stage_results (review_id, stage, value, updated_at) VALUES (?, ?, ?, ?)
        ON CONFLICT (review_id, stage) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
       [reviewId, name, JSON.stringify(value ?? null), this.nowIso()],
+    );
+  }
+
+  /**
+   * The finished parts of a stage (LIFE-008, BROWSER-009), kept beside stage results under
+   * `<stage>#<part>`. A stage name never contains `#`, so parts and whole stages cannot collide.
+   */
+  async getPart(reviewId: string, stage: StageName, part: string): Promise<{ value: unknown } | null> {
+    const rows = await this.db.all<{ value: string }>('SELECT value FROM stage_results WHERE review_id = ? AND stage = ?', [reviewId, checkWrite(StageName, stage, 'stage name') + '#' + part]);
+    return rows[0] ? { value: JSON.parse(rows[0].value) as unknown } : null;
+  }
+
+  async putPart(reviewId: string, stage: StageName, part: string, value: unknown): Promise<void> {
+    const name = checkWrite(StageName, stage, 'stage name');
+    if (!PART_NAME.test(part)) throw new YomoraiError('internal', 'invalid stage part name: ' + part.slice(0, 80));
+    await this.db.run(
+      `INSERT INTO stage_results (review_id, stage, value, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (review_id, stage) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      [reviewId, name + '#' + part, JSON.stringify(value ?? null), this.nowIso()],
     );
   }
 }

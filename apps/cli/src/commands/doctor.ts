@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import type { Command } from 'commander';
 import { probeRole, providerForRole } from '@yomorai/ai';
 import type { RepoConfig } from '@yomorai/schemas';
@@ -8,6 +8,7 @@ import { loadLighthouse } from '../optional.ts';
 import { abs, findConfigFile, readConfigFile, readProject } from '../project.ts';
 import { RemoteClient } from '../remote.ts';
 import { capturingRunner } from '../system.ts';
+import { checkWorkerConfig } from '../worker-config.ts';
 import type { Ctx } from './context.ts';
 
 export interface Check {
@@ -116,6 +117,14 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
     } catch (error) {
       add('deployment', 'fail', url + ': ' + errorMessage(error));
     }
+  }
+
+  // DEPLOYOPS-006: the Cloudflare configuration in this checkout, when there is one.
+  const workerConfig = io.env.YOMORAI_WRANGLER_CONFIG ?? abs(io, 'apps/worker/wrangler.jsonc');
+  if (existsSync(workerConfig)) {
+    const plan = io.env.CLOUDFLARE_PLAN === 'free' ? 'free' : 'paid';
+    const c = checkWorkerConfig(readFileSync(workerConfig, 'utf8'), plan);
+    add('worker-config', c.status, workerConfig + ' (' + plan + ' plan): ' + c.reason, true);
   }
 
   // Contributors only: the formal models need Java and the TLA+ tools.

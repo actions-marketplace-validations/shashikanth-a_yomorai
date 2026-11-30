@@ -91,6 +91,8 @@ export async function persistExecution(input: {
   const gap = (kind: EvidenceKind, checkpoint: string, reason: string) =>
     void gaps.push({ kind, environment: result.environment, scenarioId: result.scenarioId, checkpoint, reason });
 
+  // BROWSER-013: a variance pass (the second production pass) captures screenshots and DOM snapshots only.
+  const variance = result.capture === 'variance';
   for (const cp of result.checkpoints) {
     const reasons = new Map(cp.missing.map((m) => [m.kind, m.reason]));
     if (cp.screenshot) await put('screenshot', cp.name, cp.screenshot, 'image/png', cp.screenshotNote);
@@ -98,7 +100,7 @@ export async function persistExecution(input: {
     if (cp.dom) await put('dom_snapshot', cp.name, json(cp.dom), JSON_TYPE, cp.dom.truncated ? 'snapshot truncated at the node limit' : undefined);
     else gap('dom_snapshot', cp.name, reasons.get('dom_snapshot') ?? 'not captured');
     if (cp.axTree) await put('ax_tree', cp.name, json(cp.axTree), JSON_TYPE);
-    else gap('ax_tree', cp.name, reasons.get('ax_tree') ?? 'not captured');
+    else if (!variance) gap('ax_tree', cp.name, reasons.get('ax_tree') ?? 'not captured');
     if (cp.axe) await put('axe', cp.name, json(cp.axe), JSON_TYPE);
     // The audit runs only when accessibility is analysed; one that was not asked for is not missing (CLI-002).
     else if (reasons.has('axe')) gap('axe', cp.name, reasons.get('axe')!);
@@ -106,12 +108,12 @@ export async function persistExecution(input: {
     else if (reasons.has('focus_order')) gap('focus_order', cp.name, reasons.get('focus_order')!);
   }
   if (result.checkpoints.length === 0) {
-    for (const kind of ['screenshot', 'dom_snapshot', 'ax_tree'] as const) gap(kind, 'final', 'the scenario ended before any checkpoint was reached');
+    for (const kind of variance ? (['screenshot', 'dom_snapshot'] as const) : (['screenshot', 'dom_snapshot', 'ax_tree'] as const)) gap(kind, 'final', 'the scenario ended before any checkpoint was reached');
   }
 
   const last = result.checkpoints.at(-1)?.name ?? 'final';
   await put('runtime_events', last, json({ events: [...result.runtime, ...result.blocked] }), JSON_TYPE);
-  await put('resource_timing', last, json(result.resources), JSON_TYPE);
+  if (!variance) await put('resource_timing', last, json(result.resources), JSON_TYPE);
   await put('step_outcomes', last, json(result.steps), JSON_TYPE);
   return { items, gaps, index, bytes };
 }

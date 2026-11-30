@@ -43,6 +43,15 @@ export interface LocalEngineOptions {
   generateTests?: EngineDeps['generateTests'];
   /** Generate Playwright test candidates from verified scenarios (TESTGEN-001..003). */
   tests?: boolean;
+  /** Browser executions in flight at once (BROWSER-009). Default: 4, or 2 on CI runners (`CI` is set). */
+  executionPool?: number;
+}
+
+/** BROWSER-009: the measured knee is 4 contexts on a workstation; hosted CI runners have 4 vCPUs, so 2 there. */
+export function defaultExecutionPool(env: Record<string, string | undefined> = process.env): number {
+  const configured = Number(env.YOMORAI_EXECUTION_POOL);
+  if (Number.isInteger(configured) && configured >= 1 && configured <= 16) return configured;
+  return env.CI ? 2 : 4;
 }
 
 export interface LocalReviewRequest {
@@ -134,6 +143,7 @@ export async function createLocalEngine(o: LocalEngineOptions): Promise<LocalEng
     ...(o.tracer ? { tracer: o.tracer } : {}),
     installationId: 'local',
     secretValues: o.secretValues ?? [],
+    concurrency: { executions: o.executionPool ?? defaultExecutionPool() },
     ...(o.generateTests ? { generateTests: o.generateTests } : o.tests ? { generateTests: createTestGenerator({ store, blobs, browser, ids, clock, typecheck: (code) => typecheckCandidate(code) }) } : {}),
   };
 

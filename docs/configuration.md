@@ -239,6 +239,12 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | `analysis.visual.masks[].reason` | string | required | Why it is masked. Required. |
 | `analysis.visual.dynamicDetectors` | boolean | `true` | Detect dynamic content (dates and times, `<time>`, video, canvas, embedded frames, live regions, ad slots, carousels) and mask it automatically. |
 | `analysis.visual.maxScreenshotHeight` | integer 1000–20000 | `10000` | Full-page screenshots are cut at this height in pixels; a cut is recorded with the evidence. |
+| `analysis.readiness` | object |  | When a page counts as ready after a navigation and after each step, before anything is judged or captured. The signal that ended each wait is recorded with the step outcomes. |
+| `analysis.readiness.mode` | `"events"` \| `"legacy"` | `"events"` | `events` waits for a configured application signal, otherwise for network idle observed from request events. `legacy` restores the fixed quiet windows of earlier versions (400 ms after a navigation, 250 ms after a step). |
+| `analysis.readiness.appSignal` | boolean | `false` | Wait for `window.__APP_READY__ === true` instead of network idle. |
+| `analysis.readiness.selector` | string |  | Wait for this selector to be visible instead of network idle. |
+| `analysis.readiness.quietMs` | integer 0–2000 | `150` | How long the network must stay idle, with no request in flight and none started, to count as idle. |
+| `analysis.readiness.maxWaitMs` | integer 500–60000 | `8000` | Longest wait after a navigation. A page that never becomes ready is captured afterwards, and the wait is recorded as `timeout`. |
 | `analysis.performance` | object |  | Lighthouse comparison. |
 | `analysis.performance.runs` | integer 1–15 | `5` | Measurements per environment and form factor. The medians are compared. |
 | `analysis.performance.thresholds` | object |  | Smallest change of each metric that is reported as a regression or an improvement. |
@@ -268,6 +274,7 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | `models.<role>.maxOutputTokens` | integer 64–32000 | `2000` | Upper limit of generated tokens per call. |
 | `models.retention` | `"full"` \| `"metadata_only"` \| `"none"` | `"metadata_only"` | What is kept of each model call: prompts and responses (`full`), only model, token counts and outcome (`metadata_only`), or nothing (`none`). |
 | `models.maxRetries` | integer 0–3 | `1` | How often a model call is repeated after output that fails validation. After that the output is discarded and the review continues without it. |
+| `models.maxConcurrentCalls` | integer 1–8 | `3` | Independent model calls of one role (classification batches) in flight at once. Results are the same as one after another; each call is reserved and recorded on its own. |
 
 ### `report`
 
@@ -302,6 +309,8 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | `budgets.limits.maxViewports` | integer 1–10 | `2` | Viewport profiles per route or scenario; further profiles in a list are not used. |
 | `budgets.limits.maxPerformanceRoutes` | integer 0–50 | `3` | Routes measured with Lighthouse: the first ones in `routes.include` with `performance: true`. `0` turns performance measurement off. |
 | `budgets.limits.maxDurationMinutes` | integer 1–240 | `30` | A review still running after this time is cancelled with `duration_limit`. |
+| `budgets.limits.maxDerivedPerRoute` | integer 0–10 | `2` | Scenarios derived from controls discovered on a page, per route and viewport, taken in turn from forms, controls, selects and links. The rest is listed as not run with reason `per_route_limit`. |
+| `budgets.limits.maxConcurrentExecutions` | integer 1–16 |  | Browser executions of one review in flight at once, each in its own context. Unset, the host decides: 4 locally, 2 on CI runners. 1 runs them one after another. |
 | `budgets.prices` | object |  | Price table used to turn usage into cost. Omitted: the built-in table and its date are used. |
 | `budgets.prices.date` | date | required | Date the prices were checked (`YYYY-MM-DD`). Shown with every cost. |
 | `budgets.prices.browserHourUsd` | number ≥ 0 | required | Price of one browser hour. |

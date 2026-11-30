@@ -1,0 +1,201 @@
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import { encodePng } from '@yomorai/analysis-visual';
+import { ManualClock, SequentialIds, type BrowserProvider, type ExecutionRequest, type ExecutionResult } from '@yomorai/core';
+import { RepoConfig, type DomNode, type DomSnapshot, type PullRequestInfo, type ReviewReport } from '@yomorai/schemas';
+import { createLocalEngine } from '../../packages/adapters-node/src/local.ts';
+
+/**
+ * The execution pool (BROWSER-009) and streaming comparison (VISUAL-006) over a scripted browser whose
+ * executions finish after generated delays, so every run completes in a different order.
+ *
+ *   - at most N executions are in flight, each in its own (scripted) context;
+ *   - no production run of a scenario starts before its own preview has finished (SCEN-008), and pass 2
+ *     starts only after pass 1 (CLASS-010);
+ *   - a scenario derived from a page starts only after its source visit (SCEN-007);
+ *   - the report, byte for byte (finding ids, order, evidence ids), is the same with a pool of 1 and a
+ *     pool of 6, whatever the completion order.
+ */
+
+const ROUTES = ['/a', '/b', '/c'];
+const SHA_PROD = 'a'.repeat(40);
+const SHA_PREV = 'b'.repeat(40);
+const AT = '2026-11-30T10:00:00.000Z';
+
+const png = (seed: number) => {
+  const width = 24, height = 16;
+  const data = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) data.set([(seed * 37 + (i % width) * 3) & 255, (seed * 11) & 255, 120, 255], i * 4);
+  return encodePng({ width, height, data });
+};
+const SHOTS = { same: png(1), changed: png(2) };
+
+function node(id: number, parent: number | null, tag: string, extra: Partial<DomNode> = {}): DomNode {
+  return { id, parent, depth: parent === null ? 0 : 1, tag, attrs: {}, text: '', box: { x: 0, y: id * 20, width: 200, height: 18 }, visible: true, interactive: false, role: null, name: null, styles: {}, path: 'html>' + tag + ':' + id, ...extra };
+}
+
+/** A page with a form, a disclosure button, a select and links: enough to derive scenarios from. */
+function page(route: string, environment: string): DomSnapshot {
+  const heading = environment === 'preview' && route === '/c' ? 'Totals (new)' : 'Totals';
+  const nodes: DomNode[] = [
+    node(0, null, 'body'),
+    node(1, 0, 'h1', { text: heading, role: 'heading', name: heading }),
+    node(2, 0, 'form', { name: 'Newsletter' }),
+    node(3, 2, 'input', { attrs: { type: 'email', id: 'email' }, interactive: true, role: 'textbox', name: 'Email' }),
+    node(4, 2, 'button', { attrs: { type: 'submit' }, interactive: true, role: 'button', name: 'Subscribe' }),
+    node(5, 0, 'button', { attrs: { 'aria-expanded': 'false' }, interactive: true, role: 'button', name: 'Open filters' }),
+    node(6, 0, 'select', { attrs: { id: 'sort' }, interactive: true, role: 'combobox', name: 'Sort' }),
+    node(7, 6, 'option', { attrs: { value: 'name' }, text: 'Name' }),
+    node(8, 6, 'option', { attrs: { value: 'price' }, text: 'Price' }),
+    ...ROUTES.filter((r) => r !== route).map((r, i) => node(9 + i, 0, 'a', { attrs: { href: r }, interactive: true, role: 'link', name: 'Go to ' + r })),
+  ];
+  return { url: 'http://x' + route, title: 'Shop', viewport: { width: 1440, height: 900 }, document: { width: 1440, height: 900 }, nodes, truncated: false };
+}
+
+interface Trace {
+  peak: number;
+  violations: string[];
+  contexts: number;
+}
+
+/** Every execution finishes after a delay drawn from `delays`, keyed by what it runs, so orders differ between runs. */
+function scriptedBrowser(delays: number[], trace: Trace): BrowserProvider {
+  let inFlight = 0;
+  const finished = new Set<string>();
+  const started = new Set<string>();
+  const key = (r: ExecutionRequest, pass: number) => r.scenario.id + ':' + r.environment + ':' + pass;
+  return {
+    name: 'scripted',
+    async execute(req: ExecutionRequest): Promise<ExecutionResult> {
+      const pass = req.capture === 'variance' ? 2 : started.has(key(req, 1)) && req.environment === 'production' ? 2 : 1;
+      if (req.environment === 'production' && !finished.has(req.scenario.id + ':preview:1')) trace.violations.push('production before preview: ' + req.scenario.id);
+      if (pass === 2 && !finished.has(req.scenario.id + ':production:1')) trace.violations.push('pass 2 before pass 1: ' + req.scenario.id);
+      if (req.scenario.steps.length > 1 && !finished.has(visitOf(req.scenario.route, req.scenario.viewport) + ':preview:1')) trace.violations.push('derived before its visit: ' + req.scenario.id);
+      started.add(key(req, pass));
+      inFlight++;
+      trace.contexts++;
+      trace.peak = Math.max(trace.peak, inFlight);
+      try {
+        const k = key(req, pass);
+        let h = 0;
+        for (let i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) >>> 0;
+        await new Promise((resolve) => setTimeout(resolve, delays[h % delays.length]));
+        const dom = page(req.scenario.route, req.environment);
+        const steps = req.scenario.steps.map((s, index) => ({ index, action: s.action, outcome: (req.stopBefore !== null && index >= req.stopBefore ? 'not_run' : 'succeeded') as 'succeeded', url: req.baseUrl + req.scenario.route, dialogOpen: false, durationMs: 5 }));
+        const screenshot = req.environment === 'preview' && req.scenario.route === '/b' ? SHOTS.changed : SHOTS.same;
+        const checkpoints = [...req.scenario.steps.flatMap((s, i) => (s.action === 'checkpoint' ? [{ name: s.name, afterStep: i }] : [])), { name: 'final', afterStep: req.scenario.steps.length - 1 }].map((c) => ({
+          ...c, screenshot, dom, axTree: req.capture === 'variance' ? null : { nodes: [] }, focusOrder: null, axe: null, missing: [],
+        }));
+        const runtime = req.environment === 'preview' && req.scenario.route === '/c' ? [{ type: 'page_error' as const, message: 'TypeError: totals is undefined', url: req.baseUrl + '/c', stepIndex: 0, timestamp: AT }] : [];
+        return {
+          executionId: req.executionId, environment: req.environment, scenarioId: req.scenario.id, browserProvider: 'scripted', browserVersion: '1.0', startedAt: AT, endedAt: AT,
+          steps: { steps, completed: true, stoppedBefore: null }, checkpoints, runtime, resources: { entries: [] }, blocked: [], firstGuardedStep: null, authChallenge: null, browserSeconds: 1,
+          capture: req.capture ?? 'full',
+        };
+      } finally {
+        inFlight--;
+        finished.add(key(req, pass));
+      }
+    },
+    async close() {},
+  };
+}
+const visitOf = (route: string, viewport: string) => 'sc-visit-' + route.replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '') + '-' + viewport;
+
+const pr: PullRequestInfo = { repository: 'acme/shop', number: 3, title: 'Tidy totals', body: 'No visible change intended.', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: SHA_PROD, headSha: SHA_PREV, isFork: false, isDraft: false, files: [] };
+
+async function review(pool: number, delays: number[], limits: { maxScenarios: number }, watch?: (engine: Awaited<ReturnType<typeof createLocalEngine>>) => void, browser?: BrowserProvider): Promise<{ report: ReviewReport; trace: Trace }> {
+  const trace: Trace = { peak: 0, violations: [], contexts: 0 };
+  const config = RepoConfig.parse({
+    version: 1,
+    environments: {
+      production: { origins: ['https://app.example.com'], discovery: [{ type: 'static', url: 'https://app.example.com' }] },
+      preview: { origins: ['https://preview.example.com'], discovery: [{ type: 'static', url: 'https://preview.example.com' }] },
+    },
+    routes: { framework: 'none', discover: [], include: ROUTES.map((path) => ({ path, critical: true })) },
+    defaultViewports: ['desktop-1440', 'mobile-390'],
+    budgets: { limits: { maxScenarios: limits.maxScenarios, maxConcurrentExecutions: pool } },
+  });
+  const engine = await createLocalEngine({ repository: 'acme/shop', config, configVersion: 'test', browser: browser ?? scriptedBrowser(delays, trace), clock: new ManualClock(), ids: new SequentialIds(), actor: 'local:test' });
+  watch?.(engine);
+  try {
+    const deployment = (environment: 'production' | 'preview', url: string, sha: string) => ({ environment, url, provider: 'static', deploymentId: environment + '-1', sha, source: 'test', readyAt: null });
+    const outcome = await engine.review({ pr, deployments: { production: deployment('production', 'https://app.example.com', SHA_PROD), preview: deployment('preview', 'https://preview.example.com', SHA_PREV) } });
+    expect(outcome.status, outcome.reason).toBe('succeeded');
+    return { report: outcome.report!, trace };
+  } finally {
+    await engine.close();
+  }
+}
+
+const delayLists = fc.array(fc.integer({ min: 0, max: 12 }), { minLength: 5, maxLength: 12 });
+
+describe('execution pool', () => {
+  it('[BROWSER-009, SCEN-007, SCEN-008, VISUAL-006] a pool of 1 and a pool of 6 give byte-identical reports in any completion order, with at most N in flight and every dependency kept', async () => {
+    let reference: string | null = null;
+    await fc.assert(
+      fc.asyncProperty(fc.constantFrom(1, 6), delayLists, async (pool, delays) => {
+        const { report, trace } = await review(pool, delays, { maxScenarios: 25 });
+        expect(trace.violations).toEqual([]);
+        expect(trace.peak).toBeLessThanOrEqual(pool);
+        if (pool === 1) expect(trace.peak).toBe(1);
+        const bytes = JSON.stringify(report);
+        reference ??= bytes;
+        expect(bytes).toBe(reference);
+      }),
+      { numRuns: 12 },
+    );
+    const { report } = await review(6, [0], { maxScenarios: 25 });
+    // The scripted pages produce findings (a changed heading, an introduced runtime error, a pixel change),
+    // derived scenarios within the per-route limit, and routes compared in both environments.
+    expect(report.findings.length).toBeGreaterThan(0);
+    expect(report.findings.some((f) => f.category === 'runtime' && f.route === '/c')).toBe(true);
+    expect(report.findings.some((f) => f.category === 'visual' && f.route === '/b' && f.productionEvidence.length > 0)).toBe(true);
+    expect(report.scenarios.filter((s) => s.status === 'per_route_limit').length).toBeGreaterThan(0);
+    expect(report.scenarios.filter((s) => s.sources.some((x) => x.startsWith('discovered_')) && s.status === 'compared').length).toBe(ROUTES.length * 2 * 2);
+  });
+
+  it('[BROWSER-009, SCEN-005, SCEN-010] when derived scenarios do not all fit, which ones run is decided by priority after every visit, not by completion order', async () => {
+    let reference: string | null = null;
+    await fc.assert(
+      fc.asyncProperty(fc.constantFrom(1, 6), delayLists, async (pool, delays) => {
+        const { report, trace } = await review(pool, delays, { maxScenarios: 9 });
+        expect(trace.violations).toEqual([]);
+        expect(trace.peak).toBeLessThanOrEqual(pool);
+        const bytes = JSON.stringify(report);
+        reference ??= bytes;
+        expect(bytes).toBe(reference);
+        // Six visits leave room for three of the twelve derived scenarios; the other nine are listed as left out.
+        expect(report.scenarios.filter((s) => s.status === 'skipped_limit')).toHaveLength(9);
+      }),
+      { numRuns: 8 },
+    );
+  });
+
+  it('[VISUAL-006] a scenario is compared as soon as its executions have landed, before a slower scenario has finished', async () => {
+    const events: string[] = [];
+    const inner = scriptedBrowser([0], { peak: 0, violations: [], contexts: 0 });
+    // Every execution of route /c is slow; the others are quick.
+    const slow: BrowserProvider = {
+      name: 'scripted',
+      execute: async (r) => {
+        if (r.scenario.route === '/c') await new Promise((resolve) => setTimeout(resolve, 150));
+        const out = await inner.execute(r);
+        if (r.scenario.route === '/c') events.push('finished ' + r.scenario.id + ':' + r.environment);
+        return out;
+      },
+      close: async () => {},
+    };
+    await review(4, [0], { maxScenarios: 25 }, (engine) => {
+      const put = engine.store.putPart.bind(engine.store);
+      engine.store.putPart = async (reviewId, stage, part, value) => {
+        if (stage === 'compare') events.push('compared ' + part);
+        return put(reviewId, stage, part, value);
+      };
+    }, slow);
+    const firstA = events.indexOf('compared scenario:sc-visit-a-desktop-1440');
+    const lastC = events.map((e, i) => (e.startsWith('finished sc-visit-c') ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
+    expect(firstA).toBeGreaterThanOrEqual(0);
+    expect(firstA).toBeLessThan(lastC);
+  });
+});

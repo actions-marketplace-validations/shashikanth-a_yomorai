@@ -5,6 +5,11 @@ import type { BrowserProvider } from '@yomorai/core';
 
 const require = createRequire(import.meta.url);
 
+/** pixelmatch's module source, for comparing screenshots inside the browser (VISUAL-006). */
+export function pixelmatchSource(): string {
+  return readFileSync(require.resolve('pixelmatch'), 'utf8');
+}
+
 /** axe-core's browser bundle, read once from the installed package. */
 export function axeSource(): string {
   return readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
@@ -19,6 +24,7 @@ export function localChromiumProvider(opts: { headless?: boolean; permissions?: 
   return createPlaywrightProvider({
     name: 'local-chromium',
     axeSource: axeSource(),
+    pixelmatchSource: pixelmatchSource(),
     permissions: opts.permissions,
     launch: async () => {
       const { chromium } = await import('playwright');

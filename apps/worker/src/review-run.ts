@@ -7,7 +7,8 @@ import {
 } from '@yomorai/core';
 import { runReview, type EngineCoordinator, type EngineDeps, type LedgerPort, type ReviewInput, type ReviewOutcome } from '@yomorai/engine';
 import { publisher } from '@yomorai/reporting';
-import { RepoConfig, YomoraiError, type ModelRole, type PullRequestInfo, type Review } from '@yomorai/schemas';
+import { RepoConfig, YomoraiError, type ModelRole, type PullRequestInfo, type Review, type Scenario, type StageName } from '@yomorai/schemas';
+import { discoverDeployment } from '@yomorai/deployments';
 import { createRedactor } from '@yomorai/security';
 import { putVerified, readVerified } from '@yomorai/storage';
 import { createTracer, exporterFromEnv, Metrics, type Logger } from '@yomorai/telemetry';
@@ -147,6 +148,10 @@ export interface EnginePorts {
   ai?: WorkersAiBindingLike | null;
   models?: { visual: ModelProvider | null; reasoning: ModelProvider | null };
   sleep?: (ms: number) => Promise<void>;
+  /** Contexts of one browser in flight at once (BROWSER-009). */
+  executionPool?: number;
+  /** VISUAL-006: compare screenshots inside the browser, so the step's CPU stays within the Worker limit. */
+  comparePixelsInBrowser?: boolean;
 }
 
 async function modelFor(role: ModelRole | undefined, name: string, p: EnginePorts): Promise<ModelProvider | null> {
@@ -208,6 +213,8 @@ export async function engineDeps(p: EnginePorts, config: RepoConfig): Promise<En
     ...(exporter ? { tracer } : {}),
     installationId: p.installationId,
     secretValues: p.secretValues,
+    ...(p.executionPool ? { concurrency: { executions: p.executionPool } } : {}),
+    ...(p.comparePixelsInBrowser ? { comparePixelsInBrowser: true } : {}),
     generateTests: createTestGenerator({ store: p.store, blobs: p.blobs, browser: p.browser, ids, clock: p.clock, auth }),
   };
 }
@@ -218,4 +225,68 @@ export async function runPrepared(p: EnginePorts, inputs: BlobStore, inputKey: s
   const outcome = await runReview(await engineDeps(p, input.config), input);
   // Only a small value leaves the step: the report itself is in the database (Workflows limit step results to 1 MiB).
   return { status: outcome.status, ...(outcome.reason ? { reason: outcome.reason } : {}) };
+}
+
+/* ------------------------------------------------- Workflow steps (LIFE-013) */
+
+/** Codes of failures that no retry can fix (LIFE-014). */
+export const PERMANENT_CODES = new Set<string>(['invalid_config', 'not_authorized', 'stale_review', 'invalid_input', 'origin_not_allowed', 'deployment_identity_mismatch']);
+
+/** A permanent failure, for the step runtime to end the Workflow without retries (`NonRetryableError`). */
+export function isPermanent(error: unknown): boolean {
+  return error instanceof YomoraiError && PERMANENT_CODES.has(error.code);
+}
+
+/** A thrown permanent error becomes `wrap(error)` (the Workflows `NonRetryableError`); others pass unchanged. */
+export async function permanentlyFailing<T>(run: () => Promise<T>, wrap: (error: YomoraiError) => Error): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    throw isPermanent(error) ? wrap(error as YomoraiError) : error;
+  }
+}
+
+/** Run the prepared review up to and including `stage`. */
+export async function runPreparedUntil(p: EnginePorts, inputs: BlobStore, inputKey: string, stage: StageName): Promise<{ status: ReviewOutcome['status']; reason?: string }> {
+  const input = await loadPrepared(inputs, inputKey);
+  const outcome = await runReview(await engineDeps(p, input.config), input, { until: stage });
+  return { status: outcome.status, ...(outcome.reason ? { reason: outcome.reason } : {}) };
+}
+
+/** The scenarios the plan stage chose, read back through the engine (the stage is not run again). */
+export async function plannedScenarios(p: EnginePorts, inputs: BlobStore, inputKey: string): Promise<{ scenarios: Scenario[]; config: RepoConfig }> {
+  const input = await loadPrepared(inputs, inputKey);
+  const outcome = await runReview(await engineDeps(p, input.config), input, { until: 'plan_scenarios' });
+  return { scenarios: outcome.planned ?? [], config: input.config };
+}
+
+/** One batch step: the scenarios' executions and comparisons, recorded; what their visits found. */
+export async function runPreparedBatch(p: EnginePorts, inputs: BlobStore, inputKey: string, scenarios: Scenario[], generation: string): Promise<{ derived: Record<string, Scenario[]>; status: ReviewOutcome['status'] }> {
+  const input = await loadPrepared(inputs, inputKey);
+  const outcome = await runReview(await engineDeps(p, input.config), input, { batch: { scenarios, generation } });
+  return { derived: outcome.derived ?? {}, status: outcome.status };
+}
+
+/**
+ * Are both deployments ready? One check, no waiting: discovery is run with a sleep that ends the check,
+ * and the Workflow sleeps durably before the next one (LIFE-013).
+ */
+export async function probeDeployments(p: Pick<EnginePorts, 'github' | 'secrets' | 'fetch' | 'clock'>, inputs: BlobStore, inputKey: string, startedAtMs: number): Promise<{ ready: true } | { ready: false; retryInMs: number; deadlineMs: number }> {
+  const input = await loadPrepared(inputs, inputKey);
+  const { target, config } = input;
+  const deadlineMs = startedAtMs + Math.max(config.environments.preview.readiness.timeoutSeconds, config.environments.production.readiness.timeoutSeconds) * 1000;
+  class NotYet extends Error {}
+  for (const environment of ['preview', 'production'] as const) {
+    try {
+      await discoverDeployment(
+        { repository: target.repository, prNumber: target.prNumber, headSha: target.headSha, baseSha: target.baseSha, environment, config: config.environments[environment], github: p.github, secrets: p.secrets, fetch: p.fetch },
+        { clock: p.clock, sleep: async () => { throw new NotYet(); } },
+      );
+    } catch (error) {
+      if (error instanceof NotYet) return { ready: false, retryInMs: 10_000, deadlineMs };
+      // Anything else is decided by the stage itself, which records it properly.
+      return { ready: true };
+    }
+  }
+  return { ready: true };
 }
