@@ -1,0 +1,13 @@
+{
+  "name": "@yomorai/analysis-visual",
+  "version": "0.0.1",
+  "description": "Deterministic visual comparison",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@yomorai/schemas",
+  "version": "0.0.1",
+  "description": "Shared zod schemas and types for every system boundary",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

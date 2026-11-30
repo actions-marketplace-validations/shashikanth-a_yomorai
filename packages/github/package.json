@@ -1,0 +1,13 @@
+{
+  "name": "@yomorai/github",
+  "version": "0.0.1",
+  "description": "GitHub App client, webhook parsing, checks and comments",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

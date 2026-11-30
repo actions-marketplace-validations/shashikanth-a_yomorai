@@ -1,0 +1,13 @@
+{
+  "name": "@yomorai/auth-profiles",
+  "version": "0.0.1",
+  "description": "Encrypted authentication profiles and login flows",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

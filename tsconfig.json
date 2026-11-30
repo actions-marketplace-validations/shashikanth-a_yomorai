@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.base.json",
+  "include": [
+    "packages/*/src/**/*.ts",
+    "apps/cli/src/**/*.ts",
+    "apps/mcp/src/**/*.ts",
+    "apps/github-action/src/**/*.ts",
+    "apps/perf-runner/src/**/*.ts",
+    "verification/**/*.ts",
+    "scripts/**/*.ts",
+    "vitest.config.ts"
+  ],
+  "exclude": [
+    "packages/adapters-cloudflare/**",
+    "**/fixtures/violations/**",
+    "node_modules",
+    "dist"
+  ]
+}

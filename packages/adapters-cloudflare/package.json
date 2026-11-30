@@ -1,0 +1,13 @@
+{
+  "name": "@yomorai/adapters-cloudflare",
+  "version": "0.0.1",
+  "description": "Cloudflare implementations of engine ports",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

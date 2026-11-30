@@ -1,0 +1,13 @@
+{
+  "name": "@yomorai/adapters-node",
+  "version": "0.0.1",
+  "description": "Node implementations of engine ports",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

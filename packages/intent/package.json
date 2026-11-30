@@ -1,0 +1,13 @@
+{
+  "name": "@yomorai/intent",
+  "version": "0.0.1",
+  "description": "Impact analysis, route discovery and intent inference",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

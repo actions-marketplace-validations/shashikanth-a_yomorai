@@ -1,0 +1,13 @@
+{
+  "name": "@yomorai/ai",
+  "version": "0.0.1",
+  "description": "Model adapters, prompt privacy and structured output",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@yomorai/testgen",
+  "version": "0.0.1",
+  "description": "Playwright test candidate generation",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

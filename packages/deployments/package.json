@@ -1,0 +1,13 @@
+{
+  "name": "@yomorai/deployments",
+  "version": "0.0.1",
+  "description": "Deployment discovery providers",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}
