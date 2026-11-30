@@ -58,5 +58,46 @@ export function aggregateObservations(observations: Observation[]): Observation[
       completeness: Math.min(...group.map((g) => g.completeness)),
     });
   }
-  return out;
+  return mergeByElement(out);
+}
+
+/** Which kind names a merged finding when one element changed in several ways: the most telling first. */
+const KIND_RANK = ['overlay', 'missing_element', 'missing_control', 'broken_accessible_name', 'layout_shift', 'size_change', 'spacing_change', 'typography_change', 'colour_change', 'border_radius_change', 'image_change', 'text_change'];
+const SEVERITY_RANK = ['info', 'low', 'medium', 'high', 'critical'];
+const rank = (o: Observation) => [-SEVERITY_RANK.indexOf(o.severityHint), KIND_RANK.includes(o.kind) ? KIND_RANK.indexOf(o.kind) : KIND_RANK.length];
+
+/**
+ * 3. One element that changed in several ways (moved, resized, re-spaced,
+ *    now covering a control) is one finding, named by its most telling
+ *    change, with every other change listed in its facts and summary.
+ */
+function mergeByElement(observations: Observation[]): Observation[] {
+  const groups = new Map<string, Observation[]>();
+  const order: string[] = [];
+  for (const o of observations) {
+    const mergeable = o.category === 'visual' && o.selector !== null && !o.environmentalCause && !o.previewOnly && typeof o.facts.instances !== 'number';
+    const key = mergeable ? [o.route, o.viewport, o.selector].join('|') : 'single|' + o.id;
+    if (!groups.has(key)) order.push(key);
+    groups.set(key, [...(groups.get(key) ?? []), o]);
+  }
+  return order.map((key) => {
+    const group = groups.get(key)!;
+    if (group.length === 1) return group[0]!;
+    const sorted = [...group].sort((a, b) => {
+      const [sa, ka] = rank(a);
+      const [sb, kb] = rank(b);
+      return sa! - sb! || ka! - kb!;
+    });
+    const primary = sorted[0]!;
+    const others = sorted.slice(1);
+    return {
+      ...primary,
+      summary: primary.summary + '; also ' + others.map((o) => o.kind.replace(/_/g, ' ')).join(', '),
+      facts: { ...primary.facts, alsoChanged: others.map((o) => ({ kind: o.kind, summary: o.summary, facts: o.facts })) },
+      deterministicFailure: group.some((o) => o.deterministicFailure),
+      productionEvidence: group.reduce((acc, g) => union(acc, g.productionEvidence), [] as string[]),
+      previewEvidence: group.reduce((acc, g) => union(acc, g.previewEvidence), [] as string[]),
+      completeness: Math.min(...group.map((g) => g.completeness)),
+    };
+  });
 }
