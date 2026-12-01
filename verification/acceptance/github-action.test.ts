@@ -6,6 +6,7 @@ import { NO_TOKEN_FORK } from '../../apps/github-action/src/forward.ts';
 import type { ActionIo } from '../../apps/github-action/src/io.ts';
 import { interpret, reviewArguments } from '../../apps/github-action/src/local.ts';
 import { lintWorkflow } from '../../apps/github-action/src/lint-workflow.ts';
+import { twinOfRootAction } from '../../scripts/action-twin.ts';
 import { run } from '../../apps/github-action/src/run.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -121,6 +122,16 @@ describe('GitHub Action', () => {
     expect(v.map((x) => x.rule)).toEqual(['yomorai-action-in-pull-request-target']);
   });
 
+  it("[DEPLOYOPS-004] the root form of the action is recognised too, and a repository's own `uses: ./` is not taken for it", () => {
+    const root = UNSAFE_ACTION_IN_TARGET.replace('acme/yomorai/apps/github-action@', 'acme/yomorai@');
+    expect(lintWorkflow(root).map((x) => x.rule)).toEqual(['yomorai-action-in-pull-request-target']);
+    expect(lintWorkflow(UNSAFE_ACTION_IN_TARGET.replace(/uses: acme\/yomorai\/apps\/github-action@\w+/, 'uses: ./')).map((x) => x.rule)).not.toContain('yomorai-action-in-pull-request-target');
+  });
+
+  it('[DEPLOYOPS-004] apps/github-action/action.yml is the root action.yml with its paths one level down', () => {
+    expect(read('apps/github-action/action.yml')).toBe(twinOfRootAction(read('action.yml')));
+  });
+
   it('[DEPLOYOPS-004] a pull_request workflow that checks out the head but holds no secrets is not flagged', () => {
     const safe = UNSAFE_BUILD_WITH_SECRETS.replace(/ {4}env:\n {6}NPM_TOKEN: .*\n/, '');
     expect(safe).not.toContain('secrets.');
@@ -128,7 +139,7 @@ describe('GitHub Action', () => {
   });
 
   it('[DEPLOYOPS-004] action.yml refuses pull_request_target and its local mode checks out only the default branch', () => {
-    const action = parse(read('apps/github-action/action.yml')) as { runs: { using: string; steps: { if?: string; uses?: string; with?: Record<string, unknown>; run?: string }[] } };
+    const action = parse(read('action.yml')) as { runs: { using: string; steps: { if?: string; uses?: string; with?: Record<string, unknown>; run?: string }[] } };
     expect(action.runs.using).toBe('composite');
     const guard = action.runs.steps[0]!;
     expect(guard.if).toBe("github.event_name == 'pull_request_target'");

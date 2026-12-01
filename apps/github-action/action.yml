@@ -1,4 +1,6 @@
-# Yomorai GitHub Action (DEPLOYOPS-004). README.md in this directory explains every input.
+# GENERATED from the action.yml at the repository root by scripts/action-twin.ts: edit that one.
+# Yomorai GitHub Action (DEPLOYOPS-004), at the repository root so GitHub Marketplace can list it. Its code is in
+# apps/github-action; docs/github-action.md explains every input.
 #
 # Safety rules this action enforces:
 # - It refuses to run on `pull_request_target`.

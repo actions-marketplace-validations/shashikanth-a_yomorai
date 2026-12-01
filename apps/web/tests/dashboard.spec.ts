@@ -175,25 +175,39 @@ test.describe('repositories and reviews', () => {
     const started = await api<{ reviewId: string }>('live', '/api/repos/larkspur/shop/reviews', { method: 'POST', body: JSON.stringify({ prNumber: be('live').prNumber }) });
     expect(started.status).toBe(200);
     const id = started.body.reviewId;
+    // Record, from the moment the page starts, every stage status it shows (with the time it showed it).
+    await page.addInitScript(() => {
+      const w = window as unknown as { __stageChanges: { key: string; at: number }[] };
+      w.__stageChanges = [];
+      new MutationObserver((ms) => {
+        for (const m of ms) {
+          const el = m.target as HTMLElement;
+          if (m.attributeName === 'data-status' && el.dataset.stage) w.__stageChanges.push({ key: el.dataset.stage + ':' + el.dataset.status, at: Date.now() });
+        }
+      }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-status'] });
+    });
     await open(page, 'live', R + '/reviews/' + id);
     await expect(page.getByTestId('live-indicator')).toContainText('LIVE');
     const loadedAt = await page.evaluate(() => performance.timeOrigin);
-    let observed = 0;
-    const deadline = Date.now() + 200_000;
-    while (observed < 3 && Date.now() < deadline) {
-      const dom = await page.locator('[data-stage]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-stage'), e.getAttribute('data-status')])));
-      const { body } = await api<ReviewDetail>('live', '/api/reviews/' + id);
-      const changed = body.review.stages.find((s) => dom[s.stage] !== s.status);
-      if (changed) {
-        const t0 = Date.now();
-        await expect(page.locator('[data-stage="' + changed.stage + '"]')).not.toHaveAttribute('data-status', dom[changed.stage]!, { timeout: 5_000 });
-        expect(Date.now() - t0).toBeLessThan(5_000);
-        observed++;
-      }
-      if (['succeeded', 'failed', 'cancelled'].includes(body.review.state) && !changed) break;
+    // Meanwhile, note when the API first reports each stage status, until the review ends.
+    const apiSeen = new Map<string, number>();
+    let review: ReviewDetail['review'];
+    do {
+      review = (await api<ReviewDetail>('live', '/api/reviews/' + id)).body.review;
+      for (const st of review.stages) if (!apiSeen.has(st.stage + ':' + st.status)) apiSeen.set(st.stage + ':' + st.status, Date.now());
       await page.waitForTimeout(150);
+    } while (!['succeeded', 'failed', 'cancelled'].includes(review.state) && Date.now() - loadedAt < 200_000);
+    // The open page reaches the review's final stages within 5 seconds of the API.
+    await expect
+      .poll(() => page.locator('[data-stage]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-stage'), e.getAttribute('data-status')]))), { timeout: 5_000 })
+      .toMatchObject(Object.fromEntries(review.stages.map((st) => [st.stage, st.status])));
+    // It received stage changes while open, each within 5 seconds of the API reporting it (earlier is fine).
+    const changes = (await page.evaluate(() => (window as unknown as { __stageChanges: { key: string; at: number }[] }).__stageChanges)) as { key: string; at: number }[];
+    expect(changes.length, 'stage changes the open page received').toBeGreaterThan(0);
+    for (const c of changes) {
+      const api = apiSeen.get(c.key);
+      if (api !== undefined) expect(c.at - api, c.key + ' reached the page late').toBeLessThan(5_000);
     }
-    expect(observed, 'stage transitions observed live').toBeGreaterThan(0);
     // Same document throughout: no reload happened.
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(loadedAt);
     await expect(page.getByTestId('announcer')).not.toHaveText('');
