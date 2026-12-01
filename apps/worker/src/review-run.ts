@@ -130,7 +130,8 @@ export interface EnginePorts {
   store: MetadataStore;
   blobs: BlobStore;
   secrets: SecretStore;
-  github: GitHubPort;
+  /** Null for an operator self-test review, which has no pull request on GitHub and publishes nowhere. */
+  github: GitHubPort | null;
   browser: BrowserProvider;
   performance: PerformanceProvider | null;
   coordinator: EngineCoordinator;
@@ -217,7 +218,7 @@ export async function engineDeps(p: EnginePorts, config: RepoConfig): Promise<En
     ledger: p.ledger,
     auth,
     // GH-003: publication happens here, in the orchestrator, with the installation token; the engine calls it only with the coordinator's permit.
-    publish: publisher(p.github, { dashboardUrl: p.dashboardUrl }),
+    publish: p.github ? publisher(p.github, { dashboardUrl: p.dashboardUrl }) : async () => {},
     clock: p.clock,
     ids,
     sleep,
@@ -298,12 +299,15 @@ export async function runPreparedBatch(p: EnginePorts, inputs: BlobStore, inputK
 export async function probeDeployments(p: Pick<EnginePorts, 'github' | 'secrets' | 'fetch' | 'clock'>, inputs: BlobStore, inputKey: string, startedAtMs: number): Promise<{ ready: true } | { ready: false; retryInMs: number; deadlineMs: number }> {
   const input = await loadPrepared(inputs, inputKey);
   const { target, config } = input;
+  // Deployments given with the input (an operator self-test) are not discovered; without GitHub the stage decides.
+  if (input.deployments || !p.github) return { ready: true };
+  const github = p.github;
   const deadlineMs = startedAtMs + Math.max(config.environments.preview.readiness.timeoutSeconds, config.environments.production.readiness.timeoutSeconds) * 1000;
   class NotYet extends Error {}
   for (const environment of ['preview', 'production'] as const) {
     try {
       await discoverDeployment(
-        { repository: target.repository, prNumber: target.prNumber, headSha: target.headSha, baseSha: target.baseSha, environment, config: config.environments[environment], github: p.github, secrets: p.secrets, fetch: p.fetch },
+        { repository: target.repository, prNumber: target.prNumber, headSha: target.headSha, baseSha: target.baseSha, environment, config: config.environments[environment], github, secrets: p.secrets, fetch: p.fetch },
         { clock: p.clock, sleep: async () => { throw new NotYet(); } },
       );
     } catch (error) {

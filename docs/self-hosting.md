@@ -118,6 +118,7 @@ file. The Worker reads them only from its environment.
 | `CLOUDFLARE_API_TOKEN` | optional | Workers AI over REST, and required for `cloudflare-pages` / `cloudflare-workers` discovery |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `OTEL_EXPORTER_OTLP_HEADERS` | optional | [Trace export](observability.md) |
 | `PERF_RUNNER_TOKEN` | for performance analysis | At least 16 characters; passed to the container as `RUNNER_TOKEN`. Without it performance is reported as not measured. |
+| `SELFTEST_TOKEN` | optional | Enables the [operator self-test](#operator-self-test) routes. Unset: they answer 404. |
 
 <a id="secrets"></a>Generate random values locally, for example
 `openssl rand -hex 32`, and paste them when `wrangler` asks.
@@ -125,7 +126,7 @@ file. The Worker reads them only from its environment.
 ## 4. Database schema
 
 The schema is defined in TypeScript (`packages/storage/src/migrations.ts`,
-currently version 1) and shared by D1 and local SQLite. The Worker answers
+currently version 2) and shared by D1 and local SQLite. The Worker answers
 **503 `schema_out_of_date`** on every API and webhook route until the database
 is at the version it needs, and `/healthz` reports both versions.
 
@@ -134,8 +135,20 @@ The D1 migration that `wrangler d1 migrations apply yomorai --remote` runs
 It is generated from the TypeScript migrations by
 `node_modules/.bin/tsx docs/scripts/d1-schema.ts --write`, and a test fails if
 the committed file is stale. Applied to local SQLite it creates 19 tables and 5
-triggers and leaves the store at the version the Worker expects; it has **not**
-yet been run against D1.
+triggers and leaves the store at the version the Worker expects.
+
+Wrangler applies a migration file once. The file holds every schema version,
+so a database migrated with an earlier copy of it (version 1) is **not**
+upgraded by `wrangler d1 migrations apply`. Until the migrations are split per
+version, apply the missing part by hand, from the `-- migration 2` line to the
+end of the file:
+
+```sh
+sed -n '/^-- migration 2/,$p' migrations/0001_initial.sql > /tmp/yomorai-migration-2.sql
+wrangler d1 execute yomorai --remote --file /tmp/yomorai-migration-2.sql
+```
+
+`/healthz` (and `GET /healthz/deep`) then report the expected version.
 
 ## 5. Deploy
 
@@ -165,6 +178,52 @@ node apps/cli/src/bin.ts doctor --url https://yomorai.<your-subdomain>.workers.d
 The `deployment` check calls `/healthz` and fails when the deployment is
 unhealthy or its schema is behind. The `model:*` checks probe each configured
 model with the keys in **your local** environment, not the Worker's.
+
+### Operator self-test
+
+With the `SELFTEST_TOKEN` secret set, four routes check the deployment from
+inside it, before any repository is connected. Each needs
+`Authorization: Bearer <SELFTEST_TOKEN>`; without the secret they answer 404.
+They read no customer data.
+
+| Route | What it does |
+|---|---|
+| `GET /healthz/deep` | Database schema version, a write-once evidence write and read-back in R2, and one Browser Run page with the accessibility engine: this deployment's `/healthz/page`, or `?url=<https origin>`. Browser Run has been seen to get 404 from the deployment's own `workers.dev` hostname without the request reaching the Worker; pass `?url=` with another site you control in that case. |
+| `POST /healthz/review` | Starts a full review of two origins with a pull request you supply, and answers `202 { reviewId, repository, baseSha, headSha }`. |
+| `GET /healthz/review/<id>` | The review's state, per-stage timings, findings, spend by category and stage, and every metered operation (each model call with its tokens, reasoning tokens, latency, status and output limit). |
+| `POST /healthz/models` | Calls each default Workers AI model (or `{ "models": ["@cf/..."] }`) with every documented reasoning effort and a `json_schema` answer, an image, and a 32-token output limit, and reports what each accepted. |
+
+The review is the real one: the `ReviewWorkflow` runs every stage, on Browser
+Run, with the repository's plan-default models (`YOMORAI_PLAN`), the spend
+ledger and evidence in R2. Only GitHub is left out: the review belongs to the
+reserved repository `yomorai-selftest/<name>`, the token holder is recorded as
+the approver, and the report is not published anywhere.
+
+```sh
+curl -X POST https://<your-worker>/healthz/review \
+  -H "Authorization: Bearer $SELFTEST_TOKEN" -H 'content-type: application/json' \
+  -d '{
+    "production": "https://example-shop.pages.dev",
+    "preview": "https://pr-102.example-shop.pages.dev",
+    "routes": ["/", "/products", "/checkout"],
+    "viewports": ["desktop-1440", "mobile-390"],
+    "pr": { "number": 102, "title": "Tidy footer spacing", "body": "...", "diff": "<git diff output>" }
+  }'
+```
+
+| Field | Meaning |
+|---|---|
+| `production`, `preview` | https origins. Both are visited; production only under the production guard. |
+| `pr` | `title` and `body` (required), `number`, `labels`, `author`, and the changed files as `diff` (unified diff) or `files`. |
+| `routes`, `viewports` | What to review (default `/` at `desktop-1440`). The routes are configured as critical routes. |
+| `productionSha`, `previewSha` | The commits the origins serve. Default: read from `buildIdPath` (default `/build-id`). A new `previewSha` with the same production commit is a re-push: it reuses the production-baseline cache. |
+| `name` | Reviews under one name share a baseline cache (default `sample`). |
+| `source` | Optional source files of the head commit for impact analysis, bounded like a prepared review's. |
+
+The same pull request and head commit cannot be reviewed twice; pass another
+`previewSha` or `pr.number`. Model calls and Browser Run time are billed to
+your account like any review's, and appear in the spend ledger under the
+installation `selftest`.
 
 ## 7. Upgrades and rollback
 

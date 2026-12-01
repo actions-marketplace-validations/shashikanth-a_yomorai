@@ -14,6 +14,7 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ManualClock, monthKey, SequentialIds, type BlobStore, type BrowserProvider, type ExecutionRequest, type ExecutionResult } from '@yomorai/core';
+import { encodePng } from '@yomorai/analysis-visual';
 import { chooseDerived, type LedgerPort } from '@yomorai/engine';
 import { FakeGitHub } from '@yomorai/github';
 import { CHECK_NAME } from '@yomorai/reporting';
@@ -26,11 +27,13 @@ import { R2BlobStore, type R2BucketLike } from '../../packages/adapters-cloudfla
 import { memoryKv, sqlKv, type SqlStorageLike } from '../../apps/worker/src/kv.ts';
 import { LedgerCore } from '../../apps/worker/src/ledger-core.ts';
 import { RepoCore, type RepoSetup } from '../../apps/worker/src/repo-core.ts';
-import { collectSourceFiles, permanentlyFailing, plannedScenarios, prepareReview, probeDeployments, runPrepared, runPreparedBatch, runPreparedUntil, type EnginePorts } from '../../apps/worker/src/review-run.ts';
+import { collectSourceFiles, loadPrepared, permanentlyFailing, plannedScenarios, prepareReview, probeDeployments, runPrepared, runPreparedBatch, runPreparedUntil, type EnginePorts } from '../../apps/worker/src/review-run.ts';
 import { BATCH_SIZE, chunk, runReviewSteps, type ReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
 import { BrowserSlots, browserLimitOf } from '../../apps/worker/src/browser-slots.ts';
 import { openSession, sealSession } from '../../apps/worker/src/session.ts';
 import { handleWebhook, type WebhookContext, type WebhookResponse } from '../../apps/worker/src/webhook.ts';
+import { parseSelfTestRequest, parseUnifiedDiff, SELFTEST_OWNER, selfTestReviewStatus, SelfTestError, startSelfTestReview, type SelfTestDeps } from '../../apps/worker/src/selftest-review.ts';
+import type { StartOptions } from '../../apps/worker/src/repo-core.ts';
 import { sha } from '../../packages/core/src/testing.ts';
 
 const REPO = 'acme/shop';
@@ -837,6 +840,18 @@ describe('worker: review as Workflow steps', () => {
     expect((await w.audit()).filter((r) => r.action === 'result_published')).toHaveLength(1);
   });
 
+  it('[LIFE-013, BROWSER-012] with a batch limit, no more batch steps run at once than the limit, and every batch still runs', async () => {
+    const { inputKey } = await approvedMany();
+    const s = stepRuntime();
+    const slow = scriptedBrowser(() => new Promise<void>((resolve) => setTimeout(resolve, 10)));
+    const batches: string[] = [];
+    const outcome = await runReviewSteps(s.runtime, { ...steps(inputKey, () => w.ports({ browser: slow }), batches), maxParallelBatches: 2 });
+    expect(outcome.status).toBe('succeeded');
+    expect(batches.filter((b) => b.startsWith('w1:')).sort()).toEqual(['w1:0', 'w1:1', 'w1:2']);
+    const exec = s.log.filter((l) => l.name.startsWith('exec:w1:'));
+    for (const a of exec) expect(exec.filter((b) => b.start <= a.start && b.end > a.start).length).toBeLessThanOrEqual(2);
+  });
+
   it('[LIFE-013] a preview that is not ready yet is polled with durable sleep between steps; no step waits', async () => {
     const { inputKey } = await approvedMany();
     currentPreviewBuild = sha(9);
@@ -879,6 +894,64 @@ describe('worker: review as Workflow steps', () => {
     for (const k of keysBefore) expect(keysAfter).toContain(k);
     expect(new Set(keysAfter).size).toBe(keysAfter.length);
     expect(keysAfter.length).toBe(batch.length * 3);
+  });
+
+  it('[LIFE-014, STORE-003] a batch retried after its isolate died between writing evidence and recording the execution captures again under new identifiers', async () => {
+    const { review, inputKey } = await approvedMany();
+    const planned = await steps(inputKey, () => w.ports()).planned();
+    const batch = chunk(planned.scenarios, BATCH_SIZE)[0]!;
+    // Every capture differs from the one before it, as real screenshots and DOM snapshots do.
+    let n = 0;
+    const varying = () => {
+      const b = scriptedBrowser();
+      const execute = b.execute.bind(b);
+      b.execute = async (r) => {
+        const x = await execute(r);
+        x.checkpoints[0]!.dom!.title = 'Shop ' + ++n;
+        return x;
+      };
+      return b;
+    };
+    // First attempt: evidence is written, then the isolate dies (the Workflow reports "exceeded memory limit") before any result is kept.
+    const dying = new Proxy(w.store, { get: (t, p) => (p === 'putPart' ? () => new Promise(() => {}) : typeof Reflect.get(t, p) === 'function' ? (Reflect.get(t, p) as (...a: unknown[]) => unknown).bind(t) : Reflect.get(t, p)) });
+    void runPreparedBatch(w.ports({ browser: varying(), store: dying }), w.inputs, inputKey, batch, 'batch:w1:0');
+    await expect.poll(async () => (await w.store.listEvidence(review.id)).length).toBeGreaterThan(0);
+    const before = (await w.store.listEvidence(review.id)).map((e) => e.id);
+    w.evict();
+    // The retry runs the same batch under the same step name: it must neither collide with nor overwrite what the dead attempt wrote.
+    await runPreparedBatch(w.ports({ browser: varying() }), w.inputs, inputKey, batch, 'batch:w1:0');
+    const after = (await w.store.listEvidence(review.id)).map((e) => e.id);
+    for (const id of before) expect(after).toContain(id);
+    expect(after.length).toBeGreaterThan(before.length);
+  });
+
+  it('[LIFE-014, STORE-003] a batch retried after its isolate died between writing a difference mask and recording the comparison compares again under new identifiers', async () => {
+    const { review, inputKey } = await approvedMany();
+    const planned = await steps(inputKey, () => w.ports()).planned();
+    const batch = chunk(planned.scenarios, BATCH_SIZE)[0]!;
+    // Production and preview differ, so every comparison stores a difference mask.
+    const shot = (v: number) => encodePng({ width: 8, height: 8, data: new Uint8Array(8 * 8 * 4).fill(v).map((x, i) => (i % 4 === 3 ? 255 : x)) });
+    const differing = () => {
+      const b = scriptedBrowser();
+      const execute = b.execute.bind(b);
+      b.execute = async (r) => {
+        const x = await execute(r);
+        x.checkpoints[0] = { ...x.checkpoints[0]!, screenshot: shot(r.environment === 'preview' ? 40 : 200), missing: [] };
+        return x;
+      };
+      return b;
+    };
+    const masks = async () => (await w.store.listEvidence(review.id)).filter((e) => e.kind === 'diff_mask').map((e) => e.id);
+    // First attempt: the executions are kept, a mask is written, then the isolate dies before the comparison is kept.
+    const dying = new Proxy(w.store, { get: (t, p) => (p === 'putPart' ? (id: string, stage: string, key: string, v: unknown) => (stage === 'compare' ? new Promise(() => {}) : t.putPart(id, stage as never, key, v)) : typeof Reflect.get(t, p) === 'function' ? (Reflect.get(t, p) as (...a: unknown[]) => unknown).bind(t) : Reflect.get(t, p)) });
+    void runPreparedBatch(w.ports({ browser: differing(), store: dying }), w.inputs, inputKey, batch, 'batch:w1:0');
+    await expect.poll(async () => (await masks()).length).toBeGreaterThan(0);
+    const before = await masks();
+    w.evict();
+    await runPreparedBatch(w.ports({ browser: differing() }), w.inputs, inputKey, batch, 'batch:w1:0');
+    const after = await masks();
+    for (const id of before) expect(after).toContain(id);
+    expect(after.length).toBeGreaterThan(before.length);
   });
 });
 
@@ -953,3 +1026,127 @@ describe('worker: sessions', () => {
 
 // A type-level check that the fixture type above stays in step with the agent setup.
 export type _Setup = RepoSetup;
+
+describe('worker: operator self-test review', () => {
+  const PROD = 'https://prod.selftest.example';
+  const PREV = 'https://preview.selftest.example';
+  const DIFF = [
+    'diff --git a/src/styles/base.css b/src/styles/base.css',
+    'index 1111111..2222222 100644',
+    '--- a/src/styles/base.css',
+    '+++ b/src/styles/base.css',
+    '@@ -10,3 +10,3 @@ footer {',
+    '-  padding: var(--space-5) 0;',
+    '+  padding: var(--space-6) 0;',
+    ' }',
+    '',
+  ].join('\n');
+  const body = (over: Record<string, unknown> = {}) => ({
+    production: PROD, preview: PREV, routes: ['/', '/checkout'], viewports: ['desktop-1440', 'mobile-390'],
+    pr: { number: 102, title: 'Tidy footer spacing', body: 'Only the footer padding changes.', diff: DIFF }, ...over,
+  });
+
+  /** One agent per self-test repository, over a map as its storage, like the Durable Object. */
+  function selfTestWorld() {
+    const started: { reviewId: string; options: StartOptions }[] = [];
+    const cores = new Map<string, RepoCore>();
+    const core = (repository: string) => {
+      let c = cores.get(repository);
+      if (!c) {
+        c = new RepoCore({ kv: memoryKv(new Map()), store: w.store, clock: w.clock, ids: new SequentialIds(), logger: noopLogger, startWorkflow: async (review, _setup, options) => void started.push({ reviewId: review.id, options }), broadcast: () => {} });
+        cores.set(repository, c);
+      }
+      return c;
+    };
+    const served: Record<string, string> = { [PROD]: sha(0), [PREV]: sha(1) };
+    const deps: SelfTestDeps = {
+      agent: (repository) => {
+        const c = core(repository);
+        return { configure: (x) => c.configure(x), requestReview: (x) => c.requestReview(x), approve: (x) => c.approve(x), getReview: (id) => c.getReview(id), startExecution: (id, o) => c.startExecution(id, o) };
+      },
+      inputs: w.inputs,
+      fetch: (async (input: RequestInfo | URL) => {
+        const url = new URL(String(input));
+        return url.pathname === '/build-id' && served[url.origin] ? new Response(served[url.origin]) : new Response('not found', { status: 404 });
+      }) as typeof fetch,
+      clock: w.clock,
+    };
+    return { deps, started, core };
+  }
+
+  it('[DEPLOYOPS-002] the request is validated: https origins only, distinct, built-in viewports, commit ids, and a unified diff becomes the changed files', () => {
+    expect(parseSelfTestRequest(body({ production: 'http://prod.example' }))).toMatchObject({ ok: false });
+    expect(parseSelfTestRequest(body({ preview: PROD }))).toMatchObject({ ok: false });
+    expect(parseSelfTestRequest(body({ viewports: ['huge'] }))).toMatchObject({ ok: false });
+    expect(parseSelfTestRequest(body({ productionSha: 'abc' }))).toMatchObject({ ok: false });
+    expect(parseSelfTestRequest(body({ name: '../x' }))).toMatchObject({ ok: false });
+    expect(parseSelfTestRequest({ ...body(), pr: { title: 'x' } })).toMatchObject({ ok: false });
+    const ok = parseSelfTestRequest(body());
+    expect(ok.ok && ok.value.pr.files).toEqual([{ path: 'src/styles/base.css', status: 'modified', additions: 1, deletions: 1, patch: expect.stringContaining('+  padding: var(--space-6) 0;') }]);
+    expect(parseUnifiedDiff('diff --git a/a.ts b/a.ts\nnew file mode 100644\n--- /dev/null\n+++ b/a.ts\n@@ -0,0 +1 @@\n+x\n')).toMatchObject([{ path: 'a.ts', status: 'added', additions: 1, deletions: 0 }]);
+  });
+
+  it('[DEPLOYOPS-002, LIFE-013] a self-test review is approved, started with its prepared input, runs without GitHub, and reports its stages, findings and spend', async () => {
+    const t = selfTestWorld();
+    const parsed = parseSelfTestRequest(body());
+    if (!parsed.ok) throw new Error(parsed.message);
+    const started = await startSelfTestReview(t.deps, parsed.value);
+    expect(started).toMatchObject({ repository: SELFTEST_OWNER + '/sample', baseSha: sha(0), headSha: sha(1) });
+    expect(t.started).toEqual([{ reviewId: started.reviewId, options: { selftest: { inputKey: expect.stringMatching(/^[0-9a-f]{64}$/) } } }]);
+    const agent = t.core(started.repository);
+    expect((await agent.getReview(started.reviewId))!.state).toBe('running');
+    // The prepared input carries the deployments, so nothing is discovered through GitHub.
+    const inputKey = t.started[0]!.options.selftest!.inputKey;
+    const input = await loadPrepared(w.inputs, inputKey);
+    expect(input.deployments).toMatchObject({ production: { url: PROD, sha: sha(0) }, preview: { url: PREV, sha: sha(1) } });
+    expect(input.only).toEqual({ routes: ['/', '/checkout'], viewports: ['desktop-1440', 'mobile-390'] });
+    expect(input.config.routes.include).toEqual([expect.objectContaining({ path: '/', critical: true }), expect.objectContaining({ path: '/checkout', critical: true })]);
+    expect(input.config.environments.production.readiness.buildIdPath).toBe('/build-id');
+    expect(input.pr).toMatchObject({ number: 102, title: 'Tidy footer spacing', files: [expect.objectContaining({ path: 'src/styles/base.css' })] });
+    expect(await probeDeployments({ github: null, secrets: { get: async () => null }, fetch: t.deps.fetch, clock: w.clock }, w.inputs, inputKey, w.clock.now())).toEqual({ ready: true });
+
+    const coordinator = {
+      checkpoint: (id: string) => agent.checkpoint(id),
+      stageStarted: (id: string, stage: Parameters<RepoCore['stageStarted']>[1]) => agent.stageStarted(id, stage),
+      stageFinished: (id: string, stage: Parameters<RepoCore['stageFinished']>[1], o: Parameters<RepoCore['stageFinished']>[2]) => agent.stageFinished(id, stage, o),
+      fail: (id: string, f: Parameters<RepoCore['fail']>[1]) => agent.fail(id, f),
+      cancel: (input: Parameters<RepoCore['cancel']>[0]) => agent.cancel(input),
+      authorizePublication: (id: string) => agent.authorizePublication(id),
+      complete: (id: string, o?: { partial?: boolean }) => agent.complete(id, o),
+      setPartial: (id: string) => agent.setPartial(id),
+      awaitHumanAuth: (id: string) => agent.awaitHumanAuth(id),
+      resumeFromHumanAuth: (id: string, actor: string) => agent.resumeFromHumanAuth(id, actor),
+    };
+    const ports = w.ports({ github: null, coordinator, installationId: 'selftest', fetch: t.deps.fetch });
+    expect(await runPrepared(ports, w.inputs, inputKey)).toEqual({ status: 'succeeded' });
+    const browser = ports.browser as ReturnType<typeof scriptedBrowser>;
+    // Two routes × two viewports; every execution is on one of the two given origins.
+    expect(new Set(browser.executions.map((e) => e.scenario.route + ' ' + e.viewportName)).size).toBe(4);
+    expect(browser.executions.every((e) => e.baseUrl === PROD || e.baseUrl === PREV)).toBe(true);
+    // Nothing was read from or written to GitHub.
+    expect(w.github.calls).toEqual([]);
+
+    const status = (await selfTestReviewStatus({ store: w.store, agent: () => agent }, started.reviewId))!;
+    expect(status).toMatchObject({ state: 'succeeded', repository: SELFTEST_OWNER + '/sample', report: { conclusion: expect.any(String) } });
+    expect((status.stages as { stage: string; ms: number | null }[]).find((s) => s.stage === 'execute_preview')!.ms).toEqual(expect.any(Number));
+    expect((status.operations as { category: string }[]).some((o) => o.category === 'browser')).toBe(true);
+    expect((status.spend as { totalMicros: number }).totalMicros).toBeGreaterThan(0);
+    const audit = (await w.audit()).filter((a) => a.target.repository === SELFTEST_OWNER + '/sample').map((a) => a.action);
+    expect(audit).toEqual(expect.arrayContaining(['approval_granted', 'execution_started']));
+  });
+
+  it('[DEPLOYOPS-002] commits are read from the build identifiers; the same head twice is refused, a new head is a new review; other repositories are not readable', async () => {
+    const t = selfTestWorld();
+    const parsed = parseSelfTestRequest(body({ name: 'repush' }));
+    if (!parsed.ok) throw new Error(parsed.message);
+    const first = await startSelfTestReview(t.deps, parsed.value);
+    await expect(startSelfTestReview(t.deps, parsed.value)).rejects.toThrow(SelfTestError);
+    const second = await startSelfTestReview(t.deps, { ...parsed.value, previewSha: sha(9) });
+    expect(second).toMatchObject({ repository: SELFTEST_OWNER + '/repush', baseSha: sha(0), headSha: sha(9) });
+    expect(second.reviewId).not.toBe(first.reviewId);
+    await expect(startSelfTestReview(t.deps, { ...parsed.value, production: 'https://nothing.example', previewSha: sha(8) })).rejects.toMatchObject({ status: 422 });
+    // A review of a connected repository is never served by the self-test route.
+    const review = await opened(w);
+    expect(await selfTestReviewStatus({ store: w.store, agent: () => w.agent }, review.id)).toBeNull();
+  });
+});

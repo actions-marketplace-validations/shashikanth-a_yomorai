@@ -50,6 +50,12 @@ export interface ReviewSteps {
   /** The derived scenarios that run, chosen from what every visit found. */
   chooseDerived(planned: Scenario[], found: Record<string, Scenario[]>, limits: { maxScenarios: number; maxDerivedPerRoute: number }): Scenario[];
   now(): number;
+  /**
+   * Batch steps in flight at once (default: every batch of a wave). The steps of one Workflow instance run
+   * in one isolate and share its memory, so the Worker passes the repository's browser limit: more batches
+   * than browsers would only wait for a browser while holding memory.
+   */
+  maxParallelBatches?: number;
 }
 
 /** Steps are bounded well under the platform's guidance of 30 minutes. */
@@ -86,8 +92,19 @@ export async function runReviewSteps(step: StepRuntime, r: ReviewSteps): Promise
 
   // Browser work: first wave, the planned scenarios; second wave, what their visits found.
   const plan = await step.do('plan:read', { retries: STAGE_RETRIES, timeout: '2 minutes' }, () => r.planned());
-  const batch = (wave: string, scenarios: Scenario[]) =>
-    Promise.all(chunk(scenarios, BATCH_SIZE).map((list, i) => step.do('exec:' + wave + ':' + i, { retries: BATCH_RETRIES, timeout: STEP_TIMEOUT }, () => r.runBatch(wave + ':' + i, list))));
+  const batch = async (wave: string, scenarios: Scenario[]) => {
+    const groups = chunk(scenarios, BATCH_SIZE);
+    const results: { derived: Record<string, Scenario[]> }[] = [];
+    let next = 0;
+    const lane = async () => {
+      while (next < groups.length) {
+        const i = next++;
+        results[i] = await step.do('exec:' + wave + ':' + i, { retries: BATCH_RETRIES, timeout: STEP_TIMEOUT }, () => r.runBatch(wave + ':' + i, groups[i]!));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(groups.length, Math.max(1, r.maxParallelBatches ?? groups.length)) }, lane));
+    return results;
+  };
   const first = await batch('w1', plan.scenarios);
   const found = Object.assign({}, ...first.map((b) => b.derived)) as Record<string, Scenario[]>;
   const derived = r.chooseDerived(plan.scenarios, found, plan);

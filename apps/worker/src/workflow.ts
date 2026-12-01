@@ -4,7 +4,7 @@ import { acquire, connect, launch } from '@cloudflare/playwright';
 import pixelmatchSource from './generated/pixelmatch.txt';
 import axeSource from './generated/axe.min.txt';
 import { browserRunProvider } from '@yomorai/adapters-cloudflare';
-import type { BrowserProvider, GitHubPort } from '@yomorai/core';
+import type { BrowserProvider } from '@yomorai/core';
 import { chooseDerived, precaptureProduction } from '@yomorai/engine';
 import { effectiveConfig } from './repo-config.ts';
 import type { EngineCoordinator, LedgerPort } from '@yomorai/engine';
@@ -13,9 +13,9 @@ import { publishReviewCheck } from './checks.ts';
 import { settingsOf, type Env } from './env.ts';
 import { clock, evidenceOf, githubOf, inputsOf, loggerOf, performanceOf, redactedValues, secretsOf, storeOf } from './platform.ts';
 import { BROWSER_KEEP_ALIVE_MS, type RepoAgent, type ReviewWorkflowParams } from './repo-agent.ts';
-import { permanentlyFailing, plannedScenarios, prepareReview, probeDeployments, runPreparedBatch, runPreparedPerformance, runPreparedUntil, type EnginePorts, type Prepared } from './review-run.ts';
+import { loadPrepared, permanentlyFailing, plannedScenarios, prepareReview, probeDeployments, runPreparedBatch, runPreparedPerformance, runPreparedUntil, type EnginePorts, type Prepared } from './review-run.ts';
 import { runReviewSteps, type StepRuntime } from './review-steps.ts';
-import { contextsPerBrowserOf, type SlotAnswer } from './browser-slots.ts';
+import { browserLimitOf, contextsPerBrowserOf, type SlotAnswer } from './browser-slots.ts';
 
 /**
  * One Workflow instance per review (design D2), started by the repository's
@@ -74,7 +74,9 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
     const agent = this.agent as unknown as AgentRpc;
     const ledger = env.LEDGER.get(env.LEDGER.idFromName(installationId)) as unknown as LedgerRpc;
     const logger = loggerOf(env, { component: 'review-workflow', reviewId, repository });
-    const github = githubOf(env, installationId);
+    // An operator self-test review (selftest-review.ts) never reads from or publishes to GitHub.
+    const selftest = event.payload.selftest ?? null;
+    const github = selftest ? null : githubOf(env, installationId);
     const inputs = inputsOf(env);
     const coordinator: EngineCoordinator = {
       checkpoint: (id) => agent.checkpoint(id),
@@ -124,8 +126,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
         store: storeOf(env),
         blobs: evidenceOf(env),
         secrets: secretsOf(env),
-        // Only used once the credentials were found to be set (both callers check first).
-        github: github as GitHubPort,
+        github,
         browser,
         performance: performanceOf(env),
         coordinator,
@@ -175,6 +176,11 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
     }
 
     const prepared = await step.do('prepare', { retries: { limit: 4, delay: '10 seconds', backoff: 'exponential' }, timeout: '5 minutes' }, async (): Promise<Prepared> => {
+      if (selftest) {
+        const input = await loadPrepared(inputs, selftest.inputKey).catch(() => null);
+        if (!input || input.reviewId !== reviewId) return { ok: false, code: 'stale_review', message: 'The self-test input is missing or belongs to another review.' };
+        return { ok: true, inputKey: selftest.inputKey, maxDurationMinutes: input.config.budgets.limits.maxDurationMinutes };
+      }
       if (!github) return { ok: false, code: 'invalid_config', message: 'The GitHub App credentials are not set.' };
       const review = await agent.getReview(reviewId);
       if (!review) return { ok: false, code: 'stale_review', message: 'The review no longer exists.' };
@@ -182,7 +188,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
     });
 
     let outcome: { status: string; reason?: string };
-    if (!prepared.ok || !github) {
+    if (!prepared.ok || (!github && !selftest)) {
       const message = prepared.ok ? 'The GitHub App credentials are not set.' : prepared.message;
       await step.do('fail', { retries: { limit: 4, delay: '5 seconds', backoff: 'exponential' }, timeout: '1 minute' }, async () => {
         await agent.failReview(reviewId, { code: prepared.ok ? 'invalid_config' : prepared.code, message, stage: null });
@@ -206,6 +212,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
         runBatch: (name, scenarios) => withPorts('exec:' + name, (ports) => runPreparedBatch(ports, inputs, inputKey, scenarios, 'batch:' + name)),
         chooseDerived: (planned, found, limits) => chooseDerived(planned, found, limits).run,
         now: () => Date.now(),
+        maxParallelBatches: browserLimitOf(env),
       });
     }
 

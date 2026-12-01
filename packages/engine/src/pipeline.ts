@@ -383,6 +383,19 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     launches.set(key, n + 1);
     return reviewId + '|' + key + '|' + generation + '|' + n;
   };
+  /**
+   * LIFE-014, STORE-003: the seed of an execution or a comparison, skipping seeds whose evidence already
+   * exists. A step retried after its isolate died (on Workers: "exceeded memory limit") starts its counters
+   * again, and the dead attempt may have written evidence under the first seed before its result was kept;
+   * writing again under the same identifiers would collide with that write-once evidence (its record
+   * carries the time it was written, so even identical bytes differ).
+   */
+  const freshSeed = async (key: string): Promise<string> => {
+    for (;;) {
+      const seed = seedOf(key);
+      if (!(await deps.store.getEvidence('ev_' + derivedIds(seed).token + '_1'))) return seed;
+    }
+  };
   const halt = async (reason: string, cancel: boolean) => {
     if (haltReason) return;
     haltReason = reason;
@@ -419,7 +432,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       if (stored) return stored.value as ExecOut;
       const out = await pool.run(async () => {
         await admit();
-        return run(seedOf(key), signal);
+        return run(await freshSeed(key), signal);
       });
       const { dom: _inMemory, ...record } = out;
       await deps.store.putPart?.(reviewId, stage, key, record);
@@ -568,7 +581,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       const stored = await deps.store.getPart?.(reviewId, 'compare', key);
       if (stored) return stored.value as ScenarioComparison;
       generation ??= 'compare';
-      const value = await compareScenario(run, d, derivedIds(seedOf(key)));
+      const value = await compareScenario(run, d, derivedIds(await freshSeed(key)));
       await deps.store.putPart?.(reviewId, 'compare', key, value);
       return value;
     })();
@@ -982,7 +995,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     // deployment discovery. With sitemap discovery the known routes come from the preview, so it waits.
     type IntentCall = { ok: true; r: Awaited<ReturnType<typeof inferIntent>> } | { ok: false; error: unknown };
     let earlyIntent: Promise<IntentCall> | null = null;
-    if (deps.models.reasoning && !config.routes.discover.includes('sitemap') && opts.until !== 'discover_deployments' && !opts.batch && !(await deps.store.get(reviewId, 'analyze_intent'))) {
+    // Not in a run that only measures performance (PERF-006): that step runs beside the intent stage and would call the model a second time.
+    if (deps.models.reasoning && !config.routes.discover.includes('sitemap') && opts.until !== 'discover_deployments' && !opts.batch && !opts.performance && !(await deps.store.get(reviewId, 'analyze_intent'))) {
       const first = analyzePullRequest({ pr: input.pr, files: input.files, routesConfig: config.routes });
       earlyIntent = inferIntent(taskContext(deps.models.reasoning, 'intent', 'intent', 'analyze_intent', root), {
         pr: input.pr,

@@ -47,7 +47,7 @@
   Raise `Ctxs` in `formal/isolation/MC.cfg` to 4 and the operations-per-review bound in `formal/budget`. Measure Browser Run throughput at 4, 6 and 8 contexts per session.
 
   Verify that the property tests show at most N executions in flight and that no production run starts before its preview, that TLC passes, and that the golden suite is unchanged.
-  _Status:_ Done except the Browser Run throughput measurement at 4, 6 and 8 contexts per session, which needs the deployment; the local default (4) is the measured knee.
+  _Status:_ Done except the Browser Run throughput measurement at 4, 6 and 8 contexts per session; the local default (4) is the measured knee. On the Workers Paid deployment (2026-12-01) a batch step holds 4 scenarios, so more than 4 contexts per session cannot be in use, and 4 contexts per batch already exceed the isolate's memory on derived-scenario batches (see 3.10); the 6 and 8 measurement is not meaningful until batches use less memory.
 - [x] 2.2 Replace fixed quiet windows with event-driven readiness and a bounded fallback (D5), recording the signal used [BROWSER-010]. Verify with browser e2e tests for an application signal, network idle and a chatty page, and the golden suite unchanged.
 - [x] 2.3 Compare each scenario as soon as its executions land. Decode each PNG once and encode diff masks only when stored [VISUAL-006]. Verify that the acceptance test shows scenario A compared before scenario B finishes, that golden observations are identical, and that compare CPU on the typical review drops by at least half.
 - [x] 2.4 Diff-scoped planning: affected and critical routes only, and `budgets.limits.maxDerivedPerRoute` (beside `maxScenarios`; `scenarios` is the list of configured scenarios), default 2 [SCEN-010]. Everything left out is listed with a reason. Verify with the scenario-planning e2e test and the omitted-reasons acceptance test.
@@ -60,7 +60,7 @@
 ## 3. Speed and robustness on Cloudflare
 
 - [ ] 3.1 Split `ReviewWorkflow` into one `step.do` per stage and per scenario batch, fanned out with `Promise.all`, each step timing out in 30 minutes or less. Use `step.sleep` for deployment readiness and `step.waitForEvent` for human-assisted authentication [LIFE-013]. Verify that the worker integration test resumes only unfinished batches after eviction, and that a conformance check shows parallel steps overlapping in time.
-  _Status:_ Done except `step.waitForEvent` for human-assisted authentication: the Worker has no channel yet to open a session for a person, so such profiles are still refused there.
+  _Status:_ Done except `step.waitForEvent` for human-assisted authentication: the Worker has no channel yet to open a session for a person, so such profiles are still refused there. Ran on Cloudflare (2026-12-01, operator self-test reviews): one step per stage and per batch, batch steps overlapping in time, retried batches resuming without repeating recorded work.
 - [x] 3.2 Throw non-retryable errors for invalid configuration, missing authorization and stale reviews. Key operations by stable identifiers, not by an in-memory counter [LIFE-014]. Verify with worker tests: one attempt for `invalid_config`, the same operation key on a retried batch.
 - [x] 3.3 Browser session resilience [BROWSER-011]:
   - Never cache a failed or closed browser. Reset on disconnect.
@@ -73,14 +73,14 @@
   _Status:_ Done: key, invalidation (key change, production deploy re-read through `readiness.buildIdPath` at reuse and after capture, partial capture, hash mismatch, expiry and evidence retention, repository removal), provenance; `formal/cache` passes and its planted bug is caught.
 - [x] 3.6 Add the opt-in pre-capture setting (default off): maintainer-only, audited, production-guarded, budgeted, documented as executing before pull-request approval [AUTHZ-008]. Verify with adversarial tests (default does nothing; a non-maintainer is refused; preview and PR code are never executed) and with the documentation test.
   _Status:_ Done: setting (API, dashboard), maintainer check and audit, `deployment_status` trigger on the default branch, engine pre-capture under the production guard and budget; the Workflow branch has not run on Cloudflare.
-- [ ] 3.7 Run pixel comparison inside the browser or as WebAssembly, within per-batch steps [VISUAL-006]. Measure CPU per batch against the Worker limit. Verify that golden observations equal the reference comparator's and that measured step CPU is below the configured limit.
-  _Status:_ In-browser comparison done and equal to the reference on the golden variants; host CPU measured locally. The CPU per batch on Workers is measured on deployment.
+- [x] 3.7 Run pixel comparison inside the browser or as WebAssembly, within per-batch steps [VISUAL-006]. Measure CPU per batch against the Worker limit. Verify that golden observations equal the reference comparator's and that measured step CPU is below the configured limit.
+  _Status:_ In-browser comparison done and equal to the reference on the golden variants. On Workers (2026-12-01) the CPU of a whole Workflow invocation, which spans one or more steps, was at most 17 s (`wrangler tail`, 27 invocations), below the configured 300 s and the 30 s default.
 - [ ] 3.8 Opt into AI Gateway response caching for identical model requests, recorded as cached and skipped under retention `none` [MODEL-013]. Verify with a model-adapter contract test and a live cache-hit check against the configured provider.
   _Status:_ Implemented: gateway base URL, `cf-aig-cache-ttl` (default 1 h), `cf-aig-skip-cache` under retention `none`, `cached` from `cf-aig-cache-status` in the model I/O record and the spend ledger; verified by the model-adapter contract test. The live cache-hit check needs a deployment with a gateway.
 - [ ] 3.9 Generate Smart Placement and an explicit CPU limit, and make `doctor` report a missing CPU limit [DEPLOYOPS-006]. Measure whether placement affects Workflow steps. Verify with the deployment acceptance test and the recorded measurement.
-  _Status:_ Placement, CPU limit and the `doctor` check done; whether placement affects Workflow steps is measured on deployment.
+  _Status:_ Placement, CPU limit and the `doctor` check done, and deployed with both on Workers Paid (2026-12-01). Whether placement affects Workflow steps has not been measured: it needs the same reviews with placement off.
 - [ ] 3.10 Run the latency benchmark on the Cloudflare deployment [VERIFY-009]. Verify against the targets: 20–40 s for a fresh typical review, about 15 s for a re-push with unchanged production. Record the results with the commit.
-  _Status:_ Needs the deployment.
+  _Status:_ Run on 2026-12-01 (Workers Paid, sample application on Cloudflare Pages, paid-plan default models): the targets are **not** met. A fresh typical review takes about 3 to 4 minutes, a re-push about 3 minutes; see `docs/status.md`. The time goes to browser batches (with isolate memory-limit restarts), one vision call of about 55 s and about 12 s of classification.
 
 ## 4. Model I/O hardening
 
@@ -97,13 +97,13 @@
   - output limits set to about 1.5 × the p95 measured on the golden variants' real outputs.
 
   Verify with config validation tests and model I/O records showing the profile, and record the measured p95 values in the design.
-  _Status:_ Done. Measured on the golden variants' captured replies (fixture replies; see design D14): intent p95 159 → 256, classification p95 709 → 1,088 tokens. Vision, drafting and judging are not exercised by the golden variants and are measured by the live bake-off.
-- [ ] 4.8 Ship the default Workers AI profiles per plan (D14) [MODEL-015]:
+  _Status:_ Done. First measured on the golden variants' captured replies (fixture replies; see design D14): intent p95 159 → 256, classification p95 709 → 1,088 tokens. Live replies on Workers AI exceeded those limits (every intent reply was cut off), so the limits were re-measured on the deployment: intent 1,216, classification, repair and fallback 4,160, vision 3,776 (design D14). Drafting and judging are not measured yet.
+- [x] 4.8 Ship the default Workers AI profiles per plan (D14) [MODEL-015]:
   - Free: vision and judge `gemma-4-26b-a4b-it`, intent and classification `qwen3.8-27b`.
   - Paid: vision `qwen3.8-27b`, intent and classification `glm-5.3`, judge `deepseek-v4.1-flash-1017`.
 
   Verify `@cf/thinkingmachines/inkling-2-small` on its model page before it may be configured, and measure first-try `json_schema` validity per model. Reject a judge in the classifier's family, and warn when it shares the vision describer's family. Verify with config validation tests and a recorded live check per model when credentials are present.
-  _Status:_ Defaults, family rule (error for the classifier's family, warning for the describer's), refusal of the unverified `inkling-2-small` and `doctor` checks done. The live check per model and the first-try `json_schema` validity need Workers AI credentials, which were not available; the bake-off's live part reports skipped without them.
+  _Status:_ Defaults, family rule (error for the classifier's family, warning for the describer's), refusal of the unverified `inkling-2-small` and `doctor` checks done. Live check per model run through the deployment's Workers AI binding on 2026-12-01 (`POST /healthz/models`): every documented effort accepted, `json_schema` valid on the first try for all four models at every effort, image input accepted by `gemma-4-26b-a4b-it`, `qwen3.8-27b` and `deepseek-v4.1-flash-1017` and refused by `glm-5.3` (its documentation does not state image input), and a 32-token output limit honoured by all four. The paid defaults then ran in real reviews; their output limits were re-measured (design D14).
 - [x] 4.9 Never parse a truncated reply: repair once with a larger limit, then decide the batch's observations as `inconclusive` (`model_output_truncated`) [MODEL-009]. Verify with an adapter contract test of two consecutive `length` stops.
 
 ## 5. Evaluations

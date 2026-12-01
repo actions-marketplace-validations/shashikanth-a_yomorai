@@ -5,7 +5,7 @@ import { browserLimitOf, BrowserSlots, type SlotAnswer } from './browser-slots.t
 import type { Env } from './env.ts';
 import { sqlKv } from './kv.ts';
 import { clock, loggerOf, storeOf } from './platform.ts';
-import { RepoCore, type RepoSetup } from './repo-core.ts';
+import { RepoCore, type RepoSetup, type StartOptions } from './repo-core.ts';
 
 /** Keep-alive of warm Browser Run sessions: under the documented maximum. */
 export const BROWSER_KEEP_ALIVE_MS = 10 * 60_000;
@@ -16,6 +16,8 @@ export interface ReviewWorkflowParams {
   installationId: string;
   /** AUTHZ-008: this instance is a production-baseline pre-capture, not a review. */
   precapture?: { sha: string; url: string; ref: string; defaultBranch: string };
+  /** An operator self-test review: its input is already prepared (no GitHub, no publication). */
+  selftest?: { inputKey: string };
 }
 
 type Core = InstanceType<typeof RepoCore>;
@@ -54,9 +56,9 @@ export class RepoAgent extends Agent<Env> {
       clock,
       ids: randomIds,
       logger: loggerOf(this.env, { component: 'repo-agent' }),
-      startWorkflow: async (review, setup) => {
+      startWorkflow: async (review, setup, options) => {
         if (!setup.installationId) throw new Error('the installation of ' + setup.repository + ' is not known');
-        const params: ReviewWorkflowParams = { reviewId: review.id, repository: setup.repository, installationId: setup.installationId };
+        const params: ReviewWorkflowParams = { reviewId: review.id, repository: setup.repository, installationId: setup.installationId, ...(options.selftest ? { selftest: options.selftest } : {}) };
         // The review id is the instance id, so a second start for the same review cannot create a second run (LIFE-004).
         await this.runWorkflow('REVIEW_WORKFLOW', params, { id: review.id, metadata: { repository: setup.repository, prNumber: review.target.prNumber } });
       },
@@ -97,7 +99,7 @@ export class RepoAgent extends Agent<Env> {
   cancelReview(input: Parameters<Core['cancel']>[0]) { return this.core.cancel(input); }
   requestReview(input: Parameters<Core['requestReview']>[0]) { return this.core.requestReview(input); }
   resumeFromHumanAuth(reviewId: string, actor: string) { return this.core.resumeFromHumanAuth(reviewId, actor); }
-  startExecution(reviewId: string) { return this.core.startExecution(reviewId); }
+  startExecution(reviewId: string, options?: StartOptions) { return this.core.startExecution(reviewId, options); }
 
   /* RPC: browser slots and warm sessions (BROWSER-012) */
   acquireBrowser(holder: string): SlotAnswer { return this.slots.acquire(holder, clock.now()); }

@@ -1,4 +1,6 @@
-import { handleSelfTest } from './selftest.ts';
+import { handleSelfTest, selfTestPage, selfTestRefusal } from './selftest.ts';
+import { checkModel, DEFAULT_CHECK_MODELS } from './selftest-models.ts';
+import { parseSelfTestRequest, selfTestReviewStatus, SelfTestError, startSelfTestReview, type SelfTestAgent } from './selftest-review.ts';
 import { getAgentByName, routeAgentRequest } from 'agents';
 import { createApi, type ApiHost } from '@yomorai/api';
 import { YomoraiError } from '@yomorai/schemas';
@@ -7,7 +9,7 @@ import { settingsOf, type Env } from './env.ts';
 import { createWorkerHost, withRequest, type WorkerHostParts } from './host.ts';
 import { LedgerObject } from './ledger.ts';
 import { PerfRunner } from './perf-container.ts';
-import { agentName, clock, evidenceOf, githubOf, loggerOf, storeOf } from './platform.ts';
+import { agentName, clock, evidenceOf, githubOf, inputsOf, loggerOf, storeOf } from './platform.ts';
 import { RepoAgent } from './repo-agent.ts';
 import { createSessions } from './session.ts';
 import type { RepoAgentPort } from './webhook.ts';
@@ -43,6 +45,57 @@ function agentPort(env: Env, repository: string): RepoAgentPort {
     resumeFromHumanAuth: (id, actor) => call((a) => a.resumeFromHumanAuth(id, actor)),
     startExecution: (id) => call((a) => a.startExecution(id)),
   };
+}
+
+/** The repository agent as the operator self-test uses it (selftest-review.ts). */
+function selfTestAgent(env: Env, repository: string): SelfTestAgent {
+  const agent = () => getAgentByName<Env, RepoAgent>(env.REPO_AGENT, agentName(repository));
+  const call = async <T>(fn: (a: AgentStub) => unknown): Promise<T> => (await fn(await agent())) as T;
+  return {
+    configure: (setup) => call((a) => a.configure(setup)),
+    requestReview: (input) => call((a) => a.requestReview(input)),
+    approve: (input) => call((a) => a.approve(input)),
+    getReview: (id) => call((a) => a.getReview(id)),
+    startExecution: (id, options) => call((a) => a.startExecution(id, options)),
+  };
+}
+
+/**
+ * The operator self-test review and model check (selftest-review.ts, selftest-models.ts), behind
+ * SELFTEST_TOKEN like /healthz/deep:
+ *   POST /healthz/review         start a review of two origins with a supplied pull request
+ *   GET  /healthz/review/<id>    its state, stage timings, findings and spend
+ *   POST /healthz/models         live parameter check of the default Workers AI models
+ */
+async function handleSelfTestRoutes(request: Request, env: Env, path: string): Promise<Response> {
+  const refused = selfTestRefusal(request, env);
+  if (refused) return refused;
+  const fail = (status: number, message: string) => Response.json({ code: status === 404 ? 'not_found' : 'invalid_input', message, retryable: false }, { status });
+  if (path === '/healthz/review' && request.method === 'POST') {
+    const parsed = parseSelfTestRequest(await request.json().catch(() => null));
+    if (!parsed.ok) return fail(400, parsed.message);
+    try {
+      const started = await startSelfTestReview({ agent: (repository) => selfTestAgent(env, repository), inputs: inputsOf(env), fetch: (input, init) => fetch(input, init), clock }, parsed.value);
+      return Response.json(started, { status: 202 });
+    } catch (error) {
+      if (error instanceof SelfTestError) return fail(error.status, error.message);
+      throw error;
+    }
+  }
+  const id = /^\/healthz\/review\/([A-Za-z0-9_-]{1,80})$/.exec(path)?.[1];
+  if (id && request.method === 'GET') {
+    const status = await selfTestReviewStatus({ store: storeOf(env), agent: (repository) => selfTestAgent(env, repository) }, id);
+    return status ? Response.json(status) : fail(404, 'No self-test review ' + id + '.');
+  }
+  if (path === '/healthz/models' && request.method === 'POST') {
+    if (!env.AI) return fail(400, 'This deployment has no Workers AI binding.');
+    const body = (await request.json().catch(() => ({}))) as { models?: unknown };
+    const models = Array.isArray(body.models) && body.models.every((m) => typeof m === 'string' && m.startsWith('@cf/')) ? (body.models as string[]).slice(0, 8) : DEFAULT_CHECK_MODELS;
+    const results = [];
+    for (const model of models) results.push(await checkModel(env.AI, model));
+    return Response.json({ checkedAt: new Date().toISOString(), results });
+  }
+  return fail(404, 'Unknown self-test route.');
 }
 
 function partsOf(env: Env): WorkerHostParts {
@@ -96,6 +149,8 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === '/healthz/deep') return handleSelfTest(request, env);
+    if (url.pathname === '/healthz/page') return selfTestPage();
+    if (url.pathname === '/healthz/models' || url.pathname === '/healthz/review' || url.pathname.startsWith('/healthz/review/')) return handleSelfTestRoutes(request, env, url.pathname);
     if (url.pathname === '/healthz' || API_PATH.test(url.pathname)) {
       let entry: ReturnType<typeof hostOf>;
       try {

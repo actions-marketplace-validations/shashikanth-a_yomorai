@@ -8,7 +8,8 @@ verification report shows the release gate **passing** (all 68 critical
 requirements verified); some non-critical requirements of the speed groups
 are partially verified ([Verification](verification.md)). The typical review
 (3 routes × 2 viewports, sample application, fixture models) takes about
-32 s locally.
+32 s locally. On Cloudflare (Workers Paid, live models) the same review takes
+about 3 to 4 minutes; see [Verified on Cloudflare](#verified-on-cloudflare).
 
 ## Implemented and tested locally
 
@@ -34,6 +35,56 @@ are partially verified ([Verification](verification.md)). The typical review
 | Repository memory (maintainer-created, expiring, audited) | `verification/adversarial/memory.test.ts`, API contract tests, `apps/web/tests` |
 | Evaluations: adversarial set, replay set, judge calibration tooling, bake-off (recorded replies) | `verification/adversarial/adversarial-eval.test.ts`, `verification/acceptance/evals.test.ts` |
 
+## Verified on Cloudflare
+
+Deployed on a Workers Paid account on 2026-12-01 (Smart Placement and a
+300 s CPU limit on, the Lighthouse container deployed), and exercised through
+the [operator self-test](self-hosting.md#operator-self-test): reviews of the
+sample application's `visual-regression` variant, with production and the
+pull request's preview served by Cloudflare Pages, run by the real
+`ReviewWorkflow` with the paid-plan default models through the Workers AI
+binding.
+
+| What | Result |
+|---|---|
+| D1 schema, R2 write-once evidence, Browser Run with the accessibility engine | `GET /healthz/deep` passes |
+| `RepoAgent` and `LedgerObject` Durable Objects, their RPC, the review state machine and the budget ledger | every review created, approved, run and settled through them |
+| `ReviewWorkflow`: one step per stage and per batch, batch steps overlapping, retries | 21 steps per typical review; failed batch attempts retried and resumed |
+| Browser Run through `@cloudflare/playwright`, the production guard, in-browser pixel comparison | every review; at most 2 browsers per repository at once |
+| Production-baseline cache | a re-push with the same production commit reuses production's captures |
+| Spend ledger | model, browser and storage cost per review, hash chain verified |
+| Workers AI default models (`glm-5.3`, `qwen3.8-27b`, `deepseek-v4.1-flash-1017`, `gemma-4-26b-a4b-it`) | every documented reasoning effort accepted, `json_schema` valid on the first try, a 32-token limit honoured; image input accepted except by `glm-5.3` |
+| CPU | at most 17 s per Workflow invocation (one or more steps), against the 300 s limit |
+
+Measured times (seconds; the targets were 20–40 s fresh and about 15 s for a
+re-push):
+
+| Review | Wall time | Browser batches | Vision call | Classification | Cost (estimate) |
+|---|---|---|---|---|---|
+| Typical, fresh (3 runs) | 178–241 | 104–156 | 50–60 | 12–13 | $0.10 |
+| Typical, re-push (3 runs) | 189–219 | 92–136 | 65–69 | 10–18 | $0.10 |
+| One route, one viewport | 119 | 42 | 52 | 11 | $0.04 |
+
+A re-push reuses production's captures (browser time about 60 s instead of
+140 s), but the batches of derived scenarios, the memory-limit restarts and
+the vision call keep its wall time where a fresh review's is. About 95% of a
+review's cost is model calls. Findings against the variant's
+expected findings: the layout shift and the overlay on `/checkout` are found
+as unintended changes in every run, and nothing unexpected is reported at
+medium or above, but the intended footer change is never classified
+`intended_change`: the model proposes it, and the gate rejects the
+model's intent items (quote not found verbatim in the pull request, or
+contradicted by an invariant item). The severity of the overlay, and so the
+conclusion, varies between runs.
+
+Found and fixed on the deployment: every intent reply was cut off at the
+fixture-sized output limits (limits re-measured, design D14); a crop for the
+vision model used a PNG library that cannot run on Workers; the performance
+step started a second intent call; a batch step retried after its isolate
+died could not write evidence again under the same identifiers; the
+container image could not build (`corepack` is gone from Node 25, and the
+Dockerfile-specific ignore file is not read by Wrangler).
+
 ## Implemented but not yet run in the Cloudflare runtime
 
 The Worker's own logic — webhook handling, the repository agent's core, the
@@ -43,33 +94,26 @@ Object storage, a fake GitHub, a scripted browser):
 `verification/conformance/worker.integration.test.ts`. Not exercised by any
 test:
 
-- the `RepoAgent`, `LedgerObject`, `ReviewWorkflow` and `PerfRunner` classes
-  themselves, Durable Object RPC, the Workflows step runtime and its retries,
-  WebSocket broadcast, the cron trigger and the static assets binding;
-- Browser Run through `@cloudflare/playwright`, including whether
-  `serviceWorkers: 'block'` and `routeWebSocket` work there;
-- D1 and R2 themselves (including R2 create-if-absent through the binding);
-- the Lighthouse container on Cloudflare Containers;
+- the GitHub side on Cloudflare: webhooks, check runs, comments and the
+  dashboard sign-in (the self-test reviews leave GitHub out);
+- performance measurement in the Lighthouse container (deployed; no review
+  configured a performance route yet), pre-capture, WebSocket broadcast and
+  the cron trigger;
+- whether `serviceWorkers: 'block'` and `routeWebSocket` take effect in
+  Browser Run;
 - a clean-account installation with `yomorai init --cloudflare` (only
   `--dry-run` has been run).
 
 ## Not yet verified against live model providers
 
-Model adapters (`packages/ai`, `packages/adapters-cloudflare/src/ai.ts`) are
-tested against recorded response shapes, and the pipeline with scripted fake
-models. No test calls Workers AI, DeepSeek or another live model, and no live
-call was made for this change (no credentials were available). Unsettled:
+The Workers AI default models were called live through the deployment (see
+above); their output limits are now set from those replies (intent 1,216,
+classification 4,160, vision 3,776 tokens; Workers AI reported no reasoning
+tokens separately, so the counts include any reasoning). No test calls a
+live model, and DeepSeek's own API has not been called. Unsettled:
 
-- whether each default model accepts its reasoning parameter, `json_schema`
-  response format and image input as its documentation says, and its
-  first-try JSON validity (the bake-off measures this; its live part reports
-  skipped without credentials);
-- output limits: the defaults are 1.5 × the 95th percentile of the golden
-  variants' recorded fixture replies (intent 256, classification 1,088
-  tokens); replies of reasoning models that count reasoning tokens as output
-  may need more, which the bake-off will show (a cut-off reply is repaired
-  once with double the limit);
 - the default models per plan are not yet confirmed by a bake-off report;
+- drafting and judging output limits are not measured;
 - the judge is uncalibrated: no human labels exist, so no judge criterion
   gates anything;
 - AI Gateway caching has not been checked against a live gateway.
@@ -78,8 +122,12 @@ call was made for this change (no credentials were available). Unsettled:
 
 **Installation**
 
-- The D1 migration (`apps/worker/migrations/0001_initial.sql`) has been checked
-  on local SQLite only, not against D1.
+- The D1 migration file holds every schema version, so a database migrated
+  at version 1 is not upgraded by `wrangler d1 migrations apply`; the missing
+  part is applied by hand ([self-hosting](self-hosting.md#4-database-schema)).
+- Browser Run was answered 404 for the deployment's own `workers.dev`
+  hostname (the request never reached the Worker), so `GET /healthz/deep`
+  takes `?url=` to open another site.
 - The `doctor` model checks use the keys in your local environment, not the
   deployment's secrets.
 
@@ -112,11 +160,14 @@ call was made for this change (no credentials were available). Unsettled:
   dated price table; it ignores free allowances, Browser Run concurrency
   charges and platform fees. It is an estimate; the provider's billing is
   authoritative.
-- Pre-capture and the baseline cache, the Workflow's performance step and
-  the per-batch steps have not run on Cloudflare; Browser Run throughput at
-  4, 6 and 8 contexts, per-batch CPU on Workers, Smart Placement's effect on
-  Workflow steps and the Cloudflare latency targets are measured only on a
-  deployment.
+- A review on Cloudflare is far slower than the targets (see above). The
+  steps of one Workflow instance share one isolate's 128 MB, and batches of
+  derived scenarios (four at a time, several full-page screenshots each)
+  intermittently exceed it; the batch is then retried, which costs about
+  40 s. At most as many batch steps as the repository has browsers run at
+  once.
+- Pre-capture has not run on Cloudflare. Browser Run throughput at 6 and 8
+  contexts and Smart Placement's effect on Workflow steps are not measured.
 - The pull-request comment keeps its one-line cost in the run details
   (GH-002); the optional cost footer (`report.costFooter`, off by default)
   adds the breakdown, the price table date and the estimate notice.

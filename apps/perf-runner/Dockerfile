@@ -3,7 +3,8 @@
 # Build from the repository root, for the platform Cloudflare Containers needs:
 #   docker build --platform linux/amd64 -f apps/perf-runner/Dockerfile -t yomorai-perf-runner .
 #
-# The files sent to the build are limited by apps/perf-runner/Dockerfile.dockerignore.
+# The files sent to the build are limited by the repository's root .dockerignore. (Wrangler passes the
+# Dockerfile on standard input, so a Dockerfile-specific ignore file would not be read.)
 FROM node:26-slim
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers \
@@ -11,7 +12,8 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers \
     CI=true
 
 WORKDIR /app
-RUN corepack enable
+# Node 25 and later no longer ship corepack: install the pnpm version the repository pins.
+RUN npm install --global pnpm@10.34.9
 
 COPY . .
 

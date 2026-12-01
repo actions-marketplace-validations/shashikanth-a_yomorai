@@ -10,22 +10,24 @@ import {
  */
 
 /**
- * Output tokens measured per call site (MODEL-014) on the golden variants' replies, captured by
- * verification/evals/capture-replay.ts on 2026-12-01 (8 variants; 95th percentile of the reported output
- * tokens), and the limits set from them: 1.5 × p95, rounded up to a multiple of 64. The replies measured
- * are the recorded fixture replies; live replies, including any reasoning tokens a model counts in its
- * output, are measured by the bake-off (VERIFY-015) and change these only with its report. A reply cut
- * off by a limit is repaired once with double the limit (MODEL-009). Call sites with no measurement yet
- * keep a conservative limit.
+ * Output tokens measured per call site (MODEL-014) and the limits set from them: 1.5 × p95, rounded up to a
+ * multiple of 64. Measured on 2026-12-01 with the paid-plan defaults on Workers AI, in reviews of the sample
+ * application's `visual-regression` variant run by the deployment's operator self-test (`POST
+ * /healthz/review`; 3 routes × 2 viewports and 1 route), 95th percentiles: intent `glm-5.3` at effort
+ * `low`, 11 replies, 773 tokens; classification `glm-5.3` at `low`, 41 replies, 2,753; vision `qwen3.8-27b`
+ * at `low`, 11 replies, 2,495. Workers AI reported no reasoning tokens separately for these models,
+ * so the counts include any reasoning. The earlier limits, sized from the golden variants' recorded fixture
+ * replies (intent 256, classification 1,088), cut off every live intent reply. A reply cut off by a limit
+ * is repaired once with double the limit (MODEL-009). Drafting and judging are not measured yet and keep
+ * a conservative limit.
  */
 export const MEASURED_OUTPUT_TOKENS: Record<CallSite, { p95: number | null; limit: number }> = {
-  intent: { p95: 159, limit: 256 },
-  classify: { p95: 709, limit: 1088 },
+  intent: { p95: 773, limit: 1216 },
+  classify: { p95: 2753, limit: 4160 },
   // A repair is a second answer to an intent or classification request: the larger of the two.
-  repair: { p95: 709, limit: 1088 },
-  fallback: { p95: 709, limit: 1088 },
-  // Not exercised by the golden variants (no vision model there): not measured yet.
-  visual: { p95: null, limit: 2000 },
+  repair: { p95: 2753, limit: 4160 },
+  fallback: { p95: 2753, limit: 4160 },
+  visual: { p95: 2495, limit: 3776 },
   draft: { p95: null, limit: 2000 },
   judge: { p95: null, limit: 1024 },
 };

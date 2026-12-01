@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { encodePng } from '@yomorai/analysis-visual';
 import { ManualClock, SequentialIds, type BrowserProvider, type ExecutionRequest, type ExecutionResult, type GitHubPort, type PerformanceProvider } from '@yomorai/core';
+import { ScriptedModel } from '@yomorai/ai';
+import { runReview } from '@yomorai/engine';
 import { publisher } from '@yomorai/reporting';
 import { RepoConfig, type DomSnapshot, type PerfMeasurement, type PullRequestInfo, type ReviewReport } from '@yomorai/schemas';
 import { createLocalEngine } from '../../packages/adapters-node/src/local.ts';
@@ -63,8 +65,8 @@ function gatedPerformance(calls: string[]): { provider: PerformanceProvider; rel
 
 const pr: PullRequestInfo = { repository: 'acme/shop', number: 9, title: 'Totals', body: 'Refactor totals.', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: SHA_PROD, headSha: SHA_PREV, isFork: false, isDraft: false, files: [] };
 
-async function setup(log: string[], perf: PerformanceProvider, publish: Parameters<typeof createLocalEngine>[0]['publish']) {
-  const config = RepoConfig.parse({
+const perfConfig = () =>
+  RepoConfig.parse({
     version: 1,
     environments: {
       production: { origins: ['https://app.example.com'], discovery: [{ type: 'static', url: 'https://app.example.com' }] },
@@ -74,7 +76,9 @@ async function setup(log: string[], perf: PerformanceProvider, publish: Paramete
     defaultViewports: ['desktop-1440'],
     analysis: { performance: { runs: 2 } },
   });
-  return createLocalEngine({ repository: 'acme/shop', config, configVersion: 'test', browser: browser(log), performance: perf, publish, clock: new ManualClock(Date.parse(AT)), ids: new SequentialIds(), actor: 'local:test' });
+
+async function setup(log: string[], perf: PerformanceProvider, publish: Parameters<typeof createLocalEngine>[0]['publish']) {
+  return createLocalEngine({ repository: 'acme/shop', config: perfConfig(), configVersion: 'test', browser: browser(log), performance: perf, publish, clock: new ManualClock(Date.parse(AT)), ids: new SequentialIds(), actor: 'local:test' });
 }
 const deployments = {
   production: { environment: 'production' as const, url: 'https://app.example.com', provider: 'static', deploymentId: 'p', sha: SHA_PROD, source: 'test', readyAt: null },
@@ -117,6 +121,23 @@ describe('performance off the critical path', () => {
     expect((await engine.store.getReport(outcome.reviewId))!.categories.performance!.status).toBe('completed');
     // PERF-003 is unchanged: within a route and form factor, runs alternate between the environments.
     expect(calls).toEqual(['production:desktop', 'preview:desktop', 'production:desktop', 'preview:desktop', 'production:mobile', 'preview:mobile', 'production:mobile', 'preview:mobile']);
+    await engine.close();
+  });
+
+  it('[PERF-006, MODEL-007] the run that only measures performance never starts the intent call; the intent stage beside it owns that', async () => {
+    const fast: PerformanceProvider = { name: 'scripted-lighthouse', measure: async (input) => measurement(input.url, input.formFactor, 1200) };
+    const engine = await setup([], fast, async () => {});
+    const model = new ScriptedModel('scripted-intent', [new Error('the intent model must not be called')]);
+    engine.deps.models = { ...engine.deps.models, reasoning: model };
+    const snapshot = { number: pr.number, headSha: pr.headSha, baseSha: pr.baseSha, baseRef: pr.baseRef, author: pr.author, isFork: false, isDraft: false, labels: [], seq: 1 };
+    const created = engine.coordinator.requestReview({ pr: snapshot, actor: 'local:test', permission: 'admin', trigger: 'cli' });
+    if (!created.ok) throw new Error(created.reason);
+    expect(engine.coordinator.approve({ prNumber: pr.number, sha: pr.headSha, actor: 'local:test', permission: 'admin', channel: 'cli' }).ok).toBe(true);
+    expect(engine.coordinator.startExecution(created.reviewId).ok).toBe(true);
+    const review = engine.coordinator.getReview(created.reviewId)!;
+    const input = { reviewId: review.id, traceId: review.traceId, target: review.target, pr, config: perfConfig(), isFork: false, files: {}, deployments };
+    await runReview(engine.deps, input, { performance: true });
+    expect(model.requests).toEqual([]);
     await engine.close();
   });
 

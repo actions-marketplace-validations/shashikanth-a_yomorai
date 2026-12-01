@@ -13,6 +13,7 @@ The Cloudflare deployment of Yomorai: one Worker that receives GitHub webhooks, 
 | `src/webhook.ts` | Webhook intake. The signature is verified before the body is parsed. |
 | `src/host.ts`, `src/session.ts` | The API's host on Cloudflare, and dashboard sign-in through GitHub. |
 | `src/perf-container.ts` | `PerfRunner`, the Durable Object that runs the Lighthouse container. |
+| `src/selftest.ts`, `src/selftest-review.ts`, `src/selftest-models.ts` | The operator self-test behind `SELFTEST_TOKEN`: `GET /healthz/deep`, `POST /healthz/review` and `GET /healthz/review/<id>` (a full review of two given origins without GitHub), and `POST /healthz/models` (live model parameter check). See [self-hosting](../../docs/self-hosting.md#operator-self-test). |
 
 ## Bindings
 
@@ -66,6 +67,7 @@ Set each with `wrangler secret put <NAME>`. None belongs in `wrangler.jsonc` or 
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Optional | Export one trace per review to Langfuse (with `LANGFUSE_BASE_URL`). |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Optional | `name=value` pairs, comma-separated, sent with OTLP exports (for example an authorization header). |
 | `PERF_RUNNER_TOKEN` | For performance analysis | At least 16 characters. The bearer token the performance runner requires; the Worker passes it to the container as `RUNNER_TOKEN`. Without it performance is reported as not measured. |
+| `SELFTEST_TOKEN` | Optional | Enables the operator self-test routes (`/healthz/deep`, `/healthz/review`, `/healthz/models`). Unset: they answer 404. |
 
 With no trace destination set, no trace data leaves the deployment.
 

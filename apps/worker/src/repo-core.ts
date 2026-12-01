@@ -42,9 +42,17 @@ export interface RepoCoreDeps {
   ids: IdGenerator;
   logger: Logger;
   /** Start the durable workflow that runs this review. Called once, when the review becomes `running`. */
-  startWorkflow(review: Review, setup: RepoSetup): Promise<void>;
+  startWorkflow(review: Review, setup: RepoSetup, options: StartOptions): Promise<void>;
   /** Push an event to connected dashboards. Carries review and stage data only. */
   broadcast(event: ReviewEvent): void;
+}
+
+/**
+ * How a review's workflow starts. `selftest`: an operator self-test review (selftest-review.ts), whose
+ * prepared input is already stored under `inputKey`; it reads nothing from GitHub and publishes nowhere.
+ */
+export interface StartOptions {
+  selftest?: { inputKey: string };
 }
 
 const META = 'meta';
@@ -259,12 +267,12 @@ export class RepoCore implements CoordinatorFacade, EngineCoordinator {
    * only then start its workflow. A review that cannot get a workflow fails
    * rather than staying `running` with nothing behind it.
    */
-  async startExecution(reviewId: string): Promise<OpResult> {
+  async startExecution(reviewId: string, options: StartOptions = {}): Promise<OpResult> {
     if (!this.coordinator || !this.setup) return { ok: false, reason: NOT_CONFIGURED };
     const started = this.coordinator.startExecution(reviewId);
     if (!started.ok) return this.done(started);
     try {
-      await this.d.startWorkflow(this.coordinator.getReview(reviewId)!, this.setup);
+      await this.d.startWorkflow(this.coordinator.getReview(reviewId)!, this.setup, options);
     } catch (error) {
       this.d.logger.error('workflow_start_failed', { reviewId, error: error instanceof Error ? error.message : String(error) });
       this.coordinator.fail(reviewId, { code: 'provider_unavailable', message: 'The review workflow could not be started.', stage: null });

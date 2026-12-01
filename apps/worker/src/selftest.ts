@@ -15,8 +15,15 @@ import { evidenceOf, storeOf } from './platform.ts';
  * Protected by the SELFTEST_TOKEN secret; answers 404 when that secret is not
  * set, so a deployment that does not opt in exposes nothing. It writes one
  * small evidence object and opens one browser on this deployment's own
- * /healthz page; it reads no customer data.
+ * /healthz/page (or on `?url=<https origin>`); it reads no customer data.
  */
+
+/** The page the browser check opens: static, the same for every deployment, whatever its configuration. */
+export function selfTestPage(): Response {
+  return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Yomorai self-test</title></head><body><main><h1>Yomorai self-test</h1><p>This page exists so that the deep health check has something to open.</p></main></body></html>', {
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+  });
+}
 
 interface Check {
   name: string;
@@ -34,11 +41,18 @@ async function timed(name: string, fn: () => Promise<string>): Promise<Check> {
   }
 }
 
-export async function handleSelfTest(request: Request, env: Env & { SELFTEST_TOKEN?: string }): Promise<Response> {
+/** Null when the request carries the self-test token; otherwise the answer (404 when no token is set). */
+export function selfTestRefusal(request: Request, env: Pick<Env, 'SELFTEST_TOKEN'>): Response | null {
   const expected = env.SELFTEST_TOKEN;
   if (!expected) return new Response('Not found', { status: 404 });
   const given = (request.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
   if (!timingSafeEqual(utf8(given), utf8(expected))) return Response.json({ code: 'not_authorized', message: 'A valid self-test token is required.', retryable: false }, { status: 401 });
+  return null;
+}
+
+export async function handleSelfTest(request: Request, env: Env): Promise<Response> {
+  const refused = selfTestRefusal(request, env);
+  if (refused) return refused;
 
   const checks: Check[] = [];
 
@@ -67,7 +81,11 @@ export async function handleSelfTest(request: Request, env: Env & { SELFTEST_TOK
   checks.push(
     await timed('remote browser (Browser Run)', async () => {
       const browser = browserRunProvider(env.BROWSER as never, { launch: launch as never, axeSource });
-      const origin = new URL(request.url).origin;
+      const requested = new URL(request.url).searchParams.get('url');
+      const target = requested ? new URL(requested) : null;
+      if (target && target.protocol !== 'https:') throw new Error('url must be an https origin');
+      const origin = target ? target.origin : new URL(request.url).origin;
+      const path = target ? '/' : '/healthz/page';
       const analysis = RepoConfig.parse({
         version: 1,
         environments: {
@@ -76,8 +94,8 @@ export async function handleSelfTest(request: Request, env: Env & { SELFTEST_TOK
         },
       }).analysis;
       const scenario: Scenario = {
-        id: 'selftest', name: 'self-test', route: '/healthz', viewport: 'desktop-1440', authProfile: null, sources: ['configured'], impact: 'configured',
-        priority: 0, requires: [], steps: [{ action: 'navigate', path: '/healthz' }], removedInProduction: [], productionStopBefore: null, status: 'planned', notes: [],
+        id: 'selftest', name: 'self-test', route: path, viewport: 'desktop-1440', authProfile: null, sources: ['configured'], impact: 'configured',
+        priority: 0, requires: [], steps: [{ action: 'navigate', path }], removedInProduction: [], productionStopBefore: null, status: 'planned', notes: [],
       };
       try {
         // Production mode: the request guard must prove itself before the page is opened.
@@ -87,7 +105,7 @@ export async function handleSelfTest(request: Request, env: Env & { SELFTEST_TOK
         });
         const cp = r.checkpoints.at(-1);
         if (!r.steps.completed) throw new Error('navigation did not complete: ' + JSON.stringify(r.steps.steps[0]));
-        return r.browserProvider + ' ' + r.browserVersion + '; screenshot ' + (cp?.screenshot?.byteLength ?? 0) + ' bytes; DOM ' + (cp?.dom?.nodes.length ?? 0) + ' nodes; accessibility tree ' + (cp?.axTree?.nodes.length ?? 0) + ' nodes; axe ' + (cp?.axe ? 'ran' : 'did not run') + '; missing: ' + (cp?.missing.map((m) => m.kind + ' (' + m.reason + ')').join(', ') || 'none');
+        return origin + path + ': ' + r.browserProvider + ' ' + r.browserVersion + '; screenshot ' + (cp?.screenshot?.byteLength ?? 0) + ' bytes; DOM ' + (cp?.dom?.nodes.length ?? 0) + ' nodes; accessibility tree ' + (cp?.axTree?.nodes.length ?? 0) + ' nodes; axe ' + (cp?.axe ? 'ran' : 'did not run') + '; missing: ' + (cp?.missing.map((m) => m.kind + ' (' + m.reason + ')').join(', ') || 'none');
       } finally {
         await browser.close();
       }
