@@ -8,7 +8,7 @@
     "apps/perf-runner/src/**/*.ts",
     "verification/**/*.ts",
     "scripts/**/*.ts",
-    "vitest.config.ts"
+    "verification/mutations/vitest.stryker.config.ts"
   ],
   "exclude": [
     "packages/adapters-cloudflare/**",

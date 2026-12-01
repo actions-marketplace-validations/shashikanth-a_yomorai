@@ -69,14 +69,18 @@ function modelMethod(req: RegistryEntry, tlc: TlcResult[] | null): MethodStatus 
   const plan = MODEL[req.id]!;
   const method: Method = 'model';
   if (tlc === null) return { method, satisfied: false, failing: false, evidence: [], reason: 'no TLC results available' };
-  const main = tlc.find((r) => r.model === plan.model && r.expected === 'pass');
+  // Every configuration expected to pass (MC.cfg, and MC_<name>.cfg for properties checked on another instance
+  // of the model, such as liveness on a smaller one) must pass; together they must check every listed property.
+  const mains = tlc.filter((r) => r.model === plan.model && r.expected === 'pass');
   // A model may have several planted-bug configurations (MC_bug.cfg, MC_bug_<name>.cfg); every one must fail.
   const bugs = tlc.filter((r) => r.model === plan.model && r.expected === 'violated');
-  const evidence = [main, ...bugs].filter(Boolean).map((r) => `${r!.model}/${r!.config}: ${r!.result} (${r!.states ?? '?'} states)`);
-  if (!main) return { method, satisfied: false, failing: false, evidence, reason: `model ${plan.model} was not checked` };
-  if (main.result !== 'pass') return { method, satisfied: false, failing: true, evidence, reason: `TLC: ${main.detail || main.result}` };
-  const missing = plan.checks.filter((c) => !main.checks.includes(c));
-  if (missing.length) return { method, satisfied: false, failing: false, evidence, reason: `not checked by MC.cfg: ${missing.join(', ')}` };
+  const evidence = [...mains, ...bugs].map((r) => `${r.model}/${r.config}: ${r.result} (${r.states ?? '?'} states)`);
+  if (!mains.length) return { method, satisfied: false, failing: false, evidence, reason: `model ${plan.model} was not checked` };
+  const failed = mains.find((r) => r.result !== 'pass');
+  if (failed) return { method, satisfied: false, failing: true, evidence, reason: `TLC ${failed.config}: ${failed.detail || failed.result}` };
+  const checked = new Set(mains.flatMap((r) => r.checks));
+  const missing = plan.checks.filter((c) => !checked.has(c));
+  if (missing.length) return { method, satisfied: false, failing: false, evidence, reason: `not checked by any passing configuration: ${missing.join(', ')}` };
   // The planted-bug configuration must fail, or the invariants prove nothing.
   const silent = bugs.filter((r) => r.result !== 'violated');
   if (!bugs.length || silent.length) {

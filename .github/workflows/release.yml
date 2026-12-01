@@ -63,8 +63,8 @@ jobs:
           key: sample-variants-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'apps/sample-app/**', '!apps/sample-app/node_modules/**', '!apps/sample-app/test-results/**', 'fixtures/variants/**') }}
       - name: Browser end-to-end (shard ${{ matrix.shard }} of 3)
         run: >-
-          pnpm exec vitest run --project e2e --shard=${{ matrix.shard }}/3
-          --outputFile.junit=verification/reports/junit-e2e-shard-${{ matrix.shard }}-of-3.xml
+          pnpm test e2e --shard=${{ matrix.shard }}/3
+          --junit verification/reports/junit-e2e-shard-${{ matrix.shard }}-of-3.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -129,11 +129,7 @@ jobs:
       - name: Unit, acceptance, contract, property, integration, security
         id: tests
         if: always()
-        run: >-
-          pnpm exec vitest run
-          --project unit --project acceptance --project contract
-          --project property --project integration --project security
-          --outputFile.junit=verification/reports/junit-tests.xml
+        run: pnpm test --junit verification/reports/junit-tests.xml
       - name: Browser end-to-end (three shards)
         id: e2e
         if: always()

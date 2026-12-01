@@ -447,7 +447,7 @@ describe('MCP server process', () => {
     closers.push(() => d.close());
     const token = await d.token('maint-mia', ['read', 'review']);
     const transport = new StdioClientTransport({
-      command: process.execPath,
+      command: 'node', // as users run it, whatever runs the tests
       args: [join(root, 'apps/mcp/src/bin.ts')],
       cwd: tmp,
       env: { PATH: process.env.PATH ?? '', HOME: join(tmp, 'home'), YOMORAI_URL: d.url, YOMORAI_TOKEN: token },
@@ -481,7 +481,7 @@ describe('MCP server process', () => {
     );
     // No deployment configured: the local backend, in its own data directory. HOME stays the user's: that is where the browser is installed.
     const transport = new StdioClientTransport({
-      command: process.execPath,
+      command: 'node', // as users run it, whatever runs the tests
       args: [join(root, 'apps/mcp/src/bin.ts')],
       cwd: tmp,
       env: {

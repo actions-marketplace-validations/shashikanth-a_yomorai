@@ -6,9 +6,10 @@ TLA+ models of Yomorai's five critical protocols, checked with TLC. Run everythi
 ./run-tlc.sh
 ```
 
-The script downloads `tla2tools.jar` v1.8.0 (checksum-pinned) and needs Java 11 or newer. For each model it runs two configurations:
+The script downloads `tla2tools.jar` v1.8.0 (checksum-pinned) and needs Java 11 or newer. For each model it runs these configurations:
 
 - `MC.cfg` — the protocol as specified. Must pass.
+- `MC_<name>.cfg` (optional, not `MC_bug…`) — further properties checked on another instance of the model. Must pass. `isolation/MC_live.cfg` checks the liveness property on two contexts: checking it on `MC.cfg`'s four took eight minutes, the invariants alone take seconds.
 - `MC_bug.cfg` — the same model with `Bug = TRUE`, which removes the protocol's safeguard. Must produce a counterexample. This shows the invariants can actually fail.
 - `MC_bug_<name>.cfg` (optional, any number) — the same model with one further safeguard removed, each reproducing one specific defect. Every one must produce a counterexample.
 

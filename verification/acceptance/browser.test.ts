@@ -415,7 +415,10 @@ describe('evidence', () => {
     const r = await provider.execute(request('preview', scenario('home', '/')));
     const persist = (p: ExecutionProvenance, result: ExecutionResult = r) => {
       const s = memoryStores();
-      return { s, done: persistExecution({ result, provenance: p, ...s, ids: new SequentialIds(), redactor: createRedactor(), expiresAt: () => null }) };
+      const done = persistExecution({ result, provenance: p, ...s, ids: new SequentialIds(), redactor: createRedactor(), expiresAt: () => null });
+      // Observed now, asserted below: a rejection is never left unhandled while the other cases are set up.
+      done.catch(() => {});
+      return { s, done };
     };
     const ok = persist(provenance());
     await ok.done;

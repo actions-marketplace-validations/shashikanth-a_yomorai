@@ -122,7 +122,27 @@ describe('requirement status', () => {
     expect(requirementStatus(req, { ...none, tlc: tlcOk }).status).toBe('verified');
   });
 
-  it('reads Vitest JUnit output', () => {
+  it('[VERIFY-003] counts a property checked by another passing configuration of the model, and fails when that one fails', () => {
+    // BROWSER-009 lists RunningEventuallyEnds, which isolation checks in MC_live.cfg, not MC.cfg.
+    const req = { ...entry({ methods: ['model'] }), id: 'BROWSER-009' };
+    const iso = (config: string, expected: 'pass' | 'violated', result: 'pass' | 'violated' | 'error', checks: string[]): TlcResult => ({
+      model: 'isolation',
+      config,
+      expected,
+      result,
+      checks,
+      states: 10,
+      detail: '',
+    });
+    const invariants = iso('MC.cfg', 'pass', 'pass', ['ContextSingleOwner', 'ContextDestroyedOnEnd']);
+    const bug = iso('MC_bug.cfg', 'violated', 'violated', ['ContextSingleOwner']);
+    const live = iso('MC_live.cfg', 'pass', 'pass', ['RunningEventuallyEnds']);
+    expect(requirementStatus(req, { ...none, tlc: [invariants, bug, live] }).status).toBe('verified');
+    expect(requirementStatus(req, { ...none, tlc: [invariants, bug] }).status).not.toBe('verified');
+    expect(requirementStatus(req, { ...none, tlc: [invariants, bug, { ...live, result: 'violated' }] }).status).toBe('failing');
+  });
+
+  it('reads JUnit output', () => {
     const xml = `<testsuites><testsuite name="a"><testcase classname="packages/core/src/x.test.ts" name="[LIFE-007] ok &amp; fine" time="0.1"/>
       <testcase classname="packages/core/src/x.test.ts" name="bad"><failure message="x"/></testcase>
       <testcase classname="packages/core/src/x.test.ts" name="skip"><skipped/></testcase></testsuite></testsuites>`;

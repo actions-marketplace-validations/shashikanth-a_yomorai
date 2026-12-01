@@ -37,8 +37,56 @@ jobs:
       - run: pnpm audit --prod --audit-level high
         continue-on-error: true
 
+  # Pull requests run only what their changes can reach (scripts/affected.ts): the test files whose
+  # imports reach a changed file, and the stages whose paths changed. Anything no test reaches, and any
+  # toolchain change, selects everything. Pushes to main run everything.
+  plan:
+    name: What this change can reach
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      all: ${{ steps.plan.outputs.all }}
+      stages: ${{ steps.plan.outputs.stages }}
+      tests: ${{ steps.plan.outputs.tests }}
+      e2e: ${{ steps.plan.outputs.e2e }}
+      playwright: ${{ steps.plan.outputs.playwright }}
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            pnpm exec tsx scripts/affected.ts "origin/$BASE" > affected.json
+          else
+            echo '{"all":true,"reason":"push","tests":["*"],"stages":["playwright-web","playwright-landing","playwright-sample","tlc","mutations"]}' > affected.json
+          fi
+          cat affected.json
+          node -e '
+            const a = require("./affected.json");
+            const all = a.tests.includes("*");
+            const e2e = all ? 1 : a.tests.filter((t) => t.startsWith("verification/e2e/")).length;
+            const suites = [["web", "playwright-web"], ["landing", "playwright-landing"], ["sample-app", "playwright-sample"]];
+            const out = {
+              all: a.all,
+              stages: JSON.stringify(a.stages),
+              tests: all ? 1 : a.tests.length - e2e,
+              e2e,
+              playwright: JSON.stringify(suites.filter(([, stage]) => a.stages.includes(stage)).map(([suite, stage]) => ({ suite, stage }))),
+            };
+            for (const [k, v] of Object.entries(out)) require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`);
+          '
+
   tests:
     name: Unit, acceptance, contract, property, integration, security
+    needs: plan
+    if: needs.plan.outputs.tests != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -74,21 +122,21 @@ jobs:
           path: ~/.cache/yomorai-variants
           key: sample-variants-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'apps/sample-app/**', '!apps/sample-app/node_modules/**', '!apps/sample-app/test-results/**', 'fixtures/variants/**') }}
       - name: Run every test project except e2e
-        run: >-
-          pnpm exec vitest run
-          --project unit --project acceptance --project contract
-          --project property --project integration --project security
-          --outputFile.junit=verification/reports/junit-tests.xml
+        env:
+          AFFECTED: ${{ github.event_name == 'pull_request' && format('--affected origin/{0}', github.base_ref) || '' }}
+        run: pnpm test $AFFECTED --junit verification/reports/junit-tests.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: reports-tests, path: verification/reports/junit-tests.xml, if-no-files-found: warn }
 
   # The engine end-to-end tests run in three parallel jobs (VERIFY-014), and
-  # within a job their files run in parallel workers (vitest.config.ts). Each
+  # within a job their files run in parallel workers (scripts/test.ts). Each
   # shard writes its own JUnit file; the report and the release gate read all
   # three, and the release gate refuses an incomplete or overlapping set.
   e2e:
     name: Browser end-to-end (shard ${{ matrix.shard }}/3)
+    needs: plan
+    if: needs.plan.outputs.e2e != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -97,6 +145,7 @@ jobs:
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with: { node-version-file: .nvmrc, cache: pnpm }
@@ -123,9 +172,12 @@ jobs:
           path: ~/.cache/yomorai-variants
           key: sample-variants-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'apps/sample-app/**', '!apps/sample-app/node_modules/**', '!apps/sample-app/test-results/**', 'fixtures/variants/**') }}
       - name: Engine end-to-end tests (shard ${{ matrix.shard }} of 3)
+        # Files are split by their recorded durations (verification/test-timings.json), not by count.
+        env:
+          AFFECTED: ${{ github.event_name == 'pull_request' && format('--affected origin/{0}', github.base_ref) || '' }}
         run: >-
-          pnpm exec vitest run --project e2e --shard=${{ matrix.shard }}/3
-          --outputFile.junit=verification/reports/junit-e2e-shard-${{ matrix.shard }}-of-3.xml
+          pnpm test e2e $AFFECTED --shard=${{ matrix.shard }}/3
+          --junit verification/reports/junit-e2e-shard-${{ matrix.shard }}-of-3.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -138,12 +190,15 @@ jobs:
   # runs its timing measurements after the rest, alone.
   playwright:
     name: Playwright (${{ matrix.suite }})
+    needs: plan
+    if: needs.plan.outputs.playwright != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      # Only the suites the change can reach (plan); every suite on a push to main.
       matrix:
-        suite: [web, landing, sample-app]
+        include: ${{ fromJSON(needs.plan.outputs.playwright) }}
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -189,6 +244,8 @@ jobs:
 
   tlc:
     name: Model checking (TLC) — release gate
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.stages), 'tlc')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -203,6 +260,8 @@ jobs:
 
   mutation:
     name: Mutation testing
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.stages), 'mutations')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:

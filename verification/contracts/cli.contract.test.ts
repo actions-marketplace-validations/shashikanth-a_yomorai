@@ -29,7 +29,8 @@ const closers: (() => Promise<unknown>)[] = [];
 /** Runs the published `yomorai` entry point in its own process. */
 function cliProcess(args: string[], env: Record<string, string> = {}): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [join(root, 'apps/cli/src/bin.ts'), ...args], { cwd: tmp, env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? tmp, ...env } });
+    // Node, as users run it: the entry point loads the sources through tsx (the test runner may be Bun).
+    const child = spawn('node', [join(root, 'apps/cli/src/bin.ts'), ...args], { cwd: tmp, env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? tmp, ...env } });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (c: Buffer) => (stdout += c.toString('utf8')));

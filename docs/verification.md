@@ -82,8 +82,8 @@ does not:** that every defect would.
 | `e2e` | `verification/e2e/` | Real Chromium against the sample application: browser, CLI, MCP, authentication, performance, and a golden evaluation of every fixture variant |
 
 ```sh
-pnpm test                               # every project
-pnpm exec vitest run --project e2e      # browser end-to-end only (needs Chromium)
+pnpm test                               # every suite but e2e (bun test, scripts/test.ts)
+pnpm test e2e                           # browser end-to-end only (needs Chromium)
 ```
 
 None of these run inside the Cloudflare Workers runtime or call a live model
@@ -104,8 +104,10 @@ computes it from CI output — JUnit XML, `tlc.json`, `mutations.json`:
 
 - a test method is satisfied when at least one test of that kind tagged with
   the id passed and none failed or was skipped;
-- the `model` method needs the model's `MC.cfg` to pass with the listed
-  invariants **and** its `MC_bug.cfg` to produce a counterexample;
+- the `model` method needs every passing configuration of the model (`MC.cfg`,
+  and `MC_<name>.cfg` where some properties are checked on another instance)
+  to pass, together checking the listed properties, **and** every planted-bug
+  configuration to produce a counterexample;
 - the `mutation` method needs the named mutation killed;
 - **verified** = every needed method satisfied; **partially_verified** = some;
   **unverified** = none; **failing** = any failed.
@@ -139,7 +141,7 @@ The stages (typecheck, lint, boundaries, traceability, the non-e2e test
 projects, the e2e project, the three Playwright suites, TLC and the named
 mutations) are independent and run at the same time within a budget of
 *slots*, about one busy core each. A stage sizes its own parallelism to the
-slots it is given (vitest and Playwright workers, TLC processes, concurrent
+slots it is given (bun test and Playwright workers, TLC processes, concurrent
 mutants), so stages do not starve each other; the longest start first. The
 landing page's timing measurements (frame rate, scroll, Lighthouse) run last,
 when nothing else is running. Each stage writes its whole output to
@@ -150,7 +152,7 @@ reads only this run's evidence. The run ends with the release report
 (`verification.{md,json}`), the release gate, and a table of stage timings. It
 exits non-zero when any stage or the gate fails.
 
-**Browsers never outlive a run.** A run (`pnpm verify`, a vitest run, a
+**Browsers never outlive a run.** A run (`pnpm verify`, a `pnpm test` run, a
 Playwright suite, the mutation runner) gets a temporary directory of its own as
 `TMPDIR`; every Chromium it starts keeps its profile there, so it carries that
 directory on its command line (`verification/browser-scope.ts`). When the run
@@ -163,7 +165,7 @@ starting when its run is stopped is stopped as soon as it is up.
 ### What runs in parallel, and why it is safe
 
 - **Sample-application variants** are built once, before any test starts
-  (`verification/e2e/global-setup.ts`), into a cache addressed by the content
+  (`scripts/test.ts`), into a cache addressed by the content
   of every build input (`verification/e2e/variant-cache.ts`). Built files are
   read-only; tests only serve them, on port 0. A test run that finds a variant
   missing fails rather than building it.
@@ -192,9 +194,16 @@ with 2 workers, 194 s with 4, 185 s with 6 and 193 s with 8, where 6 and 8
 also starved timed assertions; four workers is the default, and five
 consecutive runs at four passed in 135–179 s. Dashboard suite 110 s on one
 worker, 70–75 s on three. Landing suite 77 s, 59–71 s (its 16 untimed tests
-take 11 s on four workers; the timing tests take about 48 s alone). TLC 493 s
-one run at a time, 338 s with three or five processes, bounded by isolation's
-`MC.cfg`; fixing two threads per process instead took 606 s. Named mutations
+take 11 s on four workers; the timing tests take about 48 s alone). TLC took
+493 s one run at a time and 338 s with three processes, almost all of it
+isolation's `MC.cfg` (502 s alone): checking the liveness property
+`RunningEventuallyEnds` on the full-size model (868,608 states, four contexts)
+made TLC build and then search a behaviour graph of every state. The
+invariants are now checked at that size in `MC.cfg` (9 s) and the liveness
+property in `MC_live.cfg` on the instance the design specified (two contexts
+for eight executions, 18,688 states, 4 s), which still catches a missing
+fairness condition. The whole TLC stage takes about 55 s. `-lncheck final`
+saved a quarter of isolation's time and nothing on the other models. Named mutations
 213 s one at a time, 98 s at three, 65 s at five with the shared variant
 cache; every run gave the same results in the same order.
 
@@ -210,3 +219,14 @@ starved timed tests and hooks, and a run took 14m43s and failed.
 traceability, OpenSpec validation, every test project, the browser end-to-end
 tests, TLC, the named mutations (and Stryker on `main`), a build, and finally
 the verification report from the collected artifacts.
+
+On a pull request it runs only what the change can reach
+(`scripts/affected.ts`, also `pnpm test --affected <base>` locally): the test
+files whose imports, transitively, or named entry points reach a changed file,
+and the Playwright suites, TLC and the mutations only when their paths changed.
+Documentation alone runs no tests. A changed file that no test reaches, and any
+change to the toolchain (package manifests, the lockfile, TypeScript or test
+configuration, the workflows), runs everything. Pushes to `main` and releases
+always run everything, and only they produce release evidence. The e2e shards
+are cut by recorded file durations (`verification/test-timings.json`,
+refreshed by `pnpm test:timings`).

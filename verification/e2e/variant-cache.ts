@@ -63,7 +63,9 @@ const inputHashes = new Map<string, string>();
 export function variantInputHash(name: string): string {
   let h = inputHashes.get(name);
   if (!h) {
-    const hash = createHash('sha256').update(`node ${process.version}\0variant ${name}\0`);
+    // Not the runtime's version: tests read the cache under Bun while the builds run under Node, and the
+    // build tools' versions are already pinned by the lockfile below.
+    const hash = createHash('sha256').update(`variant ${name}\0`);
     hashTree(hash, sampleAppDir, 'app');
     if (name !== 'baseline') hashTree(hash, join(variantsDir, name, 'overlay'), 'overlay');
     const lock = join(repoRoot, 'pnpm-lock.yaml');

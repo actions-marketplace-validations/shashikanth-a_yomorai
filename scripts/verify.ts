@@ -53,9 +53,8 @@ export interface Stage {
   typical: number;
 }
 
-const vitest = bin('vitest');
 const tsx = bin('tsx');
-const NON_E2E = ['unit', 'acceptance', 'contract', 'property', 'integration', 'security'].flatMap((p) => ['--project', p]);
+const NON_E2E = ['unit', 'acceptance', 'contract', 'property', 'integration', 'security'];
 
 export function stages(slots: number): Stage[] {
   const share = (n: number) => Math.max(1, Math.min(slots, n));
@@ -71,7 +70,7 @@ export function stages(slots: number): Stage[] {
     },
     {
       name: 'typecheck',
-      what: 'tsc over the repository, then every package (turbo)',
+      what: 'tsgo over the repository, then every package (turbo)',
       slots: share(2),
       run: [
         [bin('tsc'), '--noEmit', '-p', 'tsconfig.json'],
@@ -93,26 +92,30 @@ export function stages(slots: number): Stage[] {
     },
     {
       name: 'tests',
-      what: 'vitest: unit, acceptance, contract, property, integration, security',
+      what: 'bun test: unit, acceptance, contract, property, integration, security',
       slots: share(4),
-      after: ['variants'],
-      run: [[vitest, 'run', ...NON_E2E, '--maxWorkers=' + share(4), '--reporter=default', '--reporter=junit', '--outputFile.junit=verification/reports/junit-tests.xml']],
-      typical: 250,
+      after: ['variants', 'e2e'],
+      run: [[tsx, 'scripts/test.ts', ...NON_E2E, '--workers', String(share(4)), '--junit', 'verification/reports/junit-tests.xml']],
+      typical: 100,
     },
     {
       name: 'e2e',
-      what: 'vitest: browser end-to-end tests against the sample application',
-      slots: share(4),
+      what: 'bun test: browser end-to-end tests against the sample application',
+      // Runs first and alone (but for the static checks): four files at once, the golden file four reviews at
+      // once, each with several browsers. Beside any other browser stage, even the light suites, screenshots
+      // timed out (8 s) and the review gate rightly turned an intended change without its evidence into
+      // "inconclusive"; alone it passes. It costs nothing overall: TLC, which follows, decides when a run ends.
+      slots: share(8),
       after: ['variants'],
-      env: (n) => ({ YOMORAI_E2E_WORKERS: String(n) }),
-      run: [[vitest, 'run', '--project', 'e2e', '--reporter=default', '--reporter=junit', '--outputFile.junit=verification/reports/junit-e2e.xml']],
+      run: [[tsx, 'scripts/test.ts', 'e2e', '--workers', String(share(4)), '--junit', 'verification/reports/junit-e2e.xml']],
       typical: 200,
     },
     {
       name: 'playwright-web',
       what: 'Playwright: the dashboard against real backends',
       slots: share(3),
-      after: ['variants'],
+      // Its backends run real reviews with browsers; beside the e2e stage both starve each other's screenshots.
+      after: ['variants', 'e2e'],
       env: (n) => ({ YOMORAI_WEB_WORKERS: String(n) }),
       run: [[tsx, 'scripts/playwright.ts', 'web']],
       typical: 90,
@@ -121,6 +124,7 @@ export function stages(slots: number): Stage[] {
       name: 'playwright-landing',
       what: 'Playwright: the landing page (everything but timing)',
       slots: share(2),
+      after: ['e2e'],
       env: (n) => ({ YOMORAI_LANDING_WORKERS: String(n) }),
       run: [[tsx, 'scripts/playwright.ts', 'landing', '--phase', 'site']],
       typical: 30,
@@ -129,6 +133,7 @@ export function stages(slots: number): Stage[] {
       name: 'playwright-sample',
       what: 'Playwright: the sample application',
       slots: share(2),
+      after: ['e2e'],
       run: [[tsx, 'scripts/playwright.ts', 'sample-app']],
       typical: 15,
     },
@@ -137,18 +142,18 @@ export function stages(slots: number): Stage[] {
       what: 'TLC: every model and planted bug',
       // TLC runs after the browser-heavy test stages and holds the cores it really uses. Beside them, even at the
       // lowest priority, its threads starved the timed tests and hooks (a whole run took 14m43s, TLC alone 13m53s).
-      // The largest model decides how long it takes (formal/run-tlc.sh): its liveness check is single-threaded.
+      // About a minute: execution's MC.cfg (about 30 s) is the longest configuration (docs/verification.md).
       slots: share(6),
       after: ['tests', 'e2e'],
       env: (n) => ({ TLC_JOBS: '3', TLC_WORKERS: String(n) }),
       run: [['bash', 'formal/run-tlc.sh']],
-      typical: 360,
+      typical: 60,
     },
     {
       name: 'mutations',
       what: 'the named critical mutations, each in its own copy',
       slots: share(3),
-      after: ['variants'],
+      after: ['variants', 'e2e'],
       run: [[tsx, 'verification/mutations/run.ts', '--concurrency', String(share(3))]],
       typical: 110,
     },

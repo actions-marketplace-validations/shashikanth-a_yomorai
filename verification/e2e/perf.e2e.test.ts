@@ -8,6 +8,7 @@ import { CDP_PROVIDER_ENABLED, cdpPerformanceProvider, conformance } from '../..
 import { remotePerformanceProvider } from '../../apps/perf-runner/src/client.ts';
 import { lighthousePerformanceProvider, lighthouseVersion, settingsKey } from '../../apps/perf-runner/src/lighthouse.ts';
 import { createRunnerServer } from '../../apps/perf-runner/src/server.ts';
+import { nodeLighthouse, type NodeLighthouse } from './node-lighthouse.ts';
 import { serveVariant, type SampleServer } from './sample.ts';
 
 const TOKEN = 'runner-token-for-tests-0123456789';
@@ -18,13 +19,18 @@ let provider: PerformanceProvider;
 let baseline: SampleServer;
 let regressed: SampleServer;
 let service: Server;
+let inNode: NodeLighthouse | undefined;
 let serviceUrl: string;
 /** Counts measurements that reached the provider behind the HTTP service. */
 let measured = 0;
 
 beforeAll(async () => {
-  provider = lighthousePerformanceProvider();
   [baseline, regressed] = await Promise.all([serveVariant('baseline', 'a'.repeat(40)), serveVariant('perf-regression', 'b'.repeat(40))]);
+  // Under Bun, Lighthouse runs in Node as in production (node-lighthouse.ts).
+  if (process.versions.bun) {
+    inNode = await nodeLighthouse([baseline.url, regressed.url, 'http://127.0.0.1:9']); // :9 is the test's unreachable URL
+    provider = inNode.provider;
+  } else provider = lighthousePerformanceProvider();
   const counting: PerformanceProvider = { name: provider.name, measure: (input) => (measured++, provider.measure(input)) };
   service = createRunnerServer({ token: TOKEN, allowedOrigins: [baseline.url], provider: counting });
   await new Promise<void>((resolve) => service.listen(0, '127.0.0.1', resolve));
@@ -33,7 +39,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await new Promise((resolve) => (service ? service.close(resolve) : resolve(null)));
-  await Promise.all([baseline?.close(), regressed?.close()]);
+  await Promise.all([baseline?.close(), regressed?.close(), inNode?.close()]);
 });
 
 const post = (body: unknown, headers: Record<string, string> = {}) =>

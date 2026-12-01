@@ -138,10 +138,33 @@ interface TestRun {
   durationMs: number;
 }
 
-interface VitestJson {
-  numTotalTests?: number;
-  numFailedTests?: number;
-  testResults?: { name: string; status: string; message?: string; assertionResults?: { fullName: string; status: string }[] }[];
+/** One test case of a JUnit report written by `bun test`. */
+interface JunitCase {
+  file: string;
+  name: string;
+  failed: boolean;
+}
+
+function readJunit(text: string, cwd: string): { files: Set<string>; cases: JunitCase[] } {
+  // Read as the release report reads JUnit (verification/traceability/status.ts, not imported: this file is
+  // also run from copies that hold only it): entities decoded, paths relative to the copy in whatever form
+  // the runner wrote them.
+  const unescape = (v: string) =>
+    v
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&amp;/g, '&');
+  const attr = (head: string, name: string) => unescape(head.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1] ?? '');
+  const path = (file: string) => (file.startsWith(cwd + sep) ? file.slice(cwd.length + 1) : file).replace(/^\.\//, '').split(sep).join('/');
+  const files = new Set<string>();
+  for (const m of text.matchAll(/<testsuite\b([^>]*)>/g)) if (attr(m[1]!, 'file')) files.add(path(attr(m[1]!, 'file')));
+  const cases: JunitCase[] = [];
+  for (const m of text.matchAll(/<testcase\b([^>]*?)(\/>|>([\s\S]*?)<\/testcase>)/g)) {
+    cases.push({ file: path(attr(m[1]!, 'file')), name: attr(m[1]!, 'classname') + ' › ' + attr(m[1]!, 'name'), failed: /<(failure|error)\b/.test(m[3] ?? '') });
+  }
+  return { files, cases };
 }
 
 /** Process groups of the test runs in progress. */
@@ -154,17 +177,17 @@ function killGroup(pid: number): void {
   }
 }
 
-function runVitest(cwd: string, tests: string[], label: string): Promise<TestRun> {
+function runTests(cwd: string, tests: string[], label: string): Promise<TestRun> {
   const started = Date.now();
-  const out = join(cwd, `.mutation-result-${label}.json`);
+  const out = join(cwd, `.mutation-result-${label}.xml`);
   rmSync(out, { force: true });
   return new Promise((done) => {
     // CI is cleared so the child does not also write the repository's JUnit file from inside the copy.
-    const child = spawn(join(cwd, 'node_modules', '.bin', 'vitest'), ['run', ...tests, '--reporter=json', `--outputFile=${out}`], {
+    const child = spawn(join(cwd, 'node_modules', '.bin', 'tsx'), ['scripts/test.ts', '--workers', '1', '--junit', out, '--files', ...tests], {
       cwd,
       env: { ...process.env, CI: '', FORCE_COLOR: '0' },
       stdio: ['ignore', 'pipe', 'pipe'],
-      // Its own process group, so a timeout stops vitest, its workers and their browsers together.
+      // Its own process group, so a timeout stops the test run, its workers and their browsers together.
       detached: true,
     });
     running.add(child.pid!);
@@ -184,27 +207,24 @@ function runVitest(cwd: string, tests: string[], label: string): Promise<TestRun
       running.delete(child.pid!);
       const durationMs = Date.now() - started;
       const fail = (detail: string): TestRun => ({ completed: false, passed: false, failures: [], ranTests: 0, detail, durationMs });
-      if (spawnError) return done(fail(`could not start vitest: ${spawnError.message}`));
+      if (spawnError) return done(fail(`could not start the test run: ${spawnError.message}`));
       if (timedOut) return done(fail(`timed out after ${Math.round(timeoutMs / 60_000)} minutes`));
-      let report: VitestJson;
-      try {
-        report = JSON.parse(readFileSync(out, 'utf8')) as VitestJson;
-      } catch {
-        return done(fail(`vitest exited with ${code} and wrote no results: ${log.trim().split('\n').slice(-6).join(' | ')}`));
+      // scripts/test.ts writes one report per bun process (-rest and -e2e when e2e and other suites are mixed).
+      const reports = [out, out.replace(/\.xml$/, '-rest.xml'), out.replace(/\.xml$/, '-e2e.xml')].filter((f) => existsSync(f));
+      if (!reports.length) return done(fail(`the test run exited with ${code} and wrote no results: ${log.trim().split('\n').slice(-6).join(' | ')}`));
+      const files = new Set<string>();
+      const cases: JunitCase[] = [];
+      for (const r of reports) {
+        const parsed = readJunit(readFileSync(r, 'utf8'), cwd);
+        for (const f of parsed.files) files.add(f);
+        cases.push(...parsed.cases);
       }
-      const files = report.testResults ?? [];
-      const failures: string[] = [];
-      for (const f of files) {
-        const file = relative(cwd, f.name).split(sep).join('/');
-        const failed = (f.assertionResults ?? []).filter((a) => a.status === 'failed');
-        for (const a of failed) failures.push(`${file} › ${a.fullName}`);
-        if (f.status === 'failed' && failed.length === 0) failures.push(`${file} (did not load: ${(f.message ?? '').split('\n')[0]})`);
-      }
-      const ranTests = report.numTotalTests ?? 0;
-      const missing = tests.filter((t) => !files.some((f) => relative(cwd, f.name).split(sep).join('/') === t));
+      const failures = cases.filter((c) => c.failed).map((c) => `${c.file} › ${c.name}`);
+      const ranTests = cases.length;
+      const missing = tests.filter((t) => !files.has(t));
       if (missing.length) return done(fail(`no results for ${missing.join(', ')}`));
       if (ranTests === 0 && failures.length === 0) return done(fail('no tests ran'));
-      if (code !== 0 && failures.length === 0) return done(fail(`vitest exited with ${code} without a failed test: ${log.trim().split('\n').slice(-6).join(' | ')}`));
+      if (code !== 0 && failures.length === 0) return done(fail(`the test run exited with ${code} without a failed test: ${log.trim().split('\n').slice(-6).join(' | ')}`));
       done({ completed: true, passed: code === 0 && failures.length === 0, failures, ranTests, detail: '', durationMs });
     };
     child.on('error', (e) => finish(null, e));
@@ -311,7 +331,7 @@ async function main(): Promise<number> {
     say(`Baseline: ${files.length} test file(s) on the unmutated copy; ${selected.length} mutations; ${concurrency} at a time`);
     const baseline = new Map<string, TestRun>();
     const runBaseline = async (file: string): Promise<void> => {
-      const run = await runVitest(base, [file], `baseline-${slug(file)}`);
+      const run = await runTests(base, [file], `baseline-${slug(file)}`);
       baseline.set(file, run);
       say(`  ${run.passed ? 'pass ' : 'FAIL '} ${file} (${run.ranTests} tests, ${(run.durationMs / 1000).toFixed(1)}s)${run.passed ? '' : ` ${run.detail || run.failures.slice(0, 3).join('; ')}`}`);
     };
@@ -331,10 +351,10 @@ async function main(): Promise<number> {
       }
       const dir = join(work, m.name);
       try {
-        cpSync(base, dir, { recursive: true, verbatimSymlinks: true, filter: (src) => !/\.mutation-result-.*\.json$/.test(src) });
+        cpSync(base, dir, { recursive: true, verbatimSymlinks: true, filter: (src) => !/\.mutation-result-.*\.(json|xml)$/.test(src) });
         const target = join(dir, m.file);
         writeFileSync(target, applyMutation(readFileSync(target, 'utf8'), m));
-        const run = await runVitest(dir, m.tests, `mutant-${m.name}`);
+        const run = await runTests(dir, m.tests, `mutant-${m.name}`);
         if (!run.completed) return result('error', run.detail, [], run.durationMs);
         if (run.passed) return result('survived', `all ${run.ranTests} tests in ${m.tests.join(', ')} still pass`, [], run.durationMs);
         return result('killed', '', run.failures, run.durationMs);

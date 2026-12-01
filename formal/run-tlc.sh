@@ -62,7 +62,9 @@ jobs=""
 n=0
 for m in $MODELS; do
   dir=${m%%:*}; mod=${m##*:}
-  extra=$(cd "$dir" && ls MC_bug_*.cfg 2>/dev/null | sed 's/\.cfg$//' | sort)
+  # MC, then every other configuration: MC_<name>.cfg checks more properties of the model (expected to pass),
+  # MC_bug*.cfg plants a bug (expected to be caught).
+  extra=$(cd "$dir" && ls MC_*.cfg 2>/dev/null | sed 's/\.cfg$//' | grep -vx MC_bug | sort)
   for cfg in MC MC_bug $extra; do
     [ -f "$dir/$cfg.cfg" ] || continue
     n=$((n + 1))

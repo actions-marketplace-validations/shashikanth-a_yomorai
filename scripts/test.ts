@@ -1,0 +1,164 @@
+/**
+ * Runs the test suites with `bun test`.
+ *
+ *   pnpm test                         every suite but e2e
+ *   pnpm test unit contract           some suites
+ *   pnpm test e2e --shard=2/3         one CI slice of a suite (balanced by recorded file durations)
+ *   pnpm test --files a.test.ts ...   given files (for example only the tests a change can reach)
+ *   pnpm test e2e --workers 2         worker processes (default: by suite)
+ *   pnpm test --affected origin/main  only the tests the changes since that commit can reach
+ *   pnpm test --junit out.xml         also write a JUnit report
+ *   pnpm test:timings                 every suite, recording file durations for CI shards
+ *
+ * A suite is a set of files with its own worker count and setup; `bun test`
+ * has no named projects. Before the files run, every sample-application
+ * variant is built once (verification/e2e/variant-cache.ts), and the run gets
+ * a browser scope (verification/browser-scope.ts): browsers it leaves running
+ * are killed and fail the run. Test titles carry requirement IDs, e.g. "[LIFE-004]".
+ */
+import { spawn } from 'node:child_process';
+import { availableParallelism } from 'node:os';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describeLeaks, openScope } from '../verification/browser-scope.ts';
+import { NON_E2E, SUITES, TIMEOUT, filesOf, suiteOf } from './suites.ts';
+import { prebuildVariants } from '../verification/e2e/variant-cache.ts';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+
+const bunBin = join(root, 'node_modules', '.bin', 'bun');
+
+/** Runs one group of files that share a timeout. Resolves with the exit code. */
+function runBun(files: string[], o: { timeout: number; workers: number; junit?: string; shard?: string; updateTimings: boolean; extra?: string[] }): Promise<number> {
+  const args = ['test', `--timeout=${o.timeout}`, '--preload=./verification/bun-preload.ts', '--timings=verification/test-timings.json'];
+  if (o.workers > 1) args.push(`--parallel=${o.workers}`);
+  if (o.shard) args.push(`--shard=${o.shard}`);
+  // Only on request (pnpm test:timings): runs in parallel would overwrite each other's durations.
+  else if (o.updateTimings) args.push('--update-timings');
+  if (o.junit) args.push('--reporter=junit', `--reporter-outfile=${o.junit}`);
+  args.push(...(o.extra ?? []), ...files.map((f) => './' + f));
+  return new Promise((done) => {
+    const child = spawn(bunBin, args, { cwd: root, stdio: 'inherit' });
+    child.on('error', (e) => {
+      process.stderr.write(`could not start bun: ${e.message}\n`);
+      done(1);
+    });
+    child.on('close', (code) => done(code ?? 1));
+  });
+}
+
+const xml = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/**
+ * `bun test` leaves a file that throws while loading out of its JUnit report altogether, so the release report
+ * could not tell it from a file that never ran. Each such file is added as failed: one failed case per test
+ * title it declares (so its requirement ids show as failing), or one case for the file.
+ */
+export function recordUnloaded(report: string, files: string[]): string[] {
+  if (!existsSync(report)) return [];
+  const text = readFileSync(report, 'utf8');
+  const present = new Set([...text.matchAll(/<testsuite\b[^>]*\bfile="([^"]*)"/g)].map((m) => m[1]!.replace(/^\.\//, '')));
+  const missing = files.filter((f) => !present.has(f));
+  if (!missing.length) return [];
+  const suites = missing.map((file) => {
+    const titles = [...readFileSync(join(root, file), 'utf8').matchAll(/\b(?:it|test)(?:\.\w+)*\(\s*(['"`])(.*?)\1/g)].map((m) => m[2]!);
+    const cases = (titles.length ? titles : ['(file did not load)']).map(
+      (t) => `    <testcase name="${xml(t)}" classname="${xml(file)}" file="${xml(file)}"><failure message="the test file did not load" /></testcase>`,
+    );
+    return `  <testsuite name="${xml(file)}" file="${xml(file)}" tests="${cases.length}" failures="${cases.length}">\n${cases.join('\n')}\n  </testsuite>`;
+  });
+  writeFileSync(report, text.replace(/<\/testsuites>\s*$/, suites.join('\n') + '\n</testsuites>\n'));
+  return missing;
+}
+
+async function main(argv: string[]): Promise<number> {
+  const value = (flag: string): string | undefined => {
+    const i = argv.findIndex((a) => a === flag || a.startsWith(flag + '='));
+    if (i < 0) return undefined;
+    const a = argv[i]!;
+    return a.includes('=') ? a.slice(a.indexOf('=') + 1) : argv[i + 1];
+  };
+  const filesFlag = argv.indexOf('--files');
+  // --files takes the arguments after it up to the next flag.
+  const listed = filesFlag >= 0 ? argv.slice(filesFlag + 1, ((i) => (i < 0 ? undefined : filesFlag + 1 + i))(argv.slice(filesFlag + 1).findIndex((a) => a.startsWith('--')))) : null;
+  let given = listed;
+  // --affected <base>: only the test files the changes since <base> can reach (scripts/affected.ts).
+  const base = value('--affected');
+  if (base) {
+    const { affected, changedSince } = await import('./affected.ts');
+    const a = affected(changedSince(base));
+    process.stdout.write(`affected since ${base}: ${a.all ? 'everything (' + a.reason + ')' : a.tests.length + ' test file(s) (' + a.reason + ')'}\n`);
+    given = a.tests;
+  }
+  const names = argv.filter((a) => !listed?.includes(a)).filter((a, i, all) => !a.startsWith('--') && !['--workers', '--junit', '--shard', '--affected'].includes(all[i - 1] ?? ''));
+  const unknown = names.filter((n) => !SUITES.some((s) => s.name === n));
+  if (unknown.length) {
+    process.stderr.write(`unknown suite(s): ${unknown.join(', ')}; suites: ${SUITES.map((s) => s.name).join(', ')}\n`);
+    return 2;
+  }
+  // Named suites; otherwise files listed with --files run in whichever suite they belong to, and everything
+  // else (including --affected) runs every suite but e2e, which runs only when named.
+  const chosen = names.length ? SUITES.filter((s) => names.includes(s.name)) : listed ? SUITES : SUITES.filter((s) => NON_E2E.includes(s.name));
+  const cores = availableParallelism();
+  const workersFlag = value('--workers');
+  const junit = value('--junit');
+  const shard = value('--shard');
+
+  // e2e runs in a bun process of its own; every other suite shares one (one coordinator, all workers busy).
+  const groups = new Map<'rest' | 'e2e', { files: string[]; workers: number; variants: boolean; extra: string[] }>();
+  for (const suite of chosen) {
+    const files = given ? given.filter((f) => suiteOf(f)?.name === suite.name) : filesOf(suite);
+    if (!files.length) continue;
+    const key = suite.name === 'e2e' ? 'e2e' : 'rest';
+    const g = groups.get(key) ?? { files: [], workers: 0, variants: false, extra: [] };
+    g.files.push(...files);
+    g.workers = Math.max(g.workers, workersFlag ? Number(workersFlag) : suite.workers(cores));
+    g.variants ||= suite.variants;
+    for (const e of suite.extra ?? []) if (!g.extra.includes(e)) g.extra.push(e);
+    groups.set(key, g);
+  }
+  if (given) {
+    const orphans = given.filter((f) => !suiteOf(f));
+    if (orphans.length) process.stderr.write(`not in any suite, skipped: ${orphans.join(', ')}\n`);
+  }
+  if (!groups.size) {
+    process.stdout.write('no test files to run\n');
+    return 0;
+  }
+
+  const scope = openScope('bun-test');
+  let code = 0;
+  try {
+    if ([...groups.values()].some((g) => g.variants)) await prebuildVariants({ log: (line) => process.stderr.write(line + '\n') });
+    for (const [key, g] of groups) {
+      // One report per bun process: <name>.xml, or <name>-rest.xml and <name>-e2e.xml when both run.
+      const out = junit && groups.size > 1 ? junit.replace(/\.xml$/, `-${key}.xml`) : junit;
+      const rc = await runBun(g.files, {
+        timeout: TIMEOUT[key],
+        workers: g.workers,
+        extra: g.extra,
+        updateTimings: argv.includes('--update-timings'),
+        ...(out ? { junit: out } : {}),
+        ...(shard ? { shard } : {}),
+      });
+      if (out) {
+        const unloaded = recordUnloaded(out, shard ? [] : g.files);
+        if (unloaded.length) {
+          process.stderr.write(`did not load (recorded as failed in ${out}): ${unloaded.join(', ')}\n`);
+          code ||= 1;
+        }
+      }
+      if (rc !== 0) code = rc;
+    }
+  } finally {
+    const leaks = scope.close();
+    if (leaks.length) {
+      process.stderr.write(describeLeaks(leaks) + '\n');
+      code ||= 1;
+    }
+  }
+  return code;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exitCode = await main(process.argv.slice(2));
