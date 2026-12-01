@@ -4,12 +4,13 @@ Release 0.0.1 with the review-speed-and-hardening change, as of 2026-12-01. Deri
 `verification/`, and the caveats in the applications' own READMEs. "Tested
 locally" means: run by the test suites on a developer machine (and on CI) in
 Node with real Chromium where a browser is involved. The last committed
-verification report shows the release gate **passing** (all 68 critical
+verification report shows the release gate **passing** (all 70 critical
 requirements verified); some non-critical requirements of the speed groups
 are partially verified ([Verification](verification.md)). The typical review
 (3 routes × 2 viewports, sample application, fixture models) takes about
 32 s locally. On Cloudflare (Workers Paid, live models) the same review takes
-about 3 to 4 minutes; see [Verified on Cloudflare](#verified-on-cloudflare).
+about 2.5 minutes (a re-push about 2, one route under 1.5); see
+[Verified on Cloudflare](#verified-on-cloudflare).
 
 ## Implemented and tested locally
 
@@ -48,34 +49,43 @@ binding.
 | What | Result |
 |---|---|
 | D1 schema, R2 write-once evidence, Browser Run with the accessibility engine | `GET /healthz/deep` passes |
-| `RepoAgent` and `LedgerObject` Durable Objects, their RPC, the review state machine and the budget ledger | every review created, approved, run and settled through them |
-| `ReviewWorkflow`: one step per stage and per batch, batch steps overlapping, retries | 21 steps per typical review; failed batch attempts retried and resumed |
-| Browser Run through `@cloudflare/playwright`, the production guard, in-browser pixel comparison | every review; at most 2 browsers per repository at once |
-| Production-baseline cache | a re-push with the same production commit reuses production's captures |
+| `RepoAgent`, `LedgerObject` and `BatchRunner` Durable Objects, their RPC, the review state machine and the budget ledger | every review created, approved, run and settled through them; every scenario batch run in its own `BatchRunner` |
+| `ReviewWorkflow`: one step per stage and per batch, batch steps overlapping, retries | 28 steps per typical review, up to 6 batch steps at once; failed batch attempts retried and resumed |
+| Browser Run through `@cloudflare/playwright`, the production guard, in-browser pixel comparison | every review; up to 6 browsers per repository at once (`BROWSERS_PER_REPOSITORY`) |
+| Production-baseline cache | a re-push with the same production commit reuses production's captures (40 of 48 production screenshots) |
 | Spend ledger | model, browser and storage cost per review, hash chain verified |
 | Workers AI default models (`glm-5.3`, `qwen3.8-27b`, `deepseek-v4.1-flash-1017`, `gemma-4-26b-a4b-it`) | every documented reasoning effort accepted, `json_schema` valid on the first try, a 32-token limit honoured; image input accepted except by `glm-5.3` |
 | CPU | at most 17 s per Workflow invocation (one or more steps), against the 300 s limit |
 
-Measured times (seconds; the targets were 20–40 s fresh and about 15 s for a
-re-push):
+Measured times (seconds; the targets are 20–40 s fresh and about 15 s for a
+re-push, and are **not** met):
 
-| Review | Wall time | Browser batches | Vision call | Classification | Cost (estimate) |
+| Review | Wall time | Browser batches | Vision | Classification | Cost (estimate) |
 |---|---|---|---|---|---|
-| Typical, fresh (3 runs) | 178–241 | 104–156 | 50–60 | 12–13 | $0.10 |
-| Typical, re-push (3 runs) | 189–219 | 92–136 | 65–69 | 10–18 | $0.10 |
-| One route, one viewport | 119 | 42 | 52 | 11 | $0.04 |
+| Typical, fresh, before (3 runs) | 178–241 | 104–156 | 50–60 | 12–13 | $0.10 |
+| Typical, fresh, after (3 runs) | 144–169 | 74–103 | 30–60 | 11–29 | $0.10–0.13 |
+| Typical, re-push, before (3 runs) | 189–219 | 92–136 | 65–69 | 10–18 | $0.10 |
+| Typical, re-push, after (3 runs) | 96–151 | 44–51 | 29–80 | 12–14 | $0.09–0.10 |
+| One route, one viewport, before | 119 | 42 | 52 | 11 | $0.04 |
+| One route, one viewport, after (3 runs) | 78–84 | 41–44 | 18–25 | 6–11 | $0.03 |
 
-A re-push reuses production's captures (browser time about 60 s instead of
-140 s), but the batches of derived scenarios, the memory-limit restarts and
-the vision call keep its wall time where a fresh review's is. About 95% of a
-review's cost is model calls. Findings against the variant's
-expected findings: the layout shift and the overlay on `/checkout` are found
-as unintended changes in every run, and nothing unexpected is reported at
-medium or above, but the intended footer change is never classified
-`intended_change`: the model proposes it, and the gate rejects the
-model's intent items (quote not found verbatim in the pull request, or
-contradicted by an invariant item). The severity of the overlay, and so the
-conclusion, varies between runs.
+"After" runs each scenario batch in its own Durable Object, with the batches
+sized to fill up to six browsers, bounds screenshot memory per isolate (no
+memory-limit restarts in 12 reviews), and describes only the differences the
+DOM cannot explain, each once, in parallel calls. Vision latency
+(`qwen3.8-27b`, 13–30 s per call) and the second wave of derived scenarios
+are what remains. About 95% of a review's cost is model calls.
+
+Findings against the variant's expected findings match in every run after the
+changes (fresh 3/3, re-push 3/3, one route 3/3): the layout shift and the
+overlay on `/checkout` are unintended changes, the footer change is
+`intended_change`, nothing unexpected is reported at medium or above, and the
+overlay's severity is the same in every run (`medium`; the model's proposed
+`high` is recorded, not applied). Before, the gate rejected every intent item
+of the real model (quotes copied from removed diff lines or across lines, and
+the model's own "nothing else on any page should move" invariant); see
+CLASS-013, CLASS-016 and INTENT-007 to INTENT-009 for the rules that replaced
+the exact match.
 
 Found and fixed on the deployment: every intent reply was cut off at the
 fixture-sized output limits (limits re-measured, design D14); a crop for the
@@ -160,12 +170,10 @@ live model, and DeepSeek's own API has not been called. Unsettled:
   dated price table; it ignores free allowances, Browser Run concurrency
   charges and platform fees. It is an estimate; the provider's billing is
   authoritative.
-- A review on Cloudflare is far slower than the targets (see above). The
-  steps of one Workflow instance share one isolate's 128 MB, and batches of
-  derived scenarios (four at a time, several full-page screenshots each)
-  intermittently exceed it; the batch is then retried, which costs about
-  40 s. At most as many batch steps as the repository has browsers run at
-  once.
+- A review on Cloudflare is still slower than the targets (see above).
+  Durable Objects of one class may share an isolate, so separate
+  `BatchRunner` objects do not guarantee separate memory; screenshot
+  transfers and comparisons are therefore bounded per isolate.
 - Pre-capture has not run on Cloudflare. Browser Run throughput at 6 and 8
   contexts and Smart Placement's effect on Workflow steps are not measured.
 - The pull-request comment keeps its one-line cost in the run details

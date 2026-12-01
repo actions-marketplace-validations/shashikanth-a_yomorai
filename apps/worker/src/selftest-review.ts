@@ -1,3 +1,4 @@
+import { documentedFacts, PLAN_DEFAULTS } from '@yomorai/ai';
 import { readSpendView, type BlobStore, type Clock, type MetadataStore, type OpResult, type PullRequestEvent } from '@yomorai/core';
 import { parseBuildId } from '@yomorai/deployments';
 import type { ReviewInput } from '@yomorai/engine';
@@ -39,6 +40,11 @@ export interface SelfTestReviewRequest {
   source?: Record<string, string>;
   /** `yomorai-selftest/<name>`: reviews under one name share a production-baseline cache. */
   name?: string;
+  /**
+   * Measurement only: a documented Workers AI vision model to use instead of the plan default (the
+   * reasoning model stays the plan default). Plan defaults change only through the bake-off (VERIFY-015).
+   */
+  visualModel?: string;
   buildIdPath?: string;
 }
 
@@ -107,6 +113,7 @@ export function parseSelfTestRequest(body: unknown): Parsed<SelfTestReviewReques
   const viewports = body.viewports;
   if (viewports !== undefined && !(strings(viewports) && viewports.length >= 1 && viewports.every((v) => v in BUILTIN_VIEWPORTS))) return bad('viewports must name built-in viewports: ' + Object.keys(BUILTIN_VIEWPORTS).join(', ') + '.');
   if (body.name !== undefined && !(typeof body.name === 'string' && NAME.test(body.name))) return bad('name must be 1 to 40 lower-case letters, digits or hyphens.');
+  if (body.visualModel !== undefined && !(typeof body.visualModel === 'string' && documentedFacts(body.visualModel).imageInput === true)) return bad('visualModel must be a documented Workers AI model with image input.');
   if (body.buildIdPath !== undefined && !(typeof body.buildIdPath === 'string' && body.buildIdPath.startsWith('/'))) return bad('buildIdPath must start with "/".');
   const source = body.source;
   if (source !== undefined && !(isObject(source) && Object.values(source).every((v) => typeof v === 'string'))) return bad('source must map paths to file contents.');
@@ -131,6 +138,7 @@ export function parseSelfTestRequest(body: unknown): Parsed<SelfTestReviewReques
       ...(source !== undefined ? { source: source as Record<string, string> } : {}),
       ...(body.name !== undefined ? { name: body.name as string } : {}),
       ...(body.buildIdPath !== undefined ? { buildIdPath: body.buildIdPath as string } : {}),
+      ...(body.visualModel !== undefined ? { visualModel: body.visualModel as string } : {}),
     },
   };
 }
@@ -184,7 +192,7 @@ async function servedCommit(deps: SelfTestDeps, origin: string, path: string): P
 }
 
 /** The configuration a self-test review runs with: static deployments, the requested routes as critical routes. */
-export function selfTestConfig(r: Pick<SelfTestReviewRequest, 'production' | 'preview' | 'routes' | 'viewports' | 'buildIdPath'>): RepoConfig {
+export function selfTestConfig(r: Pick<SelfTestReviewRequest, 'production' | 'preview' | 'routes' | 'viewports' | 'buildIdPath' | 'visualModel'>): RepoConfig {
   const readiness = { buildIdPath: r.buildIdPath ?? '/build-id' };
   return RepoConfig.parse({
     version: 1,
@@ -194,6 +202,7 @@ export function selfTestConfig(r: Pick<SelfTestReviewRequest, 'production' | 'pr
     },
     routes: { include: (r.routes ?? ['/']).map((path) => ({ path, critical: true })) },
     defaultViewports: r.viewports ?? ['desktop-1440'],
+    ...(r.visualModel ? { models: { visual: { provider: 'workers-ai', model: r.visualModel }, reasoning: PLAN_DEFAULTS.paid.reasoning, judge: PLAN_DEFAULTS.paid.judge } } : {}),
   });
 }
 
@@ -266,8 +275,11 @@ export async function selfTestReviewStatus(
       partial: report.partial,
       costUsd: report.costUsd,
       scenarios: report.scenarios.map((s) => ({ id: s.id, route: s.route, viewport: s.viewport, status: s.status, sources: s.sources })),
-      findings: report.findings.map((f) => ({ category: f.category, kind: f.observation.kind, route: f.route, viewport: f.viewport, classification: f.classification, severity: f.severity, summary: f.observation.summary, rules: f.gate.rules })),
-      intent: report.intent ? report.intent.items.map((i) => ({ id: i.id, source: i.source, statement: i.statement })) : null,
+      findings: report.findings.map((f) => ({
+        category: f.category, kind: f.observation.kind, route: f.route, viewport: f.viewport, selector: f.observation.selector, classification: f.classification, severity: f.severity,
+        intentRef: f.intentRef, proposed: f.gate.proposed, proposedSeverity: f.gate.proposedSeverity, summary: f.observation.summary, rules: f.gate.rules,
+      })),
+      intent: report.intent ? report.intent.items.map((i) => ({ id: i.id, kind: i.kind, source: i.source, statement: i.statement, quote: i.quote, routes: i.routes, components: i.components, categories: i.categories })) : null,
     },
     spend: { totalMicros: spend.totals.totalMicros, byCategory: spend.totals.byCategory, byStage: spend.totals.byStage, byModel: spend.totals.byModel, verified: spend.verified, priceTable: spend.priceTable, notice: spend.notice },
     operations: entries.map((e) => ({

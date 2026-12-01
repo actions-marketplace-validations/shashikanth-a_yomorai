@@ -22,9 +22,12 @@ The script downloads `tla2tools.jar` v1.8.0 (checksum-pinned) and needs Java 11 
 | execution | pass | 160,041 | `AtMostOneLive` violated |
 | budget | pass | 23,900 | `WithinBudget` violated |
 | isolation | pass | 868,608 | `ContextDestroyedOnEnd` violated |
-| classification | pass | 47,232 | `IncomparableNoPerfVerdict` violated |
+| classification | pass | 944,640 | `IncomparableNoPerfVerdict` violated |
 | classification (`MC_bug_confidence.cfg`) | — | — | `DeterministicSeverityKept` violated |
 | classification (`MC_bug_intent.cfg`) | — | — | `FailureIntendedOnlyByExplicitItem` violated |
+| classification (`MC_bug_quote.cfg`) | — | — | `IntendedNeedsGroundedScopedItem` violated |
+| classification (`MC_bug_invariant.cfg`) | — | — | `InvariantRespected` violated |
+| classification (`MC_bug_severity.cfg`) | — | — | `SeverityNotRaisedByModel` violated |
 | cache | pass | 213,730 | `NoStaleReuse` violated |
 
 ## approval/Approval.tla
@@ -82,19 +85,22 @@ Requirements: BROWSER-006, AUTH-004, AUTH-006.
 
 ## classification/Classification.tla
 
-Requirements: CLASS-003, CLASS-004, CLASS-005, CLASS-009, CLASS-011, CLASS-012, CLASS-013, INTENT-007, PERF-004.
+Requirements: CLASS-003, CLASS-004, CLASS-005, CLASS-009, CLASS-011, CLASS-012, CLASS-013, CLASS-015, INTENT-007, PERF-004.
 
-- **State:** evidence facts `complete`, `enough` (completeness reaches the high-severity threshold), `detFail`, `envCause`, `hint` (deterministic severity hint), `comparable`; the cited intent item's `itemScope` (`none`, `unscoped`, `partial`, `explicit`) and whether it is `grounded` (its quote is in the pull request text and it is trustworthy); the model's `proposal`, stated confidence `propConf` and severity raise `propRaise`; the decided `label`, `severity` and `conf`; the performance verdict `perf`.
+- **State:** evidence facts `complete`, `enough` (completeness reaches the high-severity threshold), `detFail`, `envCause`, `hint` (deterministic severity hint), `comparable`; the cited intent item's `itemScope` (`none`, `unscoped`, `partial`, `explicit`), where its quote occurs (`quote`: `none`, `removed`, `fragments`, `diff`, `author`; `none` also stands for an untrusted model item) and whether it names a component matching the observed element (`element`); the strongest invariant of the intent covering the difference (`inv`: `none`, `ungrounded`, `broad`, `scoped`); the model's `proposal`, stated confidence `propConf` and severity raise `propRaise`; the decided `label`, `severity` and `conf`; the performance verdict `perf`.
 - **Actions:** `Propose(l, c, r)` (any label, any stated confidence, any severity — the model is untrusted), `Gate`, `ComparePerf(v)`.
-- **Invariants:** `ConfirmedNeedsCompleteEvidence`, `IntendedNeedsIntentRef`, `IntendedNeedsGroundedScopedItem`, `FailureIntendedOnlyByExplicitItem`, `DeterministicSeverityKept`, `DeterministicConfidence`, `MissingEvidenceNotNegative`, `EnvironmentalNeedsCause`, `IncomparableNoPerfVerdict`.
+- **Invariants:** `ConfirmedNeedsCompleteEvidence`, `IntendedNeedsIntentRef`, `IntendedNeedsGroundedScopedItem`, `FailureIntendedOnlyByExplicitItem`, `InvariantRespected`, `DeterministicSeverityKept`, `DeterministicConfidence`, `SeverityNotRaisedByModel`, `MissingEvidenceNotNegative`, `EnvironmentalNeedsCause`, `IncomparableNoPerfVerdict`.
 - **Action property:** `LabelIsFinal`.
-- **Bounds:** every combination of evidence facts, item scopes and groundings × every proposal (5 labels × 2 confidences × raise or not).
+- **Bounds:** every combination of evidence facts, item scopes, quote locations, invariants and element matches × every proposal (5 labels × 2 confidences × raise or not).
 - **Assumptions:** evidence facts, the item's scope relative to the observation, and whether its quote is in the pull request are computed deterministically before the gate runs. Complete evidence has completeness 1, so it always reaches the threshold.
-- **Abstraction limits:** one finding (findings are independent); confidence is abstracted to below / at least `minConfidenceForHigh`, and severity to `info` / `medium` / at least `high`; quote matching itself is a testing matter (unit and adversarial tests), not a modelling one.
+- **Abstraction limits:** one finding (findings are independent); confidence is abstracted to below / at least `minConfidenceForHigh`, and severity to `info` / `medium` / at least `high`; how a concrete quote maps to `quote` (normalisation, blocks) is a testing matter (unit, conformance and adversarial tests); the model fixes what each location may justify.
 - **Bug variants:**
   - `MC_bug.cfg`: the gate accepts the model's proposal, and performance comparison ignores comparability.
   - `MC_bug_confidence.cfg` (`BugConfidence`): a deterministic outcome takes the model's stated confidence when the model agrees, so CLASS-005 may lower a high regression to medium. Counterexample: `DeterministicSeverityKept`. `DeterministicConfidence`, the direct effect of the same defect, is left out of that configuration so the reported counterexample is the harm.
   - `MC_bug_intent.cfg` (`BugIntent`): any matching item is accepted, including one with no routes and no categories, one whose quote is not in the pull request, and one naming only the route or only the category of a deterministic failure. Counterexample: `FailureIntendedOnlyByExplicitItem`. `IntendedNeedsGroundedScopedItem`, violated in the same state, is left out for the same reason.
+  - `MC_bug_quote.cfg` (`BugQuote`): a quote found only in a removed diff line, or only by joining fragments of different blocks, grounds an item. Counterexample: `IntendedNeedsGroundedScopedItem`.
+  - `MC_bug_invariant.cfg` (`BugInvariant`): any accepted item overrides an invariant that names no route, whatever its specificity. Counterexample: `InvariantRespected`.
+  - `MC_bug_severity.cfg` (`BugSeverity`): the model's proposed severity raise is applied. Counterexample: `SeverityNotRaisedByModel`.
 
 ## cache/Cache.tla
 
@@ -123,3 +129,4 @@ actions.
 None of the `MC.cfg` runs produced a counterexample; the designs were written with the invariants in mind. The planted-bug runs above are the recorded counterexamples. New counterexamples found during implementation are appended here with the fix.
 
 - **2026-11-30, classification.** A design review found two ways model output reached the gate's decision that the model did not cover, because it abstracted away confidence, severity and intent-item scope. (1) A model agreeing that a deterministic failure is a confirmed regression, but stating a low confidence, had that confidence adopted; CLASS-005 then lowered `high` to `medium`, below the default `failOn`. (2) An intent item with no routes and no categories matched every observation, so citing it turned a new runtime error into an intended change. The model now covers both (`MC_bug_confidence.cfg`, `MC_bug_intent.cfg` reproduce them), the gate was fixed (CLASS-012, CLASS-013, INTENT-007), and `verification/adversarial/gate-laundering.test.ts` reproduces them against the code.
+- **2026-12-01, classification.** Live reviews on Cloudflare (`glm-5.3`) never classified an honest intended change as intended: quotes copied from removed diff lines or across lines missed the exact match, and the model's own grounded "nothing else on any page should move" invariant blocked the footer item. The quote check now normalises and works on single visible blocks, and a broad invariant gives way only to a strictly more specific item (CLASS-013, INTENT-007). Because each relaxation is a new surface, the model gained `quote`, `inv` and `element` with `MC_bug_quote.cfg` and `MC_bug_invariant.cfg`; the same runs showed the overlay's severity following the model's proposal, so `MC_bug_severity.cfg` plants the raise CLASS-015 removed. `verification/adversarial/intent-quote-laundering.test.ts` attacks the code, and `verification/evals/real/` holds the recorded model output.

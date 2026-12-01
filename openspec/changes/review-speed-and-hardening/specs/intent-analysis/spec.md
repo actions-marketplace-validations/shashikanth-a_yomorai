@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Intent item provenance and quote
-ID INTENT-007 (critical). Every intent item SHALL record its source (`title`, `description`, `diff`, `config` or `model`) and a verbatim supporting quote from the pull request text or diff (restrictive items may have none). A model SHALL NOT set the source and SHALL quote. The gate SHALL check that the quote occurs in the visible pull request text (HTML comments excluded; model quotes of at least 12 characters). Stored items lacking them SHALL read as model-inferred, unquoted.
+ID INTENT-007 (critical). Every intent item SHALL record its source (`title`, `description`, `diff`, `config` or `model`) and a verbatim supporting quote from the pull request (restrictive items may have none). A model SHALL NOT set the source and SHALL quote. The gate SHALL check that the quote occurs in one visible block of the pull request (INTENT-009); a model quote SHALL have at least 12 normalised characters. Stored items lacking them SHALL read as model-inferred, unquoted.
 
 #### Scenario: Quote not in the pull request
 - **WHEN** a model-inferred item quotes "the products page is allowed to throw" and the pull request contains no such text
@@ -20,3 +20,25 @@ ID INTENT-007 (critical). Every intent item SHALL record its source (`title`, `d
 #### Scenario: Model claims a deterministic source
 - **WHEN** a model's intent output gives an item `source: "title"`
 - **THEN** the output fails schema validation and is treated as invalid model output
+
+### Requirement: Quoted intent from the model, with one repair
+ID INTENT-008. The intent prompt SHALL ask for single-passage verbatim quotes, an author-quoted item per stated change naming its categories, components and routes, and no item for a change only the diff shows. A schema-valid reply with quotes the INTENT-007 check does not find SHALL be repaired once, with the previous reply and those quotes; the repaired reply is used unless it has more unfound quotes, and a failed repair keeps the first reply.
+
+#### Scenario: Paraphrased quote repaired
+- **WHEN** the first intent reply quotes the removed line "-  padding: var(--space-5) 0;" and the repair quotes "footer vertical padding goes from"
+- **THEN** exactly one repair call is made, it carries the previous reply and names the unfound quote, and the repaired items are used
+
+#### Scenario: Repair fails
+- **WHEN** the repair reply is cut off or not valid JSON
+- **THEN** the first reply is used and the review continues
+
+### Requirement: Quote matching on visible blocks
+ID INTENT-009 (critical). A quote SHALL be found only inside one block: the title, one paragraph, list item, heading, block quote or table row of the description (without HTML comments, struck-through text or markup), one label, one changed file path, or one run of added patch lines. Both sides SHALL be normalised only by NFKC, removing invisible format characters, case folding, punctuation and symbols to spaces, and collapsing whitespace; letters SHALL never be mapped to other letters.
+
+#### Scenario: Normalised verbatim quote
+- **WHEN** a model quotes "footer vertical padding goes from --space-5 (24px) to --space-6 (32px)" and the description says "- `src/styles/base.css`: footer vertical padding goes from `--space-5` (24px) to `--space-6` (32px)."
+- **THEN** the quote is found in the description
+
+#### Scenario: Removed line, fragments, invisible padding and homoglyphs
+- **WHEN** a quote occurs only in a removed patch line, or only by joining the title to a sentence of the description, or reaches 12 characters only through zero-width characters, or uses Cyrillic letters that look like the Latin text of the description
+- **THEN** the quote is not found and the item justifies nothing

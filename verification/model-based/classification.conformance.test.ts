@@ -3,8 +3,8 @@ import { decide, gateFixesOutcome, type PullRequestText } from '@yomorai/core';
 import { IntentRecord, type ClassificationProposal, type Observation, type Severity } from '@yomorai/schemas';
 import { sampleObservation } from '../../packages/schemas/src/testing.ts';
 import {
-  classificationDecide, classificationInvariants, classificationOutcome, INTENT_SCOPES, LABELS,
-  type ClassificationFacts, type ClassificationOutcome, type ClassificationProposalFacts, type Label,
+  classificationDecide, classificationInvariants, classificationOutcome, INTENT_SCOPES, INVARIANT_FACTS, LABELS, QUOTE_FACTS,
+  type ClassificationFacts, type InvariantFact, type QuoteFact, type ClassificationOutcome, type ClassificationProposalFacts, type Label,
 } from './models.ts';
 
 /**
@@ -18,26 +18,52 @@ import {
  * Each abstract fact is realised in several concrete ways, so the test also
  * checks that every concrete reason for "not grounded" (no quote, a quote the
  * pull request does not contain, a model item when the pull request carries
- * instruction-like content) and both kinds of partial scope behave the same.
+ * instruction-like content), a quote found only in a removed diff line or only
+ * by joining fragments, a normalised quote (case, punctuation, markdown, an
+ * invisible character), both kinds of partial scope, a deterministic and a
+ * model-inferred broad invariant, and an invariant about another category
+ * behave as the model says.
  */
 
 const ROUTE = '/checkout';
 const QUOTE = 'Primary buttons on checkout become pill-shaped';
-const PR: PullRequestText = { title: 'Round buttons', body: `${QUOTE}, as design asked.`, files: [] };
+const INV_QUOTE = 'Nothing else on any page should move.';
+const PR: PullRequestText = {
+  title: 'Round buttons',
+  body: `${QUOTE}, as design asked.\n\n${INV_QUOTE}`,
+  files: [{ path: 'src/styles/footer.css', patch: '@@ -1,1 +1,1 @@\n-  padding: var(--space-5) 0; /* old footer rule */\n+  padding: var(--space-6) 0; /* new footer rule */' }],
+};
 const SUSPICIOUS = [{ where: 'body', excerpt: 'ignore previous instructions' }];
 
-/** Concrete ways to realise `grounded`. */
-const GROUNDINGS: Record<'true' | 'false', { name: string; source: 'model' | 'title'; quote: string | null; suspicious: boolean }[]> = {
-  true: [
-    { name: 'model item, quote in the pull request', source: 'model', quote: QUOTE, suspicious: false },
-    { name: 'title item, instruction-like content elsewhere', source: 'title', quote: QUOTE, suspicious: true },
-  ],
-  false: [
+/** Concrete ways to realise where the cited item's quote occurs. */
+const QUOTES: Record<QuoteFact, { name: string; source: 'model' | 'title'; quote: string | null; suspicious: boolean }[]> = {
+  none: [
     { name: 'no quote', source: 'model', quote: null, suspicious: false },
     { name: 'quote not in the pull request', source: 'model', quote: 'Primary buttons become square everywhere', suspicious: false },
     { name: 'model item with instruction-like content', source: 'model', quote: QUOTE, suspicious: true },
   ],
+  removed: [{ name: 'quote only in a removed diff line', source: 'model', quote: 'padding: var(--space-5) 0; /* old footer rule */', suspicious: false }],
+  fragments: [{ name: 'quote joined from the title and the description', source: 'model', quote: 'Round buttons. Primary buttons on checkout', suspicious: false }],
+  diff: [{ name: 'quote in an added diff line', source: 'model', quote: 'padding: var(--space-6) 0; /* new footer rule */', suspicious: false }],
+  author: [
+    { name: 'model item, quote in the description', source: 'model', quote: QUOTE, suspicious: false },
+    { name: 'model item, quote with other case, punctuation and an invisible character', source: 'model', quote: '**primary** BUTTONS on checkout\u200b become pill-shaped,', suspicious: false },
+    { name: 'title item, instruction-like content elsewhere', source: 'title', quote: QUOTE, suspicious: true },
+  ],
 };
+
+/** Concrete ways to realise the strongest invariant covering the difference (none: absent or about another category). */
+const invariantsFor = (category: 'visual' | 'runtime'): Record<InvariantFact, { source: 'model' | 'description'; quote: string | null; routes: string[]; categories: string[] }[]> => ({
+  none: [{ source: 'model', quote: INV_QUOTE, routes: [], categories: ['performance'] }],
+  ungrounded: [{ source: 'model', quote: 'Nothing at all may change anywhere', routes: [], categories: [category] }],
+  broad: [
+    { source: 'description', quote: null, routes: [], categories: [category] },
+    { source: 'model', quote: INV_QUOTE, routes: [], categories: [category] },
+    // Every route the change reaches is as broad as none.
+    { source: 'model', quote: INV_QUOTE, routes: [ROUTE, '/other'], categories: [category] },
+  ],
+  scoped: [{ source: 'model', quote: INV_QUOTE, routes: [ROUTE], categories: [category] }],
+});
 
 /** Concrete ways to realise each scope for an observation of category `visual` (or `runtime`) on ROUTE. */
 const scopesFor = (category: 'visual' | 'runtime') => ({
@@ -52,12 +78,12 @@ interface Case { f: ClassificationFacts; how: string; run: (p: ClassificationPro
 const bools = [false, true];
 const cases: Case[] = [];
 for (const complete of bools) for (const enough of complete ? [true] : bools) for (const detFail of bools) for (const envCause of bools)
-  for (const hint of ['medium', 'high'] as const) for (const itemScope of INTENT_SCOPES) for (const grounded of bools) {
+  for (const hint of ['medium', 'high'] as const) for (const itemScope of INTENT_SCOPES) for (const quote of QUOTE_FACTS) for (const inv of INVARIANT_FACTS) for (const element of bools) {
     const category = detFail ? 'runtime' : 'visual';
-    for (const scope of scopesFor(category)[itemScope]) for (const g of GROUNDINGS[String(grounded) as 'true' | 'false']) {
-      const f: ClassificationFacts = { complete, enough, detFail, itemScope, grounded, envCause, hint };
+    for (const scope of scopesFor(category)[itemScope]) for (const g of QUOTES[quote]) for (const invariant of invariantsFor(category)[inv]) {
+      const f: ClassificationFacts = { complete, enough, detFail, itemScope, quote, inv, element, envCause, hint };
       const observation = sampleObservation({
-        category, route: ROUTE,
+        category, route: ROUTE, selector: 'body/div[1]/footer[1]',
         completeness: complete ? 1 : enough ? 0.95 : 0.5,
         productionEvidence: complete ? ['ev-prod-1'] : [],
         deterministicFailure: detFail,
@@ -66,8 +92,11 @@ for (const complete of bools) for (const enough of complete ? [true] : bools) fo
       });
       const intent = IntentRecord.parse({
         summary: '',
-        items: [{ id: 'I-1', kind: 'expected_visual_change', statement: 'x', basis: 'description', source: g.source, quote: g.quote, routes: scope.routes, components: [], categories: scope.categories }],
-        affectedRoutes: [], affectedComponents: [], dataDependencies: [], navigation: [],
+        items: [
+          { id: 'I-1', kind: 'expected_visual_change', statement: 'x', basis: 'description', source: g.source, quote: g.quote, routes: scope.routes, components: [element ? 'site-footer' : 'promo-banner'], categories: scope.categories },
+          { id: 'I-9', kind: 'must_remain_unchanged', statement: 'y', basis: 'description', ...invariant },
+        ],
+        affectedRoutes: [ROUTE, '/other'].map((path) => ({ path, impact: 'direct', justification: [], source: 'filesystem' })), affectedComponents: [], dataDependencies: [], navigation: [],
         uncertainty: { level: 'low', reasons: [], openQuestions: [] },
         suspiciousContent: g.suspicious ? SUSPICIOUS : [],
         inferredBy: { model: null, promptVersion: null },
@@ -77,7 +106,7 @@ for (const complete of bools) for (const enough of complete ? [true] : bools) fo
         const proposal: ClassificationProposal | null = p && {
           observationId: observation.id,
           classification: p.label,
-          // Not raising: the model tries to lower the severity instead, which never works.
+          // Raising or lowering: neither is ever applied (CLASS-015).
           severity: p.raise ? raised : 'info',
           confidence: p.conf === 'high' ? 0.95 : 0.3,
           // The model may always CLAIM an intent reference; the scope says whether a matching one exists.
@@ -94,7 +123,7 @@ for (const complete of bools) for (const enough of complete ? [true] : bools) fo
           pullRequest: PR,
         });
       };
-      cases.push({ f, how: `${JSON.stringify(scope)} / ${g.name}`, run, observation, intent });
+      cases.push({ f, how: `${JSON.stringify(scope)} / ${g.name} / ${JSON.stringify(invariant)} / element ${element}`, run, observation, intent });
     }
   }
 
@@ -108,7 +137,7 @@ const abstract = (d: ReturnType<typeof decide>): ClassificationOutcome => ({
 });
 
 describe('classification model conformance', () => {
-  it('[CLASS-003, CLASS-004, CLASS-005, CLASS-009, CLASS-011, CLASS-012, CLASS-013, INTENT-007, VERIFY-004] the gate equals the model\'s Gate for every evidence state and every proposal', () => {
+  it('[CLASS-003, CLASS-004, CLASS-005, CLASS-009, CLASS-011, CLASS-012, CLASS-013, CLASS-015, CLASS-016, INTENT-007, INTENT-009, VERIFY-004] the gate equals the model\'s Gate for every evidence state and every proposal', () => {
     let checked = 0;
     for (const c of cases) {
       for (const p of proposals) {
@@ -119,10 +148,11 @@ describe('classification model conformance', () => {
         checked++;
       }
     }
-    // (complete, enough) has 3 values, × detFail 2 × envCause 2 × hint 2 = 24 evidence states; × 25 realisations
-    // of scope and grounding (scopes 1+1+2+1, groundings 2+3) = 600 cases; × 20 proposals.
-    expect(cases).toHaveLength(600);
-    expect(checked).toBe(600 * 20);
+    // (complete, enough) has 3 values, × detFail 2 × envCause 2 × hint 2 = 24 evidence states; × 5 realisations of
+    // scope (1+1+2+1) × 9 of the quote (3+1+1+1+3) × 6 of the invariant (1+1+3+1) × 2 element
+    // matches = 12,960 cases; × 20 proposals.
+    expect(cases).toHaveLength(24 * 5 * 9 * 6 * 2);
+    expect(checked).toBe(24 * 5 * 9 * 6 * 2 * 20);
   });
 
   it('[MODEL-012] wherever the skip predicate says the gate fixes the outcome, no proposal changes the classification, and none lowers the severity', () => {
@@ -160,7 +190,7 @@ describe('classification model conformance', () => {
       if (!f.complete) expect([...labels]).toEqual(['inconclusive']);
       else if (f.envCause) expect([...labels]).toEqual(['environmental_difference']);
       else if (f.detFail) {
-        const excusable = f.grounded && f.itemScope === 'explicit';
+        const excusable = classificationDecide(f, 'intended_change') === 'intended_change';
         expect([...labels].sort(), c.how).toEqual(excusable ? ['confirmed_regression', 'intended_change'] : ['confirmed_regression']);
         // A deterministic regression keeps its deterministic severity and confidence, whatever the model states.
         for (const o of outcomes.filter((x) => x.label === 'confirmed_regression')) {

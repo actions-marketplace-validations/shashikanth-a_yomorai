@@ -2,7 +2,7 @@
 (***************************************************************************)
 (* Evidence-constrained classification of one finding.                     *)
 (* Requirements: CLASS-003, CLASS-004, CLASS-005, CLASS-009, CLASS-011,    *)
-(* CLASS-012, CLASS-013, INTENT-007, PERF-004.                             *)
+(* CLASS-012, CLASS-013, CLASS-015, INTENT-007, PERF-004.                  *)
 (* The model's proposal is untrusted: it may be any label, with any        *)
 (* stated confidence and any proposed severity. The gate decides from      *)
 (* recorded evidence facts. All combinations of evidence facts are         *)
@@ -17,16 +17,24 @@
 (*                routes and no categories, one whose quote is not in the  *)
 (*                pull request, one naming only the route or only the      *)
 (*                category of a deterministic failure.                     *)
+(*  BugQuote      a quote counts as grounded when it occurs only in a      *)
+(*                removed diff line or only when assembled from fragments  *)
+(*                of different blocks.                                     *)
+(*  BugInvariant  any grounded, scoped item overrides an invariant that    *)
+(*                names no route (specificity ignored).                    *)
+(*  BugSeverity   the model's proposed severity raise is applied.          *)
 (***************************************************************************)
 EXTENDS Naturals
 
-CONSTANTS Bug, BugConfidence, BugIntent
+CONSTANTS Bug, BugConfidence, BugIntent, BugQuote, BugInvariant, BugSeverity
 
 VARIABLES complete,    \* comparable evidence exists for both environments
           enough,      \* evidence completeness reaches minCompletenessForHigh
           detFail,     \* a deterministic failure was observed
           itemScope,   \* scope of the cited intent item that matches this difference
-          grounded,    \* its quote occurs in the PR text, and it is trustworthy (INTENT-007)
+          quote,       \* where the item's quote occurs (INTENT-007), see Quotes
+          inv,         \* the strongest invariant of the intent covering this difference, see Invs
+          element,     \* the item names a component matching the observed element
           envCause,    \* a deterministic environmental cause is recorded
           hint,        \* the deterministic severity hint
           comparable,  \* performance metric measured comparably in both
@@ -38,9 +46,9 @@ VARIABLES complete,    \* comparable evidence exists for both environments
           conf,        \* the published confidence, relative to minConfidenceForHigh
           perf         \* the performance verdict
 
-vars == <<complete, enough, detFail, itemScope, grounded, envCause, hint, comparable,
+vars == <<complete, enough, detFail, itemScope, quote, inv, element, envCause, hint, comparable,
           proposal, propConf, propRaise, label, severity, conf, perf>>
-facts == <<complete, enough, detFail, itemScope, grounded, envCause, hint, comparable>>
+facts == <<complete, enough, detFail, itemScope, quote, inv, element, envCause, hint, comparable>>
 
 Labels == {"intended_change", "confirmed_regression", "unintended_change",
            "environmental_difference", "inconclusive"}
@@ -49,6 +57,20 @@ PerfVerdicts == {"regression", "improvement", "within_noise", "incomparable"}
 \* "unscoped": it names no route and no category. "partial": it names one of
 \* the two. "explicit": it names this difference's category and its route.
 Scopes == {"none", "unscoped", "partial", "explicit"}
+\* "none": no quote, not found in any single visible block, too short, or a
+\* model item of a pull request with instruction-like content. "removed": only
+\* in a removed diff line. "fragments": only when pieces of different blocks
+\* are joined. "diff": in an added diff line or a file path. "author": in the
+\* title, the visible description or a label (normalised: case, punctuation,
+\* markdown, invisible characters, compatibility forms; never other letters).
+Quotes == {"none", "removed", "fragments", "diff", "author"}
+\* "none": no invariant names this category on this route (or every route).
+\* "ungrounded": only a model-inferred invariant whose own quote is not grounded.
+\* "broad": a grounded invariant naming the category and no route (or every
+\* route the change reaches).
+\* "scoped": a grounded invariant naming the category and this route among
+\* fewer than all the routes the change reaches.
+Invs == {"none", "ungrounded", "broad", "scoped"}
 Severities == {"info", "medium", "high"}
 Confidences == {"low", "high"}   \* below / at least minConfidenceForHigh
 
@@ -60,7 +82,9 @@ Init == /\ complete \in BOOLEAN
         /\ complete => enough        \* complete evidence has completeness 1
         /\ detFail \in BOOLEAN
         /\ itemScope \in Scopes
-        /\ grounded \in BOOLEAN
+        /\ quote \in Quotes
+        /\ inv \in Invs
+        /\ element \in BOOLEAN
         /\ envCause \in BOOLEAN
         /\ hint \in {"medium", "high"}
         /\ comparable \in BOOLEAN
@@ -78,13 +102,26 @@ Propose(l, c, r) == /\ proposal = "none"
                     /\ propRaise' = r
                     /\ UNCHANGED <<facts, label, severity, conf, perf>>
 
+\* INTENT-007: the quote occurs in one visible block of the pull request.
+grounded == IF BugQuote THEN quote # "none" ELSE quote \in {"diff", "author"}
+
+\* CLASS-013: no effective invariant contradicts the item. A broad invariant
+\* gives way only to an item strictly more specific about this difference:
+\* naming its route and category and the observed element, in the author's
+\* own words. A scoped invariant always wins.
+NotContradicted ==
+    IF BugInvariant THEN inv # "scoped"
+    ELSE \/ inv \in {"none", "ungrounded"}
+         \/ inv = "broad" /\ itemScope = "explicit" /\ quote = "author" /\ element
+
 \* CLASS-013 / INTENT-007: the cited item justifies the change.
 IntentAccepted ==
-    IF BugIntent THEN proposal = "intended_change" /\ intentRef
+    IF BugIntent THEN proposal = "intended_change" /\ intentRef /\ NotContradicted
     ELSE /\ proposal = "intended_change"
          /\ grounded
          /\ \/ itemScope = "explicit"
             \/ itemScope = "partial" /\ ~detFail
+         /\ NotContradicted
 
 Decide ==
     IF ~complete THEN "inconclusive"
@@ -104,11 +141,11 @@ Confidence(l) ==
     ELSE IF l = "unintended_change" THEN propConf   \* min(stated, 0.8)
     ELSE "low"                                       \* 0.5
 
-\* CLASS-005: a model may raise the hint by one step, never lower it. High
-\* severity needs enough evidence and, unless the outcome is deterministic,
-\* enough confidence.
+\* CLASS-015: the severity is the hint; a model's proposed severity is never
+\* applied. CLASS-005: high severity needs enough evidence and, unless the
+\* outcome is deterministic, enough confidence.
 Severity(l, c) ==
-    LET base == IF hint = "medium" /\ propRaise THEN "high" ELSE hint
+    LET base == IF BugSeverity /\ hint = "medium" /\ propRaise THEN "high" ELSE hint
         confCounts == ~Deterministic(l) \/ BugConfidence
     IN IF l \in {"intended_change", "environmental_difference"} THEN "info"
        ELSE IF base = "high" /\ (~enough \/ (confCounts /\ c = "low")) THEN "medium"
@@ -138,6 +175,8 @@ Spec == Init /\ [][Next]_vars
 
 -----------------------------------------------------------------------------
 TypeOK == /\ itemScope \in Scopes
+          /\ quote \in Quotes
+          /\ inv \in Invs
           /\ proposal \in Labels \cup {"none"}
           /\ propConf \in Confidences \cup {"none"}
           /\ label \in Labels \cup {"none"}
@@ -154,9 +193,20 @@ ConfirmedNeedsCompleteEvidence ==
 IntendedNeedsIntentRef == label = "intended_change" => complete /\ intentRef
 
 \* CLASS-013, INTENT-007: the reference is to an item that names a route or a
-\* category and whose quote the pull request contains.
+\* category and whose quote occurs in an author block or an added diff line.
 IntendedNeedsGroundedScopedItem ==
-    label = "intended_change" => grounded /\ itemScope \in {"partial", "explicit"}
+    label = "intended_change" => quote \in {"diff", "author"} /\ itemScope \in {"partial", "explicit"}
+
+\* CLASS-013: an intended change is never one an effective invariant rules
+\* out, unless the item is strictly more specific than a broad invariant.
+InvariantRespected ==
+    label = "intended_change" =>
+        \/ inv \in {"none", "ungrounded"}
+        \/ inv = "broad" /\ itemScope = "explicit" /\ quote = "author" /\ element
+
+\* CLASS-015: a published severity above the deterministic hint never comes
+\* from a model.
+SeverityNotRaisedByModel == severity = "high" => hint = "high"
 
 \* CLASS-013: a deterministic failure is intended only through an item that
 \* names its category and its route.

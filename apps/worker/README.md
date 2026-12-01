@@ -28,6 +28,7 @@ Declared in `wrangler.jsonc`.
 | `REPO_AGENT` | Durable Object (`RepoAgent`, SQLite) | Review state per repository. |
 | `LEDGER` | Durable Object (`LedgerObject`, SQLite) | Budget ledger per installation. |
 | `PERF_RUNNER` | Durable Object with a container (`PerfRunner`) | The Lighthouse runner built from `apps/perf-runner/Dockerfile`. |
+| `BATCH_RUNNER` | Durable Object (`BatchRunner`, SQLite, stores nothing) | One per scenario batch of a review, so each batch's screenshots and DOM snapshots are not held in the review Workflow's isolate. An existing deployment adds it with a new migration tag. |
 | `REVIEW_WORKFLOW` | Workflow (`ReviewWorkflow`) | One instance per review. |
 | `ASSETS` | Static assets | The built dashboard (`apps/web/dist`). Build it before deploying. |
 | cron `17 3 * * *` | Trigger | Daily retention run: evidence past its retention period is deleted and the deletion is audited. |
@@ -47,6 +48,9 @@ Set in `wrangler.jsonc` under `vars`. None of them is secret.
 | `LANGFUSE_BASE_URL` | Langfuse host, for example `https://us.cloud.langfuse.com`. |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Full OTLP/HTTP traces URL of any OpenTelemetry backend. |
 | `YOMORAI_PROFILE_KEY_VERSION` | Label stored with each encrypted authentication profile. Change it when you rotate the key. |
+| `BROWSER_ACCOUNT_LIMIT` | The account's Browser Run concurrency (Workers Paid: 200, Free: 3). Default 3. |
+| `BROWSERS_PER_REPOSITORY` | Remote browsers one repository may hold at once, never above `BROWSER_ACCOUNT_LIMIT`. Default 2. A review fans its scenario batches out up to this many at once; on Workers Paid 4 to 6 shortens a typical review. Browser Run bills concurrent browsers above 10 (monthly average) separately. |
+| `CONTEXTS_PER_BROWSER` | Contexts per remote browser, at most 8. Default 4. |
 
 ## Secrets
 
@@ -78,7 +82,7 @@ The Worker reads `yomorai.config.yaml` (or `.yml`, `.json`, `.github/yomorai.yam
 ## Deploy
 
 1. Create the D1 database and the R2 bucket, and put the database id in `wrangler.jsonc`.
-2. Apply the database migrations: `wrangler d1 migrations apply yomorai --remote` runs `migrations/0001_initial.sql` (listed by `yomorai init --cloudflare`). The Worker answers 503 `schema_out_of_date` on API routes until the schema is current.
+2. Apply the database migrations: `wrangler d1 migrations apply yomorai --remote` runs the files in `migrations/` that the database has not had yet, one per schema version (`0001_initial.sql`, `0002_spend_ledger.sql`; listed by `yomorai init --cloudflare`). The Worker answers 503 `schema_out_of_date` on API routes until the schema is current.
 3. Build the dashboard: `pnpm --filter @yomorai/web build`.
 4. Set the secrets listed above.
 5. From this directory: `wrangler deploy`. Building the container image needs Docker; `--containers-rollout=none` deploys the Worker without it, and performance analysis then needs `PERF_RUNNER_URL`.

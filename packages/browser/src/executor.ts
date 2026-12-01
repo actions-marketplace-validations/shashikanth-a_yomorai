@@ -304,9 +304,9 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
           const max = req.analysis.visual.maxScreenshotHeight;
           const height = cp.dom?.document.height ?? 0;
           if (height > max) {
-            cp.screenshot = await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide', clip: { x: 0, y: 0, width: req.viewport.width, height: max } });
+            cp.screenshot = await CAPTURE_GATE.run(() => page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide', clip: { x: 0, y: 0, width: req.viewport.width, height: max } }));
             cp.screenshotNote = 'page is ' + Math.round(height) + 'px tall; captured the first ' + max + 'px';
-          } else cp.screenshot = await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' });
+          } else cp.screenshot = await CAPTURE_GATE.run(() => page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' }));
         } catch (error) {
           miss('screenshot', error);
         }
@@ -446,23 +446,34 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
    * decodes both PNGs, and `diffCore` (the reference algorithm, serialised) compares them.
    */
   async function diffImages(req: ImageDiffRequest): Promise<ImageDiffResult> {
-    const b = await browser();
-    const scratch = await b.newContext({ serviceWorkers: 'block' });
-    try {
-      await scratch.route('**/*', (route) => route.abort('blockedbyclient'));
-      const page = await scratch.newPage();
-      const script = '(async (input) => {' +
-        'const pixelmatch = (() => {' + o.pixelmatchSource!.replace(/export\s+default\s+function\s+pixelmatch/, 'function pixelmatch') + '\n;return pixelmatch; })();' +
-        'const __name = (f) => f;' +
-        'const diffCore = ' + diffCore.toString() + ';' +
-        'const rasteriseMask = ' + rasteriseMask.toString() + ';' +
-        IN_PAGE_DIFF + '})';
-      const toB64 = (u: Uint8Array) => Buffer.from(u.buffer, u.byteOffset, u.byteLength).toString('base64');
-      const out = (await page.evaluate(script + '(' + JSON.stringify({ a: toB64(req.a), b: toB64(req.b), maskBoxes: req.maskBoxes, threshold: req.threshold, scale: req.scale, mask: req.mask }) + ')')) as Omit<ImageDiffResult, 'maskPng'> & { maskPng: string | null };
-      return { ...out, maskPng: out.maskPng === null ? null : new Uint8Array(Buffer.from(out.maskPng, 'base64')) };
-    } finally {
-      await scratch.close().catch(() => {});
-    }
+    // Memory: two full-page screenshots and their transfer copies are the largest objects a review holds,
+    // so the comparisons of one isolate (every engine run in it) take turns (see `DIFF_GATE`).
+    return DIFF_GATE.run(async () => {
+      const b = await browser();
+      const scratch = await b.newContext({ serviceWorkers: 'block' });
+      try {
+        // The images are served to the page by request interception, once each, instead of being embedded
+        // in the script: embedding made several base64 copies of both screenshots in this process.
+        const images: Record<string, Uint8Array> = { a: req.a, b: req.b };
+        await scratch.route('**/*', (route) => {
+          const m = /^https:\/\/yomorai-diff\.invalid\/(a|b)$/.exec(route.request().url());
+          if (!m) return route.abort('blockedbyclient');
+          const bytes = images[m[1]!]!;
+          return route.fulfill({ status: 200, headers: { 'content-type': 'image/png', 'access-control-allow-origin': '*' }, body: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) });
+        });
+        const page = await scratch.newPage();
+        const script = '(async (input) => {' +
+          'const pixelmatch = (() => {' + o.pixelmatchSource!.replace(/export\s+default\s+function\s+pixelmatch/, 'function pixelmatch') + '\n;return pixelmatch; })();' +
+          'const __name = (f) => f;' +
+          'const diffCore = ' + diffCore.toString() + ';' +
+          'const rasteriseMask = ' + rasteriseMask.toString() + ';' +
+          IN_PAGE_DIFF + '})';
+        const out = (await page.evaluate(script + '(' + JSON.stringify({ a: 'https://yomorai-diff.invalid/a', b: 'https://yomorai-diff.invalid/b', maskBoxes: req.maskBoxes, threshold: req.threshold, scale: req.scale, mask: req.mask }) + ')')) as Omit<ImageDiffResult, 'maskPng'> & { maskPng: string | null };
+        return { ...out, maskPng: out.maskPng === null ? null : new Uint8Array(Buffer.from(out.maskPng, 'base64')) };
+      } finally {
+        await scratch.close().catch(() => {});
+      }
+    });
   }
 
   return {
@@ -631,14 +642,42 @@ export function mapAxNodes(nodes: Record<string, unknown>[]): AxNode[] {
 
 export { isMutating };
 
+/** A small counting gate. */
+class Gate {
+  private active = 0;
+  private readonly waiting: (() => void)[] = [];
+  constructor(private readonly limit: number) {}
+  async run<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.active >= this.limit) await new Promise<void>((resolve) => this.waiting.push(resolve));
+    else this.active++;
+    try {
+      return await fn();
+    } finally {
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.active--;
+    }
+  }
+}
+
+/**
+ * Comparisons in flight per process (per isolate on Workers, where several Durable Objects of one class may
+ * share an isolate and its 128 MB). Two at once keep comparisons overlapping with capture without holding
+ * more than four full-page screenshots in transfer.
+ */
+const DIFF_GATE = new Gate(2);
+/** Full-page screenshots being transferred at once per process: each arrives as base64 several times its size. */
+const CAPTURE_GATE = new Gate(3);
+
 /**
  * Body of the in-page comparison: decode both PNGs exactly (no colour conversion, no premultiplication;
  * screenshots are opaque), build the ignore mask, run `diffCore`, and encode the mask only when asked.
  */
 const IN_PAGE_DIFF = `
-  const decode = async (b64) => {
-    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  const decode = async (url) => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('image ' + url + ' not served: ' + res.status);
+    const bitmap = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
     const ctx = canvas.getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' });
     ctx.drawImage(bitmap, 0, 0);

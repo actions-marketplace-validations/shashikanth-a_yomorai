@@ -51,9 +51,9 @@ export interface ReviewSteps {
   chooseDerived(planned: Scenario[], found: Record<string, Scenario[]>, limits: { maxScenarios: number; maxDerivedPerRoute: number }): Scenario[];
   now(): number;
   /**
-   * Batch steps in flight at once (default: every batch of a wave). The steps of one Workflow instance run
-   * in one isolate and share its memory, so the Worker passes the repository's browser limit: more batches
-   * than browsers would only wait for a browser while holding memory.
+   * Batch steps in flight at once (default: every batch of a wave). The Worker passes the repository's
+   * browser limit: more batches than browsers would only wait for a browser. Each batch runs in a Durable
+   * Object of its own (`BatchRunner`), because the steps of one Workflow instance share one isolate's memory.
    */
   maxParallelBatches?: number;
 }
@@ -93,7 +93,10 @@ export async function runReviewSteps(step: StepRuntime, r: ReviewSteps): Promise
   // Browser work: first wave, the planned scenarios; second wave, what their visits found.
   const plan = await step.do('plan:read', { retries: STAGE_RETRIES, timeout: '2 minutes' }, () => r.planned());
   const batch = async (wave: string, scenarios: Scenario[]) => {
-    const groups = chunk(scenarios, BATCH_SIZE);
+    // Batches of at most BATCH_SIZE, but small enough that every browser lane has one: a wave of 12
+    // scenarios with 6 lanes runs as 6 batches of 2, not 3 batches of 4 (fewer, longer, uneven steps).
+    const lanes = Math.max(1, r.maxParallelBatches ?? Math.ceil(scenarios.length / BATCH_SIZE));
+    const groups = chunk(scenarios, Math.min(BATCH_SIZE, Math.max(1, Math.ceil(scenarios.length / lanes))));
     const results: { derived: Record<string, Scenario[]> }[] = [];
     let next = 0;
     const lane = async () => {

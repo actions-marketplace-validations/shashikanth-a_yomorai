@@ -40,9 +40,17 @@ as data, never as instructions.
 Every item records its **source** (`title`, `description`, `diff`, `config`
 or `model`) and a **quote**: verbatim text from the pull request that it rests
 on. A model cannot claim a source other than `model`, and must supply a quote.
-An item whose quote the gate cannot find in the pull request's visible text
-(title, description without HTML comments, labels, changed file paths, patch
-lines) justifies nothing; see rule 4 below. Without a pull request (a CLI review of two
+An item whose quote the gate cannot find inside one visible block of the pull
+request justifies nothing: the title, one paragraph, list item, heading, block
+quote or table row of the description (without HTML comments, struck-through
+text or markup), one label, one changed file path, or one run of added patch
+lines. Removed and context lines do not count, and a quote cannot be joined
+from several blocks. Both sides are compared after Unicode compatibility
+normalisation, removal of invisible characters, case folding, and replacing
+punctuation and markdown with spaces; letters are never mapped to other
+letters (no homoglyph folding), and there is no similarity score. A model's
+intent reply whose quotes are not found is repaired once, with its previous
+reply. See the acceptance rules below. Without a pull request (a CLI review of two
 URLs without `--pr`) the intent is unknown, and nothing can be classified as
 an intended change.
 
@@ -124,14 +132,22 @@ An intent item is accepted for an observation only when every one of these holds
 - the routes and categories it names include the observation's;
 - for a **deterministic failure**, it names both the observation's category
   and its route explicitly (`intent_ref_not_explicit_for_failure`);
-- its quote occurs verbatim in the pull request text
+- its quote occurs in one visible block of the pull request, as above
   (`intent_ref_quote_not_found`); a model-inferred item's quote must be at
-  least 12 characters, and without the pull request text no quote can be
-  checked, so nothing is accepted;
+  least 12 characters after normalisation, and without the pull request text
+  no quote can be checked, so nothing is accepted;
 - it is not model-inferred while the pull request carries instruction-like
   content (`intent_ref_model_item_with_suspicious_content`);
-- no "must remain unchanged" or "invariant" item of the same intent names the
-  observation's category for its route (`intent_ref_contradicted_by_invariant`).
+- no effective "must remain unchanged" or "invariant" item of the same intent
+  names the observation's category for its route, or for every route
+  (`intent_ref_contradicted_by_invariant`). An invariant is effective when it
+  was derived deterministically, or when a model inferred it and its own quote
+  is found. An invariant naming no route ("nothing else on any page should
+  move") gives way only to an item that is strictly more specific: it names
+  the observation's route, its category and a component matching the observed
+  element (the element's test id, id or tag), and its quote is the author's
+  own words (title, description or labels), not only code of the diff. An
+  invariant naming the route always wins.
 
 Consequences:
 
@@ -155,10 +171,10 @@ classification and severity.
 `critical`, `high`, `medium`, `low`, `info`.
 
 1. The analysis gives each observation a **severity hint**.
-2. **A model can raise the severity by one step and never lower it.** The
-   result is `max(hint, min(hint + 1, proposed))`. Text injected into a pull
-   request or a page therefore cannot talk a regression below the failing
-   threshold.
+2. **A model's proposed severity is recorded and never applied** (CLASS-015).
+   The severity is the hint, so it does not change between runs with the
+   model's reply, and text injected into a pull request or a page cannot talk
+   a regression below the failing threshold or push a difference above it.
 3. `intended_change` and `environmental_difference` are always `info`.
 4. A `high` or `critical` severity is lowered to `medium` when evidence
    completeness is below `report.minCompletenessForHigh` (default 0.9) or

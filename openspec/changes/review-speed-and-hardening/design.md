@@ -76,7 +76,9 @@ Model-judged outcomes keep their existing behaviour. A model's confidence still 
 - The style item quotes a changed stylesheet path. A file path counts as text of the diff.
 - Restrictive items have no quote, because they never justify a change.
 
-**What `GateInput.pullRequest` searches.** Title, description with HTML comments removed, labels, file paths, and patch lines without diff markers. Whitespace is collapsed and matching is exact. Removing comments means hidden text is never a statement of intent.
+**What `GateInput.pullRequest` searches** (revised 2026-12-01 after live reviews, see below). One visible block at a time: the title; each paragraph, list item, heading, block quote or table row of the description, with HTML comments, struck-through text (`~~…~~`, `<del>`, `<s>`, `<strike>`) and markup removed; each label; each changed file path; each run of consecutive added patch lines. Removed lines, context lines and hunk headers are not text of the change. Both sides are normalised by NFKC, removal of invisible format characters (zero-width, bidi controls), case folding, punctuation and symbols (markdown included) to spaces, and whitespace collapsing; the normalised quote must be a substring of one normalised block. Letters are never mapped to other letters, so homoglyphs do not match, and there is no similarity score. The origin is recorded as `author` (title, description, labels) or `diff` (paths, added lines).
+
+*Why it changed.* On the Workers Paid deployment `glm-5.3` quoted a removed line (`-  padding: var(--space-5) 0;`), joined a context line to added lines with their `+` markers, and kept markdown backticks; the exact match rejected every intended item (`intent_ref_quote_not_found`). Normalisation forgives what copying loses; single blocks keep fragments from being assembled into a sentence nobody wrote.
 
 **Acceptance order.** Rules are checked in this order, and the first failure is recorded:
 1. exists
@@ -86,7 +88,18 @@ Model-judged outcomes keep their existing behaviour. A model's confidence still 
 5. explicit for a deterministic failure
 6. quote found (a model quote must be at least 12 characters)
 7. not a model item of a pull request flagged as suspicious
-8. not contradicted by an invariant
+8. not contradicted by an effective invariant (below)
+
+**Invariant specificity** (added 2026-12-01). The same live reviews showed the model's own, correctly quoted "Only the footer padding changes; nothing else on any page should move." (category `visual`, no route) blocking the footer item, so an honest pull request could never have its stated change accepted. The rule is now:
+- A model-inferred invariant has an effect only when its own quote is found; deterministic invariants always have one.
+- An effective invariant covering the observation (its category, and its route or no route) blocks the item unless the item is strictly more specific: the invariant names no route, and the item names the observation's route and category, names a component matching the observed element (its recorded component, or the selector's test id, element id or non-generic tag), and its quote is the author's own words, not only diff text.
+- An invariant naming the route always blocks.
+
+The author-words condition matters: the same model also produced `expected_visual_change` items quoting the diff lines that introduced the accidental overlay. A diff line shows what the code does, not what the author meant, so it can never outrank the author's "nothing else should move". The element condition keeps an item about the footer, scoped to every route, from excusing an overlay of another element on the same route.
+
+*Alternatives considered.* Treating every model invariant as advisory (rejected: a grounded author statement must restrict); semantic matching of the invariant's exception (rejected: not deterministic); letting the classifier choose any accepted item (rejected: the cited item is what the finding shows).
+
+**Intent prompt and repair** (INTENT-008). `intent-v3` asks for one contiguous verbatim passage, an author-quoted item per stated change with its routes, categories and components, and no item for a change only the diff shows. A schema-valid reply with unfound quotes is repaired once with the previous reply; a failed repair keeps the first reply. The gate checks again regardless.
 
 **Without `pullRequest`.** Nothing is accepted. The parameter is optional so that existing call sites keep compiling, but its absence fails closed.
 
@@ -109,6 +122,10 @@ Model-judged outcomes keep their existing behaviour. A model's confidence still 
 Each defect gets its own planted-bug configuration: `MC_bug_confidence.cfg` and `MC_bug_intent.cfg`. `run-tlc.sh` now runs every `MC_bug*.cfg`, and the release evidence requires every planted bug of a model to fail.
 
 The conformance test enumerates every combination of facts and proposals, and realises each abstract fact in several concrete ways against the real `decide`: 600 cases × 20 proposals.
+
+### D3a. Severity is the gate's own (CLASS-015)
+
+Live reviews of one unchanged pull request concluded `success`, `neutral` and `failure` in turn: the overlay's hint is `medium`, and the model raised it to `high` (allowed: one step up) only in the runs where it agreed the overlay was unintended. A conditional raise (confidence at least the threshold, cited evidence) would still follow the model's reply, so the raise is removed: the severity is the hint, `info` for intended and environmental outcomes, lowered only by CLASS-005. The proposed severity stays on the finding as `gate.proposedSeverity`. The one remaining model influence is CLASS-005's confidence rule for a model-judged outcome whose hint is `high` or `critical`, kept because it is a requirement of the base change.
 
 ### D4. One dependency-driven execution pool (BROWSER-009)
 
@@ -210,6 +227,10 @@ On the measured typical review this halves the executions.
 - one invocation may have only six outbound connections waiting at once;
 - a step's CPU is capped at 30 s by default, and 5 minutes at most.
 
+**Batch isolation and memory** (added 2026-12-01 after the Workers Paid measurement). The steps of one Workflow instance ran in one isolate (128 MB), and two batches of derived scenarios at once exceeded it 0–3 times per review (≈ 40 s each). Each batch step now calls a `BatchRunner` Durable Object addressed by review and batch name and waits on its RPC (a Durable Object RPC has no wall-clock limit while the caller is connected). This takes the batch out of the review's isolate, but the platform does not promise one isolate per object ("multiple instances of the same Durable Object class can share an isolate. Different object IDs do not guarantee separate isolates"), and the first deployed run still ran out of memory in two co-located batches. So memory is also bounded per process, which is what an isolate is: in-browser comparisons take turns two at a time and receive their screenshots by request interception instead of base64 copies embedded in a script, and at most three full-page screenshots are in transfer at once. Screenshots of `mobile-390` reach 3.5 MB at DPR 3; capturing it at a lower ratio would need BROWSER-002 to change, so it is proposed, not done.
+
+**Vision** (VISUAL-007). One call per difference the DOM does not explain, at most `maxConcurrentCalls` at once, replaces one call for all differences (50–60 s with `qwen3.8-27b`).
+
 **Browser limit.**
 - The RepoAgent Durable Object (one per repository) holds a semaphore of browser slots with a configurable per-repository limit. This follows the "no global singleton" rule.
 - It also holds a list of warm session ids, `acquire`d and kept alive with `keep_alive` of 20 minutes or less.
@@ -295,6 +316,20 @@ Further facts from the same pages:
 **Measured output limits on Workers AI (task 4.8, 2026-12-01).** The fixture-based limits cut off every live intent reply of `glm-5.3` (256, then 512 on repair). Reviews of the `visual-regression` variant through the deployment's operator self-test, with the paid-plan defaults at effort `low` and the limits raised for the measurement, gave these 95th percentiles of output tokens: intent 773 (11 replies), classification 2,753 (41 replies), vision (`qwen3.8-27b`) 2,495 (11 replies). Workers AI reported no reasoning tokens separately, so these counts include any reasoning. New limits, 1.5 × p95 rounded up to 64: intent 1,216; classification, repair and fallback 4,160; vision 3,776. With them no reply was cut off. Drafting and judging are still unmeasured.
 
 **Live check (task 4.8).** No Workers AI credentials were available when this was implemented (neither `CLOUDFLARE_ACCOUNT_ID` nor `CLOUDFLARE_API_TOKEN` in the environment or the repository's `.env`), so no live call was made: what each model accepts (reasoning parameter, `json_schema`, image input, output limit) is as documented above and is checked by the bake-off's live part (`verification/evals/nightly.ts --bakeoff`) when credentials exist. First-try `json_schema` validity per model is therefore not measured yet.
+
+Verified again on 2026-12-01 (developers.cloudflare.com, raw pages):
+
+| Fact | Value used | Source |
+|---|---|---|
+| Memory | 128 MB per isolate, not per invocation; on overflow in-flight requests complete and a new isolate is created | https://developers.cloudflare.com/workers/platform/limits/#memory |
+| Durable Object isolates | "multiple instances of the same Durable Object class can share an isolate. Different object IDs do not guarantee separate isolates"; memory is measured per isolate | https://developers.cloudflare.com/durable-objects/best-practices/architecture-guidance/#shared-isolates, https://developers.cloudflare.com/durable-objects/reference/in-memory-state/ |
+| Durable Object RPC wall time | No hard limit while the caller stays connected; CPU 30 s default, up to 5 min with `limits.cpu_ms` | https://developers.cloudflare.com/workers/platform/limits/, https://developers.cloudflare.com/durable-objects/platform/limits/ |
+| Child Workflows | A step may create another Workflow instance; the parent does not wait for it (no built-in join) | https://developers.cloudflare.com/workflows/build/trigger-workflows/ |
+| Parallel steps | `Promise.all` steps are shown as concurrent ("ParallelNode") | https://developers.cloudflare.com/workflows/build/visualizer/ |
+| Browser Run tabs | Tabs inside a session count against neither the concurrency nor the launch-rate limit; no documented maximum | https://developers.cloudflare.com/browser-run/faq/ |
+| Browser Run from a Durable Object | Supported (binding) | https://developers.cloudflare.com/browser-run/how-to/browser-run-with-do/ |
+| R2 streaming put | A `ReadableStream` needs a known length (`FixedLengthStream`) | https://developers.cloudflare.com/r2/api/workers/workers-api-reference/ |
+| Workers AI vision models | `gemma-4-26b-a4b-it` (vision, $0.10/$0.30 per M tokens, thinking switch only), `qwen3.8-27b` (vision, `reasoning_effort` low/medium/xhigh, $0.45/$3.20), `glm-5.3` (no vision tag, reasoning cannot be disabled) | https://developers.cloudflare.com/workers-ai/models/ |
 
 **Not established by the documentation.** Each is settled by a task:
 - **`@cf/thinkingmachines/inkling-2-small`** was not checked; it is listed as unverified, and configuration validation refuses it until its page is checked. It is an alternative judge only, and task 4.8 verifies it before it can be configured.

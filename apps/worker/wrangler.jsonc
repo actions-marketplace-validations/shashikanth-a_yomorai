@@ -50,10 +50,15 @@
       // One per GitHub App installation: the budget ledger.
       { "name": "LEDGER", "class_name": "LedgerObject" },
       // Runs the performance runner's container.
-      { "name": "PERF_RUNNER", "class_name": "PerfRunner" }
+      { "name": "PERF_RUNNER", "class_name": "PerfRunner" },
+      // One per scenario batch of a review: each batch's browser work in an isolate of its own.
+      { "name": "BATCH_RUNNER", "class_name": "BatchRunner" }
     ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RepoAgent", "LedgerObject", "PerfRunner"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["RepoAgent", "LedgerObject", "PerfRunner"] },
+    { "tag": "v2", "new_sqlite_classes": ["BatchRunner"] }
+  ],
 
   // One instance per review.
   "workflows": [{ "name": "yomorai-review", "binding": "REVIEW_WORKFLOW", "class_name": "ReviewWorkflow" }],

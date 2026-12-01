@@ -211,7 +211,9 @@ describe('models', () => {
       expect(r).not.toHaveProperty('response');
       expect(r.model).toBe('reasoner-a');
       expect(r.outcome).toBe('valid');
-      expect(r.usage).toEqual({ inputTokens: 1200, outputTokens: 80 });
+      // 1200 input and 80 output tokens per attempt (an intent reply whose quotes this pull request does not
+      // contain gets one repair attempt, INTENT-008).
+      expect(r.usage).toEqual({ inputTokens: 1200 * r.attempts, outputTokens: 80 * r.attempts });
     }
     const stored = JSON.stringify(meta.modelIo);
     expect(stored).not.toContain('Spring sale');

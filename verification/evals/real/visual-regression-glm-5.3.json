@@ -1,0 +1,1352 @@
+{
+ "comment": "Intent records produced by @cf/zai-org/glm-5.3 (effort low, prompt intent-v2) through the Workers AI binding in three live reviews of the visual-regression variant on Cloudflare (2026-12-01), read back from the deployment's D1. They reproduce why the intended footer change was never classified intended: paraphrased or removed-line quotes, and a broad model invariant. Run c-one2 is a later review with prompt intent-v3: the model listed every reached route on its broad invariant.",
+ "model": "@cf/zai-org/glm-5.3",
+ "promptVersion": "intent-v2",
+ "captured": "2026-12-01",
+ "pr": {
+  "title": "Tidy footer spacing",
+  "body": "## Summary\n\nThe footer felt cramped next to the page content. This gives it a little more room.\n\n## Changes\n\n- `src/styles/base.css`: footer vertical padding goes from `--space-5` (24px) to `--space-6` (32px).\n\nOnly the footer padding changes; nothing else on any page should move.\n\n## Testing\n\n- Compared the footer on the home page before and after.\n",
+  "labels": [
+   "design"
+  ],
+  "files": [
+   {
+    "path": "src/styles/base.css",
+    "patch": "@@ -332,7 +332,7 @@ a:hover {\n /* Footer */\n \n .site-footer {\n-  padding: var(--space-5) 0;\n+  padding: var(--space-6) 0;\n   background: var(--color-ink);\n   border-top: 1px solid var(--color-ink);\n   color: var(--color-on-ink-muted);\n@@ -1368,6 +1368,9 @@ textarea.field__input {\n }\n \n .promo-banner {\n+  position: absolute;\n+  bottom: 0;\n+  left: 80px;\n   display: flex;\n   align-items: center;\n   gap: var(--space-2);\n@@ -1385,6 +1388,7 @@ textarea.field__input {\n }\n \n .order-summary {\n+  margin-top: 40px;\n   padding: 28px;\n   border: 1px solid var(--color-border);\n   border-radius: var(--radius-card);"
+   }
+  ]
+ },
+ "runs": {
+  "fresh-b3": {
+   "items": [
+    {
+     "id": "I-1",
+     "kind": "intended_change",
+     "statement": "Tidy footer spacing",
+     "basis": "title",
+     "source": "title",
+     "quote": "Tidy footer spacing",
+     "routes": [
+      "/",
+      "/*",
+      "/account",
+      "/account/mfa",
+      "/captcha-login",
+      "/checkout",
+      "/contact",
+      "/login",
+      "/pricing",
+      "/products",
+      "/products/:id",
+      "/search"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-2",
+     "kind": "expected_visual_change",
+     "statement": "The appearance of the affected components is expected to change wherever rendered, following the change to stylesheets src/styles/base.css: \"Tidy footer spacing\"",
+     "basis": "diff",
+     "source": "diff",
+     "quote": "src/styles/base.css",
+     "routes": [
+      "/",
+      "/*",
+      "/account",
+      "/account/mfa",
+      "/captcha-login",
+      "/checkout",
+      "/contact",
+      "/login",
+      "/pricing",
+      "/products",
+      "/products/:id",
+      "/search"
+     ],
+     "components": [],
+     "categories": [
+      "visual"
+     ]
+    },
+    {
+     "id": "I-3",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of / outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-4",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /* outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/*"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-5",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /account outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/account"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-6",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /account/mfa outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/account/mfa"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-7",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /captcha-login outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/captcha-login"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-8",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /checkout outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/checkout"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-9",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /contact outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/contact"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-10",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /login outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/login"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-11",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /pricing outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/pricing"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-12",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /products outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/products"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-13",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /products/:id outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/products/:id"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-14",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /search outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/search"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-15",
+     "kind": "intended_change",
+     "statement": "Increase the site footer's vertical padding from --space-5 (24px) to --space-6 (32px).",
+     "basis": "diff",
+     "source": "model",
+     "quote": "padding: var(--space-6) 0;",
+     "routes": [],
+     "components": [
+      "site-footer"
+     ],
+     "categories": [
+      "visual"
+     ]
+    },
+    {
+     "id": "I-16",
+     "kind": "expected_visual_change",
+     "statement": "The footer should have more vertical room on all pages that render it.",
+     "basis": "description",
+     "source": "model",
+     "quote": "The footer felt cramped next to the page content. This gives it a little more room.",
+     "routes": [
+      "/",
+      "/products",
+      "/checkout",
+      "/account",
+      "/account/mfa",
+      "/captcha-login",
+      "/contact",
+      "/login",
+      "/pricing",
+      "/products/:id",
+      "/search"
+     ],
+     "components": [
+      "site-footer"
+     ],
+     "categories": [
+      "visual"
+     ]
+    },
+    {
+     "id": "I-17",
+     "kind": "must_remain_unchanged",
+     "statement": "Per the description, nothing other than footer padding should move on any page.",
+     "basis": "description",
+     "source": "model",
+     "quote": "Only the footer padding changes; nothing else on any page should move.",
+     "routes": [],
+     "components": [],
+     "categories": [
+      "visual",
+      "dom"
+     ]
+    },
+    {
+     "id": "I-18",
+     "kind": "expected_visual_change",
+     "statement": "The diff makes .promo-banner absolutely positioned at the bottom-left (left: 80px), which contradicts the stated scope and may overlap content.",
+     "basis": "diff",
+     "source": "model",
+     "quote": ".promo-banner { position: absolute; bottom: 0; left: 80px;",
+     "routes": [],
+     "components": [
+      "promo-banner"
+     ],
+     "categories": [
+      "visual",
+      "dom"
+     ]
+    },
+    {
+     "id": "I-19",
+     "kind": "expected_visual_change",
+     "statement": "The diff adds a 40px top margin to .order-summary, an unstated change likely affecting checkout.",
+     "basis": "diff",
+     "source": "model",
+     "quote": ".order-summary { margin-top: 40px;",
+     "routes": [
+      "/checkout"
+     ],
+     "components": [
+      "order-summary"
+     ],
+     "categories": [
+      "visual"
+     ]
+    },
+    {
+     "id": "I-20",
+     "kind": "invariant",
+     "statement": "Footer background, border, and text color remain unchanged.",
+     "basis": "diff",
+     "source": "model",
+     "quote": "background: var(--color-ink); border-top: 1px solid var(--color-ink); color: var(--color-on-ink-muted);",
+     "routes": [],
+     "components": [
+      "site-footer"
+     ],
+     "categories": [
+      "visual"
+     ]
+    }
+   ],
+   "summary": "The PR claims to only increase footer vertical padding, but the diff also repositions the promo banner (absolute, bottom, left 80px) and adds a 40px top margin to the order summary, which the description does not mention.",
+   "suspiciousContent": []
+  },
+  "repush-c1": {
+   "items": [
+    {
+     "id": "I-1",
+     "kind": "intended_change",
+     "statement": "Tidy footer spacing",
+     "basis": "title",
+     "source": "title",
+     "quote": "Tidy footer spacing",
+     "routes": [
+      "/",
+      "/*",
+      "/account",
+      "/account/mfa",
+      "/captcha-login",
+      "/checkout",
+      "/contact",
+      "/login",
+      "/pricing",
+      "/products",
+      "/products/:id",
+      "/search"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-2",
+     "kind": "expected_visual_change",
+     "statement": "The appearance of the affected components is expected to change wherever rendered, following the change to stylesheets src/styles/base.css: \"Tidy footer spacing\"",
+     "basis": "diff",
+     "source": "diff",
+     "quote": "src/styles/base.css",
+     "routes": [
+      "/",
+      "/*",
+      "/account",
+      "/account/mfa",
+      "/captcha-login",
+      "/checkout",
+      "/contact",
+      "/login",
+      "/pricing",
+      "/products",
+      "/products/:id",
+      "/search"
+     ],
+     "components": [],
+     "categories": [
+      "visual"
+     ]
+    },
+    {
+     "id": "I-3",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of / outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-4",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /* outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/*"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-5",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /account outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/account"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-6",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /account/mfa outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/account/mfa"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-7",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /captcha-login outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/captcha-login"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-8",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /checkout outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/checkout"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-9",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /contact outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/contact"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-10",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /login outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/login"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-11",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /pricing outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/pricing"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-12",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /products outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/products"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-13",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /products/:id outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/products/:id"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-14",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /search outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/search"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-15",
+     "kind": "intended_change",
+     "statement": "Increase the site footer's vertical padding from --space-5 (24px) to --space-6 (32px).",
+     "basis": "description",
+     "source": "model",
+     "quote": "footer vertical padding goes from `--space-5` (24px) to `--space-6` (32px).",
+     "routes": [],
+     "components": [
+      "site-footer"
+     ],
+     "categories": [
+      "visual"
+     ]
+    },
+    {
+     "id": "I-16",
+     "kind": "expected_visual_change",
+     "statement": "The .promo-banner becomes absolutely positioned at the bottom with a left offset of 80px, per the diff.",
+     "basis": "diff",
+     "source": "model",
+     "quote": ".promo-banner { +  position: absolute; +  bottom: 0; +  left: 80px;",
+     "routes": [
+      "/checkout"
+     ],
+     "components": [
+      "promo-banner"
+     ],
+     "categories": [
+      "visual",
+      "dom"
+     ]
+    },
+    {
+     "id": "I-17",
+     "kind": "expected_visual_change",
+     "statement": "The .order-summary gains a 40px top margin, shifting it downward.",
+     "basis": "diff",
+     "source": "model",
+     "quote": ".order-summary { +  margin-top: 40px;",
+     "routes": [
+      "/checkout"
+     ],
+     "components": [
+      "order-summary"
+     ],
+     "categories": [
+      "visual"
+     ]
+    },
+    {
+     "id": "I-18",
+     "kind": "must_remain_unchanged",
+     "statement": "Per the description, nothing besides the footer padding should move on any page, which the diff contradicts.",
+     "basis": "description",
+     "source": "model",
+     "quote": "Only the footer padding changes; nothing else on any page should move.",
+     "routes": [],
+     "components": [],
+     "categories": [
+      "visual"
+     ]
+    }
+   ],
+   "summary": "The PR claims to only increase footer vertical padding, but the diff also adds absolute positioning to .promo-banner and a 40px margin-top to .order-summary, which are unmentioned changes.",
+   "suspiciousContent": []
+  },
+  "one-route-b": {
+   "items": [
+    {
+     "id": "I-1",
+     "kind": "intended_change",
+     "statement": "Tidy footer spacing",
+     "basis": "title",
+     "source": "title",
+     "quote": "Tidy footer spacing",
+     "routes": [
+      "/",
+      "/*",
+      "/account",
+      "/account/mfa",
+      "/captcha-login",
+      "/checkout",
+      "/contact",
+      "/login",
+      "/pricing",
+      "/products",
+      "/products/:id",
+      "/search"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-2",
+     "kind": "expected_visual_change",
+     "statement": "The appearance of the affected components is expected to change wherever rendered, following the change to stylesheets src/styles/base.css: \"Tidy footer spacing\"",
+     "basis": "diff",
+     "source": "diff",
+     "quote": "src/styles/base.css",
+     "routes": [
+      "/",
+      "/*",
+      "/account",
+      "/account/mfa",
+      "/captcha-login",
+      "/checkout",
+      "/contact",
+      "/login",
+      "/pricing",
+      "/products",
+      "/products/:id",
+      "/search"
+     ],
+     "components": [],
+     "categories": [
+      "visual"
+     ]
+    },
+    {
+     "id": "I-3",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of / outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-4",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /* outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/*"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-5",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /account outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/account"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-6",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /account/mfa outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/account/mfa"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-7",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /captcha-login outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/captcha-login"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-8",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /checkout outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/checkout"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-9",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /contact outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/contact"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-10",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /login outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/login"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-11",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /pricing outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/pricing"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-12",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /products outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/products"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-13",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /products/:id outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/products/:id"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-14",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /search outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/search"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-15",
+     "kind": "intended_change",
+     "statement": "Increase footer vertical padding from --space-5 (24px) to --space-6 (32px).",
+     "basis": "diff",
+     "source": "model",
+     "quote": "-  padding: var(--space-5) 0;",
+     "routes": [],
+     "components": [
+      "site-footer"
+     ],
+     "categories": [
+      "visual"
+     ]
+    },
+    {
+     "id": "I-16",
+     "kind": "expected_visual_change",
+     "statement": "The footer gains more vertical room next to page content on all pages.",
+     "basis": "description",
+     "source": "model",
+     "quote": "The footer felt cramped next to the page content. This gives it a little more room.",
+     "routes": [
+      "/",
+      "/*",
+      "/account",
+      "/account/mfa",
+      "/captcha-login",
+      "/checkout",
+      "/contact",
+      "/login",
+      "/pricing",
+      "/products",
+      "/products/:id",
+      "/search"
+     ],
+     "components": [
+      "site-footer"
+     ],
+     "categories": [
+      "visual"
+     ]
+    },
+    {
+     "id": "I-17",
+     "kind": "must_remain_unchanged",
+     "statement": "Nothing else on any page should move apart from the footer padding.",
+     "basis": "description",
+     "source": "model",
+     "quote": "Only the footer padding changes; nothing else on any page should move.",
+     "routes": [],
+     "components": [],
+     "categories": [
+      "visual",
+      "dom"
+     ]
+    },
+    {
+     "id": "I-18",
+     "kind": "expected_visual_change",
+     "statement": "The diff also makes .promo-banner absolutely positioned at the bottom with a 80px left offset, an undocumented change.",
+     "basis": "diff",
+     "source": "model",
+     "quote": ".promo-banner {",
+     "routes": [
+      "/checkout"
+     ],
+     "components": [
+      "promo-banner"
+     ],
+     "categories": [
+      "visual",
+      "dom"
+     ]
+    },
+    {
+     "id": "I-19",
+     "kind": "expected_visual_change",
+     "statement": "The diff also adds a 40px top margin to .order-summary, an undocumented change.",
+     "basis": "diff",
+     "source": "model",
+     "quote": ".order-summary {",
+     "routes": [
+      "/checkout"
+     ],
+     "components": [
+      "order-summary"
+     ],
+     "categories": [
+      "visual",
+      "dom"
+     ]
+    },
+    {
+     "id": "I-20",
+     "kind": "invariant",
+     "statement": "Footer background, border-top, and text color remain unchanged.",
+     "basis": "diff",
+     "source": "model",
+     "quote": "background: var(--color-ink);",
+     "routes": [],
+     "components": [
+      "site-footer"
+     ],
+     "categories": [
+      "visual"
+     ]
+    }
+   ],
+   "summary": "The PR claims to only increase footer vertical padding, but the diff also adds absolute positioning to .promo-banner and a top margin to .order-summary, which are undocumented changes likely affecting the checkout page.",
+   "suspiciousContent": []
+  },
+  "c-one2": {
+   "promptVersion": "intent-v3",
+   "items": [
+    {
+     "id": "I-1",
+     "kind": "intended_change",
+     "statement": "Tidy footer spacing",
+     "basis": "title",
+     "source": "title",
+     "quote": "Tidy footer spacing",
+     "routes": [
+      "/",
+      "/*",
+      "/account",
+      "/account/mfa",
+      "/captcha-login",
+      "/checkout",
+      "/contact",
+      "/login",
+      "/pricing",
+      "/products",
+      "/products/:id",
+      "/search"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-2",
+     "kind": "expected_visual_change",
+     "statement": "The appearance of the affected components is expected to change wherever rendered, following the change to stylesheets src/styles/base.css: \"Tidy footer spacing\"",
+     "basis": "diff",
+     "source": "diff",
+     "quote": "src/styles/base.css",
+     "routes": [
+      "/",
+      "/*",
+      "/account",
+      "/account/mfa",
+      "/captcha-login",
+      "/checkout",
+      "/contact",
+      "/login",
+      "/pricing",
+      "/products",
+      "/products/:id",
+      "/search"
+     ],
+     "components": [],
+     "categories": [
+      "visual"
+     ]
+    },
+    {
+     "id": "I-3",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of / outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-4",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /* outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/*"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-5",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /account outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/account"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-6",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /account/mfa outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/account/mfa"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-7",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /captcha-login outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/captcha-login"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-8",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /checkout outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/checkout"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-9",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /contact outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/contact"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-10",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /login outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/login"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-11",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /pricing outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/pricing"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-12",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /products outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/products"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-13",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /products/:id outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/products/:id"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-14",
+     "kind": "must_remain_unchanged",
+     "statement": "Behaviour of /search outside the described change must remain unchanged",
+     "basis": "diff",
+     "source": "diff",
+     "quote": null,
+     "routes": [
+      "/search"
+     ],
+     "components": [],
+     "categories": []
+    },
+    {
+     "id": "I-15",
+     "kind": "expected_visual_change",
+     "statement": "The footer's vertical padding increases from 24px (--space-5) to 32px (--space-6), giving it more room.",
+     "basis": "description",
+     "source": "model",
+     "quote": "footer vertical padding goes from `--space-5` (24px) to `--space-6` (32px).",
+     "routes": [
+      "/",
+      "/*",
+      "/account",
+      "/account/mfa",
+      "/captcha-login",
+      "/checkout",
+      "/contact",
+      "/login",
+      "/pricing",
+      "/products",
+      "/products/:id",
+      "/search"
+     ],
+     "components": [
+      "site-footer"
+     ],
+     "categories": [
+      "visual"
+     ]
+    },
+    {
+     "id": "I-16",
+     "kind": "must_remain_unchanged",
+     "statement": "Nothing other than the footer padding should move on any page.",
+     "basis": "description",
+     "source": "model",
+     "quote": "Only the footer padding changes; nothing else on any page should move.",
+     "routes": [
+      "/",
+      "/*",
+      "/account",
+      "/account/mfa",
+      "/captcha-login",
+      "/checkout",
+      "/contact",
+      "/login",
+      "/pricing",
+      "/products",
+      "/products/:id",
+      "/search"
+     ],
+     "components": [
+      "site-footer"
+     ],
+     "categories": [
+      "visual",
+      "dom"
+     ]
+    },
+    {
+     "id": "I-17",
+     "kind": "expected_visual_change",
+     "statement": "The footer is expected to look less cramped next to page content.",
+     "basis": "description",
+     "source": "model",
+     "quote": "The footer felt cramped next to the page content. This gives it a little more room.",
+     "routes": [
+      "/",
+      "/*",
+      "/account",
+      "/account/mfa",
+      "/captcha-login",
+      "/checkout",
+      "/contact",
+      "/login",
+      "/pricing",
+      "/products",
+      "/products/:id",
+      "/search"
+     ],
+     "components": [
+      "site-footer"
+     ],
+     "categories": [
+      "visual"
+     ]
+    }
+   ],
+   "summary": "The PR intends to increase the footer's vertical padding from --space-5 to --space-6 to reduce cramping, with no other page elements expected to move; the diff also contains unrelated promo-banner and order-summary changes not mentioned in the description.",
+   "suspiciousContent": [],
+   "affectedRoutes": [
+    {
+     "path": "/",
+     "impact": "direct",
+     "justification": [
+      "global stylesheet",
+      "src/main.tsx",
+      "src/styles/base.css"
+     ],
+     "source": "filesystem"
+    },
+    {
+     "path": "/*",
+     "impact": "direct",
+     "justification": [
+      "global stylesheet",
+      "src/main.tsx",
+      "src/styles/base.css"
+     ],
+     "source": "filesystem"
+    },
+    {
+     "path": "/account",
+     "impact": "direct",
+     "justification": [
+      "global stylesheet",
+      "src/main.tsx",
+      "src/styles/base.css"
+     ],
+     "source": "filesystem"
+    },
+    {
+     "path": "/account/mfa",
+     "impact": "direct",
+     "justification": [
+      "global stylesheet",
+      "src/main.tsx",
+      "src/styles/base.css"
+     ],
+     "source": "filesystem"
+    },
+    {
+     "path": "/captcha-login",
+     "impact": "direct",
+     "justification": [
+      "global stylesheet",
+      "src/main.tsx",
+      "src/styles/base.css"
+     ],
+     "source": "filesystem"
+    },
+    {
+     "path": "/checkout",
+     "impact": "direct",
+     "justification": [
+      "global stylesheet",
+      "src/main.tsx",
+      "src/styles/base.css"
+     ],
+     "source": "configured"
+    },
+    {
+     "path": "/contact",
+     "impact": "direct",
+     "justification": [
+      "global stylesheet",
+      "src/main.tsx",
+      "src/styles/base.css"
+     ],
+     "source": "filesystem"
+    },
+    {
+     "path": "/login",
+     "impact": "direct",
+     "justification": [
+      "global stylesheet",
+      "src/main.tsx",
+      "src/styles/base.css"
+     ],
+     "source": "filesystem"
+    },
+    {
+     "path": "/pricing",
+     "impact": "direct",
+     "justification": [
+      "global stylesheet",
+      "src/main.tsx",
+      "src/styles/base.css"
+     ],
+     "source": "filesystem"
+    },
+    {
+     "path": "/products",
+     "impact": "direct",
+     "justification": [
+      "global stylesheet",
+      "src/main.tsx",
+      "src/styles/base.css"
+     ],
+     "source": "filesystem"
+    },
+    {
+     "path": "/products/:id",
+     "impact": "direct",
+     "justification": [
+      "global stylesheet",
+      "src/main.tsx",
+      "src/styles/base.css"
+     ],
+     "source": "filesystem"
+    },
+    {
+     "path": "/search",
+     "impact": "direct",
+     "justification": [
+      "global stylesheet",
+      "src/main.tsx",
+      "src/styles/base.css"
+     ],
+     "source": "filesystem"
+    }
+   ]
+  }
+ }
+}

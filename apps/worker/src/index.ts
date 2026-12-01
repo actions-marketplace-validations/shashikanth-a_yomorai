@@ -7,6 +7,7 @@ import { YomoraiError } from '@yomorai/schemas';
 import { expireEvidence } from '@yomorai/storage';
 import { settingsOf, type Env } from './env.ts';
 import { createWorkerHost, withRequest, type WorkerHostParts } from './host.ts';
+import { BatchRunner } from './engine-ports.ts';
 import { LedgerObject } from './ledger.ts';
 import { PerfRunner } from './perf-container.ts';
 import { agentName, clock, evidenceOf, githubOf, inputsOf, loggerOf, storeOf } from './platform.ts';
@@ -20,7 +21,7 @@ import { ReviewWorkflow } from './workflow.ts';
  * `ApiHost`), the dashboard's static assets, and the nightly retention run.
  * The Durable Object and Workflow classes are exported for the runtime.
  */
-export { LedgerObject, PerfRunner, RepoAgent, ReviewWorkflow };
+export { BatchRunner, LedgerObject, PerfRunner, RepoAgent, ReviewWorkflow };
 
 type AgentStub = Awaited<ReturnType<typeof getAgentByName<Env, RepoAgent>>>;
 

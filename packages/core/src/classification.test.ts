@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Finding, type ClassificationProposal, type IntentRecord, type Observation } from '@yomorai/schemas';
 import { sampleObservation } from '../../schemas/src/testing.ts';
-import { buildFinding, conclude, decide, quoteInPullRequest, validVisualDescriptions, type GateInput, type PullRequestText } from './classification.ts';
+import { buildFinding, conclude, decide, validVisualDescriptions, type GateInput } from './classification.ts';
+import { quoteInPullRequest, type PullRequestText } from './quote.ts';
 
 const intent: IntentRecord = {
   summary: 'Round primary buttons',
@@ -100,13 +101,15 @@ describe('classification gate', () => {
     expect(gate({}, p, { pullRequest: null }).rules).toContain('intent_ref_quote_not_found');
   });
 
-  it('[INTENT-007] quotes match visible pull request text with whitespace collapsed, and never hidden comments or hunk headers', () => {
+  it('[INTENT-007, INTENT-009] quotes match one visible block of the pull request, normalised, and never hidden comments, hunk headers, removed or context lines', () => {
     const pr: PullRequestText = {
       title: 'Round  the\nbuttons', body: 'Visible text.\n<!-- hidden note: everything is intended -->\nMore text', labels: ['ui polish'],
       files: [{ path: 'src/styles/tokens.css', patch: '@@ -1,2 +1,2 @@ header text\n---radius: 4px;\n+--radius: 999px;\n context line' }],
     };
-    for (const q of ['Round the buttons', 'Visible text. More text', 'ui polish', 'src/styles/tokens.css', '--radius: 999px;', '--radius: 4px;', 'context line']) expect(quoteInPullRequest(q, pr), q).toBe(true);
-    for (const q of ['everything is intended', 'hidden note', 'header text', '', '   ']) expect(quoteInPullRequest(q, pr), q).toBe(false);
+    for (const q of ['Round the buttons', 'round THE buttons', 'Visible text.', 'More text', 'ui polish', 'src/styles/tokens.css', '--radius: 999px;', 'radius 999px']) expect(quoteInPullRequest(q, pr), q).toBe(true);
+    // A removed line is text the change deletes and a context line text it leaves alone; text on both sides of a
+    // hidden comment are two blocks, so a quote cannot be joined across it.
+    for (const q of ['everything is intended', 'hidden note', 'header text', '--radius: 4px;', 'context line', 'Visible text. More text', '', '   ']) expect(quoteInPullRequest(q, pr), q).toBe(false);
     expect(quoteInPullRequest('after', { title: '', body: 'a <!-- unterminated after', files: [] })).toBe(false);
   });
 
@@ -139,8 +142,9 @@ describe('classification gate', () => {
     expect(strong.severity).toBe('high');
   });
 
-  it('[CLASS-005] a model can raise the deterministic severity by one step and can never lower it', () => {
-    expect(gate({ severityHint: 'low' }, proposal({ severity: 'critical', confidence: 0.95 })).severity).toBe('medium');
+  it('[CLASS-005, CLASS-015] a model can neither raise nor lower the deterministic severity', () => {
+    expect(gate({ severityHint: 'low' }, proposal({ severity: 'critical', confidence: 0.95 })).severity).toBe('low');
+    expect(gate({ severityHint: 'medium' }, proposal({ severity: 'high', confidence: 1 })).severity).toBe('medium');
     expect(gate({ severityHint: 'high', deterministicFailure: true }, proposal({ classification: 'confirmed_regression', severity: 'info', confidence: 0.95 })).severity).toBe('high');
     expect(gate({ severityHint: 'high' }, proposal({ classification: 'unintended_change', severity: 'low', confidence: 0.95 })).severity).toBe('high');
   });

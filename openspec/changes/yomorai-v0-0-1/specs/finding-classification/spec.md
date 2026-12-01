@@ -39,7 +39,7 @@ ID CLASS-005. Findings of severity `critical` or `high` SHALL require evidence c
 
 #### Scenario: Model tries to lower a severity
 - **WHEN** a model proposes severity `info` for a deterministic failure whose analysis rated it `high`
-- **THEN** the finding keeps severity `high`; a model can raise the deterministic severity by one step and never lower it
+- **THEN** the finding keeps severity `high`; a model can never lower the deterministic severity (nor raise it, CLASS-015)
 
 #### Scenario: Weak critical finding
 - **WHEN** a finding is rated critical with evidence completeness 0.5

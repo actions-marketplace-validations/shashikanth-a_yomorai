@@ -34,6 +34,20 @@ describe('model I/O hardening', () => {
     for (const i of images) expect(redPixels((i as { data: Uint8Array }).data)).toBe(0);
   });
 
+  it('[VISUAL-007] each difference the DOM does not explain is described in a call of its own', async () => {
+    const vision = new ScriptedModel('vision', [(r) => {
+      const text = r.messages.flatMap((m) => m.content).map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+      const ids = [...text.matchAll(/Observation (O-\d+)/g)].map((m) => m[1]!);
+      const refs = [...text.matchAll(/"(ev_[0-9a-z]+)"/g)].map((m) => m[1]!);
+      return JSON.stringify({ descriptions: ids.map((id) => ({ observationId: id, description: 'A banner.', location: 'top', component: null, severityEstimate: 'low', confidence: 0.5, evidenceRefs: refs.slice(0, 1) })) });
+    }]);
+    const outcome = await reviewWithToken(vision);
+    expect(outcome.status).toBe('succeeded');
+    expect(vision.requests.length).toBeGreaterThan(0);
+    const perCall = vision.requests.map((r) => new Set([...r.messages.flatMap((m) => m.content).map((c) => (c.type === 'text' ? c.text : '')).join('\n').matchAll(/Observation (O-\d+)/g)].map((m) => m[1])).size);
+    expect(perCall.every((n) => n === 1)).toBe(true);
+  });
+
   it('[MODEL-009] a classification batch cut off twice is decided without a proposal, recorded as model_output_truncated', async () => {
     const truncated = { ...classifier(), model: { ...classifier().model, complete: async () => ({ text: '{"proposals": [', model: 'm', usage: { inputTokens: 10, outputTokens: 100 }, finishReason: 'length' as const }) } };
     const intentOk = new ScriptedModel('m', [JSON.stringify({ summary: 's', items: [], uncertainty: { level: 'low', reasons: [] } })]);

@@ -71,6 +71,18 @@ interface DeploymentsResult {
 
 const dec = new TextDecoder();
 const MAX_VISUAL_ITEMS = 8;
+
+/**
+ * VISUAL-007: whether a visual difference needs the vision model. A change of a matched element's geometry
+ * (where it is, how large it is, its spacing, the page's size), alone or merged with other geometry changes
+ * of the same element, is fully stated by the recorded boxes of both
+ * DOM snapshots; colour, typography, image content, overlap and pixels without a matched element are not.
+ */
+const GEOMETRY_KINDS = new Set(['layout_shift', 'size_change', 'spacing_change', 'document_size_change']);
+export const needsVision = (o: Pick<Observation, 'kind' | 'facts'>): boolean => {
+  const merged = Array.isArray(o.facts.alsoChanged) ? (o.facts.alsoChanged as { kind?: unknown }[]).map((x) => String(x.kind)) : [];
+  return [o.kind, ...merged].some((k) => !GEOMETRY_KINDS.has(k));
+};
 const EXECUTION_BUDGET_SECONDS = 90;
 /** Evidence one execution may store, for its reservation. */
 const EXECUTION_STORAGE_BYTES = 50_000_000;
@@ -1189,7 +1201,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     // 8. Visual description (a model describes; it does not judge, VISUAL-004)
     let descriptions: VisualDescription[] = [];
     let visualNote: string | null = null;
-    const visualObs = observations.filter((o) => o.category === 'visual' && !o.environmentalCause && o.region).slice(0, MAX_VISUAL_ITEMS);
+    // VISUAL-007: only differences the DOM snapshot cannot explain go to the vision model.
+    const visualObs = observations.filter((o) => o.category === 'visual' && !o.environmentalCause && o.region && needsVision(o)).slice(0, MAX_VISUAL_ITEMS);
     if (!deps.models.visual || visualObs.length === 0) {
       await skipStage(host, reviewId, 'describe_visual', !deps.models.visual ? 'no visual model is configured' : 'no visual differences to describe');
     } else {
@@ -1197,7 +1210,20 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       const s8 = await runStage<{ descriptions: VisualDescription[]; rejected: number; note: string | null }>(host, reviewId, 'describe_visual', async ({ span }) => {
         const items: VisualItem[] = [];
         const notRedactable: string[] = [];
+        // VISUAL-007: the same difference seen by several scenarios (same route, viewport, kind, element and
+        // region) is described once; its description is attached to each of them.
+        const sameAs = new Map<string, string[]>();
+        const firstOf = new Map<string, string>();
         for (const o of visualObs) {
+          const r = o.region!;
+          const key = [o.route, o.viewport, o.kind, o.selector ?? '', Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)].join('|');
+          const first = firstOf.get(key);
+          if (first === undefined) firstOf.set(key, o.id);
+          else sameAs.set(first, [...(sameAs.get(first) ?? []), o.id]);
+        }
+        const representatives = new Set(firstOf.values());
+        for (const o of visualObs) {
+          if (!representatives.has(o.id)) continue;
           const [prodId, prevId] = [o.productionEvidence[0], o.previewEvidence[0]];
           const prevPng = await bytesOf(prevId);
           if (!prevId || !prevPng) continue;
@@ -1222,18 +1248,33 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
         }
         const skippedNote = notRedactable.length ? notRedactable.length + ' visual difference(s) were not described: image_not_redactable' : null;
         if (!items.length) return { descriptions: [], rejected: 0, note: skippedNote };
-        try {
-          const r = await describeVisual(taskContext(model, 'visual', 'visual', 'describe_visual', span), items);
-          await saveModelIo([r.io], d);
-          // VISUAL-005: a description may cite only evidence that exists for this review.
-          const checked = validVisualDescriptions(r.value, new Set(items.map((i) => i.observation.id)), await evidenceIds());
-          for (const x of checked.rejected) log.warn('invalid_model_output', { stage: 'describe_visual', reason: x.reason, observationId: x.description.observationId });
-          return { descriptions: checked.valid, rejected: checked.rejected.length, note: skippedNote };
-        } catch (error) {
-          if (!(error instanceof YomoraiError) || !['invalid_model_output', 'model_unavailable', 'model_output_truncated', 'model_refused'].includes(error.code)) throw error;
-          // The deterministic visual results stand on their own (MODEL-002).
-          return { descriptions: [], rejected: 0, note: 'visual differences were not described by a model: ' + error.code };
-        }
+        // VISUAL-007: one call per difference, up to the role's bound at once (MODEL-007), each reserved and
+        // recorded under its own key; a call that fails leaves only its own difference undescribed.
+        const described: (VisualDescription[] | string)[] = new Array(items.length);
+        let next = 0;
+        const lane = async () => {
+          while (next < items.length) {
+            const i = next++;
+            try {
+              const r = await describeVisual(taskContext(model, 'visual', 'visual:' + items[i]!.observation.id, 'describe_visual', span), [items[i]!]);
+              await saveModelIo([r.io], d);
+              described[i] = r.value;
+            } catch (error) {
+              if (!(error instanceof YomoraiError) || !['invalid_model_output', 'model_unavailable', 'model_output_truncated', 'model_refused'].includes(error.code)) throw error;
+              described[i] = error.code;
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(items.length, Math.max(1, config.models.maxConcurrentCalls)) }, lane));
+        const failed = described.filter((x): x is string => typeof x === 'string');
+        // VISUAL-005: a description may cite only evidence that exists for this review.
+        const own = described.flatMap((x) => (typeof x === 'string' ? [] : x));
+        const withCopies = [...own, ...own.flatMap((v) => (sameAs.get(v.observationId) ?? []).map((id) => ({ ...v, observationId: id })))];
+        const checked = validVisualDescriptions(withCopies, new Set(visualObs.map((o) => o.id)), await evidenceIds());
+        for (const x of checked.rejected) log.warn('invalid_model_output', { stage: 'describe_visual', reason: x.reason, observationId: x.description.observationId });
+        // The deterministic visual results stand on their own (MODEL-002).
+        const failedNote = failed.length ? 'visual differences were not described by a model: ' + [...new Set(failed)].join(', ') + ' (' + failed.length + ' of ' + items.length + ')' : null;
+        return { descriptions: checked.valid, rejected: checked.rejected.length, note: [skippedNote, failedNote].filter(Boolean).join('; ') || null };
       });
       if (s8.status !== 'succeeded') return finish(s8);
       descriptions = s8.value.descriptions;

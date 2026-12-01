@@ -1,0 +1,178 @@
+import { acquire, connect, launch } from '@cloudflare/playwright';
+import { DurableObject } from 'cloudflare:workers';
+import { getAgentByName } from 'agents';
+import pixelmatchSource from './generated/pixelmatch.txt';
+import axeSource from './generated/axe.min.txt';
+import { browserRunProvider } from '@yomorai/adapters-cloudflare';
+import type { BrowserProvider, GitHubPort } from '@yomorai/core';
+import type { EngineCoordinator, LedgerPort } from '@yomorai/engine';
+import type { Logger } from '@yomorai/telemetry';
+import type { Review, Scenario, YomoraiError } from '@yomorai/schemas';
+import { settingsOf, type Env } from './env.ts';
+import { agentName, clock, evidenceOf, githubOf, inputsOf, loggerOf, performanceOf, redactedValues, secretsOf, storeOf } from './platform.ts';
+import { BROWSER_KEEP_ALIVE_MS, type RepoAgent } from './repo-agent.ts';
+import { isPermanent, permanentlyFailing, runPreparedBatch, type EnginePorts } from './review-run.ts';
+import { contextsPerBrowserOf, type SlotAnswer } from './browser-slots.ts';
+
+/** The repository agent's RPC surface as review steps use it. */
+export interface AgentRpc {
+  getReview(reviewId: string): Promise<Review | null>;
+  checkpoint: EngineCoordinator['checkpoint'];
+  stageStarted: EngineCoordinator['stageStarted'];
+  stageFinished: EngineCoordinator['stageFinished'];
+  failReview: EngineCoordinator['fail'];
+  cancelReview: EngineCoordinator['cancel'];
+  authorizePublication: EngineCoordinator['authorizePublication'];
+  completeReview: EngineCoordinator['complete'];
+  setPartial: EngineCoordinator['setPartial'];
+  awaitHumanAuth: EngineCoordinator['awaitHumanAuth'];
+  resumeFromHumanAuth(reviewId: string, actor: string): ReturnType<EngineCoordinator['awaitHumanAuth']>;
+  acquireBrowser(holder: string): Promise<SlotAnswer>;
+  releaseBrowser(holder: string): Promise<void>;
+  takeSession(): Promise<string | null>;
+  giveSession(sessionId: string): Promise<void>;
+  dropSession(sessionId: string): Promise<void>;
+}
+
+export interface LedgerRpc extends LedgerPort {
+  closeReview(reviewId: string): Promise<void>;
+}
+
+/** What building a step's engine ports needs, wherever the step runs. */
+export interface PortsContext {
+  env: Env;
+  reviewId: string;
+  repository: string;
+  installationId: string;
+  github: GitHubPort | null;
+  agent: AgentRpc;
+  ledger: LedgerRpc;
+  logger: Logger;
+}
+
+/**
+ * A step's engine ports. Its browser holds one of the repository's slots, waiting in line for it
+ * (BROWSER-012), reconnects a warm session when one is free, and gives slot and session back when the step
+ * ends. Steps that need no browser (every record is already there) never take a slot.
+ */
+export function enginePorts(c: PortsContext, holder: string): { ports: EnginePorts; done: () => Promise<void> } {
+  const { env, agent, ledger } = c;
+  let slot = false;
+  const remote = browserRunProvider(env.BROWSER, {
+    launch: launch as never,
+    acquire: acquire as never,
+    connect: connect as never,
+    sessions: { take: () => agent.takeSession(), give: (id) => agent.giveSession(id), drop: (id) => agent.dropSession(id) },
+    axeSource,
+    pixelmatchSource,
+    keepAliveMs: BROWSER_KEEP_ALIVE_MS,
+  });
+  const take = async () => {
+    if (slot) return;
+    for (;;) {
+      const answer = await agent.acquireBrowser(holder);
+      if (answer.granted) break;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    slot = true;
+  };
+  const browser: BrowserProvider = {
+    name: remote.name,
+    execute: async (request) => (await take(), remote.execute(request)),
+    diffImages: async (request) => (await take(), remote.diffImages!(request)),
+    close: () => remote.close(),
+  };
+  const coordinator: EngineCoordinator = {
+    checkpoint: (id) => agent.checkpoint(id),
+    stageStarted: (id, stage) => agent.stageStarted(id, stage),
+    stageFinished: (id, stage, outcome) => agent.stageFinished(id, stage, outcome),
+    fail: (id, failure) => agent.failReview(id, failure),
+    cancel: (input) => agent.cancelReview(input),
+    authorizePublication: (id, opts) => agent.authorizePublication(id, opts),
+    complete: (id, opts) => agent.completeReview(id, opts),
+    setPartial: (id) => agent.setPartial(id),
+    awaitHumanAuth: (id) => agent.awaitHumanAuth(id),
+    resumeFromHumanAuth: (id, actor) => agent.resumeFromHumanAuth(id, actor),
+  };
+  const ports: EnginePorts = {
+    store: storeOf(env),
+    blobs: evidenceOf(env),
+    secrets: secretsOf(env),
+    github: c.github,
+    browser,
+    performance: performanceOf(env),
+    coordinator,
+    ledger: { reserve: (input) => ledger.reserve(input), settle: (opId, usd) => ledger.settle(opId, usd), releaseAll: (id) => ledger.releaseAll(id) },
+    clock,
+    logger: c.logger,
+    fetch: (input, init) => fetch(input, init),
+    installationId: c.installationId,
+    secretValues: redactedValues(env),
+    settings: settingsOf(env),
+    dashboardUrl: env.DASHBOARD_URL ?? null,
+    ai: env.AI ?? null,
+    executionPool: contextsPerBrowserOf(env),
+    comparePixelsInBrowser: true,
+  };
+  return {
+    ports,
+    done: async () => {
+      // LIFE-006: no remote browser outlives the step; a healthy session stays warm for the next one.
+      await remote.close().catch(() => {});
+      if (slot) await agent.releaseBrowser(holder);
+    },
+  };
+}
+
+/** Run `run` with a step's ports; permanent failures become `wrap(error)` (the Workflows `NonRetryableError`). */
+export async function withEnginePorts<T>(c: PortsContext, holder: string, run: (ports: EnginePorts) => Promise<T>, wrap: (error: YomoraiError) => Error): Promise<T> {
+  const { ports, done } = enginePorts(c, c.reviewId + ':' + holder);
+  try {
+    return await permanentlyFailing(() => run(ports), wrap);
+  } finally {
+    await done();
+  }
+}
+
+export interface BatchInput {
+  reviewId: string;
+  repository: string;
+  installationId: string;
+  selftest: boolean;
+  inputKey: string;
+  /** `<wave>:<n>`, the batch step's name. */
+  name: string;
+  scenarios: Scenario[];
+}
+
+export type BatchAnswer = { ok: true; derived: Record<string, Scenario[]> } | { ok: false; code: string; message: string };
+
+/**
+ * One scenario batch of a review (LIFE-013, BROWSER-012), run in a Durable Object of its own, addressed by
+ * review and batch name. The Workflow step that owns the batch calls `runBatch` and waits; the batch's
+ * screenshots, DOM snapshots and browser connection then live in this object's isolate (128 MB) rather
+ * than in the review Workflow's, whose steps share one isolate and ran out of memory when two batches ran
+ * at once. A retried step calls the same object again; the engine's records make the work resume.
+ *
+ * Permanent failures (LIFE-014) are answered, not thrown, so the step can end the Workflow without retries:
+ * an error's class does not survive the RPC boundary.
+ */
+export class BatchRunner extends DurableObject<Env> {
+  async runBatch(input: BatchInput): Promise<BatchAnswer> {
+    const env = this.env;
+    const agent = (await getAgentByName<Env, RepoAgent>(env.REPO_AGENT, agentName(input.repository))) as unknown as AgentRpc;
+    const ledger = env.LEDGER.get(env.LEDGER.idFromName(input.installationId)) as unknown as LedgerRpc;
+    const logger = loggerOf(env, { component: 'batch-runner', reviewId: input.reviewId, repository: input.repository, batch: input.name });
+    const context: PortsContext = {
+      env, reviewId: input.reviewId, repository: input.repository, installationId: input.installationId,
+      github: input.selftest ? null : githubOf(env, input.installationId), agent, ledger, logger,
+    };
+    try {
+      const r = await withEnginePorts(context, 'exec:' + input.name, (ports) => runPreparedBatch(ports, inputsOf(env), input.inputKey, input.scenarios, 'batch:' + input.name), (e) => e);
+      return { ok: true, derived: r.derived };
+    } catch (error) {
+      if (isPermanent(error)) return { ok: false, code: (error as YomoraiError).code, message: (error as Error).message };
+      throw error;
+    }
+  }
+}

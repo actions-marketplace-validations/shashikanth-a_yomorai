@@ -244,6 +244,12 @@ export const LABELS: Label[] = ['intended_change', 'confirmed_regression', 'unin
 
 export type IntentScope = 'none' | 'unscoped' | 'partial' | 'explicit';
 export const INTENT_SCOPES: IntentScope[] = ['none', 'unscoped', 'partial', 'explicit'];
+/** Where the cited item's quote occurs (INTENT-007); "none" also covers an untrusted model item. */
+export type QuoteFact = 'none' | 'removed' | 'fragments' | 'diff' | 'author';
+export const QUOTE_FACTS: QuoteFact[] = ['none', 'removed', 'fragments', 'diff', 'author'];
+/** The strongest invariant of the intent covering the difference (CLASS-013). */
+export type InvariantFact = 'none' | 'ungrounded' | 'broad' | 'scoped';
+export const INVARIANT_FACTS: InvariantFact[] = ['none', 'ungrounded', 'broad', 'scoped'];
 export type ModelSeverity = 'info' | 'medium' | 'high';
 export type ModelConfidence = 'low' | 'high';
 
@@ -254,8 +260,12 @@ export interface ClassificationFacts {
   detFail: boolean;
   /** Scope of the cited intent item that matches the difference ("none": no item matches). */
   itemScope: IntentScope;
-  /** The item's quote is in the pull request text and the item is trustworthy (INTENT-007). */
-  grounded: boolean;
+  /** Where the item's quote occurs, for a trustworthy item (INTENT-007). */
+  quote: QuoteFact;
+  /** The strongest invariant covering the difference (CLASS-013). */
+  inv: InvariantFact;
+  /** The item names a component matching the observed element. */
+  element: boolean;
   envCause: boolean;
   hint: 'medium' | 'high';
 }
@@ -273,9 +283,16 @@ export interface ClassificationOutcome {
   conf: ModelConfidence;
 }
 
+/** The model's `grounded` (INTENT-007). */
+export const quoteGrounded = (f: ClassificationFacts): boolean => f.quote === 'diff' || f.quote === 'author';
+
+/** The model's `NotContradicted` (CLASS-013 specificity). */
+const notContradicted = (f: ClassificationFacts): boolean =>
+  f.inv === 'none' || f.inv === 'ungrounded' || (f.inv === 'broad' && f.itemScope === 'explicit' && f.quote === 'author' && f.element);
+
 /** The model's `IntentAccepted` (CLASS-013, INTENT-007). */
 const intentAccepted = (f: ClassificationFacts, proposal: Label): boolean =>
-  proposal === 'intended_change' && f.grounded && (f.itemScope === 'explicit' || (f.itemScope === 'partial' && !f.detFail));
+  proposal === 'intended_change' && quoteGrounded(f) && (f.itemScope === 'explicit' || (f.itemScope === 'partial' && !f.detFail)) && notContradicted(f);
 
 /** The model's `Decide` operator. */
 export function classificationDecide(f: ClassificationFacts, proposal: Label): Label {
@@ -293,7 +310,8 @@ const deterministic = (l: Label) => l === 'confirmed_regression' || l === 'envir
 export function classificationOutcome(f: ClassificationFacts, p: ClassificationProposalFacts): ClassificationOutcome {
   const label = classificationDecide(f, p.label);
   const conf: ModelConfidence = !f.complete ? 'low' : deterministic(label) ? 'high' : p.label === label || label === 'unintended_change' ? p.conf : 'low';
-  const base = f.hint === 'medium' && p.raise ? 'high' : f.hint;
+  // CLASS-015: the proposed severity is never applied; `p.raise` changes nothing.
+  const base = f.hint;
   let severity: ModelSeverity;
   if (label === 'intended_change' || label === 'environmental_difference') severity = 'info';
   else if (base === 'high' && (!f.enough || (!deterministic(label) && conf === 'low'))) severity = 'medium';
@@ -304,7 +322,9 @@ export function classificationOutcome(f: ClassificationFacts, p: ClassificationP
 export const classificationInvariants: Record<string, (f: ClassificationFacts, o: ClassificationOutcome) => boolean> = {
   ConfirmedNeedsCompleteEvidence: (f, { label: l }) => l !== 'confirmed_regression' || (f.complete && f.detFail),
   IntendedNeedsIntentRef: (f, { label: l }) => l !== 'intended_change' || (f.complete && f.itemScope !== 'none'),
-  IntendedNeedsGroundedScopedItem: (f, { label: l }) => l !== 'intended_change' || (f.grounded && (f.itemScope === 'partial' || f.itemScope === 'explicit')),
+  IntendedNeedsGroundedScopedItem: (f, { label: l }) => l !== 'intended_change' || (quoteGrounded(f) && (f.itemScope === 'partial' || f.itemScope === 'explicit')),
+  InvariantRespected: (f, { label: l }) => l !== 'intended_change' || notContradicted(f),
+  SeverityNotRaisedByModel: (f, o) => o.severity !== 'high' || f.hint === 'high',
   FailureIntendedOnlyByExplicitItem: (f, { label: l }) => !(l === 'intended_change' && f.detFail) || f.itemScope === 'explicit',
   DeterministicSeverityKept: (f, o) => !(o.label === 'confirmed_regression' && f.hint === 'high') || o.severity === 'high',
   DeterministicConfidence: (_f, o) => !deterministic(o.label) || o.conf === 'high',

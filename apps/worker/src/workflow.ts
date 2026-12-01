@@ -1,21 +1,16 @@
 import { AgentWorkflow, type AgentWorkflowEvent, type AgentWorkflowStep } from 'agents/workflows';
 import { NonRetryableError } from 'cloudflare:workflows';
-import { acquire, connect, launch } from '@cloudflare/playwright';
-import pixelmatchSource from './generated/pixelmatch.txt';
-import axeSource from './generated/axe.min.txt';
-import { browserRunProvider } from '@yomorai/adapters-cloudflare';
-import type { BrowserProvider } from '@yomorai/core';
 import { chooseDerived, precaptureProduction } from '@yomorai/engine';
 import { effectiveConfig } from './repo-config.ts';
-import type { EngineCoordinator, LedgerPort } from '@yomorai/engine';
-import type { Review } from '@yomorai/schemas';
+import type { Scenario } from '@yomorai/schemas';
 import { publishReviewCheck } from './checks.ts';
-import { settingsOf, type Env } from './env.ts';
-import { clock, evidenceOf, githubOf, inputsOf, loggerOf, performanceOf, redactedValues, secretsOf, storeOf } from './platform.ts';
-import { BROWSER_KEEP_ALIVE_MS, type RepoAgent, type ReviewWorkflowParams } from './repo-agent.ts';
-import { loadPrepared, permanentlyFailing, plannedScenarios, prepareReview, probeDeployments, runPreparedBatch, runPreparedPerformance, runPreparedUntil, type EnginePorts, type Prepared } from './review-run.ts';
+import type { Env } from './env.ts';
+import { clock, githubOf, inputsOf, loggerOf, secretsOf, storeOf } from './platform.ts';
+import type { RepoAgent, ReviewWorkflowParams } from './repo-agent.ts';
+import { loadPrepared, plannedScenarios, prepareReview, probeDeployments, runPreparedBatch, runPreparedPerformance, runPreparedUntil, type EnginePorts, type Prepared } from './review-run.ts';
 import { runReviewSteps, type StepRuntime } from './review-steps.ts';
-import { browserLimitOf, contextsPerBrowserOf, type SlotAnswer } from './browser-slots.ts';
+import { browserLimitOf } from './browser-slots.ts';
+import { withEnginePorts, type AgentRpc, type LedgerRpc, type PortsContext } from './engine-ports.ts';
 
 /**
  * One Workflow instance per review (design D2), started by the repository's
@@ -43,30 +38,6 @@ import { browserLimitOf, contextsPerBrowserOf, type SlotAnswer } from './browser
  * https://developers.cloudflare.com/workflows/build/rules-of-workflows/
  */
 
-/** The agent's RPC surface as the workflow uses it. */
-interface AgentRpc {
-  getReview(reviewId: string): Promise<Review | null>;
-  checkpoint: EngineCoordinator['checkpoint'];
-  stageStarted: EngineCoordinator['stageStarted'];
-  stageFinished: EngineCoordinator['stageFinished'];
-  failReview: EngineCoordinator['fail'];
-  cancelReview: EngineCoordinator['cancel'];
-  authorizePublication: EngineCoordinator['authorizePublication'];
-  completeReview: EngineCoordinator['complete'];
-  setPartial: EngineCoordinator['setPartial'];
-  awaitHumanAuth: EngineCoordinator['awaitHumanAuth'];
-  resumeFromHumanAuth(reviewId: string, actor: string): ReturnType<EngineCoordinator['awaitHumanAuth']>;
-  acquireBrowser(holder: string): Promise<SlotAnswer>;
-  releaseBrowser(holder: string): Promise<void>;
-  takeSession(): Promise<string | null>;
-  giveSession(sessionId: string): Promise<void>;
-  dropSession(sessionId: string): Promise<void>;
-}
-
-interface LedgerRpc extends LedgerPort {
-  closeReview(reviewId: string): Promise<void>;
-}
-
 export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParams, { stage: string }, Env> {
   override async run(event: AgentWorkflowEvent<ReviewWorkflowParams>, step: AgentWorkflowStep): Promise<{ status: string; reason?: string }> {
     const { reviewId, repository, installationId } = event.payload;
@@ -78,86 +49,18 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
     const selftest = event.payload.selftest ?? null;
     const github = selftest ? null : githubOf(env, installationId);
     const inputs = inputsOf(env);
-    const coordinator: EngineCoordinator = {
-      checkpoint: (id) => agent.checkpoint(id),
-      stageStarted: (id, stage) => agent.stageStarted(id, stage),
-      stageFinished: (id, stage, outcome) => agent.stageFinished(id, stage, outcome),
-      fail: (id, failure) => agent.failReview(id, failure),
-      cancel: (input) => agent.cancelReview(input),
-      authorizePublication: (id, opts) => agent.authorizePublication(id, opts),
-      complete: (id, opts) => agent.completeReview(id, opts),
-      setPartial: (id) => agent.setPartial(id),
-      awaitHumanAuth: (id) => agent.awaitHumanAuth(id),
-      resumeFromHumanAuth: (id, actor) => agent.resumeFromHumanAuth(id, actor),
-    };
-
+    const context: PortsContext = { env, reviewId, repository, installationId, github, agent, ledger, logger };
+    const withPorts = <T>(holder: string, run: (ports: EnginePorts) => Promise<T>): Promise<T> =>
+      withEnginePorts(context, holder, run, (e) => new NonRetryableError(e.message, e.code));
     /**
-     * A step's browser: it holds one of the repository's slots, waiting in line for it (BROWSER-012),
-     * reconnects a warm session when one is free, and gives slot and session back when the step ends.
-     * Steps that need no browser (every record is already there) never take a slot.
+     * A batch runs in its own Durable Object (`BatchRunner`), so its screenshots, DOM snapshots and browser
+     * connection use that object's isolate and memory, not this instance's, whose steps share one isolate.
      */
-    const portsFor = (holder: string): { ports: EnginePorts; done: () => Promise<void> } => {
-      let slot = false;
-      const remote = browserRunProvider(env.BROWSER, {
-        launch: launch as never,
-        acquire: acquire as never,
-        connect: connect as never,
-        sessions: { take: () => agent.takeSession(), give: (id) => agent.giveSession(id), drop: (id) => agent.dropSession(id) },
-        axeSource,
-        pixelmatchSource,
-        keepAliveMs: BROWSER_KEEP_ALIVE_MS,
-      });
-      const take = async () => {
-        if (slot) return;
-        for (;;) {
-          const answer = await agent.acquireBrowser(holder);
-          if (answer.granted) break;
-          await new Promise((resolve) => setTimeout(resolve, 2000));
-        }
-        slot = true;
-      };
-      const browser: BrowserProvider = {
-        name: remote.name,
-        execute: async (request) => (await take(), remote.execute(request)),
-        diffImages: async (request) => (await take(), remote.diffImages!(request)),
-        close: () => remote.close(),
-      };
-      const ports: EnginePorts = {
-        store: storeOf(env),
-        blobs: evidenceOf(env),
-        secrets: secretsOf(env),
-        github,
-        browser,
-        performance: performanceOf(env),
-        coordinator,
-        ledger: { reserve: (input) => ledger.reserve(input), settle: (opId, usd) => ledger.settle(opId, usd), releaseAll: (id) => ledger.releaseAll(id) },
-        clock,
-        logger,
-        fetch: (input, init) => fetch(input, init),
-        installationId,
-        secretValues: redactedValues(env),
-        settings: settingsOf(env),
-        dashboardUrl: env.DASHBOARD_URL ?? null,
-        ai: env.AI ?? null,
-        executionPool: contextsPerBrowserOf(env),
-        comparePixelsInBrowser: true,
-      };
-      return {
-        ports,
-        done: async () => {
-          // LIFE-006: no remote browser outlives the step; a healthy session stays warm for the next one.
-          await remote.close().catch(() => {});
-          if (slot) await agent.releaseBrowser(holder);
-        },
-      };
-    };
-    const withPorts = async <T>(holder: string, run: (ports: EnginePorts) => Promise<T>): Promise<T> => {
-      const { ports, done } = portsFor(reviewId + ':' + holder);
-      try {
-        return await permanentlyFailing(() => run(ports), (e) => new NonRetryableError(e.message, e.code));
-      } finally {
-        await done();
-      }
+    const runBatchIsolated = async (runners: NonNullable<Env['BATCH_RUNNER']>, name: string, scenarios: Scenario[]) => {
+      const runner = runners.get(runners.idFromName(reviewId + ':' + name));
+      const r = await runner.runBatch({ reviewId, repository, installationId, selftest: Boolean(selftest), inputKey: prepared.ok ? prepared.inputKey : '', name, scenarios });
+      if (!r.ok) throw new NonRetryableError(r.message, r.code);
+      return { derived: r.derived };
     };
     // AUTHZ-008: a pre-capture instance captures production for the baseline cache and does nothing else.
     if (event.payload.precapture) {
@@ -209,7 +112,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
           const { scenarios, config } = await plannedScenarios(ports, inputs, inputKey);
           return { scenarios, maxScenarios: config.budgets.limits.maxScenarios, maxDerivedPerRoute: config.budgets.limits.maxDerivedPerRoute };
         }),
-        runBatch: (name, scenarios) => withPorts('exec:' + name, (ports) => runPreparedBatch(ports, inputs, inputKey, scenarios, 'batch:' + name)),
+        runBatch: (name, scenarios) => (env.BATCH_RUNNER ? runBatchIsolated(env.BATCH_RUNNER, name, scenarios) : withPorts('exec:' + name, (ports) => runPreparedBatch(ports, inputs, inputKey, scenarios, 'batch:' + name))),
         chooseDerived: (planned, found, limits) => chooseDerived(planned, found, limits).run,
         now: () => Date.now(),
         maxParallelBatches: browserLimitOf(env),

@@ -36,6 +36,14 @@
 
   Verify that every check passes, except release blockers caused only by the unimplemented critical requirements of groups 2–7.
 
+- [x] 1.12 Make honest pull requests work with real models without loosening the gate (found on the Workers Paid deployment, 2026-12-01: `glm-5.3` quoted removed lines and joined passages, and its broad "nothing else on any page should move" invariant blocked the scoped footer item) [CLASS-013, CLASS-016, INTENT-007, INTENT-008, INTENT-009]:
+  - quote matching on one visible block with NFKC, invisible characters, case, punctuation and markdown normalised; removed and context lines and joined fragments never count;
+  - specificity: a grounded invariant naming no route gives way only to an item naming the route, the category and the observed element, quoted from the author's text; a model invariant without a grounded quote has no effect;
+  - intent prompt `intent-v3` and one quote repair carrying the previous reply.
+
+  Update `formal/classification` (`MC_bug_quote.cfg`, `MC_bug_invariant.cfg`), the conformance model, the adversarial tests (every earlier attack still fails; fragments, removed lines, zero-width characters, homoglyphs, struck-through text) and add the recorded real output as an evaluation case. Verify with TLC, the conformance and adversarial tests, and three live reviews of the visual-regression variant on Cloudflare matching `expected.json`, including the intended footer change.
+- [x] 1.13 Make the severity of a finding the gate's own: the hint, `info` for intended and environmental outcomes, and CLASS-005; a model's proposed severity is recorded and never applied [CLASS-015]. Verify with `MC_bug_severity.cfg`, the conformance test, the unit tests, and the same severities across the three live reviews.
+
 ## 2. Speed: local engine
 
 - [ ] 2.1 Implement the dependency-driven execution pool (D4) [BROWSER-009]:
@@ -80,7 +88,15 @@
 - [ ] 3.9 Generate Smart Placement and an explicit CPU limit, and make `doctor` report a missing CPU limit [DEPLOYOPS-006]. Measure whether placement affects Workflow steps. Verify with the deployment acceptance test and the recorded measurement.
   _Status:_ Placement, CPU limit and the `doctor` check done, and deployed with both on Workers Paid (2026-12-01). Whether placement affects Workflow steps has not been measured: it needs the same reviews with placement off.
 - [ ] 3.10 Run the latency benchmark on the Cloudflare deployment [VERIFY-009]. Verify against the targets: 20–40 s for a fresh typical review, about 15 s for a re-push with unchanged production. Record the results with the commit.
-  _Status:_ Run on 2026-12-01 (Workers Paid, sample application on Cloudflare Pages, paid-plan default models): the targets are **not** met. A fresh typical review takes about 3 to 4 minutes, a re-push about 3 minutes; see `docs/status.md`. The time goes to browser batches (with isolate memory-limit restarts), one vision call of about 55 s and about 12 s of classification.
+  _Status:_ Run on 2026-12-01 (Workers Paid, sample application on Cloudflare Pages, paid-plan default models): the targets are **not** met. After task 3.11, a fresh typical review takes 144–169 s, a re-push 96–151 s (the production-baseline cache hit: 40 of 48 production screenshots reused) and one route 78–84 s, with no memory-limit restarts. The time goes to the browser waves (≈ 30 s and ≈ 50 s), vision (30–80 s, one `qwen3.8-27b` call per difference, 3 at once) and classification (≈ 14 s).
+
+- [x] 3.11 Act on the Cloudflare measurement of 2026-12-01 [LIFE-013, BROWSER-012, VISUAL-007]:
+  - run each scenario batch in its own Durable Object (`BatchRunner`, one per review and batch), so a batch's screenshots and DOM snapshots no longer share the review Workflow's isolate;
+  - fan batches out up to the repository's browser limit (raised by configuration within the account limit);
+  - send the vision model only the differences the DOM does not explain, one call each, in parallel within the role's bound;
+  - confirm the production-baseline cache hit on a re-push.
+
+  Verify with the worker and engine tests, and three fresh, three re-push and three one-route reviews on the deployment, recorded with their stage breakdown. A lower device pixel ratio for `mobile-390` would need BROWSER-002 to change and is not part of this task.
 
 ## 4. Model I/O hardening
 

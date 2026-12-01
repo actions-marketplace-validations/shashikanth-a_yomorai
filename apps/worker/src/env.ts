@@ -1,6 +1,7 @@
 import type { D1DatabaseLike, R2BucketLike, WorkersAiBindingLike } from '@yomorai/adapters-cloudflare';
 import type { LedgerObject } from './ledger.ts';
 import type { PerfRunner } from './perf-container.ts';
+import type { BatchRunner } from './engine-ports.ts';
 import type { RepoAgent } from './repo-agent.ts';
 
 /** Bindings, variables and secrets of the Worker. `wrangler.jsonc` and the README describe each one. */
@@ -14,6 +15,8 @@ export interface Env {
   REPO_AGENT: DurableObjectNamespace<RepoAgent>;
   LEDGER: DurableObjectNamespace<LedgerObject>;
   PERF_RUNNER?: DurableObjectNamespace<PerfRunner>;
+  /** One object per scenario batch of a review, so each batch has an isolate of its own (LIFE-013). */
+  BATCH_RUNNER?: DurableObjectNamespace<BatchRunner>;
   REVIEW_WORKFLOW: Workflow;
 
   /* variables */

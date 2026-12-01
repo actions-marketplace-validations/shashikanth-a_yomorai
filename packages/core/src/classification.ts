@@ -1,7 +1,9 @@
 import {
-  SEVERITY_ORDER, severityAtLeast, type Classification, type ClassificationProposal, type Finding, type IntentRecord, type Observation,
+  severityAtLeast, type Classification, type ClassificationProposal, type Finding, type IntentRecord, type Observation,
   type RepoConfig, type ReviewReport, type Severity, type VisualDescription,
 } from '@yomorai/schemas';
+import { MIN_MODEL_QUOTE_CHARS, quoteLength, quoteOrigin, type PullRequestText, type QuoteOrigin } from './quote.ts';
+
 
 /**
  * The classification gate (CLASS-002..011). Modelled in
@@ -12,8 +14,8 @@ import {
  * exactly two ways: by citing an intent item that deterministic checks accept
  * (-> intended_change), and by declining to judge (-> inconclusive). It can
  * never produce a confirmed regression, an environmental difference or a
- * high severity that the recorded evidence does not support, and it can
- * never lower a severity.
+ * high severity that the recorded evidence does not support, and it never
+ * sets a severity: the severity is the gate's own (CLASS-015).
  *
  * The confidence of a deterministic outcome (a confirmed regression, or an
  * environmental difference with a recorded cause) is the gate's own, never the
@@ -23,14 +25,6 @@ import {
  * deterministic failure, names the failure's category and route (CLASS-013,
  * INTENT-007).
  */
-
-/** The pull request text an intent item's quote must come from (INTENT-007). */
-export interface PullRequestText {
-  title: string;
-  body: string;
-  labels?: readonly string[];
-  files: readonly { path: string; patch?: string | undefined }[];
-}
 
 export interface GateInput {
   observation: Observation;
@@ -80,55 +74,6 @@ const UNCHANGED_KINDS = new Set(['must_remain_unchanged', 'invariant']);
 
 /** Confidence the gate assigns to an outcome decided by recorded facts alone (CLASS-012). */
 export const DETERMINISTIC_CONFIDENCE = 0.9;
-/** A model-inferred item's quote must be at least this long once whitespace is collapsed, so a stray word cannot ground it. */
-export const MIN_MODEL_QUOTE_CHARS = 12;
-
-const collapse = (text: string): string => text.replace(/\s+/g, ' ').trim();
-
-/** Text between `<!--` and `-->` is not shown to a reader of the pull request, so it states no intent. */
-function withoutHtmlComments(text: string): string {
-  let out = '';
-  let pos = 0;
-  for (;;) {
-    const open = text.indexOf('<!--', pos);
-    if (open === -1) return out + text.slice(pos);
-    out += text.slice(pos, open) + ' ';
-    const close = text.indexOf('-->', open + 4);
-    if (close === -1) return out;
-    pos = close + 3;
-  }
-}
-
-/**
- * Patch content lines without their diff markers; hunk headers are not text of
- * the change. Patches as the forge returns them carry no file headers, so a
- * line starting `---` is a removed line beginning with `--`.
- */
-function patchLines(patch: string): string {
-  return patch
-    .split('\n')
-    .filter((line) => !line.startsWith('@@'))
-    .map((line) => (line.startsWith('+') || line.startsWith('-') || line.startsWith(' ') ? line.slice(1) : line))
-    .join('\n');
-}
-
-/**
- * INTENT-007: whether a quote occurs verbatim (whitespace collapsed) in the
- * visible text of the pull request: title, description without HTML
- * comments, labels, changed file paths and patch lines.
- */
-export function quoteInPullRequest(quote: string, pr: PullRequestText): boolean {
-  const q = collapse(quote);
-  if (q === '') return false;
-  const sources = [
-    pr.title,
-    withoutHtmlComments(pr.body),
-    ...(pr.labels ?? []),
-    ...pr.files.flatMap((f) => [f.path, f.patch === undefined ? '' : patchLines(f.patch)]),
-  ];
-  return sources.some((text) => collapse(text).includes(q));
-}
-
 /** Both environments produced comparable evidence for this observation (the model's `complete`). */
 export function evidenceComplete(o: Observation): boolean {
   return !o.previewOnly && o.completeness >= 1 && o.productionEvidence.length > 0 && o.previewEvidence.length > 0;
@@ -198,31 +143,84 @@ function acceptedIntentRef(
   if (item.categories.length > 0 && !item.categories.includes(o.category)) return { ok: false, rule: 'intent_ref_category_mismatch' };
   // CLASS-013: a deterministic failure is intended only if the item names its category and its route explicitly.
   if (o.deterministicFailure && (item.routes.length === 0 || item.categories.length === 0)) return { ok: false, rule: 'intent_ref_not_explicit_for_failure' };
-  // INTENT-007: the item must be grounded in text the pull request actually shows.
-  const minQuote = item.source === 'model' ? MIN_MODEL_QUOTE_CHARS : 1;
-  if (!item.quote || !pr || collapse(item.quote).length < minQuote || !quoteInPullRequest(item.quote, pr)) return { ok: false, rule: 'intent_ref_quote_not_found' };
+  // INTENT-007: the item must be grounded in one block of text the pull request actually shows.
+  const origin = groundedOrigin(item, pr);
+  if (!origin) return { ok: false, rule: 'intent_ref_quote_not_found' };
   // INTENT-004: when the pull request tries to instruct the reviewer, a model's reading of it is not trusted.
   if (item.source === 'model' && (intent?.suspiciousContent.length ?? 0) > 0) return { ok: false, rule: 'intent_ref_model_item_with_suspicious_content' };
-  // Nor can any item justify a change the same intent explicitly says must not happen: an
-  // invariant naming this category (and this route, or every route) outranks a broader item.
-  const contradicted = intent?.items.some(
-    (i) => UNCHANGED_KINDS.has(i.kind) && i.categories.includes(o.category) && (i.routes.length === 0 || i.routes.includes(o.route)),
+  // CLASS-013: nor can any item justify a change the same intent says must not happen. Every effective
+  // invariant naming this category (and this route, or every route) blocks the item unless the item is
+  // strictly more specific than it (see `overridesInvariant`).
+  const contradicted = (intent?.items ?? []).some(
+    (i) => UNCHANGED_KINDS.has(i.kind) && i.categories.includes(o.category) && (i.routes.length === 0 || i.routes.includes(o.route))
+      && invariantEffective(i, pr) && !overridesInvariant(item, origin, i, o, intent),
   );
   if (contradicted) return { ok: false, rule: 'intent_ref_contradicted_by_invariant' };
   return { ok: true, id: item.id };
 }
 
+/** INTENT-007: where an item's quote occurs, or null when it is missing, too short (model items) or not found. */
+function groundedOrigin(item: IntentRecord['items'][number], pr: PullRequestText | null): QuoteOrigin | null {
+  if (!item.quote || !pr) return null;
+  if (item.source === 'model' && quoteLength(item.quote) < MIN_MODEL_QUOTE_CHARS) return null;
+  return quoteOrigin(item.quote, pr);
+}
+
 /**
- * A model may raise the deterministic severity by one step and may never lower
- * it. Otherwise text injected into a pull request or a page could talk a
- * regression down below the failing threshold.
+ * CLASS-013: an invariant has an effect when it was derived deterministically, or, when a model inferred
+ * it, when its own quote is grounded in the pull request. A model cannot block (or unblock) anything with
+ * a restriction the author never wrote.
  */
-const capSeverity = (hint: Severity, proposed: Severity | null): Severity => {
-  if (!proposed) return hint;
-  const h = SEVERITY_ORDER.indexOf(hint);
-  const p = SEVERITY_ORDER.indexOf(proposed);
-  return SEVERITY_ORDER[Math.max(h, Math.min(h + 1, p))]!;
-};
+function invariantEffective(inv: IntentRecord['items'][number], pr: PullRequestText | null): boolean {
+  return inv.source !== 'model' || groundedOrigin(inv, pr) !== null;
+}
+
+/** Element tags too common to identify a component by. */
+const GENERIC_TAGS = new Set(['div', 'span', 'section', 'main', 'body', 'html', 'article', 'aside', 'svg', 'img', 'path', 'li', 'ul', 'ol']);
+const words = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+
+/**
+ * Words that identify the element an observation is about: its recorded component, and from its selector
+ * the test id, the element id and the tag of the last path segment (generic tags excluded).
+ */
+export function elementWords(o: Pick<Observation, 'selector' | 'component'>): Set<string> {
+  const out = new Set<string>(o.component ? words(o.component) : []);
+  const sel = o.selector ?? '';
+  const testId = /\[data-testid="([^"]*)"\]/.exec(sel);
+  if (testId) for (const w of words(testId[1]!)) out.add(w);
+  else {
+    const last = sel.split(/[/>\s]+/).filter(Boolean).at(-1) ?? '';
+    const [tag = '', id = ''] = last.replace(/\[\d+\]$/, '').split('#');
+    for (const w of words(id)) out.add(w);
+    if (tag && !GENERIC_TAGS.has(tag.toLowerCase())) out.add(tag.toLowerCase());
+  }
+  return out;
+}
+
+/**
+ * An invariant is broad on routes when it names none, or names every route the change directly reaches:
+ * listing all pages says "on any page" as much as listing none (a model wrote both for the same sentence).
+ */
+function routeBroad(inv: IntentRecord['items'][number], intent: IntentRecord | null): boolean {
+  if (inv.routes.length === 0) return true;
+  const reached = (intent?.affectedRoutes ?? []).filter((r) => r.impact === 'direct').map((r) => r.path);
+  return reached.length > 1 && reached.every((r) => inv.routes.includes(r));
+}
+
+/**
+ * CLASS-016 specificity: a grounded invariant broad on routes (a "nothing else should change" statement)
+ * gives way to an item that is strictly more specific about this difference: it names the observation's
+ * route, its category and a component matching the observed element, and its quote is the author's own
+ * words (title, description or labels), not only code of the diff. An invariant naming the route among
+ * fewer than all routes the change reaches always wins, and so does any invariant against an item that is
+ * not that specific.
+ */
+function overridesInvariant(item: IntentRecord['items'][number], origin: QuoteOrigin, inv: IntentRecord['items'][number], o: Observation, intent: IntentRecord | null): boolean {
+  if (!routeBroad(inv, intent)) return false;
+  if (!item.routes.includes(o.route) || !item.categories.includes(o.category) || origin !== 'author') return false;
+  const element = elementWords(o);
+  return item.components.some((c) => words(c).some((w) => element.has(w)));
+}
 
 export function decide(input: GateInput): GateDecision {
   const { observation: o, intent } = input;
@@ -305,7 +303,9 @@ export function decide(input: GateInput): GateDecision {
   if (!complete) confidence = Math.min(confidence, 0.5);
   if (proposal && !agreed) rules.push('proposal_overridden:' + proposal.classification);
 
-  let severity = capSeverity(o.severityHint, proposal?.severity ?? null);
+  // CLASS-015: the severity is the gate's, decided from recorded facts only. A model's proposed severity is
+  // recorded on the finding (`gate.proposedSeverity`) and never applied, so it cannot vary between runs.
+  let severity: Severity = o.severityHint;
   if (classification === 'intended_change' || classification === 'environmental_difference') {
     severity = 'info';
   } else if (

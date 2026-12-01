@@ -188,7 +188,7 @@ describe('structured output', () => {
       const model = new ScriptedModel('m', [okIntent]);
       const r = await inferIntent(ctx(model, { retention }), { pr: pr(), knownRoutes: [], directRoutes: [] });
       expect(r.io.usage.inputTokens).toBeGreaterThan(0);
-      expect(r.io).toMatchObject({ model: 'm', promptVersion: 'intent-v2', outcome: 'valid' });
+      expect(r.io).toMatchObject({ model: 'm', promptVersion: 'intent-v3', outcome: 'valid' });
       expect('prompt' in r.io, retention).toBe(retention === 'full');
       expect('response' in r.io, retention).toBe(retention === 'full');
     }

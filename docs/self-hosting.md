@@ -91,6 +91,7 @@ the higher Browser Run limits need it).
 | `REPO_AGENT` | Durable Object `RepoAgent` (SQLite) | One per repository: the single writer of review state, approvals and publication decisions |
 | `LEDGER` | Durable Object `LedgerObject` (SQLite) | One per installation: the budget ledger |
 | `PERF_RUNNER` | Durable Object with a container `PerfRunner` | The Lighthouse runner, `standard-3`, at most 2 instances |
+| `BATCH_RUNNER` | Durable Object `BatchRunner` (SQLite, stores nothing) | One per scenario batch of a review: runs the batch's browser work outside the review Workflow's memory |
 | `REVIEW_WORKFLOW` | Workflow `ReviewWorkflow` | One instance per review |
 | `ASSETS` | Static assets | The dashboard, built from `apps/web` to `apps/web/dist` |
 | cron `17 3 * * *` | Trigger | Daily retention run |
@@ -130,23 +131,18 @@ currently version 2) and shared by D1 and local SQLite. The Worker answers
 **503 `schema_out_of_date`** on every API and webhook route until the database
 is at the version it needs, and `/healthz` reports both versions.
 
-The D1 migration that `wrangler d1 migrations apply yomorai --remote` runs
-(the step `init --cloudflare` lists) is `apps/worker/migrations/0001_initial.sql`.
-It is generated from the TypeScript migrations by
+The D1 migrations that `wrangler d1 migrations apply yomorai --remote` runs
+(the step `init --cloudflare` lists) are in `apps/worker/migrations`, one file
+per schema version: `0001_initial.sql` (version 1) and `0002_spend_ledger.sql`
+(version 1 to 2). They are generated from the TypeScript migrations by
 `node_modules/.bin/tsx docs/scripts/d1-schema.ts --write`, and a test fails if
-the committed file is stale. Applied to local SQLite it creates 19 tables and 5
-triggers and leaves the store at the version the Worker expects.
+a committed file is stale. Applied in order to local SQLite they create 24
+tables and 7 triggers and leave the store at the version the Worker expects.
 
-Wrangler applies a migration file once. The file holds every schema version,
-so a database migrated with an earlier copy of it (version 1) is **not**
-upgraded by `wrangler d1 migrations apply`. Until the migrations are split per
-version, apply the missing part by hand, from the `-- migration 2` line to the
-end of the file:
-
-```sh
-sed -n '/^-- migration 2/,$p' migrations/0001_initial.sql > /tmp/yomorai-migration-2.sql
-wrangler d1 execute yomorai --remote --file /tmp/yomorai-migration-2.sql
-```
+Wrangler records each file it has applied and applies only the ones it has
+not, so the same command both sets up a new database and upgrades one at an
+earlier version: a database migrated before version 2 gets `0002_spend_ledger.sql`
+alone. A file never changes once released; a new schema version adds a file.
 
 `/healthz` (and `GET /healthz/deep`) then report the expected version.
 

@@ -3,8 +3,8 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 184
-critical: 68
+count: 189
+critical: 70
 requirements:
   - id: AUDIT-001
     title: Audited events
@@ -330,6 +330,7 @@ requirements:
         ref: "[BROWSER-012]"
     tasks:
       - "3.4"
+      - "3.11"
   - id: BROWSER-013
     title: Lighter second production pass
     capability: browser-execution
@@ -873,6 +874,7 @@ requirements:
         ref: "[CLASS-005]"
     tasks:
       - "1.2"
+      - "1.13"
       - "14.1"
   - id: CLASS-006
     title: Observation versus assessment
@@ -1036,7 +1038,7 @@ requirements:
     title: Scoped and grounded intent references
     capability: finding-classification
     critical: true
-    statement: The gate SHALL accept an intent reference only when the cited item names at least one route or category (otherwise `intent_ref_unscoped`), its quote is found in the pull request text (INTENT-007), and it is not a model-inferred item of a pull request flagged for instruction-like content. A deterministic failure SHALL become `intended_change` only through an item naming both its category and its route. Without the pull request text no reference SHALL be accepted.
+    statement: The gate SHALL accept an intent reference only when the cited item names a route or a category (else `intent_ref_unscoped`), its quote is found (INTENT-007), it is not a model item of a pull request flagged for instruction-like content, and no effective invariant contradicts it (CLASS-016). A deterministic failure SHALL become `intended_change` only through an item naming its category and route. Without the pull request text nothing SHALL be accepted.
     spec: openspec/changes/review-speed-and-hardening/specs/finding-classification/spec.md
     acceptance:
       - Broad item cited for a runtime error
@@ -1054,7 +1056,7 @@ requirements:
         ref: "[CLASS-013]"
       - kind: model
         where: formal/classification/Classification.tla
-        ref: IntendedNeedsGroundedScopedItem, FailureIntendedOnlyByExplicitItem
+        ref: IntendedNeedsGroundedScopedItem, FailureIntendedOnlyByExplicitItem, InvariantRespected
       - kind: property
         where: verification/model-based/
         ref: "[CLASS-013]"
@@ -1067,6 +1069,7 @@ requirements:
       - "1.6"
       - "1.7"
       - "1.8"
+      - "1.12"
   - id: CLASS-014
     title: Repository memory is created by maintainers
     capability: finding-classification
@@ -1091,6 +1094,59 @@ requirements:
     tasks:
       - "6.1"
       - "6.2"
+  - id: CLASS-015
+    title: Severity is stable across runs
+    capability: finding-classification
+    critical: false
+    statement: "A finding's severity SHALL be decided by the gate from recorded facts only: the observation's deterministic severity hint, `info` for `intended_change` and `environmental_difference`, and the CLASS-005 lowering. A model's proposed severity SHALL be recorded on the finding (`gate.proposedSeverity`) and SHALL NOT be applied, whether higher or lower than the hint."
+    spec: openspec/changes/review-speed-and-hardening/specs/finding-classification/spec.md
+    acceptance:
+      - Model proposes a higher severity
+      - Same evidence, different replies
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLASS-015]"
+      - kind: model
+        where: formal/classification/Classification.tla
+        ref: SeverityNotRaisedByModel
+      - kind: property
+        where: verification/model-based/
+        ref: "[CLASS-015]"
+    tasks:
+      - "1.13"
+  - id: CLASS-016
+    title: Invariant specificity
+    capability: finding-classification
+    critical: true
+    statement: An invariant item SHALL take effect when derived deterministically, or when model-inferred only if its own quote is found. An effective invariant naming the observation's category, and its route or no route, SHALL reject the cited item (`intent_ref_contradicted_by_invariant`) unless the invariant names no route (or every route the change reaches) and the item names the route, the category and a component matching the observed element, quoted from the author's text.
+    spec: openspec/changes/review-speed-and-hardening/specs/finding-classification/spec.md
+    acceptance:
+      - Broad invariant and a scoped description item
+      - Broad invariant and a diff-only or unmatched item
+      - Invariant listing every reached route
+      - Scoped invariant beats a specific item
+      - Ungrounded model invariant
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLASS-016]"
+      - kind: model
+        where: formal/classification/Classification.tla
+        ref: InvariantRespected
+      - kind: property
+        where: verification/model-based/
+        ref: "[CLASS-016]"
+    tasks:
+      - "1.12"
   - id: GH-001
     title: Check run per reviewed SHA
     capability: github-reporting
@@ -1280,7 +1336,7 @@ requirements:
     title: Intent item provenance and quote
     capability: intent-analysis
     critical: true
-    statement: Every intent item SHALL record its source (`title`, `description`, `diff`, `config` or `model`) and a verbatim supporting quote from the pull request text or diff (restrictive items may have none). A model SHALL NOT set the source and SHALL quote. The gate SHALL check that the quote occurs in the visible pull request text (HTML comments excluded; model quotes of at least 12 characters). Stored items lacking them SHALL read as model-inferred, unquoted.
+    statement: Every intent item SHALL record its source (`title`, `description`, `diff`, `config` or `model`) and a verbatim supporting quote from the pull request (restrictive items may have none). A model SHALL NOT set the source and SHALL quote. The gate SHALL check that the quote occurs in one visible block of the pull request (INTENT-009); a model quote SHALL have at least 12 normalised characters. Stored items lacking them SHALL read as model-inferred, unquoted.
     spec: openspec/changes/review-speed-and-hardening/specs/intent-analysis/spec.md
     acceptance:
       - Quote not in the pull request
@@ -1307,6 +1363,49 @@ requirements:
       - "1.4"
       - "1.5"
       - "1.7"
+      - "1.12"
+  - id: INTENT-008
+    title: Quoted intent from the model, with one repair
+    capability: intent-analysis
+    critical: false
+    statement: The intent prompt SHALL ask for single-passage verbatim quotes, an author-quoted item per stated change naming its categories, components and routes, and no item for a change only the diff shows. A schema-valid reply with quotes the INTENT-007 check does not find SHALL be repaired once, with the previous reply and those quotes; the repaired reply is used unless it has more unfound quotes, and a failed repair keeps the first reply.
+    spec: openspec/changes/review-speed-and-hardening/specs/intent-analysis/spec.md
+    acceptance:
+      - Paraphrased quote repaired
+      - Repair fails
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[INTENT-008]"
+    tasks:
+      - "1.12"
+  - id: INTENT-009
+    title: Quote matching on visible blocks
+    capability: intent-analysis
+    critical: true
+    statement: "A quote SHALL be found only inside one block: the title, one paragraph, list item, heading, block quote or table row of the description (without HTML comments, struck-through text or markup), one label, one changed file path, or one run of added patch lines. Both sides SHALL be normalised only by NFKC, removing invisible format characters, case folding, punctuation and symbols to spaces, and collapsing whitespace; letters SHALL never be mapped to other letters."
+    spec: openspec/changes/review-speed-and-hardening/specs/intent-analysis/spec.md
+    acceptance:
+      - Normalised verbatim quote
+      - Removed line, fragments, invisible padding and homoglyphs
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[INTENT-009]"
+      - kind: model
+        where: formal/classification/Classification.tla
+        ref: IntendedNeedsGroundedScopedItem
+      - kind: property
+        where: verification/model-based/
+        ref: "[INTENT-009]"
+    tasks:
+      - "1.12"
   - id: LAND-001
     title: Content coverage
     capability: landing-site
@@ -2639,6 +2738,7 @@ requirements:
         ref: "[LIFE-013]"
     tasks:
       - "3.1"
+      - "3.11"
       - "17.1"
   - id: LIFE-014
     title: Permanent errors and deterministic operation keys
@@ -3832,3 +3932,21 @@ requirements:
     tasks:
       - "2.3"
       - "3.7"
+  - id: VISUAL-007
+    title: Vision only where pixels add information
+    capability: visual-analysis
+    critical: false
+    statement: "Only visual differences the DOM snapshots do not explain SHALL go to the vision model: one whose kind and every merged kind is a geometry change of a matched element (`layout_shift`, `size_change`, `spacing_change`, `document_size_change`) SHALL NOT. A difference seen identically by several scenarios SHALL be described once and attached to each. Each call SHALL describe one difference, within the role's bound (MODEL-007); a failed call leaves only its own difference undescribed."
+    spec: openspec/changes/review-speed-and-hardening/specs/visual-analysis/spec.md
+    acceptance:
+      - Footer moved
+      - Same overlay in two scenarios
+      - Overlay and pixel-only differences
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[VISUAL-007]"
+    tasks:
+      - "3.11"

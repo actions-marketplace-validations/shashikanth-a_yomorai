@@ -99,6 +99,13 @@ export interface CompleteJsonOptions<T> {
   schema: z.ZodType<T>;
   /** Applied to the parsed JSON before validation, e.g. to drop fields a schema must never carry. */
   sanitize?: (raw: unknown) => unknown;
+  /**
+   * A check of a schema-valid reply against facts the schema cannot express (INTENT-008: quotes that do
+   * not occur in the pull request). A failure gets ONE repair attempt carrying the previous reply and the
+   * problems; the repaired reply is used unless it has more problems, and if the repair fails in any way
+   * the first reply stands. The check never makes a valid reply invalid.
+   */
+  check?: (value: T) => { message: string; count: number } | null;
   redactor: Redactor;
   retention: Retention;
   /** MODEL-013: gateway cache time to live; omitted: no caching requested. Retention `none` always skips. */
@@ -255,66 +262,87 @@ export async function completeJson<T>(o: CompleteJsonOptions<T>): Promise<Comple
     return { res, error, call, ...(value !== undefined ? { value } : {}), ...(invalid !== undefined ? { invalid } : {}) };
   }
 
+  /** The first schema-valid reply that failed `check`, kept in case the repair does not improve on it. */
+  let checked: { value: T; count: number } | null = null;
+  const repairMessages = (previous: string, message: string): ModelRequest['messages'] => [
+    ...guarded.request.messages,
+    { role: 'assistant', content: [{ type: 'text', text: o.redactor.redact(previous).slice(0, 20_000) }] },
+    { role: 'user', content: [{ type: 'text', text: message }] },
+  ];
+
   let request = shaped(guarded.request, target.profile, target.profile.maxOutputTokens, jsonSchema, cache);
   let callSite = target.profile.callSite;
-  let truncationRepaired = false;
-  let invalidRetries = 0;
-  let unavailableRetries = 0;
-  for (;;) {
-    const { res, error, call, value, invalid } = await attempt(target, callSite, request, invalidRetries < target.profile.retries);
-    if (!res) {
-      const code = (error as { code?: string }).code;
-      if (!(error instanceof YomoraiError) || !UNAVAILABLE.has(code ?? '')) throw error;
-      // Unavailable: try again within the profile's bound, then the fallback, if any (MODEL-011).
-      if (unavailableRetries < target.profile.retries && code === 'provider_unavailable') {
-        unavailableRetries++;
+  try {
+    let truncationRepaired = false;
+    let invalidRetries = 0;
+    let unavailableRetries = 0;
+    for (;;) {
+      const { res, error, call, value, invalid } = await attempt(target, callSite, request, invalidRetries < target.profile.retries);
+      if (!res) {
+        const code = (error as { code?: string }).code;
+        if (!(error instanceof YomoraiError) || !UNAVAILABLE.has(code ?? '')) throw error;
+        // Unavailable: try again within the profile's bound, then the fallback, if any (MODEL-011).
+        if (unavailableRetries < target.profile.retries && code === 'provider_unavailable') {
+          unavailableRetries++;
+          continue;
+        }
+        if (o.fallback && !fallback) {
+          fallback = { model: o.fallback.provider.model, provider: o.fallback.provider.provider, reason: code! };
+          target = o.fallback;
+          callSite = 'fallback';
+          unavailableRetries = 0;
+          invalidRetries = 0;
+          truncationRepaired = false;
+          request = shaped(guarded.request, target.profile, target.profile.maxOutputTokens, jsonSchema, cache);
+          continue;
+        }
+        throw error;
+      }
+      lastText = res.text;
+      if (call.status === 'refused') {
+        // MODEL-009: a refusal is recorded as such and never parsed.
+        throw new YomoraiError('model_refused', 'The ' + o.task + ' model refused to answer (' + (call.finishReason ?? 'refusal') + ').', { details: { io: record('model_refused') } });
+      }
+      if (call.status === 'truncated') {
+        // MODEL-009: a reply cut off by the output limit is never parsed. One repair with double the limit.
+        if (truncationRepaired) {
+          throw new YomoraiError('model_output_truncated', 'The ' + o.task + ' reply was cut off by the output limit again after a repair with ' + request.maxOutputTokens + ' tokens.', { details: { io: record('model_output_truncated') } });
+        }
+        truncationRepaired = true;
+        request = { ...request, maxOutputTokens: Math.min(64_000, request.maxOutputTokens * 2) };
         continue;
       }
-      if (o.fallback && !fallback) {
-        fallback = { model: o.fallback.provider.model, provider: o.fallback.provider.provider, reason: code! };
-        target = o.fallback;
-        callSite = 'fallback';
-        unavailableRetries = 0;
-        invalidRetries = 0;
-        truncationRepaired = false;
-        request = shaped(guarded.request, target.profile, target.profile.maxOutputTokens, jsonSchema, cache);
-        continue;
+      if (value !== undefined) {
+        const problem = o.check?.(value) ?? null;
+        if (problem && !checked) {
+          checked = { value, count: problem.count };
+          const repair = callSite === 'fallback' ? target.profile : (o.repair ?? target.profile);
+          request = { ...shaped(guarded.request, repair, repair.maxOutputTokens, jsonSchema, cache), messages: repairMessages(res.text, 'Your previous reply was valid JSON but not accepted: ' + o.redactor.redact(problem.message).slice(0, 1_500) + ' Reply again with only the complete JSON object in the requested format.') };
+          if (callSite !== 'fallback') callSite = 'repair';
+          continue;
+        }
+        if (checked && problem && problem.count > checked.count) return { value: checked.value, io: record('valid') };
+        return { value, io: record('valid') };
       }
-      throw error;
-    }
-    lastText = res.text;
-    if (call.status === 'refused') {
-      // MODEL-009: a refusal is recorded as such and never parsed.
-      throw new YomoraiError('model_refused', 'The ' + o.task + ' model refused to answer (' + (call.finishReason ?? 'refusal') + ').', { details: { io: record('model_refused') } });
-    }
-    if (call.status === 'truncated') {
-      // MODEL-009: a reply cut off by the output limit is never parsed. One repair with double the limit.
-      if (truncationRepaired) {
-        throw new YomoraiError('model_output_truncated', 'The ' + o.task + ' reply was cut off by the output limit again after a repair with ' + request.maxOutputTokens + ' tokens.', { details: { io: record('model_output_truncated') } });
+      lastError = invalid ?? 'invalid output';
+      if (call.status === 'error') {
+        throw new YomoraiError('invalid_model_output', 'The ' + o.task + ' model did not return valid output after ' + calls.length + ' attempt(s): ' + lastError.slice(0, 300), {
+          details: { io: record('invalid_model_output') },
+        });
       }
-      truncationRepaired = true;
-      request = { ...request, maxOutputTokens: Math.min(64_000, request.maxOutputTokens * 2) };
-      continue;
+      invalidRetries++;
+      // MODEL-010: the repair carries the previous reply (redacted) as the assistant turn, and the validation
+      // errors, which are our own text, as the next user turn.
+      const repair = callSite === 'fallback' ? target.profile : (o.repair ?? target.profile);
+      request = {
+        ...shaped(guarded.request, repair, repair.maxOutputTokens, jsonSchema, cache),
+        messages: repairMessages(res.text, 'Your previous reply was not accepted. Validation errors: ' + lastError.slice(0, 600) + '. Reply again with only a JSON object in the requested format.'),
+      };
+      if (callSite !== 'fallback') callSite = 'repair';
     }
-    if (value !== undefined) return { value, io: record('valid') };
-    lastError = invalid ?? 'invalid output';
-    if (call.status === 'error') {
-      throw new YomoraiError('invalid_model_output', 'The ' + o.task + ' model did not return valid output after ' + calls.length + ' attempt(s): ' + lastError.slice(0, 300), {
-        details: { io: record('invalid_model_output') },
-      });
-    }
-    invalidRetries++;
-    // MODEL-010: the repair carries the previous reply (redacted) as the assistant turn, and the validation
-    // errors, which are our own text, as the next user turn.
-    const repair = callSite === 'fallback' ? target.profile : (o.repair ?? target.profile);
-    request = {
-      ...shaped(guarded.request, repair, repair.maxOutputTokens, jsonSchema, cache),
-      messages: [
-        ...guarded.request.messages,
-        { role: 'assistant', content: [{ type: 'text', text: o.redactor.redact(res.text).slice(0, 20_000) }] },
-        { role: 'user', content: [{ type: 'text', text: 'Your previous reply was not accepted. Validation errors: ' + lastError.slice(0, 600) + '. Reply again with only a JSON object in the requested format.' }] },
-      ],
-    };
-    if (callSite !== 'fallback') callSite = 'repair';
+  } catch (error) {
+    // INTENT-008: a failed quote repair never loses the valid reply it was repairing.
+    if (checked) return { value: checked.value, io: record('valid') };
+    throw error;
   }
 }

@@ -1,4 +1,4 @@
-import type { ModelProvider, ModelRequest } from '@yomorai/core';
+import { MIN_MODEL_QUOTE_CHARS, quoteLength, quoteOrigin, type ModelProvider, type ModelRequest } from '@yomorai/core';
 import {
   ClassificationModelOutput, IntentModelOutput, VisualModelOutput, type ClassificationProposal, type IntentRecord, type Observation,
   type PullRequestInfo, type VisualDescription,
@@ -15,7 +15,7 @@ import { completeJson, type CallHooks, type CallTarget, type CompleteJsonOptions
  * What happens to the output is decided by deterministic code elsewhere.
  */
 
-export const PROMPT_VERSIONS = { intent: 'intent-v2', visual: 'visual-v1', classify: 'classify-v1' } as const;
+export const PROMPT_VERSIONS = { intent: 'intent-v3', visual: 'visual-v1', classify: 'classify-v1' } as const;
 
 export interface TaskContext {
   provider: ModelProvider;
@@ -69,10 +69,11 @@ export function intentRequest(input: { pr: PullRequestInfo; knownRoutes: string[
     'Return a JSON object: {"summary": string, "items": [{"kind": "intended_change"|"expected_visual_change"|"expected_functional_change"|"must_remain_unchanged"|"invariant", "statement": string, "basis": "title"|"description"|"labels"|"diff", "quote": string, "routes": string[], "components": string[], "categories": ("visual"|"dom"|"accessibility"|"functional"|"performance"|"runtime")[]}], "uncertainty": {"level": "low"|"medium"|"high", "reasons": string[], "openQuestions": string[]}, "speculativeRoutes": [{"path": string, "reason": string}]}.',
     'Rules:',
     '- Base every item on the title, description, labels or diff. If they do not say, do not guess: raise uncertainty and add an open question instead.',
-    '- "quote" is the exact text, copied verbatim, from the title, description, labels or diff that the item rests on (at least a few words). Items whose quote does not appear there are discarded.',
-    '- Name the "categories" and, when the item is about specific pages, the "routes" an item covers. An item naming neither justifies nothing.',
-    '- "must_remain_unchanged" items name behaviour the change should not affect.',
-    '- "routes" and "speculativeRoutes" may only use paths from the list of known routes. Leave "routes" empty when an item is not specific to a route.',
+    '- "quote" is ONE contiguous passage copied character for character (at least three words) from the title, from one paragraph or list item of the description, from a label, or from added diff lines (lines starting with "+", without the "+"). Never quote removed lines ("-"), unchanged context lines or hunk headers, never join separate passages, never paraphrase. Items whose quote is not found there are discarded.',
+    '- For each change the title or description states, give one item whose quote is the author\'s own words from the title or description, naming the "categories", the "components" it touches (class or element names as in the code, e.g. "site-footer"), and the "routes" where it is visible: every route in "Routes reached by the changed files" that renders it.',
+    '- A change that only the diff shows, and that the title and description do not state, is not intended: do not make an item for it; mention it under uncertainty.openQuestions instead.',
+    '- "must_remain_unchanged" and "invariant" items name behaviour the change should not affect, quoted like any other item; leave their "routes" and "components" empty unless the text limits them to certain pages or parts.',
+    '- "routes" and "speculativeRoutes" may only use paths from the list of known routes.',
     '- At most 12 items. One sentence each.',
   ].join('\n');
   return {
@@ -91,6 +92,22 @@ export function intentRequest(input: { pr: PullRequestInfo; knownRoutes: string[
   };
 }
 
+/**
+ * INTENT-008: the quotes of a model's intent items that the gate would not find, as a repair message.
+ * The same rule as the gate's (`quoteOrigin`, `MIN_MODEL_QUOTE_CHARS`), so the repair asks for exactly
+ * what the gate checks; the gate still checks every quote itself.
+ */
+export function unverifiedIntentQuotes(output: IntentModelOutput, pr: PullRequestInfo): { message: string; count: number } | null {
+  const bad = output.items.filter((i) => quoteLength(i.quote) < MIN_MODEL_QUOTE_CHARS || quoteOrigin(i.quote, pr) === null);
+  if (bad.length === 0) return null;
+  const list = bad.slice(0, 8).map((i) => JSON.stringify(i.quote.slice(0, 160))).join('; ');
+  return {
+    count: bad.length,
+    message: bad.length + ' "quote" value(s) do not occur verbatim in one place of the title, the description, a label or the added diff lines: ' + list +
+      '. Replace each with one contiguous passage copied exactly (not from removed lines, not joined from separate passages), or drop the item.',
+  };
+}
+
 export async function inferIntent(ctx: TaskContext, input: { pr: PullRequestInfo; knownRoutes: string[]; directRoutes: string[] }): Promise<TaskResult<IntentModelOutput>> {
   return completeJson({
     ...callOptions(ctx, 'intent'),
@@ -98,6 +115,7 @@ export async function inferIntent(ctx: TaskContext, input: { pr: PullRequestInfo
     promptVersion: PROMPT_VERSIONS.intent,
     request: intentRequest(input, contextProfile(ctx, 'intent').maxOutputTokens),
     schema: IntentModelOutput,
+    check: (output) => unverifiedIntentQuotes(output, input.pr),
   });
 }
 
