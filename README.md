@@ -37,10 +37,10 @@ account, and there is no Yomorai-operated service.
 
 ## Install
 
-Requires Node 26 or newer.
+Requires Node 26.12 or newer.
 
 ```sh
-npx playwright install chromium     # once: the browser reviews run in
+npx yomorai install-browser         # once: the Chromium build its Playwright expects
 npx yomorai review --production https://www.example.com --preview https://preview.example.com --routes /,/pricing
 echo $?   # 0 clean, 1 regressions found, 2 configuration or input error, 3 incomplete
 ```
@@ -74,8 +74,9 @@ safety: [`docs/mcp.md`](docs/mcp.md). Agents working *on* this repository:
 - **GitHub Action:** runs a review in your CI against your preview deployment
   ([`docs/github-action.md`](docs/github-action.md)).
 - **Self-hosted on Cloudflare:** a GitHub App, reviews on Workers, Durable
-  Objects and Browser Run, a dashboard; `npx yomorai init --cloudflare` walks
-  through the installation ([`docs/self-hosting.md`](docs/self-hosting.md)).
+  Objects and Browser Run, a dashboard. It deploys from a clone of this
+  repository: `node apps/cli/src/bin.ts init --cloudflare` walks through the
+  installation ([`docs/self-hosting.md`](docs/self-hosting.md)).
 
 ### From a clone (contributors)
 

@@ -671,7 +671,7 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
             <div class="term" role="group" aria-label="Quick start commands">
               <header><span>Quick start</span><span>shell</span></header>
               <ol>
-                <li><code>npx playwright install chromium</code><button class="copy" type="button" data-copy="npx playwright install chromium">Copy</button></li>
+                <li><code>npx yomorai install-browser</code><button class="copy" type="button" data-copy="npx yomorai install-browser">Copy</button></li>
                 <li><code>npx yomorai review <span class="nw">--production</span> https://app.example.com <span class="nw">--preview</span> https://pr-{pr.number}.example.dev</code><button class="copy" type="button" data-copy={`npx yomorai review --production https://app.example.com --preview https://pr-${pr.number}.example.dev`}>Copy</button></li>
                 <li class="out"><code>exit 1: confirmed regressions found</code></li>
                 <li><code>npx yomorai init</code><button class="copy" type="button" data-copy="npx yomorai init">Copy</button></li>
@@ -683,7 +683,7 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
                 <li class="cfg"><code>{mcpConfig}</code><button class="copy" type="button" data-copy={mcpConfig}>Copy</button></li>
               </ol>
             </div>
-            <p class="start-say">Node 26 and a Chromium: that is all. <b>review</b> compares two URLs, local or deployed, and prints the findings with an exit code your CI can use; <b>init</b> writes a configuration for your repository; <b>serve</b> opens the dashboard on what it stored. Coding agents get the same reviews over MCP: add the MCP configuration to theirs, and they can check what their change did to the page, fix it, and check again.<br /><br /><a class="link" href={docs.quick}>Quick start guide</a> · <a class="link" href={repoUrl}>Source on GitHub</a></p>
+            <p class="start-say">Node 26.12 and a Chromium: that is all. <b>review</b> compares two URLs, local or deployed, and prints the findings with an exit code your CI can use; <b>init</b> writes a configuration for your repository; <b>serve</b> opens the dashboard on what it stored. Coding agents get the same reviews over MCP: add the MCP configuration to theirs, and they can check what their change did to the page, fix it, and check again.<br /><br /><a class="link" href={docs.quick}>Quick start guide</a> · <a class="link" href={repoUrl}>Source on GitHub</a></p>
             <div class="doors">
               <a class="door" href={docs.cloudflare}><h3>Self-host on Cloudflare</h3><p>Worker, Workflows, a per-repository Agent, Browser Run, D1 and R2 in your account, behind your own GitHub App.</p><span class="go">Deployment guide →</span></a>
               <a class="door" href={docs.cli}><h3>Run it locally with the CLI</h3><p>The same engine in one process. Nothing to deploy, nothing leaves the machine unless you configure a model.</p><span class="go">CLI reference →</span></a>

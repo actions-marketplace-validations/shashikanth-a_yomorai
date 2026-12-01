@@ -161,6 +161,29 @@ Starts the HTTP API (the same API a deployment serves) for the local data
 directory, on `127.0.0.1:4319` by default (`--port 0` picks a free port), and
 prints its URL and an API token generated for this run.
 
+## For coding agents and new machines
+
+### `yomorai mcp`
+
+```sh
+yomorai mcp
+```
+
+Starts the MCP server on stdio, for coding agents (`npx -y yomorai mcp` in an
+agent's MCP configuration). `YOMORAI_URL` and `YOMORAI_TOKEN` select the remote
+backend; otherwise reviews run locally. Tools and safety: [MCP server](mcp.md).
+
+### `yomorai install-browser`
+
+```sh
+yomorai install-browser [--with-deps]
+```
+
+Installs the Chromium build that the Playwright version Yomorai runs with
+expects; once per machine. `--with-deps` also installs Chromium's system
+libraries on Linux. A plain `npx playwright install` may install the build of
+another Playwright version, which Yomorai then cannot launch.
+
 ## Environment variables
 
 | Variable | Used for |

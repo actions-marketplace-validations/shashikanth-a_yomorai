@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import axe from 'axe-core';
+import { DEFAULT_REPO_URL } from '../src/lib/repo.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'dist');
@@ -62,13 +63,13 @@ test('[LAND-001] the page covers the required content', async ({ page }) => {
     ['security and privacy model', /Approval is bound to the exact commit.*Production is read-only by enforcement.*Credentials never reach a model or a log/],
     ['bring your own infrastructure', /There is no Yomorai server\. There is nothing to sign up for\./],
     ['open source', /MIT/],
-    ['quick start', /npx playwright install chromium.*npx yomorai review --production.*npx yomorai init/],
+    ['quick start', /npx yomorai install-browser.*npx yomorai review --production.*npx yomorai init/],
     ['agents', /"command": "npx",\s*"args": \[\s*"-y",\s*"yomorai",\s*"mcp"\s*\]/],
     ['install CTA', /Self-host on Cloudflare.*Run it locally with the CLI/],
   ];
   for (const [what, re] of must) expect(text, what).toMatch(re);
   // Every documentation link opens a file that exists in the repository.
-  const repo = 'https://github.com/shashikanth-a/yomorai';
+  const repo = process.env.PUBLIC_REPO_URL || DEFAULT_REPO_URL;
   const docLinks = await page.locator(`a[href^="${repo}/blob/main/"], a[href^="${repo}/tree/main/"]`).evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href));
   expect(docLinks.length).toBeGreaterThan(5);
   for (const href of docLinks) expect(existsSync(join(repoRoot, href.replace(/^.*\/(blob|tree)\/main\//, ''))), href).toBe(true);

@@ -7,10 +7,10 @@ the pull request meant to make from the ones it did not.
 
 ## Try it
 
-Requires Node 26 or newer.
+Requires Node 26.12 or newer.
 
 ```sh
-npx playwright install chromium        # once: the browser reviews run in
+npx yomorai install-browser        # once: the browser reviews run in
 npx yomorai review --production https://example.com --preview https://pr-42.example.com
 ```
 

@@ -1,5 +1,6 @@
 import { Command, CommanderError } from 'commander';
 import { CliExit, createOutput, errorBody, EXIT, exitCodeFor, type Io } from './io.ts';
+import { registerInstallBrowser, registerMcp } from './commands/agents.ts';
 import { registerConnect } from './commands/connect.ts';
 import type { Ctx } from './commands/context.ts';
 import { registerDoctor } from './commands/doctor.ts';
@@ -37,6 +38,8 @@ export function buildProgram(io: Io): Command {
   registerSpend(program, ctx);
   registerMemory(program, ctx);
   registerServe(program, ctx);
+  registerMcp(program, ctx);
+  registerInstallBrowser(program, ctx);
   // Subcommands inherit the output and exit behaviour.
   const inherit = (c: Command): void => {
     for (const sub of c.commands) {

@@ -35,7 +35,9 @@ export async function loadReporting(): Promise<Reporting> {
 
 /** The Lighthouse runner, when the performance application is present and its dependencies load. */
 export async function loadLighthouse(): Promise<{ provider: PerformanceProvider | null; detail: string }> {
-  const mod = await load(sibling('../../perf-runner/src/lighthouse.ts'));
+  // From a clone: the performance application's source. From the npm package: perf.js beside the bundle
+  // (scripts/build-npm.ts).
+  const mod = (await load(sibling('../../perf-runner/src/lighthouse.ts'))) ?? (await load(sibling('./perf.js')));
   const make = fn<(options?: Record<string, unknown>) => PerformanceProvider>(mod, 'lighthousePerformanceProvider');
   if (!make) return { provider: null, detail: 'the Lighthouse runner (apps/perf-runner) is not available in this installation' };
   try {

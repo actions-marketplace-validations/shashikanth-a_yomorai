@@ -8,7 +8,8 @@
  * published on their own). Packages that read their own files or start
  * browsers at run time stay dependencies: Playwright, Lighthouse and
  * chrome-launcher, axe-core and pixelmatch (injected into pages from their
- * installed files), TypeScript (type-checks generated tests), zod and the MCP SDK. Their versions
+ * installed files), TypeScript and @playwright/test (generated tests are type-checked against them), zod and
+ * the MCP SDK. Their versions
  * are the ones the repository is tested with.
  *
  *   pnpm build:npm             build
@@ -26,9 +27,8 @@ const version = (name: string): string => (JSON.parse(readFileSync(join(root, 'n
 
 // zod and the MCP SDK stay installed too: bundled, zod's classes initialise out of order ("Class is not a
 // constructor" when the MCP server starts).
-const RUNTIME = ['playwright', 'lighthouse', 'chrome-launcher', 'axe-core', 'pixelmatch', 'typescript', 'zod', '@modelcontextprotocol/sdk'];
-const rootPkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string };
-const nodeMajor = readFileSync(join(root, '.nvmrc'), 'utf8').trim();
+const RUNTIME = ['playwright', '@playwright/test', 'lighthouse', 'chrome-launcher', 'axe-core', 'pixelmatch', 'typescript', 'zod', '@modelcontextprotocol/sdk'];
+const rootPkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string; engines: { node: string } };
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
@@ -37,20 +37,14 @@ const bun = join(root, 'node_modules', '.bin', 'bun');
 for (const [entry, name] of [
   ['apps/cli/src/main.ts', 'cli'],
   ['apps/mcp/src/main.ts', 'mcp'],
+  // Lighthouse, loaded by the CLI when present (apps/cli/src/optional.ts).
+  ['apps/perf-runner/src/lighthouse.ts', 'perf'],
 ] as const) {
   execFileSync(bun, ['build', join(root, entry), '--target=node', '--format=esm', '--outfile', join(out, `${name}.js`), ...RUNTIME.flatMap((p) => ['--external', p])], { cwd: root, stdio: 'inherit' });
 }
 
-// One entry point: `yomorai mcp` starts the MCP server, anything else is the CLI.
-writeFileSync(
-  join(out, 'bin.js'),
-  `#!/usr/bin/env node
-if (process.argv[2] === 'mcp') {
-  process.argv.splice(2, 1);
-  await import('./mcp.js');
-} else await import('./cli.js');
-`,
-);
+// The CLI is the entry point; its `mcp` command loads mcp.js and `install-browser` runs the Playwright it depends on.
+writeFileSync(join(out, 'bin.js'), "#!/usr/bin/env node\nawait import('./cli.js');\n");
 writeFileSync(join(out, 'mcp-bin.js'), "#!/usr/bin/env node\nawait import('./mcp.js');\n");
 chmodSync(join(out, 'bin.js'), 0o755);
 chmodSync(join(out, 'mcp-bin.js'), 0o755);
@@ -62,8 +56,8 @@ const pkg = {
   license: 'MIT',
   type: 'module',
   bin: { yomorai: 'bin.js', 'yomorai-mcp': 'mcp-bin.js' },
-  files: ['bin.js', 'mcp-bin.js', 'cli.js', 'mcp.js', 'README.md', 'LICENSE'],
-  engines: { node: `>=${nodeMajor}` },
+  files: ['bin.js', 'mcp-bin.js', 'cli.js', 'mcp.js', 'perf.js', 'README.md', 'LICENSE'],
+  engines: { node: rootPkg.engines.node },
   repository: { type: 'git', url: 'git+https://github.com/shashikanth-a/yomorai.git' },
   homepage: 'https://github.com/shashikanth-a/yomorai#readme',
   bugs: 'https://github.com/shashikanth-a/yomorai/issues',
