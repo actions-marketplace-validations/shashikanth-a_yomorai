@@ -4,13 +4,20 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Everything, every night: the safety net under the selection below (what no import reaches, flaky tests,
+  # upstream changes such as a rebuilt tool).
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# A newer push to a pull request replaces its older run. Runs on main are never cancelled (each green one vouches
+# for main up to its commit, see plan), and the nightly and manual runs have groups of their own.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CI: 'true'
@@ -39,7 +46,7 @@ jobs:
 
   # Pull requests run only what their changes can reach (scripts/affected.ts): the test files whose
   # imports reach a changed file, and the stages whose paths changed. Anything no test reaches, and any
-  # toolchain change, selects everything. Pushes to main run everything.
+  # toolchain change, selects everything. A push to main is compared with the last commit whose CI passed on main.
   plan:
     name: What this change can reach
     runs-on: ubuntu-latest
@@ -50,6 +57,11 @@ jobs:
       tests: ${{ steps.plan.outputs.tests }}
       e2e: ${{ steps.plan.outputs.e2e }}
       playwright: ${{ steps.plan.outputs.playwright }}
+      base: ${{ steps.plan.outputs.base }}
+    # Reads the list of runs to find main's last green commit.
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v5
         with: { fetch-depth: 0 }
@@ -60,35 +72,53 @@ jobs:
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.base_ref }}
+          BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
-          if [ "$EVENT" = pull_request ]; then
-            pnpm exec tsx scripts/affected.ts "origin/$BASE" > affected.json
+          # A pull request is compared with its target branch. A push to main is compared with the last commit whose
+          # CI passed on main: every green run then vouches for main up to its commit, so a run that was cancelled or
+          # failed leaves no change untested. With no such commit, and for the nightly and manual runs: everything.
+          base=""
+          if [ "$EVENT" = pull_request ]; then base="origin/$BASE_REF";
+          elif [ "$EVENT" = push ]; then
+            green=$(gh run list -R "$REPO" --workflow ci.yml --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // empty' || true)
+            if [ -n "$green" ] && git merge-base --is-ancestor "$green" HEAD 2>/dev/null; then base="$green"; fi
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          if [ -n "$base" ]; then
+            pnpm exec tsx scripts/affected.ts "$base" > affected.json
           else
-            echo '{"all":true,"reason":"push","tests":["*"],"stages":["playwright-web","playwright-landing","playwright-sample","tlc","mutations"]}' > affected.json
+            echo '{"all":true,"reason":"'"$EVENT"'","tests":["*"],"stages":["playwright-web","playwright-landing","playwright-sample","tlc","mutations"]}' > affected.json
           fi
           cat affected.json
           node -e '
             const a = require("./affected.json");
             const all = a.tests.includes("*");
             const e2e = all ? 1 : a.tests.filter((t) => t.startsWith("verification/e2e/")).length;
-            const suites = [["web", "playwright-web"], ["landing", "playwright-landing"], ["sample-app", "playwright-sample"]];
+            // The landing content tests and the landing timing measurements run as two jobs side by side.
+            const suites = [["web", "playwright-web", "web", "web"], ["landing", "playwright-landing", "landing --phase site", "landing"], ["landing-timing", "playwright-landing", "landing --phase timing", "landing"], ["sample-app", "playwright-sample", "sample-app", "sample-app"]];
             const out = {
               all: a.all,
               stages: JSON.stringify(a.stages),
               tests: all ? 1 : a.tests.length - e2e,
               e2e,
-              playwright: JSON.stringify(suites.filter(([, stage]) => a.stages.includes(stage)).map(([suite, stage]) => ({ suite, stage }))),
+              playwright: JSON.stringify(suites.filter(([, stage]) => a.stages.includes(stage)).map(([suite, stage, args, app]) => ({ suite, stage, args, app }))),
             };
             for (const [k, v] of Object.entries(out)) require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`);
           '
 
+  # Two parallel jobs, cut by recorded file durations (verification/test-timings.json).
   tests:
-    name: Unit, acceptance, contract, property, integration, security
+    name: Unit, acceptance, contract, property, integration, security (shard ${{ matrix.shard }}/2)
     needs: plan
     if: needs.plan.outputs.tests != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       # Full history: the pre-implementation gate test (VERIFY-008) reads the approved commit.
       - uses: actions/checkout@v5
@@ -126,11 +156,11 @@ jobs:
           key: sample-variants-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'apps/sample-app/**', '!apps/sample-app/node_modules/**', '!apps/sample-app/test-results/**', 'fixtures/variants/**') }}
       - name: Run every test project except e2e
         env:
-          AFFECTED: ${{ github.event_name == 'pull_request' && format('--affected origin/{0}', github.base_ref) || '' }}
-        run: pnpm test $AFFECTED --junit verification/reports/junit-tests.xml
+          AFFECTED: ${{ needs.plan.outputs.base && format('--affected {0}', needs.plan.outputs.base) || '' }}
+        run: pnpm test $AFFECTED --shard=${{ matrix.shard }}/2 --junit verification/reports/junit-tests-shard-${{ matrix.shard }}-of-2.xml
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: reports-tests, path: verification/reports/junit-tests.xml, if-no-files-found: warn }
+        with: { name: 'reports-tests-shard-${{ matrix.shard }}', path: 'verification/reports/junit-tests-shard-${{ matrix.shard }}-of-2.xml', if-no-files-found: warn }
 
   # The engine end-to-end tests run in three parallel jobs (VERIFY-014), and
   # within a job their files run in parallel workers (scripts/test.ts). Each
@@ -177,7 +207,7 @@ jobs:
       - name: Engine end-to-end tests (shard ${{ matrix.shard }} of 3)
         # Files are split by their recorded durations (verification/test-timings.json), not by count.
         env:
-          AFFECTED: ${{ github.event_name == 'pull_request' && format('--affected origin/{0}', github.base_ref) || '' }}
+          AFFECTED: ${{ needs.plan.outputs.base && format('--affected {0}', needs.plan.outputs.base) || '' }}
         run: >-
           pnpm test e2e $AFFECTED --shard=${{ matrix.shard }}/3
           --junit verification/reports/junit-e2e-shard-${{ matrix.shard }}-of-3.xml
@@ -199,7 +229,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      # Only the suites the change can reach (plan); every suite on a push to main.
+      # Only the suites the change can reach (plan); every suite in the nightly run.
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.playwright) }}
     steps:
@@ -229,20 +259,21 @@ jobs:
         with:
           path: ~/.cache/yomorai-variants
           key: sample-variants-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'apps/sample-app/**', '!apps/sample-app/node_modules/**', '!apps/sample-app/test-results/**', 'fixtures/variants/**') }}
-      # Each suite writes verification/reports/junit-<suite>.xml with repo-relative test paths.
+      # Each suite writes verification/reports/junit-<suite>.xml (junit-landing-<phase>.xml for a landing phase),
+      # with repo-relative test paths.
       - name: Playwright suite ${{ matrix.suite }}
-        run: pnpm test:playwright ${{ matrix.suite }}
+        run: pnpm test:playwright ${{ matrix.args }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: reports-playwright-${{ matrix.suite }}
-          path: verification/reports/junit-${{ matrix.suite }}.xml
+          path: verification/reports/junit-*.xml
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: playwright-results-${{ matrix.suite }}
-          path: apps/${{ matrix.suite }}/test-results/
+          path: apps/${{ matrix.app }}/test-results/
           if-no-files-found: ignore
 
   tlc:
