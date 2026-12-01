@@ -53,7 +53,7 @@ jobs:
         run: |
           pnpm exec playwright install chromium
           pnpm exec playwright install-deps chromium
-      # Sample-application builds, one directory per content hash of their inputs (verification/e2e/sample.ts).
+      # Sample-application builds, one directory per content hash of their inputs (verification/e2e/variant-cache.ts).
       - name: Use the cached sample variant builds
         run: echo "YOMORAI_VARIANT_CACHE_DIR=$HOME/.cache/yomorai-variants" >> "$GITHUB_ENV"
       - name: Cache the sample variant builds
@@ -100,7 +100,7 @@ jobs:
         run: |
           pnpm exec playwright install chromium
           pnpm exec playwright install-deps chromium
-      # Sample-application builds, one directory per content hash of their inputs (verification/e2e/sample.ts).
+      # Sample-application builds, one directory per content hash of their inputs (verification/e2e/variant-cache.ts).
       - name: Use the cached sample variant builds
         run: echo "YOMORAI_VARIANT_CACHE_DIR=$HOME/.cache/yomorai-variants" >> "$GITHUB_ENV"
       - name: Cache the sample variant builds

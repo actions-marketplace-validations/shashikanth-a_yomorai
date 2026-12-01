@@ -65,7 +65,7 @@ jobs:
         run: |
           pnpm exec playwright install chromium
           pnpm exec playwright install-deps chromium
-      # Sample-application builds, one directory per content hash of their inputs (verification/e2e/sample.ts).
+      # Sample-application builds, one directory per content hash of their inputs (verification/e2e/variant-cache.ts).
       - name: Use the cached sample variant builds
         run: echo "YOMORAI_VARIANT_CACHE_DIR=$HOME/.cache/yomorai-variants" >> "$GITHUB_ENV"
       - name: Cache the sample variant builds
@@ -83,7 +83,8 @@ jobs:
         if: always()
         with: { name: reports-tests, path: verification/reports/junit-tests.xml, if-no-files-found: warn }
 
-  # The engine end-to-end tests run in three parallel jobs (VERIFY-014). Each
+  # The engine end-to-end tests run in three parallel jobs (VERIFY-014), and
+  # within a job their files run in parallel workers (vitest.config.ts). Each
   # shard writes its own JUnit file; the report and the release gate read all
   # three, and the release gate refuses an incomplete or overlapping set.
   e2e:
@@ -113,7 +114,7 @@ jobs:
         run: |
           pnpm exec playwright install chromium
           pnpm exec playwright install-deps chromium
-      # Sample-application builds, one directory per content hash of their inputs (verification/e2e/sample.ts).
+      # Sample-application builds, one directory per content hash of their inputs (verification/e2e/variant-cache.ts).
       - name: Use the cached sample variant builds
         run: echo "YOMORAI_VARIANT_CACHE_DIR=$HOME/.cache/yomorai-variants" >> "$GITHUB_ENV"
       - name: Cache the sample variant builds
@@ -132,10 +133,17 @@ jobs:
           path: verification/reports/junit-e2e-shard-${{ matrix.shard }}-of-3.xml
           if-no-files-found: warn
 
+  # One job per Playwright suite (VERIFY-014). Each suite runs several workers:
+  # the dashboard gives every worker backends of its own, and the landing page
+  # runs its timing measurements after the rest, alone.
   playwright:
-    name: Playwright suites (dashboard, landing, sample application)
+    name: Playwright (${{ matrix.suite }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [web, landing, sample-app]
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -155,7 +163,7 @@ jobs:
         run: |
           pnpm exec playwright install chromium
           pnpm exec playwright install-deps chromium
-      # Sample-application builds, one directory per content hash of their inputs (verification/e2e/sample.ts).
+      # Sample-application builds, one directory per content hash of their inputs (verification/e2e/variant-cache.ts).
       - name: Use the cached sample variant builds
         run: echo "YOMORAI_VARIANT_CACHE_DIR=$HOME/.cache/yomorai-variants" >> "$GITHUB_ENV"
       - name: Cache the sample variant builds
@@ -164,25 +172,19 @@ jobs:
           path: ~/.cache/yomorai-variants
           key: sample-variants-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'apps/sample-app/**', '!apps/sample-app/node_modules/**', '!apps/sample-app/test-results/**', 'fixtures/variants/**') }}
       # Each suite writes verification/reports/junit-<suite>.xml with repo-relative test paths.
-      - name: Playwright suites (dashboard, landing, sample application)
-        run: pnpm test:playwright
+      - name: Playwright suite ${{ matrix.suite }}
+        run: pnpm test:playwright ${{ matrix.suite }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: reports-playwright
-          path: |
-            verification/reports/junit-web.xml
-            verification/reports/junit-landing.xml
-            verification/reports/junit-sample-app.xml
+          name: reports-playwright-${{ matrix.suite }}
+          path: verification/reports/junit-${{ matrix.suite }}.xml
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: playwright-results
-          path: |
-            apps/web/test-results/
-            apps/landing/test-results/
-            apps/sample-app/test-results/
+          name: playwright-results-${{ matrix.suite }}
+          path: apps/${{ matrix.suite }}/test-results/
           if-no-files-found: ignore
 
   tlc:
@@ -193,6 +195,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '21' }
+      # The runs are independent: half the cores run TLC processes, two threads each.
       - run: bash formal/run-tlc.sh
       - uses: actions/upload-artifact@v4
         if: always()
@@ -222,6 +225,15 @@ jobs:
         run: |
           pnpm exec playwright install chromium
           pnpm exec playwright install-deps chromium
+      # The mutants' browser tests share the sample variant builds (verification/e2e/variant-cache.ts).
+      - name: Use the cached sample variant builds
+        run: echo "YOMORAI_VARIANT_CACHE_DIR=$HOME/.cache/yomorai-variants" >> "$GITHUB_ENV"
+      - name: Cache the sample variant builds
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/yomorai-variants
+          key: sample-variants-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'apps/sample-app/**', '!apps/sample-app/node_modules/**', '!apps/sample-app/test-results/**', 'fixtures/variants/**') }}
+      # Mutants run concurrently, each in its own copy (half the cores at a time).
       - name: Named critical mutations (every pull request)
         run: pnpm mutation:critical
       - name: Restore the incremental mutation state

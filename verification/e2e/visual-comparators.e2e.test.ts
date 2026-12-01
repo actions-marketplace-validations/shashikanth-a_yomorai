@@ -60,9 +60,14 @@ describe('in-browser pixel comparison', () => {
     let compared = 0;
     let referenceCpu = 0;
     let browserCpu = 0;
-    for (const variant of ['visual-regression', 'intended-visual', 'a11y-regression']) {
-      const r = await reviewVariant(variant, { browser });
-      open.push(r);
+    // The reviews are independent (each has its own engine and servers): they run together, and the
+    // comparisons, whose CPU is measured, run afterwards, one batch at a time, with nothing else running.
+    const variants = ['visual-regression', 'intended-visual', 'a11y-regression'];
+    const settled = await Promise.allSettled(variants.map((variant) => reviewVariant(variant, { browser })));
+    const reviews = settled.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : []));
+    open.push(...reviews);
+    for (const s of settled) if (s.status === 'rejected') throw s.reason;
+    for (const r of reviews) {
       expect(r.outcome.status, r.outcome.reason).toBe('succeeded');
       const inputs = await inputsOf(r);
       expect(inputs.length).toBeGreaterThan(0);

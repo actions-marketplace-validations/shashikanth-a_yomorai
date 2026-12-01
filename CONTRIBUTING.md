@@ -16,7 +16,16 @@ corepack enable    # or install pnpm 10
 pnpm install
 pnpm typecheck && pnpm lint && pnpm test
 pnpm tlc           # needs Java 11+
+pnpm verify        # everything CI checks, in parallel, then the release gate
 ```
+
+`pnpm verify` runs every check the release gate needs (typecheck, lint,
+boundaries, traceability, every test project, the Playwright suites, TLC and the
+named mutations) at the same time within a budget of cores, prints a line as
+each stage starts and ends, keeps each stage's full output in
+`verification/reports/logs/`, and ends with the release report, the gate and a
+timing table. It fails if any stage fails or if any browser it started is still
+running at the end. See [docs/verification.md](docs/verification.md#running-everything-pnpm-verify).
 
 ## Rules of the codebase
 

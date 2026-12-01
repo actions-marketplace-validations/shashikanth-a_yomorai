@@ -13,15 +13,26 @@
  * mutation is then applied to its own copy of that snapshot and the tests are
  * run again: the mutation is killed when at least one of them fails.
  *
+ * Runs are concurrent (--concurrency, default half the cores): a mutation
+ * starts as soon as the unmutated runs of its own tests have passed, and the
+ * slowest work (by the durations of the previous report) starts first. Every
+ * mutant has its own copy, so nothing one mutant changes reaches another; the
+ * results are written in catalogue order, as a one-at-a-time run writes them.
+ * The sample-application builds the browser tests serve come from the shared,
+ * read-only variant cache, built once before any run starts: a build is
+ * addressed by the content of every input (verification/e2e/variant-cache.ts),
+ * which no mutation of the catalogue touches, and a changed input would get a
+ * build of its own, so no mutant can see another's build.
+ *
  * Exit code: 0 when every mutation was killed, 1 when one survived or could
  * not be judged, 2 when the catalogue itself is inconsistent.
  */
 import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CATALOGUE } from './catalogue.ts';
+import { CATALOGUE, type Mutation } from './catalogue.ts';
 import { applyMutation, checkCatalogue } from './check.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url)).replace(/[/\\]$/, '');
@@ -42,7 +53,7 @@ const only = values('--only');
 const keep = flag('--keep');
 const jsonArg = values('--json')[0];
 const jsonPath = jsonArg ? (isAbsolute(jsonArg) ? jsonArg : resolve(process.cwd(), jsonArg)) : join(root, 'verification', 'reports', 'mutations.json');
-const concurrency = Math.floor(numberOption('--concurrency', 3));
+const concurrency = Math.floor(numberOption('--concurrency', Math.max(2, Math.floor(availableParallelism() / 2))));
 const timeoutMs = numberOption('--timeout-minutes', 20) * 60_000;
 
 /* ------------------------------------------------------------------ check */
@@ -118,6 +129,17 @@ interface VitestJson {
   testResults?: { name: string; status: string; message?: string; assertionResults?: { fullName: string; status: string }[] }[];
 }
 
+
+/** Process groups of the test runs in progress. */
+const running = new Set<number>();
+function killGroup(pid: number): void {
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    // already gone
+  }
+}
+
 function runVitest(cwd: string, tests: string[], label: string): Promise<TestRun> {
   const started = Date.now();
   const out = join(cwd, `.mutation-result-${label}.json`);
@@ -126,17 +148,21 @@ function runVitest(cwd: string, tests: string[], label: string): Promise<TestRun
     // CI is cleared so the child does not also write the repository's JUnit file from inside the copy.
     const child = spawn(join(cwd, 'node_modules', '.bin', 'vitest'), ['run', ...tests, '--reporter=json', `--outputFile=${out}`], {
       cwd,
-      env: { ...process.env, CI: '', FORCE_COLOR: '0', YOMORAI_VARIANT_CACHE: `mutation-${process.pid}-${label}` },
+      env: { ...process.env, CI: '', FORCE_COLOR: '0' },
       stdio: ['ignore', 'pipe', 'pipe'],
+      // Its own process group, so a timeout stops vitest, its workers and their browsers together.
+      detached: true,
     });
+    running.add(child.pid!);
     let log = '';
     const collect = (chunk: Buffer): void => { log = (log + chunk.toString('utf8')).slice(-4000); };
     child.stdout.on('data', collect);
     child.stderr.on('data', collect);
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutMs);
+    const timer = setTimeout(() => { timedOut = true; killGroup(child.pid!); }, timeoutMs);
     const finish = (code: number | null, spawnError?: Error): void => {
       clearTimeout(timer);
+      running.delete(child.pid!);
       const durationMs = Date.now() - started;
       const fail = (detail: string): TestRun => ({ completed: false, passed: false, failures: [], ranTests: 0, detail, durationMs });
       if (spawnError) return done(fail(`could not start vitest: ${spawnError.message}`));
@@ -167,17 +193,46 @@ function runVitest(cwd: string, tests: string[], label: string): Promise<TestRun
   });
 }
 
-async function pool<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    while (next < items.length) {
-      const i = next++;
-      results[i] = await work(items[i]!);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
+/**
+ * Runs tasks at most `limit` at a time. A task starts when it is `ready`;
+ * among ready tasks the earliest listed starts first. Resolves when all ran.
+ */
+async function schedule(tasks: { ready: () => boolean; run: () => Promise<void> }[], limit: number): Promise<void> {
+  const waiting = [...tasks];
+  let running = 0;
+  await new Promise<void>((resolve, reject) => {
+    const next = (): void => {
+      while (running < limit) {
+        const i = waiting.findIndex((t) => t.ready());
+        if (i < 0) break;
+        const [task] = waiting.splice(i, 1);
+        running++;
+        task!.run().then(
+          () => {
+            running--;
+            next();
+          },
+          reject,
+        );
+      }
+      if (running === 0 && waiting.length === 0) resolve();
+      else if (running === 0) reject(new Error(`${waiting.length} task(s) can never start`));
+    };
+    next();
+  });
+}
+
+/**
+ * How long each mutant took last time, kept beside the results (and kept when
+ * the results are deleted), to start the slowest work first.
+ */
+const durationsPath = join(dirname(jsonPath), '.mutation-durations.json');
+function previousDurations(): Map<string, number> {
+  try {
+    return new Map(Object.entries(JSON.parse(readFileSync(durationsPath, 'utf8')) as Record<string, number>));
+  } catch {
+    return new Map();
+  }
 }
 
 /* -------------------------------------------------------------------- run */
@@ -202,13 +257,18 @@ const slug = (s: string): string => s.replace(/[^a-z0-9]+/gi, '-');
 
 async function main(): Promise<number> {
   // Resolved, because the test runner reports real paths (the temp directory is a link on some systems).
-  const work = realpathSync(mkdtempSync(join(tmpdir(), 'yomorai-mutations-')));
+  // Every browser the test runs start is found and stopped at the end (verification/browser-scope.ts).
+  // Loaded here, not at the top: --check (above) must work on a copy holding only the catalogue's files.
+  const { describeLeaks, openScope, outerTmpdir } = await import('../browser-scope.ts');
+  const { prebuildVariants } = await import('../e2e/variant-cache.ts');
+  const scope = openScope('mutations');
+  const work = realpathSync(mkdtempSync(join(outerTmpdir(), 'yomorai-mutations-')));
+  let leaks: string | null = null;
   const cleanup = (): void => {
+    for (const pid of running) killGroup(pid);
+    const left = scope.close();
+    if (left.length) leaks = describeLeaks(left);
     if (!keep) rmSync(work, { recursive: true, force: true });
-    // Sample-application builds made by browser tests of this run (see verification/e2e/sample.ts).
-    for (const name of readdirSync(tmpdir())) {
-      if (name.startsWith(`yomorai-variants-mutation-${process.pid}-`)) rmSync(join(tmpdir(), name), { recursive: true, force: true });
-    }
   };
   process.on('SIGINT', () => { cleanup(); process.exit(130); });
   process.on('SIGTERM', () => { cleanup(); process.exit(143); });
@@ -217,23 +277,26 @@ async function main(): Promise<number> {
     const base = join(work, 'baseline');
     say(`Snapshot of ${root}\n      -> ${base}`);
     snapshot(base);
+    // Every sample variant, once, before any test run (the runs inherit that they are built).
+    const built = await prebuildVariants();
+    if (built.length) say(`Built sample variants: ${built.join(', ')}`);
 
     // A snapshot taken while a colleague was mid-edit may differ from what was checked above.
     for (const m of selected) applyMutation(readFileSync(join(base, m.file), 'utf8'), m);
 
     // 1. Unmutated: every listed test file must pass, or a later failure proves nothing.
     const files = [...new Set(selected.flatMap((m) => m.tests))].sort();
-    say(`Baseline: ${files.length} test file(s) on the unmutated copy, ${concurrency} at a time`);
+    say(`Baseline: ${files.length} test file(s) on the unmutated copy; ${selected.length} mutations; ${concurrency} at a time`);
     const baseline = new Map<string, TestRun>();
-    await pool(files, concurrency, async (file) => {
+    const runBaseline = async (file: string): Promise<void> => {
       const run = await runVitest(base, [file], `baseline-${slug(file)}`);
       baseline.set(file, run);
       say(`  ${run.passed ? 'pass ' : 'FAIL '} ${file} (${run.ranTests} tests, ${(run.durationMs / 1000).toFixed(1)}s)${run.passed ? '' : ` ${run.detail || run.failures.slice(0, 3).join('; ')}`}`);
-    });
+    };
 
-    // 2. One copy per mutation.
-    say(`Mutations: ${selected.length}, ${concurrency} at a time`);
-    const results = await pool(selected, concurrency, async (m): Promise<Result> => {
+    // 2. One copy per mutation, started once its own tests have passed unmutated.
+    const results = new Array<Result>(selected.length);
+    const runMutant = async (m: Mutation): Promise<Result> => {
       const result = (status: Status, detail: string, killedBy: string[] = [], durationMs = 0): Result => {
         const r: Result = { name: m.name, killed: status === 'killed', status, requirement: m.requirement, file: m.file, tests: m.tests, killedBy, detail, durationMs };
         say(`  ${status.padEnd(8)} ${m.name} (${(durationMs / 1000).toFixed(1)}s)${detail ? ` ${detail}` : ''}`);
@@ -258,7 +321,22 @@ async function main(): Promise<number> {
       } finally {
         if (!keep) rmSync(dir, { recursive: true, force: true });
       }
-    });
+    };
+
+    // Longest first: a mutant's previous duration; a test file's, the longest mutant that runs it.
+    const took = previousDurations();
+    const fileCost = (f: string): number => Math.max(0, ...selected.filter((m) => m.tests.includes(f)).map((m) => took.get(m.name) ?? 0));
+    const byCost = <T>(items: T[], cost: (t: T) => number): T[] => items.map((t, i) => ({ t, i, c: cost(t) })).sort((a, b) => b.c - a.c || a.i - b.i).map((x) => x.t);
+    await schedule(
+      [
+        ...byCost(files, fileCost).map((file) => ({ ready: () => true, run: () => runBaseline(file) })),
+        ...byCost(selected, (m) => took.get(m.name) ?? 0).map((m) => ({
+          ready: () => m.tests.every((t) => baseline.has(t)),
+          run: async () => void (results[selected.indexOf(m)] = await runMutant(m)),
+        })),
+      ],
+      concurrency,
+    );
 
     // 3. Report.
     mkdirSync(dirname(jsonPath), { recursive: true });
@@ -274,6 +352,8 @@ async function main(): Promise<number> {
       }
     }
     writeFileSync(jsonPath, JSON.stringify(all, null, 2) + '\n');
+    const durations = Object.fromEntries([...previousDurations(), ...results.filter((r) => r.durationMs > 0).map((r) => [r.name, r.durationMs] as const)]);
+    writeFileSync(durationsPath, JSON.stringify(durations, null, 2) + '\n');
 
     const width = Math.max(...results.map((r) => r.name.length));
     say();
@@ -287,7 +367,13 @@ async function main(): Promise<number> {
     say();
     say(`killed ${count('killed')}, survived ${count('survived')}, errors ${count('error')} of ${results.length}; results in ${relative(process.cwd(), jsonPath) || jsonPath}`);
     if (keep) say(`copies kept in ${work}`);
-    return count('survived') + count('error') === 0 ? 0 : 1;
+    const code = count('survived') + count('error') === 0 ? 0 : 1;
+    cleanup();
+    if (leaks) {
+      process.stderr.write(leaks + '\n');
+      return 1;
+    }
+    return code;
   } finally {
     cleanup();
   }

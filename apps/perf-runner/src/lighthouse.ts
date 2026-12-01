@@ -19,7 +19,10 @@
  * (PERF-004).
  */
 import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { launch, type LaunchedChrome } from 'chrome-launcher';
 import lighthouse, { startFlow, type Config, type Result } from 'lighthouse';
@@ -324,6 +327,40 @@ function withDeadline<T>(work: Promise<T>, ms: number, signal: AbortSignal | und
   });
 }
 
+/**
+ * Every Chrome this process launched and has not stopped. chrome-launcher
+ * starts Chrome detached (its own process group), so Chrome outlives a
+ * process that exits without stopping it; it stops its instances on SIGINT
+ * and SIGTERM only. These are stopped however this process ends.
+ *
+ * Each gets its profile in a directory of its own under this process's
+ * temporary directory (chrome-launcher's default ignores TMPDIR on macOS),
+ * so a test run can recognise a Chrome it started (verification/browser-scope.ts).
+ */
+const live = new Map<LaunchedChrome, string>();
+function stopGroup(chrome: LaunchedChrome): void {
+  const profile = live.get(chrome);
+  live.delete(chrome);
+  try {
+    chrome.kill();
+  } catch {
+    // already gone
+  }
+  try {
+    process.kill(-chrome.pid, 'SIGKILL');
+  } catch {
+    // already gone
+  }
+  try {
+    if (profile) rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    // the profile is under the temporary directory, which is cleaned anyway
+  }
+}
+process.on('exit', () => {
+  for (const chrome of [...live.keys()]) stopGroup(chrome);
+});
+
 export function lighthousePerformanceProvider(opts: LighthouseProviderOptions = {}): PerformanceProvider {
   const name = opts.name ?? 'lighthouse-local-chromium';
   let chromePath: Promise<string> | null = null;
@@ -331,23 +368,36 @@ export function lighthousePerformanceProvider(opts: LighthouseProviderOptions = 
   async function once(input: MeasureInput, index: number): Promise<PerfRun> {
     let chrome: LaunchedChrome | null = null;
     let browser: PuppeteerBrowser | null = null;
+    // Once stopped (finished, timed out or cancelled), a Chrome that is still starting is stopped as soon as it is up.
+    let stopped = false;
     const kill = () => {
-      try {
-        chrome?.kill();
-      } catch {
-        // already gone
-      }
+      stopped = true;
+      if (chrome) stopGroup(chrome);
       chrome = null;
     };
     try {
       const work = (async () => {
         // A fresh Chrome with a fresh profile for every run: nothing is cached between runs.
-        chrome = await launch({ chromePath: await (chromePath ??= opts.chromePath ? Promise.resolve(opts.chromePath) : defaultChromePath()), chromeFlags: [...DEFAULT_CHROME_FLAGS, ...(opts.chromeFlags ?? [])], logLevel: 'silent' });
+        const path = await (chromePath ??= opts.chromePath ? Promise.resolve(opts.chromePath) : defaultChromePath());
+        const userDataDir = mkdtempSync(join(tmpdir(), 'yomorai-lighthouse-'));
+        let launched: LaunchedChrome;
+        try {
+          launched = await launch({ chromePath: path, chromeFlags: [...DEFAULT_CHROME_FLAGS, ...(opts.chromeFlags ?? [])], userDataDir, logLevel: 'silent' });
+        } catch (error) {
+          rmSync(userDataDir, { recursive: true, force: true });
+          throw error;
+        }
+        live.set(launched, userDataDir);
+        if (stopped) {
+          stopGroup(launched);
+          throw new Error('the run was stopped while Chrome was starting');
+        }
+        chrome = launched;
         if (input.interaction?.length) {
-          browser = await (await loadPuppeteer()).connect({ browserURL: 'http://127.0.0.1:' + chrome.port, defaultViewport: null });
+          browser = await (await loadPuppeteer()).connect({ browserURL: 'http://127.0.0.1:' + launched.port, defaultViewport: null });
           return measureWithInteraction(await browser.newPage(), input.url, input.formFactor, input.interaction, index);
         }
-        const result = await lighthouse(input.url, { port: chrome.port, output: 'json', logLevel: 'silent' }, lighthouseConfig(input.formFactor));
+        const result = await lighthouse(input.url, { port: launched.port, output: 'json', logLevel: 'silent' }, lighthouseConfig(input.formFactor));
         return runFromResult(index, result?.lhr);
       })();
       return await withDeadline(work, RUN_TIMEOUT_MS, input.signal, kill);

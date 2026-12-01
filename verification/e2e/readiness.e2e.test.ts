@@ -41,6 +41,8 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   site = { url: 'http://127.0.0.1:' + (server.address() as AddressInfo).port } as SampleServer;
   browser = localChromiumProvider();
+  // The provider starts Chromium on its first execution; the timings below measure readiness waits, not that start.
+  await browser.execute(visit('/idle'));
 });
 afterAll(async () => {
   await browser.close();
