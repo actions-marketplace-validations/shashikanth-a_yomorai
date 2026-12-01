@@ -30,7 +30,7 @@ const version = (name: string): string => (JSON.parse(readFileSync(join(root, 'n
 const RUNTIME = ['playwright', '@playwright/test', 'lighthouse', 'chrome-launcher', 'axe-core', 'pixelmatch', 'typescript', 'zod', '@modelcontextprotocol/sdk'];
 const rootPkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string; engines: { node: string } };
 
-rmSync(out, { recursive: true, force: true });
+rmSync(join(root, 'dist', 'npm'), { recursive: true, force: true }); // and any older tarball
 mkdirSync(out, { recursive: true });
 
 const bun = join(root, 'node_modules', '.bin', 'bun');
@@ -43,8 +43,17 @@ for (const [entry, name] of [
   execFileSync(bun, ['build', join(root, entry), '--target=node', '--format=esm', '--outfile', join(out, `${name}.js`), ...RUNTIME.flatMap((p) => ['--external', p])], { cwd: root, stdio: 'inherit' });
 }
 
-// The CLI is the entry point; its `mcp` command loads mcp.js and `install-browser` runs the Playwright it depends on.
-writeFileSync(join(out, 'bin.js'), "#!/usr/bin/env node\nawait import('./cli.js');\n");
+// `yomorai mcp` goes straight to the MCP server (no CLI to load first, a clean exit when the client closes);
+// everything else, `install-browser` included, is the CLI.
+writeFileSync(
+  join(out, 'bin.js'),
+  `#!/usr/bin/env node
+if (process.argv[2] === 'mcp') {
+  process.argv.splice(2, 1);
+  await import('./mcp.js');
+} else await import('./cli.js');
+`,
+);
 writeFileSync(join(out, 'mcp-bin.js'), "#!/usr/bin/env node\nawait import('./mcp.js');\n");
 chmodSync(join(out, 'bin.js'), 0o755);
 chmodSync(join(out, 'mcp-bin.js'), 0o755);

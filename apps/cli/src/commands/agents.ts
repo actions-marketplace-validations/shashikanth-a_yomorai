@@ -4,26 +4,19 @@ import { dirname, join } from 'node:path';
 import type { Command } from 'commander';
 import { YomoraiError } from '@yomorai/schemas';
 import { EXIT, CliExit } from '../io.ts';
+import { loadFirst } from '../optional.ts';
 import type { Ctx } from './context.ts';
-
-/** From a clone: the MCP application's entry. From the npm package: mcp.js beside the bundle (scripts/build-npm.ts). */
-const MCP_ENTRIES = ['../../../mcp/src/main.ts', './mcp.js'];
 
 export function registerMcp(program: Command, _ctx: Ctx): void {
   program
     .command('mcp')
     .description('Start the MCP server for coding agents on stdio (YOMORAI_URL and YOMORAI_TOKEN select the remote backend)')
     .action(async () => {
-      for (const entry of MCP_ENTRIES) {
-        try {
-          // The server owns stdin and stdout from here on, until the client disconnects.
-          await import(/* @vite-ignore */ new URL(entry, import.meta.url).href);
-          return new Promise<never>(() => {});
-        } catch (error) {
-          if (!(error instanceof Error && /Cannot find module|ERR_MODULE_NOT_FOUND/.test(String((error as { code?: string }).code ?? error.message)))) throw error;
-        }
-      }
-      throw new YomoraiError('invalid_config', 'The MCP server is not available in this installation.');
+      // From a clone: the MCP application's entry. From the npm package: mcp.js beside the bundle.
+      const found = await loadFirst(['../../mcp/src/main.ts', './mcp.js']);
+      if (!found.mod) throw new YomoraiError('invalid_config', 'The MCP server could not be started: ' + (found.error ?? 'it is not part of this installation') + '.');
+      // The server owns stdin and stdout; the command ends when the client closes the connection.
+      await new Promise<void>((resolve) => process.stdin.once('close', resolve).once('end', resolve));
     });
 }
 
@@ -36,6 +29,7 @@ export function registerInstallBrowser(program: Command, ctx: Ctx): void {
       // cli.js is not in Playwright's exports; it sits beside its package.json.
       const cli = join(dirname(createRequire(import.meta.url).resolve('playwright/package.json')), 'cli.js');
       const r = spawnSync(process.execPath, [cli, 'install', ...(flags.withDeps ? ['--with-deps'] : []), 'chromium'], { stdio: 'inherit', env: ctx.io.env as NodeJS.ProcessEnv });
-      if (r.status !== 0) throw new CliExit(EXIT.incomplete);
+      if (r.error) throw new YomoraiError('browser_unavailable', 'Could not start the Playwright installer: ' + r.error.message);
+      if (r.status !== 0) throw new CliExit(EXIT.incomplete, 'The Playwright installer ' + (r.signal ? 'was stopped by ' + r.signal : 'exited with ' + r.status) + '; its output is above.');
     });
 }

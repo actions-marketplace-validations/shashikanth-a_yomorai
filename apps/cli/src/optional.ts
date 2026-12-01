@@ -19,6 +19,29 @@ async function load(specifier: string): Promise<Record<string, unknown> | null> 
   }
 }
 
+/** The import failed because the module itself does not exist (not because something it imports is missing). */
+const missing = (error: unknown, specifier: string): boolean => {
+  const code = (error as { code?: string } | null)?.code;
+  const text = error instanceof Error ? error.message : String(error);
+  return (code === 'ERR_MODULE_NOT_FOUND' || /Cannot find module/.test(text)) && text.includes(new URL(specifier).pathname.split('/').pop()!);
+};
+
+/**
+ * Imports the first of `candidates` (sibling paths: the source in a clone, the bundle in the npm package) that
+ * exists. A candidate that exists but fails to load is an error, reported with its cause.
+ */
+export async function loadFirst(candidates: string[]): Promise<{ mod: Record<string, unknown> } | { mod: null; error: string | null }> {
+  for (const relative of candidates) {
+    const specifier = sibling(relative);
+    try {
+      return { mod: (await import(/* @vite-ignore */ specifier)) as Record<string, unknown> };
+    } catch (error) {
+      if (!missing(error, specifier)) return { mod: null, error: (error instanceof Error ? error.message : String(error)).split('\n')[0]! };
+    }
+  }
+  return { mod: null, error: null };
+}
+
 const fn = <T extends Fn>(mod: Record<string, unknown> | null, name: string): T | null => (mod && typeof mod[name] === 'function' ? (mod[name] as T) : null);
 const sibling = (relative: string): string => new URL(relative, import.meta.url).href;
 
@@ -37,9 +60,10 @@ export async function loadReporting(): Promise<Reporting> {
 export async function loadLighthouse(): Promise<{ provider: PerformanceProvider | null; detail: string }> {
   // From a clone: the performance application's source. From the npm package: perf.js beside the bundle
   // (scripts/build-npm.ts).
-  const mod = (await load(sibling('../../perf-runner/src/lighthouse.ts'))) ?? (await load(sibling('./perf.js')));
-  const make = fn<(options?: Record<string, unknown>) => PerformanceProvider>(mod, 'lighthousePerformanceProvider');
-  if (!make) return { provider: null, detail: 'the Lighthouse runner (apps/perf-runner) is not available in this installation' };
+  const found = await loadFirst(['../../perf-runner/src/lighthouse.ts', './perf.js']);
+  const make = fn<(options?: Record<string, unknown>) => PerformanceProvider>(found.mod, 'lighthousePerformanceProvider');
+  if (!make)
+    return { provider: null, detail: found.mod === null && found.error ? 'the Lighthouse runner could not be loaded: ' + found.error : 'the Lighthouse runner is not part of this installation' };
   try {
     const provider = make();
     return { provider, detail: 'provider ' + provider.name };

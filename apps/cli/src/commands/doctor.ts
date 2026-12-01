@@ -55,7 +55,7 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
     await browser.close();
     add('chromium', 'pass', 'Chromium ' + version + ' launches');
   } catch (error) {
-    add('chromium', 'fail', 'Chromium did not launch (' + errorMessage(error).split('\n')[0] + '); run `npx playwright install chromium`');
+    add('chromium', 'fail', 'Chromium did not launch (' + errorMessage(error).split('\n')[0] + '); run `yomorai install-browser`');
   }
 
   const lighthouse = await loadLighthouse();

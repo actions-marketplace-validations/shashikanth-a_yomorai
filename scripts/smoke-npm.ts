@@ -7,14 +7,15 @@
  *   pnpm build:npm --pack && tsx scripts/smoke-npm.ts [--install-browser]
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const tarball = readdirSync(join(root, 'dist', 'npm')).find((f) => /^yomorai-.*\.tgz$/.test(f));
-if (!tarball) throw new Error('no dist/npm/yomorai-*.tgz: run pnpm build:npm --pack first');
+const version = (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string }).version;
+const tarball = `yomorai-${version}.tgz`;
+if (!readdirSync(join(root, 'dist', 'npm')).includes(tarball)) throw new Error(`no dist/npm/${tarball}: run pnpm build:npm --pack first`);
 
 const dir = mkdtempSync(join(tmpdir(), 'yomorai-smoke-'));
 const fail = (what: string): never => {
@@ -26,10 +27,10 @@ try {
   const bin = join(dir, 'node_modules', '.bin', 'yomorai');
   const run = (...args: string[]) => execFileSync(bin, args, { cwd: dir, encoding: 'utf8' });
 
-  const version = run('--version').trim();
-  if (!/^\d+\.\d+\.\d+/.test(version)) fail(`--version printed ${JSON.stringify(version)}`);
+  const printed = run('--version').trim();
+  if (printed !== version) fail(`--version printed ${JSON.stringify(printed)}, expected ${version}`);
   if (!run('--help').includes('review')) fail('--help does not list review');
-  process.stdout.write(`cli ${version}: ok\n`);
+  process.stdout.write(`cli ${printed}: ok\n`);
 
   // CI starts without a browser: install-browser must fetch the build the package's Playwright launches.
   if (process.argv.includes('--install-browser')) {
@@ -50,11 +51,18 @@ try {
   process.stdout.write('lighthouse runner: found\n');
 
   const tools = await new Promise<string[]>((resolve, reject) => {
-    const child = spawn(bin, ['mcp'], { cwd: dir, stdio: ['pipe', 'pipe', 'ignore'] });
+    const child = spawn(bin, ['mcp'], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
+    let err = '';
+    child.stderr.on('data', (chunk: Buffer) => void (err = (err + chunk.toString('utf8')).slice(-4000)));
+    // A server that dies at start-up fails at once, with its own output.
+    child.once('exit', (code, signal) => {
+      clearTimeout(timer);
+      reject(new Error(`smoke: the MCP server exited (${signal ?? code}) before listing its tools:\n${err}`));
+    });
     const timer = setTimeout(() => {
       child.kill();
-      reject(new Error('smoke: the MCP server did not answer within 30 s'));
+      reject(new Error('smoke: the MCP server did not answer within 30 s:\n' + err));
     }, 30_000);
     child.stdout.on('data', (chunk: Buffer) => {
       out += chunk.toString('utf8');
