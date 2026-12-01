@@ -39,7 +39,14 @@ export function localHeadedChannel(opts: LocalHeadedOptions = {}): HumanAuthChan
               });
               // Without a success selector there is nothing to observe; closing the window ends the session.
               const confirmed = input.successSelector
-                ? page.locator(input.successSelector).first().waitFor({ state: 'visible', timeout: 0 }).then(() => true as const, () => null)
+                ? page
+                    .locator(input.successSelector)
+                    .first()
+                    .waitFor({ state: 'visible', timeout: 0 })
+                    .then(
+                      () => true as const,
+                      () => null,
+                    )
                 : new Promise<null>(() => {});
               if ((await Promise.race([confirmed, gone])) !== true) return null;
               return { storageState: await context.storageState() };

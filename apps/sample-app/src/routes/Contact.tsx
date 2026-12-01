@@ -53,16 +53,7 @@ export function Contact() {
         ) : (
           <form className="form form--wide" onSubmit={onSubmit}>
             <Field id="contact-name" label="Name" name="name" value={name} onChange={setName} required autoComplete="name" />
-            <Field
-              id="contact-email"
-              label="Email"
-              name="email"
-              type="email"
-              value={email}
-              onChange={setEmail}
-              required
-              autoComplete="email"
-            />
+            <Field id="contact-email" label="Email" name="email" type="email" value={email} onChange={setEmail} required autoComplete="email" />
             <Field id="contact-message" label="Message" name="message" value={message} onChange={setMessage} required multiline />
             {state === 'failed' ? (
               <p className="alert" role="alert">

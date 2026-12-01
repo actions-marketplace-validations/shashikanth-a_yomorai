@@ -53,7 +53,8 @@ describe('dependency boundaries in CI', () => {
       'packages/analysis-visual/src/index.ts: imports "@cloudflare/workers-types"',
       'packages/scenarios/src/index.ts: imports "agents"',
       'packages/deployments/src/index.ts: imports "cloudflare:workers"',
-    ]) expect(r.stderr).toContain(line);
+    ])
+      expect(r.stderr).toContain(line);
   });
 
   it('[DEPLOYOPS-003] the adapter package and the Worker may use Cloudflare modules', () => {
@@ -74,9 +75,14 @@ describe('dependency boundaries in CI', () => {
   it('[DEPLOYOPS-003] CI runs the check on every push and pull request, in the job that gates the build', () => {
     const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
     expect(pkg.scripts.lint).toContain('node scripts/check-boundaries.mjs');
-    const ci = parse(readFileSync(join(root, '.github', 'workflows', 'ci.yml'), 'utf8')) as { on: Record<string, unknown>; jobs: Record<string, { steps: { run?: string; 'continue-on-error'?: boolean }[] }> };
+    const ci = parse(readFileSync(join(root, '.github', 'workflows', 'ci.yml'), 'utf8')) as {
+      on: Record<string, unknown>;
+      jobs: Record<string, { steps: { run?: string; 'continue-on-error'?: boolean }[] }>;
+    };
     expect(Object.keys(ci.on)).toEqual(expect.arrayContaining(['push', 'pull_request']));
-    const lint = Object.values(ci.jobs).flatMap((j) => j.steps).filter((s) => s.run === 'pnpm lint');
+    const lint = Object.values(ci.jobs)
+      .flatMap((j) => j.steps)
+      .filter((s) => s.run === 'pnpm lint');
     expect(lint).toHaveLength(1);
     // A failing check fails the job; it is not allowed to be ignored.
     expect(lint[0]!['continue-on-error']).toBeUndefined();

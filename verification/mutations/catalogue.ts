@@ -39,8 +39,7 @@ export const CATALOGUE: Mutation[] = [
   {
     name: 'remove-approval-validation',
     requirement: 'AUTHZ-001',
-    description:
-      'startExecution accepts any review that has not finished and no longer validates its approval, so a review still waiting for a maintainer is reported as started.',
+    description: 'startExecution accepts any review that has not finished and no longer validates its approval, so a review still waiting for a maintainer is reported as started.',
     file: 'packages/core/src/coordinator.ts',
     find: "if (review.state !== 'queued') return { ok: false, reason: 'not_queued:' + review.state };",
     replace: "if (isTerminal(review.state) || review.state === 'running') return { ok: false, reason: 'not_queued:' + review.state };",
@@ -62,19 +61,16 @@ export const CATALOGUE: Mutation[] = [
   {
     name: 'allow-unapproved-sha',
     requirement: 'AUTHZ-002',
-    description:
-      'approve accepts the SHA of any commit the pull request was ever reviewed at instead of only its current head, so an approval naming an outdated commit authorizes the new head.',
+    description: 'approve accepts the SHA of any commit the pull request was ever reviewed at instead of only its current head, so an approval naming an outdated commit authorizes the new head.',
     file: 'packages/core/src/coordinator.ts',
     find: 'if (!pr.headSha.startsWith(sha)) {',
-    replace:
-      'if (!Object.values(this.state.reviews).some((r) => r.target.prNumber === pr.number && r.target.headSha.startsWith(sha)) && !pr.headSha.startsWith(sha)) {',
+    replace: 'if (!Object.values(this.state.reviews).some((r) => r.target.prNumber === pr.number && r.target.headSha.startsWith(sha)) && !pr.headSha.startsWith(sha)) {',
     tests: ['packages/core/src/coordinator.test.ts'],
   },
   {
     name: 'allow-stale-publish',
     requirement: 'LIFE-007',
-    description:
-      'authorizePublication grants a permit to any review whose stages completed: it no longer refuses a review that is not running, whose head has moved, or whose authorization lapsed.',
+    description: 'authorizePublication grants a permit to any review whose stages completed: it no longer refuses a review that is not running, whose head has moved, or whose authorization lapsed.',
     file: 'packages/core/src/coordinator.ts',
     find: "if (review.state !== 'running') return refuse('review_' + review.state);",
     replace: "if (review.state === 'pending_approval' || review.state === 'queued') return refuse('review_' + review.state);",
@@ -82,7 +78,8 @@ export const CATALOGUE: Mutation[] = [
       { find: 'if (pr.headSha !== review.target.headSha) {\n      // Defence in depth', replace: 'if (!pr.open) {\n      // Defence in depth' },
       {
         find: "if (!this.authorized(review)) {\n      this.cancelInternal(review, 'authorization_no_longer_valid', { type: 'system', id: 'orchestrator' });\n      this.changed();\n      return refuse('not_authorized');",
-        replace: "if (!review.approval) {\n      this.cancelInternal(review, 'authorization_no_longer_valid', { type: 'system', id: 'orchestrator' });\n      this.changed();\n      return refuse('not_authorized');",
+        replace:
+          "if (!review.approval) {\n      this.cancelInternal(review, 'authorization_no_longer_valid', { type: 'system', id: 'orchestrator' });\n      this.changed();\n      return refuse('not_authorized');",
       },
     ],
     tests: ['packages/core/src/coordinator.test.ts', 'verification/model-based/execution.conformance.test.ts'],
@@ -90,8 +87,7 @@ export const CATALOGUE: Mutation[] = [
   {
     name: 'edit-changes-verdict',
     requirement: 'LIFE-015',
-    description:
-      'authorizePublication no longer compares the conclusion of a later publication with the published verdict, so the comment edit (or a repeated verdict) may carry another conclusion.',
+    description: 'authorizePublication no longer compares the conclusion of a later publication with the published verdict, so the comment edit (or a repeated verdict) may carry another conclusion.',
     file: 'packages/core/src/coordinator.ts',
     find: "if (verdict && !opts.interim && (verdict.conclusion !== undefined || opts.enrichment) && verdict.conclusion !== opts.conclusion) return refuse('verdict_changed');",
     replace: "if (verdict && !opts.interim && opts.conclusion === undefined && opts.enrichment) return refuse('verdict_changed');",
@@ -100,8 +96,7 @@ export const CATALOGUE: Mutation[] = [
   {
     name: 'skip-budget-reservation',
     requirement: 'BUDGET-002',
-    description:
-      'reserve compares the request with the scope limit instead of with what remains, so reservations succeed however much is already committed or reserved.',
+    description: 'reserve compares the request with the scope limit instead of with what remains, so reservations succeed however much is already committed or reserved.',
     file: 'packages/core/src/budget.ts',
     find: 'if (amount > remaining) {',
     replace: 'if (amount > s.limit) {',
@@ -131,8 +126,7 @@ export const CATALOGUE: Mutation[] = [
   {
     name: 'missing-perf-evidence-as-improvement',
     requirement: 'PERF-004',
-    description:
-      'A missing, failed or differently configured measurement is reported as an improvement on every metric instead of as incomparable.',
+    description: 'A missing, failed or differently configured measurement is reported as an improvement on every metric instead of as incomparable.',
     file: 'packages/analysis-perf/src/compare.ts',
     find: "if (blocker !== null) return row('incomparable', blocker);",
     replace: "if (blocker !== null) return row('improvement', blocker);",
@@ -141,8 +135,7 @@ export const CATALOGUE: Mutation[] = [
   {
     name: 'promote-inconclusive-to-confirmed',
     requirement: 'CLASS-003',
-    description:
-      "Incomplete evidence no longer forces inconclusive when a model proposes confirmed_regression; the model's label is accepted without comparable evidence from both environments.",
+    description: "Incomplete evidence no longer forces inconclusive when a model proposes confirmed_regression; the model's label is accepted without comparable evidence from both environments.",
     file: 'packages/core/src/classification.ts',
     find: 'if (!complete) {',
     replace: "if (!complete && proposal?.classification !== 'confirmed_regression') {",
@@ -188,8 +181,7 @@ export const CATALOGUE: Mutation[] = [
   {
     name: 'remove-production-guard',
     requirement: 'SCEN-003',
-    description:
-      'decideRequest applies the read-only rule to the preview environment instead of production, so state-changing requests reach production.',
+    description: 'decideRequest applies the read-only rule to the preview environment instead of production, so state-changing requests reach production.',
     file: 'packages/browser/src/guard.ts',
     find: "if (policy.environment === 'production' && isMutating(request.method)",
     replace: "if (policy.environment !== 'production' && isMutating(request.method)",

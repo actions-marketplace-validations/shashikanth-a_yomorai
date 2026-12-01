@@ -56,11 +56,7 @@ export class MemoryBlobStore implements BlobStore {
 }
 
 /** Hash the bytes and store them under that hash. */
-export async function putVerified(
-  blobs: BlobStore,
-  bytes: Uint8Array,
-  contentType: string,
-): Promise<{ sha256: string; bytes: number; created: boolean }> {
+export async function putVerified(blobs: BlobStore, bytes: Uint8Array, contentType: string): Promise<{ sha256: string; bytes: number; created: boolean }> {
   const sha256 = await sha256Hex(bytes);
   const { created } = await blobs.put(sha256, bytes, contentType);
   return { sha256, bytes: bytes.byteLength, created };

@@ -30,11 +30,30 @@ describe('local review scope', () => {
   let changed: SampleServer;
   beforeAll(async () => {
     [baseline, changed] = await Promise.all([serveVariant('baseline', SHA_BASE), serveVariant('visual-regression', SHA_HEAD)]);
-    closers.push(() => baseline.close(), () => changed.close());
+    closers.push(
+      () => baseline.close(),
+      () => changed.close(),
+    );
   }, 240_000);
 
   it('[CLI-002] review --production --preview --categories visual runs only visual analysis; every other category is not_requested', async () => {
-    const r = await cli(['review', '--production', baseline.url, '--preview', changed.url, '--routes', '/checkout', '--viewports', 'desktop-1440', '--categories', 'visual', '--no-models', '--json', '--data-dir', join(tmp, 'data')]);
+    const r = await cli([
+      'review',
+      '--production',
+      baseline.url,
+      '--preview',
+      changed.url,
+      '--routes',
+      '/checkout',
+      '--viewports',
+      'desktop-1440',
+      '--categories',
+      'visual',
+      '--no-models',
+      '--json',
+      '--data-dir',
+      join(tmp, 'data'),
+    ]);
     const json = JSON.parse(r.stdout) as { status: string; categories: Record<string, { status: string }>; findings: unknown[]; reviewId: string };
     expect(json.status, r.stderr).toBe('succeeded');
     expect(json.categories.visual!.status).toBe('completed');
@@ -62,9 +81,37 @@ describe('remote status', () => {
       routes: { discover: [], include: [{ path: '/', critical: true }] },
       defaultViewports: ['desktop-1440'],
     });
-    const pr = (n: number): PullRequestInfo => ({ repository: 'acme/shop', number: n, title: 'Change', body: '', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: SHA_BASE, headSha: SHA_HEAD, isFork: false, isDraft: false, files: [] });
-    const dep = (environment: 'production' | 'preview'): Deployment => ({ environment, url: 'https://' + (environment === 'production' ? 'app' : 'preview') + '.example.com', provider: 'static', deploymentId: environment, sha: environment === 'preview' ? SHA_HEAD : SHA_BASE, source: 'configured', readyAt: null });
-    d = await startDeployment({ repository: 'acme/shop', config, browser: recordingBrowser(), pulls: [pr(5), pr(6)], deployments: () => ({ production: dep('production'), preview: dep('preview') }), permissions: { 'maint-mia': 'admin' } });
+    const pr = (n: number): PullRequestInfo => ({
+      repository: 'acme/shop',
+      number: n,
+      title: 'Change',
+      body: '',
+      labels: [],
+      author: 'dev-ada',
+      baseRef: 'main',
+      baseSha: SHA_BASE,
+      headSha: SHA_HEAD,
+      isFork: false,
+      isDraft: false,
+      files: [],
+    });
+    const dep = (environment: 'production' | 'preview'): Deployment => ({
+      environment,
+      url: 'https://' + (environment === 'production' ? 'app' : 'preview') + '.example.com',
+      provider: 'static',
+      deploymentId: environment,
+      sha: environment === 'preview' ? SHA_HEAD : SHA_BASE,
+      source: 'configured',
+      readyAt: null,
+    });
+    d = await startDeployment({
+      repository: 'acme/shop',
+      config,
+      browser: recordingBrowser(),
+      pulls: [pr(5), pr(6)],
+      deployments: () => ({ production: dep('production'), preview: dep('preview') }),
+      permissions: { 'maint-mia': 'admin' },
+    });
     closers.push(() => d.close());
     token = await d.token('maint-mia', ['read', 'review']);
   });

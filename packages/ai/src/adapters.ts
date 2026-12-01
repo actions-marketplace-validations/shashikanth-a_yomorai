@@ -46,7 +46,8 @@ export function effortParameters(model: string, effort: string | undefined): Rec
 export function responseFormat(request: Pick<ModelRequest, 'json' | 'structuredOutput' | 'jsonSchema'>): Record<string, unknown> {
   const mode = request.structuredOutput ?? (request.json ? 'json_object' : 'none');
   if (mode === 'none') return {};
-  if (mode === 'json_schema' && request.jsonSchema) return { response_format: { type: 'json_schema', json_schema: { name: request.jsonSchema.name, schema: request.jsonSchema.schema, strict: true } } };
+  if (mode === 'json_schema' && request.jsonSchema)
+    return { response_format: { type: 'json_schema', json_schema: { name: request.jsonSchema.name, schema: request.jsonSchema.schema, strict: true } } };
   return { response_format: { type: 'json_object' } };
 }
 
@@ -86,9 +87,7 @@ const toBase64 = (bytes: Uint8Array): string => {
 
 function toApiContent(content: ModelContent[]): unknown {
   if (content.every((c) => c.type === 'text')) return content.map((c) => (c as { text: string }).text).join('\n\n');
-  return content.map((c) =>
-    c.type === 'text' ? { type: 'text', text: c.text } : { type: 'image_url', image_url: { url: 'data:' + c.mediaType + ';base64,' + toBase64(c.data) } },
-  );
+  return content.map((c) => (c.type === 'text' ? { type: 'text', text: c.text } : { type: 'image_url', image_url: { url: 'data:' + c.mediaType + ';base64,' + toBase64(c.data) } }));
 }
 
 // A 1x1 transparent PNG, used only to check that a model accepts image input.
@@ -129,7 +128,10 @@ export function openAiCompatibleProvider(o: OpenAiCompatibleOptions): ModelProvi
       ...(o.extraBody ?? {}),
     };
     // MODEL-013: only a gateway reads these headers; a request under retention `none` asks it not to cache.
-    const res = await call('/chat/completions', { method: 'POST', body: JSON.stringify(body) }, request.signal, { ...(request.timeoutMs ? { timeoutMs: request.timeoutMs } : {}), headers: o.gateway ? cacheHeaders(request.cache) : {} });
+    const res = await call('/chat/completions', { method: 'POST', body: JSON.stringify(body) }, request.signal, {
+      ...(request.timeoutMs ? { timeoutMs: request.timeoutMs } : {}),
+      headers: o.gateway ? cacheHeaders(request.cache) : {},
+    });
     const data = (await res.json()) as {
       model?: string;
       choices?: { finish_reason?: string | null; message?: { content?: string | null; refusal?: string | null } }[];
@@ -175,14 +177,27 @@ export function openAiCompatibleProvider(o: OpenAiCompatibleOptions): ModelProvi
     }
     try {
       if (needs.json) {
-        const r = await complete({ system: 'Reply with JSON only.', messages: [{ role: 'user', content: [{ type: 'text', text: 'Return the JSON object {"ok": true}.' }] }], json: true, maxOutputTokens: 200 });
+        const r = await complete({
+          system: 'Reply with JSON only.',
+          messages: [{ role: 'user', content: [{ type: 'text', text: 'Return the JSON object {"ok": true}.' }] }],
+          json: true,
+          maxOutputTokens: 200,
+        });
         out.jsonOutput = /"ok"\s*:\s*true/.test(r.text);
         if (!out.jsonOutput) out.detail = 'the model did not return the requested JSON object';
       }
       if (needs.image) {
         await complete({
           system: 'Answer in one word.',
-          messages: [{ role: 'user', content: [{ type: 'text', text: 'Is an image attached? Answer yes or no.' }, { type: 'image', mediaType: 'image/png', data: PROBE_PNG }] }],
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: 'Is an image attached? Answer yes or no.' },
+                { type: 'image', mediaType: 'image/png', data: PROBE_PNG },
+              ],
+            },
+          ],
           json: false,
           maxOutputTokens: 200,
         });
@@ -219,7 +234,10 @@ export interface ProviderEnvironment {
  * Build the provider for a configured role (MODEL-001). The role's model id,
  * endpoint and key name all come from configuration.
  */
-export async function providerForRole(role: Pick<ModelRole, 'provider' | 'model' | 'endpoint' | 'apiKeySecret'>, env: ProviderEnvironment & { gateway?: RepoConfig['models']['gateway'] }): Promise<ModelProvider> {
+export async function providerForRole(
+  role: Pick<ModelRole, 'provider' | 'model' | 'endpoint' | 'apiKeySecret'>,
+  env: ProviderEnvironment & { gateway?: RepoConfig['models']['gateway'] },
+): Promise<ModelProvider> {
   const keyName = role.apiKeySecret ?? (role.provider === 'deepseek' ? 'DEEPSEEK_API_KEY' : role.provider === 'workers-ai' ? 'CLOUDFLARE_API_TOKEN' : 'MODEL_API_KEY');
   const apiKey = await env.secrets.get(keyName);
   if (!apiKey) throw new YomoraiError('invalid_config', 'Secret ' + keyName + ' is not set; it is needed for the ' + role.provider + ' model "' + role.model + '".');
@@ -234,7 +252,14 @@ export async function providerForRole(role: Pick<ModelRole, 'provider' | 'model'
         : 'https://api.cloudflare.com/client/v4/accounts/' + env.cloudflareAccountId + '/ai/v1';
     } else throw new YomoraiError('invalid_config', 'The openai-compatible provider needs an endpoint.');
   }
-  return openAiCompatibleProvider({ provider: role.provider, model: role.model, baseUrl, apiKey, fetch: env.fetch, ...(env.gateway && role.provider === 'workers-ai' && !role.endpoint ? { gateway: true } : {}) });
+  return openAiCompatibleProvider({
+    provider: role.provider,
+    model: role.model,
+    baseUrl,
+    apiKey,
+    fetch: env.fetch,
+    ...(env.gateway && role.provider === 'workers-ai' && !role.endpoint ? { gateway: true } : {}),
+  });
 }
 
 /** What each role must be able to do (MODEL-002). */

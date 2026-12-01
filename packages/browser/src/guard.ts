@@ -22,9 +22,7 @@ export interface GuardPolicy {
   safeRequests: SafeRequests;
 }
 
-export type GuardDecision =
-  | { action: 'allow' }
-  | { action: 'block'; by: 'production_guard' | 'navigation_allowlist'; reason: string };
+export type GuardDecision = { action: 'allow' } | { action: 'block'; by: 'production_guard' | 'navigation_allowlist'; reason: string };
 
 const READ_ONLY = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -69,11 +67,7 @@ export function decideRequest(request: GuardRequest, policy: GuardPolicy): Guard
  * SCEN-008: would production guard this request? Used while running preview,
  * where nothing is blocked, to learn which step production must stop before.
  */
-export function wouldBeGuardedInProduction(
-  request: { method: string; url: string },
-  previewOrigins: string[],
-  production: { productionOrigin: string; safeRequests: SafeRequests },
-): boolean {
+export function wouldBeGuardedInProduction(request: { method: string; url: string }, previewOrigins: string[], production: { productionOrigin: string; safeRequests: SafeRequests }): boolean {
   const origin = originOf(request.url);
   if (!origin || !previewOrigins.includes(origin) || !isMutating(request.method)) return false;
   const mirrored = production.productionOrigin + request.url.slice(origin.length);

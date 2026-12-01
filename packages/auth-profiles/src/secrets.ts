@@ -26,13 +26,15 @@ export interface ProfileRef {
   profileId: string;
 }
 
-export async function saveProfileSecret(input: ProfileRef & {
-  store: Pick<MetadataStore, 'putAuthProfile'>;
-  keyHex: string;
-  keyVersion: string;
-  payload: ProfileSecretPayload;
-  clock: Clock;
-}): Promise<void> {
+export async function saveProfileSecret(
+  input: ProfileRef & {
+    store: Pick<MetadataStore, 'putAuthProfile'>;
+    keyHex: string;
+    keyVersion: string;
+    payload: ProfileSecretPayload;
+    clock: Clock;
+  },
+): Promise<void> {
   const { repository, environment, profileId } = input;
   const blob = await encryptBlob(input.keyHex, input.keyVersion, profileAad(repository, environment, profileId), JSON.stringify(input.payload));
   await input.store.putAuthProfile({ repository, environment, profileId, encrypted: JSON.stringify(blob), keyVersion: input.keyVersion, updatedAt: new Date(input.clock.now()).toISOString() });
@@ -48,7 +50,15 @@ export async function loadProfileSecret(input: ProfileRef & { store: Pick<Metada
   const { repository, environment, profileId } = input;
   const row = await input.store.getAuthProfile(repository, environment, profileId);
   if (!row) return null;
-  const unreadable = () => new YomoraiError('invalid_config', 'The stored secret for authentication profile "' + profileId + '" (' + environment + ') could not be decrypted. It was stored with another key, was altered, or belongs to a different repository, environment or profile.');
+  const unreadable = () =>
+    new YomoraiError(
+      'invalid_config',
+      'The stored secret for authentication profile "' +
+        profileId +
+        '" (' +
+        environment +
+        ') could not be decrypted. It was stored with another key, was altered, or belongs to a different repository, environment or profile.',
+    );
   let plaintext: string;
   try {
     plaintext = await decryptBlob(input.keyHex, profileAad(repository, environment, profileId), JSON.parse(row.encrypted) as EncryptedBlob);

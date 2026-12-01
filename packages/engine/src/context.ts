@@ -1,6 +1,18 @@
 import type {
-  BlobStore, BrowserProvider, Clock, CoordinatorPort, DeploymentProvider, GitHubPort, IdGenerator, MetadataStore, ModelProvider, OpResult,
-  PerformanceProvider, ReserveResult, ScopeLimit, SecretStore,
+  BlobStore,
+  BrowserProvider,
+  Clock,
+  CoordinatorPort,
+  DeploymentProvider,
+  GitHubPort,
+  IdGenerator,
+  MetadataStore,
+  ModelProvider,
+  OpResult,
+  PerformanceProvider,
+  ReserveResult,
+  ScopeLimit,
+  SecretStore,
 } from '@yomorai/core';
 import type { Deployment, Environment, PullRequestInfo, RepoConfig, ReviewReport, ReviewTarget, Scenario, Category, SpendView } from '@yomorai/schemas';
 import type { Logger, Metrics, ScoreExporter, Tracer } from '@yomorai/telemetry';
@@ -33,7 +45,14 @@ export interface AuthResolver {
    * login or waiting for a human as the profile requires. Returns null for
    * public scenarios. Throws `auth_challenge_detected` or `human_auth_timeout`.
    */
-  stateFor(input: { reviewId: string; repository: string; environment: Environment; profileId: string; baseUrl: string; executionId: string }): Promise<{ origins: string[]; storageState: unknown } | null>;
+  stateFor(input: {
+    reviewId: string;
+    repository: string;
+    environment: Environment;
+    profileId: string;
+    baseUrl: string;
+    executionId: string;
+  }): Promise<{ origins: string[]; storageState: unknown } | null>;
 }
 
 /** Publishes the finished report. GitHub for the Worker; the terminal for the CLI. */

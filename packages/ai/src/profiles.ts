@@ -1,6 +1,4 @@
-import {
-  DOCUMENTED_MODELS, effortsFor, modelFamily, structuredModesFor, type CallProfileRecord, type CallSite, type ModelRole, type RepoConfig,
-} from '@yomorai/schemas';
+import { DOCUMENTED_MODELS, effortsFor, modelFamily, structuredModesFor, type CallProfileRecord, type CallSite, type ModelRole, type RepoConfig } from '@yomorai/schemas';
 
 /**
  * Per-call model profiles (MODEL-014) and the default Workers AI models per plan (MODEL-015).
@@ -92,5 +90,7 @@ export function withPlanDefaults(models: RepoConfig['models'], plan: AccountPlan
 /** Facts the defaults rely on, for `doctor` and the documentation. */
 export function documentedFacts(model: string) {
   const d = DOCUMENTED_MODELS[model];
-  return d ? { family: d.family, imageInput: d.imageInput, structuredOutput: d.structuredOutput, reasoning: d.reasoning, paidOnly: d.paidOnly, source: d.source, verifiedOn: d.verifiedOn } : { family: modelFamily(model), imageInput: null, structuredOutput: structuredModesFor(model), reasoning: null, paidOnly: false, source: null, verifiedOn: null };
+  return d
+    ? { family: d.family, imageInput: d.imageInput, structuredOutput: d.structuredOutput, reasoning: d.reasoning, paidOnly: d.paidOnly, source: d.source, verifiedOn: d.verifiedOn }
+    : { family: modelFamily(model), imageInput: null, structuredOutput: structuredModesFor(model), reasoning: null, paidOnly: false, source: null, verifiedOn: null };
 }

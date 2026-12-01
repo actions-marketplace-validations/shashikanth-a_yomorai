@@ -46,7 +46,15 @@ export interface TestDeployment {
 }
 
 const snapshotOf = (pr: PullRequestInfo, seq: number): PullRequestSnapshot => ({
-  number: pr.number, headSha: pr.headSha, baseSha: pr.baseSha, baseRef: pr.baseRef, author: pr.author, isFork: pr.isFork, isDraft: pr.isDraft, labels: pr.labels, seq,
+  number: pr.number,
+  headSha: pr.headSha,
+  baseSha: pr.baseSha,
+  baseRef: pr.baseRef,
+  author: pr.author,
+  isFork: pr.isFork,
+  isDraft: pr.isDraft,
+  labels: pr.labels,
+  seq,
 });
 
 export async function startDeployment(o: DeploymentOptions): Promise<TestDeployment> {
@@ -173,7 +181,11 @@ export async function startDeployment(o: DeploymentOptions): Promise<TestDeploym
   });
   const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
   const as = (user: string, method: string, path: string, body?: unknown) =>
-    fetch(url + path, { method, headers: { 'x-test-user': user, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    fetch(url + path, {
+      method,
+      headers: { 'x-test-user': user, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
 
   return {
     url,
@@ -219,10 +231,18 @@ export function recordingBrowser(): BrowserProvider & { executions: { environmen
         startedAt: at,
         endedAt: at,
         steps: { steps, completed: true, stoppedBefore: null },
-        checkpoints: [{
-          name: 'final', afterStep: steps.length - 1, screenshot: null, dom: { url: request.baseUrl, title: 'Shop', viewport: { width: 1440, height: 900 }, document: { width: 1440, height: 900 }, nodes: [], truncated: false },
-          axTree: { nodes: [] }, focusOrder: null, axe: null, missing: [{ kind: 'screenshot' as const, reason: 'the scripted browser takes no screenshots' }],
-        }],
+        checkpoints: [
+          {
+            name: 'final',
+            afterStep: steps.length - 1,
+            screenshot: null,
+            dom: { url: request.baseUrl, title: 'Shop', viewport: { width: 1440, height: 900 }, document: { width: 1440, height: 900 }, nodes: [], truncated: false },
+            axTree: { nodes: [] },
+            focusOrder: null,
+            axe: null,
+            missing: [{ kind: 'screenshot' as const, reason: 'the scripted browser takes no screenshots' }],
+          },
+        ],
         runtime: [],
         resources: { entries: [] },
         blocked: [],

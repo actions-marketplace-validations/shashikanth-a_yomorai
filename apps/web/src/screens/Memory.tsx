@@ -29,7 +29,20 @@ function DaysField({ id, value, onChange, disabled }: { id: string; value: numbe
   return (
     <div className="field">
       <label htmlFor={id}>Expires after (days)</label>
-      <input id={id} type="number" className="input mono" style={{ width: 120 }} min={1} max={MAX_DAYS} step={1} value={Number.isNaN(value) ? '' : value} disabled={disabled} aria-invalid={invalid} aria-describedby={id + '-h'} onChange={(e) => onChange(e.target.valueAsNumber)} />
+      <input
+        id={id}
+        type="number"
+        className="input mono"
+        style={{ width: 120 }}
+        min={1}
+        max={MAX_DAYS}
+        step={1}
+        value={Number.isNaN(value) ? '' : value}
+        disabled={disabled}
+        aria-invalid={invalid}
+        aria-describedby={id + '-h'}
+        onChange={(e) => onChange(e.target.valueAsNumber)}
+      />
       <span className="hint" id={id + '-h'}>
         1 to {MAX_DAYS}; {DEFAULT_DAYS} by default. Counted from now.
       </span>
@@ -90,11 +103,18 @@ export function Memory() {
     <div className="page">
       <PageHead
         title="Memory"
-        meta={<span>Noise masks and accepted differences this repository remembers. Each applies only to the route, viewport and finding fingerprint it names, expires, and is created, renewed or removed only by a maintainer. Every change is in the audit log.</span>}
+        meta={
+          <span>
+            Noise masks and accepted differences this repository remembers. Each applies only to the route, viewport and finding fingerprint it names, expires, and is created, renewed or removed only
+            by a maintainer. Every change is in the audit log.
+          </span>
+        }
       />
       <div className="stack-lg">
         <Notice title="Matches are shown, never hidden">
-          An observation that matches an active entry is reported as an environmental difference with cause <span className="mono">masked dynamic</span>, naming the entry, who created it and when it expires. Nothing is learned automatically: proposals apply to no review until a maintainer accepts them. Deterministic failures (page errors, failed interactions, accessibility violations) cannot be remembered.
+          An observation that matches an active entry is reported as an environmental difference with cause <span className="mono">masked dynamic</span>, naming the entry, who created it and when it
+          expires. Nothing is learned automatically: proposals apply to no review until a maintainer accepts them. Deterministic failures (page errors, failed interactions, accessibility violations)
+          cannot be remembered.
         </Notice>
         {rights.loaded && !can && (
           <div data-testid="memory-read-only">
@@ -174,7 +194,13 @@ export function Memory() {
                           <td className="mono small hide-sm">{dateOnly(c.proposedAt)}</td>
                           <td>
                             <span className="mem-actions">
-                              <button type="button" className="btn small primary" disabled={!can || busy || !validDays(days)} title={reason || 'Accept as a noise mask expiring in ' + days + ' days'} onClick={() => accept.mutate(c.id)}>
+                              <button
+                                type="button"
+                                className="btn small primary"
+                                disabled={!can || busy || !validDays(days)}
+                                title={reason || 'Accept as a noise mask expiring in ' + days + ' days'}
+                                onClick={() => accept.mutate(c.id)}
+                              >
                                 Accept
                               </button>
                               <button type="button" className="btn small" disabled={!can || busy} title={reason || 'Dismiss this proposal'} onClick={() => dismiss.mutate(c.id)}>
@@ -262,10 +288,24 @@ export function Memory() {
                               <td>
                                 {st !== 'removed' && (
                                   <span className="mem-actions">
-                                    <button type="button" className="btn small" disabled={!can || busy || !validDays(days)} title={reason || 'Renew for ' + days + ' days from now'} onClick={() => renew.mutate(e.id)} aria-label={'Renew ' + e.id}>
+                                    <button
+                                      type="button"
+                                      className="btn small"
+                                      disabled={!can || busy || !validDays(days)}
+                                      title={reason || 'Renew for ' + days + ' days from now'}
+                                      onClick={() => renew.mutate(e.id)}
+                                      aria-label={'Renew ' + e.id}
+                                    >
                                       Renew
                                     </button>
-                                    <button type="button" className="btn small danger" disabled={!can || busy} title={reason || 'Stop applying this entry'} onClick={() => remove.mutate(e.id)} aria-label={'Remove ' + e.id}>
+                                    <button
+                                      type="button"
+                                      className="btn small danger"
+                                      disabled={!can || busy}
+                                      title={reason || 'Stop applying this entry'}
+                                      onClick={() => remove.mutate(e.id)}
+                                      aria-label={'Remove ' + e.id}
+                                    >
                                       Remove
                                     </button>
                                   </span>
@@ -378,7 +418,8 @@ export function RememberFinding({ finding, repository, reviewId }: { finding: Fi
         {created ? (
           <div data-testid="remember-result" role="status">
             <p>
-              Remembered as <span className="mono">{created.id}</span> ({KIND_LABEL[created.kind]}), created by <span className="mono">{created.createdBy}</span>, expiring {dateTime(created.expiresAt)}.
+              Remembered as <span className="mono">{created.id}</span> ({KIND_LABEL[created.kind]}), created by <span className="mono">{created.createdBy}</span>, expiring{' '}
+              {dateTime(created.expiresAt)}.
             </p>
             <p className="small muted">
               It applies to later reviews only. <Link to={'/' + repository + '/memory'}>Open Memory</Link> to renew or remove it.
@@ -403,7 +444,9 @@ export function RememberFinding({ finding, repository, reviewId }: { finding: Fi
             </fieldset>
             <DaysField id="remember-days" value={days} onChange={setDays} />
             <p className="small" data-testid="remember-scope">
-              Applies only to <span className="mono">{finding.route}</span> at <span className="mono">{finding.viewport}</span> and this finding&apos;s fingerprint ({finding.category} {finding.observation.kind.replace(/_/g, ' ')}), until <span className="mono">{expires}</span>. Matches are shown on findings with the entry id, never hidden. The change is recorded in the audit log.
+              Applies only to <span className="mono">{finding.route}</span> at <span className="mono">{finding.viewport}</span> and this finding&apos;s fingerprint ({finding.category}{' '}
+              {finding.observation.kind.replace(/_/g, ' ')}), until <span className="mono">{expires}</span>. Matches are shown on findings with the entry id, never hidden. The change is recorded in
+              the audit log.
             </p>
             {error && (
               <p className="err" role="alert" data-testid="remember-error">

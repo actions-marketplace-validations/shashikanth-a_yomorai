@@ -1,8 +1,18 @@
 import { readSpendView } from '@yomorai/core';
 import { readVerified, evidenceExpiredAt } from '@yomorai/storage';
 import {
-  TERMINAL_STATES, YomoraiError, type EvidenceItem, type EvidenceStatus, type Finding, type IntentRecord, type Review, type ReviewReport, type Scenario,
-  type TestCandidate, type SpendView } from '@yomorai/schemas';
+  TERMINAL_STATES,
+  YomoraiError,
+  type EvidenceItem,
+  type EvidenceStatus,
+  type Finding,
+  type IntentRecord,
+  type Review,
+  type ReviewReport,
+  type Scenario,
+  type TestCandidate,
+  type SpendView,
+} from '@yomorai/schemas';
 import type { Io } from '../../cli/src/io.ts';
 import { failingFindings, httpUrl, openLocalState, requireReview, runLocalReview, type LocalReviewResult } from '../../cli/src/local.ts';
 import { dataDirFor, findConfigFile, readConfigFile, readProject } from '../../cli/src/project.ts';
@@ -115,22 +125,45 @@ export function createLocalBackend(io: BackendIo, opts: { dataDir?: string } = {
     dataDir,
     running,
     async startReview(input) {
-      if (!input.productionUrl || !input.previewUrl) throw invalidInput('A local review needs productionUrl and previewUrl. To review a pull request on a deployment, configure YOMORAI_URL and YOMORAI_TOKEN.');
+      if (!input.productionUrl || !input.previewUrl)
+        throw invalidInput('A local review needs productionUrl and previewUrl. To review a pull request on a deployment, configure YOMORAI_URL and YOMORAI_TOKEN.');
       // The review runs in this process, through the same coordinator and budget ledger as `yomorai review`.
       let announce!: (id: string) => void;
       const created = new Promise<string>((resolve) => (announce = resolve));
-      const run = runLocal(io, dataDir, { productionUrl: input.productionUrl, previewUrl: input.previewUrl, ...(input.repository ? { repository: input.repository } : {}), ...(input.prNumber !== undefined ? { prNumber: input.prNumber } : {}), scope: { categories: input.categories, routes: input.routes, viewports: input.viewports }, onReviewCreated: announce });
+      const run = runLocal(io, dataDir, {
+        productionUrl: input.productionUrl,
+        previewUrl: input.previewUrl,
+        ...(input.repository ? { repository: input.repository } : {}),
+        ...(input.prNumber !== undefined ? { prNumber: input.prNumber } : {}),
+        scope: { categories: input.categories, routes: input.routes, viewports: input.viewports },
+        onReviewCreated: announce,
+      });
       const first = await Promise.race([created.then((id) => ({ id })), run.then((result) => ({ result }))]);
       if ('result' in first) {
         const r = first.result;
-        if (!r.reviewId) throw new YomoraiError(r.errorCode === 'deployment_not_ready' ? 'deployment_not_ready' : 'internal', r.reason ?? 'The review could not be started.', { retryable: r.errorCode === 'deployment_not_ready' });
+        if (!r.reviewId)
+          throw new YomoraiError(r.errorCode === 'deployment_not_ready' ? 'deployment_not_ready' : 'internal', r.reason ?? 'The review could not be started.', {
+            retryable: r.errorCode === 'deployment_not_ready',
+          });
         return { reviewId: r.reviewId, status: r.review?.state ?? 'failed', started: true, message: 'The review finished: ' + r.status + '.', allowlisted: allowlistText(r) };
       }
       running.set(first.id, run);
       void run.catch(() => {}).finally(() => running.delete(first.id));
-      return { reviewId: first.id, status: 'running', started: true, message: 'The review is running locally. Read its progress with get_review_status.', allowlisted: [new URL(input.productionUrl).origin + ' (production)', new URL(input.previewUrl).origin + ' (preview)'] };
+      return {
+        reviewId: first.id,
+        status: 'running',
+        started: true,
+        message: 'The review is running locally. Read its progress with get_review_status.',
+        allowlisted: [new URL(input.productionUrl).origin + ' (production)', new URL(input.previewUrl).origin + ' (preview)'],
+      };
     },
-    status: (reviewId) => withState(async (s) => ({ review: await requireReview(s, reviewId), report: await s.store.getReport(reviewId), findings: await s.store.listFindings(reviewId), spend: await readSpendView(s.store, { kind: 'review', id: reviewId, period: null }) })),
+    status: (reviewId) =>
+      withState(async (s) => ({
+        review: await requireReview(s, reviewId),
+        report: await s.store.getReport(reviewId),
+        findings: await s.store.listFindings(reviewId),
+        spend: await readSpendView(s.store, { kind: 'review', id: reviewId, period: null }),
+      })),
     findings: (reviewId) => withState(async (s) => (await requireReview(s, reviewId), s.store.listFindings(reviewId))),
     async findingEvidence(reviewId, findingId) {
       const state = await openLocalState(dataDir);
@@ -192,7 +225,11 @@ export function createRemoteBackend(io: BackendIo, settings: { url: string; toke
         reviewId: r.reviewId,
         status: r.state,
         started: !waiting && !TERMINAL_STATES.includes(r.state),
-        message: waiting ? 'The review needs approval by a maintainer for this exact commit. Nothing has been executed.' : r.created ? 'The review was accepted by the deployment.' : 'A review of this commit already exists.',
+        message: waiting
+          ? 'The review needs approval by a maintainer for this exact commit. Nothing has been executed.'
+          : r.created
+            ? 'The review was accepted by the deployment.'
+            : 'A review of this commit already exists.',
         allowlisted: [],
       };
     },

@@ -29,7 +29,13 @@ export function Usage() {
     <div className="page">
       <PageHead
         title="Usage"
-        meta={u ? <span>Prices from the table dated <span className="mono">{u.priceTableDate}</span>. Total this month <span className="mono">{usd(u.totalUsd)}</span>.</span> : null}
+        meta={
+          u ? (
+            <span>
+              Prices from the table dated <span className="mono">{u.priceTableDate}</span>. Total this month <span className="mono">{usd(u.totalUsd)}</span>.
+            </span>
+          ) : null
+        }
         actions={
           <>
             <div className="field">
@@ -95,7 +101,14 @@ export function Usage() {
                         </span>
                       )}
                     </span>
-                    <BudgetBar committed={b.committedUsd} reserved={b.reservedUsd} limit={b.limitUsd} warning={b.warning} compact label={b.label + ': ' + usd(b.committedUsd) + ' committed, ' + usd(b.reservedUsd) + ' reserved, ' + usd(b.remainingUsd) + ' remaining of ' + usd(b.limitUsd)} />
+                    <BudgetBar
+                      committed={b.committedUsd}
+                      reserved={b.reservedUsd}
+                      limit={b.limitUsd}
+                      warning={b.warning}
+                      compact
+                      label={b.label + ': ' + usd(b.committedUsd) + ' committed, ' + usd(b.reservedUsd) + ' reserved, ' + usd(b.remainingUsd) + ' remaining of ' + usd(b.limitUsd)}
+                    />
                     <span className="nums">
                       <span>
                         committed <b>{usd(b.committedUsd)}</b>

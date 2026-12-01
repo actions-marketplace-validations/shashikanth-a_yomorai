@@ -52,13 +52,31 @@ async function deployment() {
   // No browser session: the runner authenticates with an API token only.
   const sessions = { authenticate: async () => null } as unknown as Sessions;
   const host = createWorkerHost({
-    store, blobs: { put: async () => ({ created: true }), get: async () => null, has: async () => false, delete: async () => {} }, clock, logger: noopLogger, sessions, settings: {},
-    agent: () => agent, ledgerUsage: async () => ({}), githubFor: () => github, has: { browser: true, ai: false, performance: false }, dashboardUrl: DEPLOYMENT,
+    store,
+    blobs: { put: async () => ({ created: true }), get: async () => null, has: async () => false, delete: async () => {} },
+    clock,
+    logger: noopLogger,
+    sessions,
+    settings: {},
+    agent: () => agent,
+    ledgerUsage: async () => ({}),
+    githubFor: () => github,
+    has: { browser: true, ai: false, performance: false },
+    dashboardUrl: DEPLOYMENT,
   });
   const api = createApi(host);
   const token = async (scopes: ('read' | 'review' | 'approve')[]) => {
     const secret = 'yom_' + 'c'.repeat(32) + scopes.join('');
-    await store.putApiToken({ id: 'tok_' + scopes.join('_'), repository: REPO, name: 'ci-' + scopes.join('-'), tokenHash: await sha256Hex(secret), scopes, createdAt: new Date(clock.now()).toISOString(), lastUsedAt: null, revokedAt: null });
+    await store.putApiToken({
+      id: 'tok_' + scopes.join('_'),
+      repository: REPO,
+      name: 'ci-' + scopes.join('-'),
+      tokenHash: await sha256Hex(secret),
+      scopes,
+      createdAt: new Date(clock.now()).toISOString(),
+      lastUsedAt: null,
+      revokedAt: null,
+    });
     return secret;
   };
   return { store, github, agent, workflows, api, token, driver };
@@ -128,7 +146,13 @@ describe('the action forwarding a fork pull request to the deployment', () => {
     const reviewId = (await run(a.io, noCli)).outputs['review-id'];
 
     // PR-controlled code holding the workflow's token tries to approve.
-    const attempt = await d.api.fetch(new Request(DEPLOYMENT + '/api/reviews/' + reviewId + '/approve', { method: 'POST', headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' }, body: JSON.stringify({ sha: sha(1) }) }));
+    const attempt = await d.api.fetch(
+      new Request(DEPLOYMENT + '/api/reviews/' + reviewId + '/approve', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
+        body: JSON.stringify({ sha: sha(1) }),
+      }),
+    );
     expect(attempt.status).toBe(403);
     expect((await d.agent.getReview(reviewId))!.state).toBe('pending_approval');
     expect(d.workflows).toEqual([]);

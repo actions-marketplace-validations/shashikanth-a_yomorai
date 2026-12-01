@@ -72,7 +72,13 @@ export interface DiffOutcome {
  * reference algorithm (`diffCore`); only where it runs differs.
  */
 export type PixelEngine = (req: { a: Uint8Array; b: Uint8Array; maskBoxes: { box: Box; scale: number }[]; threshold: number; scale: number; mask: boolean }) => Promise<{
-  width: number; height: number; diffPixels: number; diffRatio: number; regions: PixelDiff['regions']; padded: boolean; maskPng: Uint8Array | null;
+  width: number;
+  height: number;
+  diffPixels: number;
+  diffRatio: number;
+  regions: PixelDiff['regions'];
+  padded: boolean;
+  maskPng: Uint8Array | null;
 }>;
 
 function decode(capture: VisualCapture | null | undefined, environment: 'production' | 'preview', label: string, gaps: AnalysisGap[]): Raster | null {
@@ -99,8 +105,7 @@ function sizeOf(capture: VisualCapture | null | undefined, environment: 'product
   return size;
 }
 
-const scaleOf = (raster: Size | null, dom: DomSnapshot | null): number | null =>
-  raster && dom && dom.viewport.width > 0 ? raster.width / dom.viewport.width : null;
+const scaleOf = (raster: Size | null, dom: DomSnapshot | null): number | null => (raster && dom && dom.viewport.width > 0 ? raster.width / dom.viewport.width : null);
 
 interface Prepared {
   gaps: AnalysisGap[];
@@ -149,7 +154,15 @@ function prepare(input: CompareVisualInput, gaps: AnalysisGap[], sizes: { prod: 
   return { gaps, notes, prodDom, prevDom, secondDom, prodMasks, prevMasks, secondMasks, masked, prodScale, prevScale, maskBoxes, ...sizes };
 }
 
-const outcomeOf = (d: PixelDiff): DiffOutcome => ({ width: d.width, height: d.height, diffPixels: d.diffPixels, diffRatio: d.diffRatio, regions: d.regions, padded: d.padded, encode: d.diffPixels > 0 ? maskEncoder(d) : null });
+const outcomeOf = (d: PixelDiff): DiffOutcome => ({
+  width: d.width,
+  height: d.height,
+  diffPixels: d.diffPixels,
+  diffRatio: d.diffRatio,
+  regions: d.regions,
+  padded: d.padded,
+  encode: d.diffPixels > 0 ? maskEncoder(d) : null,
+});
 
 /**
  * VISUAL-001..003: pixel comparison with masking, plus structural signals from
@@ -217,12 +230,20 @@ function interpret(input: CompareVisualInput, p: Prepared, main: DiffOutcome | n
         { x: commonW, y: 0, width: canvas.width - commonW, height: commonH },
       ].filter((b) => area(b) > 0);
       drafts.push({
-        category: 'visual', kind: 'document_size_change', severityHint: 'low', position: { y: commonH, x: 0 },
+        category: 'visual',
+        kind: 'document_size_change',
+        severityHint: 'low',
+        position: { y: commonH, x: 0 },
         region: sizeBands[0] ?? null,
         summary: `Page size changed from ${before.width}×${before.height} to ${after.width}×${after.height} CSS pixels`,
         facts: {
-          production: before, preview: after, dw: after.width - before.width, dh: after.height - before.height,
-          paddedTo: canvas, productionDocument: prodDom?.document ?? null, previewDocument: prevDom?.document ?? null,
+          production: before,
+          preview: after,
+          dw: after.width - before.width,
+          dh: after.height - before.height,
+          paddedTo: canvas,
+          productionDocument: prodDom?.document ?? null,
+          previewDocument: prevDom?.document ?? null,
         },
         completeness: prodDom && prevDom ? 1 : 0.5,
       });
@@ -239,12 +260,19 @@ function interpret(input: CompareVisualInput, p: Prepared, main: DiffOutcome | n
   let structural: StructuralDraft[] = [];
   if (prodDom && prevDom) {
     structural = structuralSignals(prodDom, prevDom, {
-      shiftPx: config.shiftPx, maskedProduction: prodMasks?.maskedNodeIds, maskedPreview: prevMasks?.maskedNodeIds, match: matchNodes(prodDom, prevDom),
+      shiftPx: config.shiftPx,
+      maskedProduction: prodMasks?.maskedNodeIds,
+      maskedPreview: prevMasks?.maskedNodeIds,
+      match: matchNodes(prodDom, prevDom),
     });
     if (secondDom) {
-      const noise = new Set(structuralSignals(prodDom, secondDom, {
-        shiftPx: config.shiftPx, maskedProduction: prodMasks?.maskedNodeIds, maskedPreview: secondMasks?.maskedNodeIds,
-      }).map((d) => `${d.kind}\u0000${d.selector ?? ''}`));
+      const noise = new Set(
+        structuralSignals(prodDom, secondDom, {
+          shiftPx: config.shiftPx,
+          maskedProduction: prodMasks?.maskedNodeIds,
+          maskedPreview: secondMasks?.maskedNodeIds,
+        }).map((d) => `${d.kind}\u0000${d.selector ?? ''}`),
+      );
       for (const d of structural) {
         if (!noise.has(`${d.kind}\u0000${d.selector ?? ''}`)) continue;
         d.environmentalCause = 'self_variance';
@@ -259,7 +287,10 @@ function interpret(input: CompareVisualInput, p: Prepared, main: DiffOutcome | n
   const attached = new Map<StructuralDraft, Box[]>();
   regions.forEach((region, i) => {
     if (selfVariant(region.box)) return;
-    if (sizeBands.some((band) => coveredRatio(region.box, band) >= 0.5)) { explained.add(i); return; }
+    if (sizeBands.some((band) => coveredRatio(region.box, band) >= 0.5)) {
+      explained.add(i);
+      return;
+    }
     let best: { draft: StructuralDraft; size: number } | null = null;
     for (const draft of structural) {
       for (const box of draft.boxes) {
@@ -283,7 +314,9 @@ function interpret(input: CompareVisualInput, p: Prepared, main: DiffOutcome | n
   }
 
   const pixelDraft = (box: Box, facts: Record<string, unknown>, noise: boolean): ObservationDraft => ({
-    category: 'visual', kind: 'pixel_change', region: box,
+    category: 'visual',
+    kind: 'pixel_change',
+    region: box,
     severityHint: noise ? 'info' : diff && area(box) * prevScale * prevScale >= 0.02 * diff.width * diff.height ? 'medium' : 'low',
     environmentalCause: noise ? 'self_variance' : null,
     summary: noise

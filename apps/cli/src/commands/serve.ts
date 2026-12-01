@@ -18,7 +18,11 @@ export function registerServe(program: Command, ctx: Ctx): void {
     .action(async (flags: { port?: string; host: string; dataDir?: string; config?: string; json?: boolean }) => {
       const { io, out } = ctx;
       const start = await loadLocalServer();
-      if (!start) throw new YomoraiError('invalid_config', 'The local API server is not available in this installation (the server module of packages/adapters-node could not be loaded). Use `yomorai status`, `findings` and `evidence export` to read local reviews.');
+      if (!start)
+        throw new YomoraiError(
+          'invalid_config',
+          'The local API server is not available in this installation (the server module of packages/adapters-node could not be loaded). Use `yomorai status`, `findings` and `evidence export` to read local reviews.',
+        );
       const port = flags.port === undefined ? undefined : Number(flags.port);
       if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) throw new YomoraiError('invalid_input', '--port takes a port number.');
       const configPath = findConfigFile(io, flags.config);

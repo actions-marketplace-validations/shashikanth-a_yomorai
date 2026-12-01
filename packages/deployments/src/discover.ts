@@ -248,7 +248,10 @@ export async function discoverDeployment(ctx: DiscoveryContext, opts: DiscoverOp
     if (nothingPending || timedOut()) {
       if (providerError) throw providerError;
       if (sawUnready) {
-        throw new YomoraiError('deployment_not_ready', `the ${ctx.environment} deployment did not finish within ${readiness.timeoutSeconds}s`, { retryable: true, details: { environment: ctx.environment } });
+        throw new YomoraiError('deployment_not_ready', `the ${ctx.environment} deployment did not finish within ${readiness.timeoutSeconds}s`, {
+          retryable: true,
+          details: { environment: ctx.environment },
+        });
       }
       if (preview) {
         throw new YomoraiError('preview_not_found_for_sha', `no preview deployment built from ${ctx.headSha} was found within ${readiness.timeoutSeconds}s`, {

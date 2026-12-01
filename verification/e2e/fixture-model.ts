@@ -25,7 +25,11 @@ interface ModelFixture {
   classify: Rule[];
 }
 
-const textOf = (r: ModelRequest) => r.messages.flatMap((m) => m.content).map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+const textOf = (r: ModelRequest) =>
+  r.messages
+    .flatMap((m) => m.content)
+    .map((c) => (c.type === 'text' ? c.text : ''))
+    .join('\n');
 
 function block(text: string, kind: string): unknown {
   const m = new RegExp('<untrusted-data kind="' + kind + '" boundary="[0-9a-f]+">\\n([\\s\\S]*?)\\n</untrusted-data').exec(text);
@@ -43,7 +47,10 @@ export function fixtureModel(variant: string): ScriptedModel {
       const observations = (block(text, 'observed_differences') ?? []) as { id: string; category: string; kind: string; summary: string; previewEvidence: string[] }[];
       const proposals = observations.map((o) => {
         const rule = fixture.classify.find(
-          (r) => (!r.match.category || r.match.category === o.category) && (!r.match.kinds || r.match.kinds.includes(o.kind)) && (!r.match.summaryIncludes || o.summary.toLowerCase().includes(r.match.summaryIncludes.toLowerCase())),
+          (r) =>
+            (!r.match.category || r.match.category === o.category) &&
+            (!r.match.kinds || r.match.kinds.includes(o.kind)) &&
+            (!r.match.summaryIncludes || o.summary.toLowerCase().includes(r.match.summaryIncludes.toLowerCase())),
         )!;
         const ref = rule.intent ? (intent?.items.find((i) => i.statement.includes(rule.intent!))?.id ?? null) : null;
         return {

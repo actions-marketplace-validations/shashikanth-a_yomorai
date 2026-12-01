@@ -21,7 +21,12 @@ export function General() {
       <fieldset>
         <legend>Check result</legend>
         <div className="form-grid">
-          <SelectField path="report.failOn" label="Fail the check at severity" options={['critical', 'high', 'medium', 'low', 'info']} hint="Regressions and unintended changes at or above this fail the check." />
+          <SelectField
+            path="report.failOn"
+            label="Fail the check at severity"
+            options={['critical', 'high', 'medium', 'low', 'info']}
+            hint="Regressions and unintended changes at or above this fail the check."
+          />
           <NumberField path="report.minCompletenessForHigh" label="Completeness for high severity" step="0.05" min={0} max={1} hint="0–1" />
           <NumberField path="report.minConfidenceForHigh" label="Confidence for high severity" step="0.05" min={0} max={1} hint="0–1" />
         </div>
@@ -36,11 +41,20 @@ export function Trust() {
       <legend>Trust and approval</legend>
       <p className="small muted">Every review needs a person to approve the exact head commit. There is deliberately no setting that skips approval.</p>
       <div className="form-grid">
-        <SelectField path="trust.minApproverPermission" label="Minimum approver permission" options={['write', 'maintain', 'admin']} allowUnset="Default (maintain on organisations, admin otherwise)" />
+        <SelectField
+          path="trust.minApproverPermission"
+          label="Minimum approver permission"
+          options={['write', 'maintain', 'admin']}
+          allowUnset="Default (maintain on organisations, admin otherwise)"
+        />
       </div>
       <CheckField path="trust.allowSelfApproval" label="Allow authors to approve their own pull requests" />
       <CheckField path="trust.forks.allow" label="Review pull requests from forks" />
-      <CheckField path="trust.forks.allowAuthenticatedProfiles" label="Use authentication profiles on fork pull requests" hint="Off is strongly recommended: fork code would run with your test identities." />
+      <CheckField
+        path="trust.forks.allowAuthenticatedProfiles"
+        label="Use authentication profiles on fork pull requests"
+        hint="Off is strongly recommended: fork code would run with your test identities."
+      />
     </fieldset>
   );
 }
@@ -74,7 +88,13 @@ export function Environments() {
       {(['production', 'preview'] as const).map((env) => (
         <fieldset key={env}>
           <legend>{env}</legend>
-          <StringList path={'environments.' + env + '.origins'} label="Origin allowlist" hint="HTTPS origins only (http for localhost), no path. Browsers may navigate and send requests only to these." placeholder="https://app.example.com" addLabel="Add origin" />
+          <StringList
+            path={'environments.' + env + '.origins'}
+            label="Origin allowlist"
+            hint="HTTPS origins only (http for localhost), no path. Browsers may navigate and send requests only to these."
+            placeholder="https://app.example.com"
+            addLabel="Add origin"
+          />
           <Discovery env={env} />
           <StringList path={'environments.' + env + '.readiness.paths'} label="Readiness paths" placeholder="/" />
           <div className="form-grid">
@@ -149,7 +169,15 @@ export function Analysis() {
           <NumberField path="analysis.visual.maxScreenshotHeight" label="Max capture height" step="100" min={1000} max={20000} />
         </div>
         <CheckField path="analysis.visual.dynamicDetectors" label="Detect and mask dynamic content (clocks, carousels)" />
-        <ObjectList path="analysis.visual.masks" label="Masks" fields={[{ key: 'selector', label: 'Selector', mono: true }, { key: 'reason', label: 'Reason' }]} make={() => ({ selector: '', reason: '' })} />
+        <ObjectList
+          path="analysis.visual.masks"
+          label="Masks"
+          fields={[
+            { key: 'selector', label: 'Selector', mono: true },
+            { key: 'reason', label: 'Reason' },
+          ]}
+          make={() => ({ selector: '', reason: '' })}
+        />
       </fieldset>
       <fieldset>
         <legend>Performance</legend>
@@ -166,7 +194,15 @@ export function Analysis() {
       </fieldset>
       <fieldset>
         <legend>Runtime and safety</legend>
-        <ObjectList path="analysis.runtime.ignore" label="Ignored runtime events" fields={[{ key: 'pattern', label: 'Pattern', mono: true }, { key: 'reason', label: 'Reason' }]} make={() => ({ pattern: '', reason: '' })} />
+        <ObjectList
+          path="analysis.runtime.ignore"
+          label="Ignored runtime events"
+          fields={[
+            { key: 'pattern', label: 'Pattern', mono: true },
+            { key: 'reason', label: 'Reason' },
+          ]}
+          make={() => ({ pattern: '', reason: '' })}
+        />
         <StringList path="analysis.destructiveDenylist" label="Controls never activated in production" hint="Accessible-name fragments." />
       </fieldset>
     </>
@@ -180,7 +216,12 @@ function ModelRole({ role }: { role: 'visual' | 'reasoning' }) {
     <fieldset>
       <legend>{role} model</legend>
       <label className="check">
-        <input type="checkbox" checked={on} disabled={f.readOnly} onChange={(e) => f.set('models.' + role, e.target.checked ? { provider: 'workers-ai', model: '', maxOutputTokens: 2000 } : undefined)} />
+        <input
+          type="checkbox"
+          checked={on}
+          disabled={f.readOnly}
+          onChange={(e) => f.set('models.' + role, e.target.checked ? { provider: 'workers-ai', model: '', maxOutputTokens: 2000 } : undefined)}
+        />
         <span>Use a {role} model</span>
       </label>
       {on ? (
@@ -192,7 +233,9 @@ function ModelRole({ role }: { role: 'visual' | 'reasoning' }) {
           <NumberField path={'models.' + role + '.maxOutputTokens'} label="Max output tokens" step="1" min={64} max={32000} />
         </div>
       ) : (
-        <p className="small muted">Not configured. {role === 'reasoning' ? 'Findings are classified by deterministic rules alone and nothing is called intended.' : 'Visual differences are not described in words.'}</p>
+        <p className="small muted">
+          Not configured. {role === 'reasoning' ? 'Findings are classified by deterministic rules alone and nothing is called intended.' : 'Visual differences are not described in words.'}
+        </p>
       )}
     </fieldset>
   );
@@ -262,11 +305,17 @@ export function Budgets() {
 
 function SecretForm({ p, repository, readOnly }: { p: AuthProfileView; repository: string; readOnly: boolean }) {
   const client = useQueryClient();
-  const [pairs, setPairs] = useState<{ k: string; v: string }[]>([{ k: 'username', v: '' }, { k: 'password', v: '' }]);
+  const [pairs, setPairs] = useState<{ k: string; v: string }[]>([
+    { k: 'username', v: '' },
+    { k: 'password', v: '' },
+  ]);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const put = useMutation({
-    mutationFn: () => sendJson<AuthProfileView>('PUT', repoPath(repository) + '/auth-profiles/' + p.environment + '/' + encodeURIComponent(p.profileId), { credentials: Object.fromEntries(pairs.filter((x) => x.k).map((x) => [x.k, x.v])) }),
+    mutationFn: () =>
+      sendJson<AuthProfileView>('PUT', repoPath(repository) + '/auth-profiles/' + p.environment + '/' + encodeURIComponent(p.profileId), {
+        credentials: Object.fromEntries(pairs.filter((x) => x.k).map((x) => [x.k, x.v])),
+      }),
     onSuccess: () => {
       setPairs((ps) => ps.map((x) => ({ ...x, v: '' })));
       setError(null);
@@ -287,8 +336,23 @@ function SecretForm({ p, repository, readOnly }: { p: AuthProfileView; repositor
       {pairs.map((x, i) => (
         <div key={i} className="row-edit">
           <div className="row-fields">
-            <input className="input mono" aria-label={'Credential name ' + (i + 1)} value={x.k} disabled={readOnly} onChange={(e) => setPairs(pairs.map((y, j) => (j === i ? { ...y, k: e.target.value } : y)))} />
-            <input className="input mono" type="password" autoComplete="new-password" aria-label={'Value of ' + (x.k || 'credential ' + (i + 1))} value={x.v} disabled={readOnly} placeholder="write-only" onChange={(e) => setPairs(pairs.map((y, j) => (j === i ? { ...y, v: e.target.value } : y)))} />
+            <input
+              className="input mono"
+              aria-label={'Credential name ' + (i + 1)}
+              value={x.k}
+              disabled={readOnly}
+              onChange={(e) => setPairs(pairs.map((y, j) => (j === i ? { ...y, k: e.target.value } : y)))}
+            />
+            <input
+              className="input mono"
+              type="password"
+              autoComplete="new-password"
+              aria-label={'Value of ' + (x.k || 'credential ' + (i + 1))}
+              value={x.v}
+              disabled={readOnly}
+              placeholder="write-only"
+              onChange={(e) => setPairs(pairs.map((y, j) => (j === i ? { ...y, v: e.target.value } : y)))}
+            />
           </div>
           <button type="button" className="btn small" disabled={readOnly} onClick={() => setPairs(pairs.filter((_, j) => j !== i))}>
             Remove
@@ -499,11 +563,19 @@ export function Precapture({ repository, enabled: canChange, reason }: { reposit
           <strong>{PRECAPTURE_STATEMENT}</strong>
         </p>
         <p className="small muted">
-          When on, each deploy of the default branch runs the configured production scenarios at the deployed commit, under the production guard and within the budget, so a later review whose production is that commit can reuse those captures. It never runs preview deployments or pull-request code. Off by default; turning it on or off needs maintainer permission and is recorded in the audit log.
+          When on, each deploy of the default branch runs the configured production scenarios at the deployed commit, under the production guard and within the budget, so a later review whose
+          production is that commit can reuse those captures. It never runs preview deployments or pull-request code. Off by default; turning it on or off needs maintainer permission and is recorded
+          in the audit log.
         </p>
       </div>
       {settings.isPending && <SkeletonRows rows={1} label="Loading the pre-capture setting" />}
-      {settings.error && <ErrorPanel error={settings.error} retry={() => void settings.refetch()} title={isApiFailure(settings.error) && settings.error.forbidden ? 'You are not authorised to see this setting' : undefined} />}
+      {settings.error && (
+        <ErrorPanel
+          error={settings.error}
+          retry={() => void settings.refetch()}
+          title={isApiFailure(settings.error) && settings.error.forbidden ? 'You are not authorised to see this setting' : undefined}
+        />
+      )}
       {p && (
         <div className="field">
           <label className="check">
@@ -548,7 +620,10 @@ export function Precapture({ repository, enabled: canChange, reason }: { reposit
         <p>
           <strong>{PRECAPTURE_STATEMENT}</strong>
         </p>
-        <p className="small muted">From the next deploy of the default branch, configured production scenarios run at the deployed commit without anyone approving a pull request. The change is recorded in the audit log under your name.</p>
+        <p className="small muted">
+          From the next deploy of the default branch, configured production scenarios run at the deployed commit without anyone approving a pull request. The change is recorded in the audit log under
+          your name.
+        </p>
       </Dialog>
     </fieldset>
   );

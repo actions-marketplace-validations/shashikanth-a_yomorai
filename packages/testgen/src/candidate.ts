@@ -100,12 +100,12 @@ export function candidateFrom(input: CandidateInput): TestCandidate | null {
 
   const outcomeParts = [...observed, ...asserted];
   const expectedOutcome =
-    `After ${interactions} interaction step${interactions === 1 ? '' : 's'} in the preview, ` +
-    (outcomeParts.length ? outcomeParts.join('; ') : 'every step completed without error') + '.';
+    `After ${interactions} interaction step${interactions === 1 ? '' : 's'} in the preview, ` + (outcomeParts.length ? outcomeParts.join('; ') : 'every step completed without error') + '.';
   const name = short(scenario.name, 160) || `Scenario ${scenario.id}`;
   const preservedBehaviour =
     `"${name}" on ${short(scenario.route, 120)} at viewport ${scenario.viewport} completes all ${scenario.steps.length} step${scenario.steps.length === 1 ? '' : 's'}` +
-    (observed.length ? ` and ends with ${observed.join(' and ')}` : '') + ', as observed in the preview deployment.';
+    (observed.length ? ` and ends with ${observed.join(' and ')}` : '') +
+    ', as observed in the preview deployment.';
 
   const draft = {
     id: input.ids.next('tc'),

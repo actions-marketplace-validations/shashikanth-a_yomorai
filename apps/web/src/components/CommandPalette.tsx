@@ -45,7 +45,15 @@ export function CommandPalette({ open, onClose, repository }: { open: boolean; o
     const ordered = repository ? [repository, ...repos.filter((r) => r !== repository)] : repos;
     for (const r of ordered) {
       const base = '/' + r;
-      for (const [slug, title] of [['reviews', 'Reviews'], ['tests', 'Tests'], ['usage', 'Usage'], ['spend', 'Spend'], ['memory', 'Memory'], ['audit', 'Audit'], ['settings', 'Settings']] as const) {
+      for (const [slug, title] of [
+        ['reviews', 'Reviews'],
+        ['tests', 'Tests'],
+        ['usage', 'Usage'],
+        ['spend', 'Spend'],
+        ['memory', 'Memory'],
+        ['audit', 'Audit'],
+        ['settings', 'Settings'],
+      ] as const) {
         out.push({ id: r + slug, group: r, title, hint: base + '/' + slug, run: go(base + '/' + slug) });
       }
       if (r === repository) {
@@ -57,13 +65,24 @@ export function CommandPalette({ open, onClose, repository }: { open: boolean; o
             for (const review of page.items.slice(0, 20)) {
               if (seen.has(review.id)) continue;
               seen.add(review.id);
-              out.push({ id: review.id, group: 'Reviews', title: '#' + review.prNumber + ' ' + (review.prTitle || 'Pull request'), hint: sha7(review.headSha), run: go(base + '/reviews/' + review.id) });
+              out.push({
+                id: review.id,
+                group: 'Reviews',
+                title: '#' + review.prNumber + ' ' + (review.prTitle || 'Pull request'),
+                hint: sha7(review.headSha),
+                run: go(base + '/reviews/' + review.id),
+              });
             }
           }
         }
       }
     }
-    out.push({ id: 'theme', group: 'Appearance', title: currentTheme() === 'night' ? 'Switch to paper theme' : 'Switch to night theme', run: () => setTheme(currentTheme() === 'night' ? 'paper' : 'night') });
+    out.push({
+      id: 'theme',
+      group: 'Appearance',
+      title: currentTheme() === 'night' ? 'Switch to paper theme' : 'Switch to night theme',
+      run: () => setTheme(currentTheme() === 'night' ? 'paper' : 'night'),
+    });
     return out;
   }, [open, me.data, repository, navigate, client]);
 
@@ -148,9 +167,15 @@ export function CommandPalette({ open, onClose, repository }: { open: boolean; o
             ))}
           </ul>
           <div className="palette-foot">
-            <span><kbd>↑</kbd> <kbd>↓</kbd> move</span>
-            <span><kbd>↵</kbd> open</span>
-            <span><kbd>esc</kbd> close</span>
+            <span>
+              <kbd>↑</kbd> <kbd>↓</kbd> move
+            </span>
+            <span>
+              <kbd>↵</kbd> open
+            </span>
+            <span>
+              <kbd>esc</kbd> close
+            </span>
           </div>
         </>
       )}

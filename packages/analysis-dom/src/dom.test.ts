@@ -4,8 +4,7 @@ import { compareDom } from './dom.ts';
 import { CONTEXT, EVIDENCE, snapshot } from './testing.ts';
 import type { NodeSpec } from './testing.ts';
 
-const run = (production: NodeSpec[], preview: NodeSpec[]) =>
-  compareDom({ production: snapshot(production), preview: snapshot(preview), context: CONTEXT, evidence: EVIDENCE, idPrefix: 'dom' });
+const run = (production: NodeSpec[], preview: NodeSpec[]) => compareDom({ production: snapshot(production), preview: snapshot(preview), context: CONTEXT, evidence: EVIDENCE, idPrefix: 'dom' });
 const kinds = (r: { observations: Observation[] }) => r.observations.map((o) => o.kind);
 
 const page: NodeSpec[] = [
@@ -22,7 +21,10 @@ describe('compareDom', () => {
   });
 
   it('[DOM-001] reports a removed control with the production element', () => {
-    const r = run(page, page.filter((n) => n.name !== 'Sign in'));
+    const r = run(
+      page,
+      page.filter((n) => n.name !== 'Sign in'),
+    );
     expect(kinds(r)).toEqual(['missing_control']);
     const o = r.observations[0]!;
     expect(o.id).toBe('dom-1');
@@ -55,14 +57,20 @@ describe('compareDom', () => {
   });
 
   it('[CLASS-009] marks a text-only change under identical structure as data_only', () => {
-    const r = run(page, page.map((n) => (n.tag === 'p' ? { ...n, text: 'Welcome back, Bob' } : n)));
+    const r = run(
+      page,
+      page.map((n) => (n.tag === 'p' ? { ...n, text: 'Welcome back, Bob' } : n)),
+    );
     expect(kinds(r)).toEqual(['text_change']);
     expect(r.observations[0]!.environmentalCause).toBe('data_only');
     expect(r.observations[0]!.severityHint).toBe('info');
   });
 
   it('[CLASS-009] does not call a text change data_only when the structure changed too', () => {
-    const r = run(page, page.map((n) => (n.tag === 'p' ? { ...n, text: 'Hello', attrs: { class: 'lead' } } : n)));
+    const r = run(
+      page,
+      page.map((n) => (n.tag === 'p' ? { ...n, text: 'Hello', attrs: { class: 'lead' } } : n)),
+    );
     expect(r.observations[0]!.kind).toBe('text_change');
     expect(r.observations[0]!.environmentalCause).toBeNull();
   });
@@ -82,7 +90,11 @@ describe('compareDom', () => {
 
   it('[CLASS-004] lowers completeness of absence claims when a snapshot was truncated', () => {
     const r = compareDom({
-      production: snapshot(page), preview: snapshot(page.slice(0, 3), { truncated: true }), context: CONTEXT, evidence: EVIDENCE, idPrefix: 'dom',
+      production: snapshot(page),
+      preview: snapshot(page.slice(0, 3), { truncated: true }),
+      context: CONTEXT,
+      evidence: EVIDENCE,
+      idPrefix: 'dom',
     });
     expect(r.observations.find((o) => o.kind === 'missing_control')!.completeness).toBe(0.5);
     expect(r.gaps).toHaveLength(1);
@@ -91,7 +103,10 @@ describe('compareDom', () => {
   it('[DOM-001] orders observations by position and assigns stable ids', () => {
     const preview = page.filter((n) => n.tag !== 'h1' && n.tag !== 'button');
     const first = run(page, preview);
-    expect(first.observations.map((o) => [o.id, o.kind])).toEqual([['dom-1', 'missing_heading'], ['dom-2', 'missing_control']]);
+    expect(first.observations.map((o) => [o.id, o.kind])).toEqual([
+      ['dom-1', 'missing_heading'],
+      ['dom-2', 'missing_control'],
+    ]);
     expect(run(page, preview)).toEqual(first);
   });
 });

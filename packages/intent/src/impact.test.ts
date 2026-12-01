@@ -81,9 +81,7 @@ describe('affected routes', () => {
   });
 
   it('[INTENT-002] files outside the application graph affect no route', () => {
-    const impact = run(app, [
-      change('README.md'), change('vite.config.ts'), change('src/components/Price.test.tsx'), change('docs/guide.md', { status: 'added' }), change('package.json'),
-    ]);
+    const impact = run(app, [change('README.md'), change('vite.config.ts'), change('src/components/Price.test.tsx'), change('docs/guide.md', { status: 'added' }), change('package.json')]);
     expect(impact.affectedRoutes).toEqual([]);
     expect(impact.affectedComponents).toEqual([]);
     expect(impact.appFilesChanged).toBe(0);
@@ -161,7 +159,9 @@ describe('stylesheets and tokens', () => {
     expect(impact.changedTokens).toEqual(['--radius-button']);
     expect(paths(impact)).toEqual(['/cart', '/products', '/products/:id']);
     expect(impact.affectedRoutes[0]).toEqual({
-      path: '/cart', impact: 'direct', source: 'filesystem',
+      path: '/cart',
+      impact: 'direct',
+      source: 'filesystem',
       justification: ['token --radius-button styles .btn in src/components/button.css', 'src/pages/Cart.tsx', 'src/components/Button.tsx'],
     });
     expect(impact.affectedComponents).toEqual([
@@ -204,34 +204,50 @@ describe('data dependencies', () => {
   });
 
   it('[INTENT-006] lists literal, templated and client-library request targets of a changed module', () => {
-    const impact = run(dataApp([
-      `import axios from 'axios';`,
-      `import useSWR from 'swr';`,
-      `import { useQuery } from '@tanstack/react-query';`,
-      `const API = '/api/v2';`,
-      `export function useCart(id: string) {`,
-      `  // fetch('/api/commented-out')`,
-      `  const text = "fetch('/api/in-a-string')";`,
-      `  fetch('/api/cart');`,
-      `  fetch(\`/api/cart/\${id}/items?expand=\${text}\`, { method: 'POST' });`,
-      `  fetch('/api/items/' + id);`,
-      `  fetch(\`\${API}/totals\`);`,
-      `  fetch(\`\${import.meta.env.VITE_API}/remote\`);`,
-      `  fetch(new URL('/api/absolute', location.origin));`,
-      `  axios.get<Cart>('/api/coupons');`,
-      `  axios.post("/api/checkout", {});`,
-      `  axios({ method: 'put', url: '/api/profile' });`,
-      `  useSWR(id ? '/api/swr' : null, fetcher);`,
-      `  useSWR(['/api/swr-key', id]);`,
-      `  useQuery({ queryKey: ['prices'], queryFn: () => fetch('/api/prices').then((r) => r.json()) });`,
-      `  useQuery({ queryKey: ['/api/query-key'] });`,
-      `  params.get('/api-not-a-request');`,
-      `}`,
-    ].join('\n')), [change('src/hooks/useCart.ts')]);
+    const impact = run(
+      dataApp(
+        [
+          `import axios from 'axios';`,
+          `import useSWR from 'swr';`,
+          `import { useQuery } from '@tanstack/react-query';`,
+          `const API = '/api/v2';`,
+          `export function useCart(id: string) {`,
+          `  // fetch('/api/commented-out')`,
+          `  const text = "fetch('/api/in-a-string')";`,
+          `  fetch('/api/cart');`,
+          `  fetch(\`/api/cart/\${id}/items?expand=\${text}\`, { method: 'POST' });`,
+          `  fetch('/api/items/' + id);`,
+          `  fetch(\`\${API}/totals\`);`,
+          `  fetch(\`\${import.meta.env.VITE_API}/remote\`);`,
+          `  fetch(new URL('/api/absolute', location.origin));`,
+          `  axios.get<Cart>('/api/coupons');`,
+          `  axios.post("/api/checkout", {});`,
+          `  axios({ method: 'put', url: '/api/profile' });`,
+          `  useSWR(id ? '/api/swr' : null, fetcher);`,
+          `  useSWR(['/api/swr-key', id]);`,
+          `  useQuery({ queryKey: ['prices'], queryFn: () => fetch('/api/prices').then((r) => r.json()) });`,
+          `  useQuery({ queryKey: ['/api/query-key'] });`,
+          `  params.get('/api-not-a-request');`,
+          `}`,
+        ].join('\n'),
+      ),
+      [change('src/hooks/useCart.ts')],
+    );
     expect(impact.dataDependencies).not.toBe('undiscoverable');
     expect((impact.dataDependencies as { endpoint: string }[]).map((d) => d.endpoint)).toEqual([
-      '/api/absolute', '/api/cart', '/api/cart/:param/items', '/api/checkout', '/api/coupons', '/api/items/:param', '/api/prices',
-      '/api/profile', '/api/query-key', '/api/swr', '/api/swr-key', '/api/v2/totals', '/remote',
+      '/api/absolute',
+      '/api/cart',
+      '/api/cart/:param/items',
+      '/api/checkout',
+      '/api/coupons',
+      '/api/items/:param',
+      '/api/prices',
+      '/api/profile',
+      '/api/query-key',
+      '/api/swr',
+      '/api/swr-key',
+      '/api/v2/totals',
+      '/remote',
     ]);
     expect(impact.dataDependencies).toContainEqual({ endpoint: '/api/cart', usedBy: 'src/hooks/useCart.ts', impact: 'direct' });
     expect(impact.unresolvedDataModules).toEqual([]);
@@ -314,7 +330,11 @@ describe('navigation', () => {
     };
     const all = ['About', 'Account', 'Cart', 'Product', 'Products'].map((name) => change(`src/pages/${name}.tsx`));
     expect(run(files, all).navigation.filter((l) => l.from === '/')).toEqual([
-      { from: '/', to: '/about' }, { from: '/', to: '/account' }, { from: '/', to: '/cart' }, { from: '/', to: '/products' }, { from: '/', to: '/products/:id' },
+      { from: '/', to: '/about' },
+      { from: '/', to: '/account' },
+      { from: '/', to: '/cart' },
+      { from: '/', to: '/products' },
+      { from: '/', to: '/products/:id' },
     ]);
   });
 });
@@ -336,7 +356,9 @@ describe('change scope for interaction scenarios (SCEN-011, opt-in)', () => {
 
   it('[SCEN-011] global, configuration, routing, shell and unplaceable changes count as a change of every route', () => {
     const all = (changed: ChangedFile[]) => scope(changed).allRoutes;
-    expect(all([change('src/styles/global.css', { patch: '@@ -1 +1 @@\n-body { background: var(--color-page); }\n+body { background: #fafafa; }' })])).toMatch(/global stylesheet src\/styles\/global\.css/);
+    expect(all([change('src/styles/global.css', { patch: '@@ -1 +1 @@\n-body { background: var(--color-page); }\n+body { background: #fafafa; }' })])).toMatch(
+      /global stylesheet src\/styles\/global\.css/,
+    );
     expect(all([change('src/styles/tokens.css', { patch: '@@ -2 +2 @@\n-  --radius-button: 4px;\n+  --radius-button: 999px;' })])).toMatch(/design tokens/);
     expect(all([change('package.json')])).toMatch(/outside the application modules/);
     expect(all([change('pnpm-lock.yaml')])).toMatch(/outside the application modules/);

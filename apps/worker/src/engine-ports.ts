@@ -165,11 +165,22 @@ export class BatchRunner extends DurableObject<Env> {
     const ledger = env.LEDGER.get(env.LEDGER.idFromName(input.installationId)) as unknown as LedgerRpc;
     const logger = loggerOf(env, { component: 'batch-runner', reviewId: input.reviewId, repository: input.repository, batch: input.name });
     const context: PortsContext = {
-      env, reviewId: input.reviewId, repository: input.repository, installationId: input.installationId,
-      github: input.selftest ? null : githubOf(env, input.installationId), agent, ledger, logger,
+      env,
+      reviewId: input.reviewId,
+      repository: input.repository,
+      installationId: input.installationId,
+      github: input.selftest ? null : githubOf(env, input.installationId),
+      agent,
+      ledger,
+      logger,
     };
     try {
-      const r = await withEnginePorts(context, 'exec:' + input.name, (ports) => runPreparedBatch(ports, inputsOf(env), input.inputKey, input.scenarios, 'batch:' + input.name), (e) => e);
+      const r = await withEnginePorts(
+        context,
+        'exec:' + input.name,
+        (ports) => runPreparedBatch(ports, inputsOf(env), input.inputKey, input.scenarios, 'batch:' + input.name),
+        (e) => e,
+      );
       return { ok: true, derived: r.derived };
     } catch (error) {
       if (isPermanent(error)) return { ok: false, code: (error as YomoraiError).code, message: (error as Error).message };

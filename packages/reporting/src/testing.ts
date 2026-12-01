@@ -78,7 +78,19 @@ export function sampleReport(over: Partial<ReviewReport> = {}): ReviewReport {
     baseline: 'matches_base',
     intent: {
       summary: 'Restyles the checkout button.',
-      items: [{ id: 'I-1', kind: 'expected_visual_change', statement: 'The Pay button becomes green', basis: 'description', source: 'description', quote: 'The Pay button becomes green', routes: ['/checkout'], components: [], categories: ['visual'] }],
+      items: [
+        {
+          id: 'I-1',
+          kind: 'expected_visual_change',
+          statement: 'The Pay button becomes green',
+          basis: 'description',
+          source: 'description',
+          quote: 'The Pay button becomes green',
+          routes: ['/checkout'],
+          components: [],
+          categories: ['visual'],
+        },
+      ],
       affectedRoutes: [],
       affectedComponents: [],
       dataDependencies: [],
@@ -146,12 +158,24 @@ export function hostileReport(payload: string): ReviewReport {
       finding('F-004', { classification: 'environmental_difference', severity: 'info' }),
     ],
     evidenceGaps: [{ kind: 'screenshot', environment: 'preview', scenarioId: 'sc-2', checkpoint: 'final', reason: p }],
-    performance: [{
-      route: '/' + p,
-      formFactor: 'desktop',
-      provider: p,
-      metrics: [{ metric: p, production: { median: 1200, spread: 10, values: [1200] }, preview: { median: null, spread: null, values: [null] }, delta: null, threshold: null, verdict: 'not_measured', reason: p }],
-    }],
+    performance: [
+      {
+        route: '/' + p,
+        formFactor: 'desktop',
+        provider: p,
+        metrics: [
+          {
+            metric: p,
+            production: { median: 1200, spread: 10, values: [1200] },
+            preview: { median: null, spread: null, values: [null] },
+            delta: null,
+            threshold: null,
+            verdict: 'not_measured',
+            reason: p,
+          },
+        ],
+      },
+    ],
     categories: { visual: { status: 'partial', reason: p } },
     ignoredRuntimeEvents: [{ message: p, rule: p, count: 2 }],
     maskedRegions: [{ route: '/' + p, viewport: 'desktop-1440', selector: p, reason: p }],

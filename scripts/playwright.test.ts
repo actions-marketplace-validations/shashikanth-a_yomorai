@@ -43,7 +43,10 @@ describe('Playwright evidence', () => {
   it('[VERIFY-002] the results of a suite run in phases merge into one file that keeps every test case', () => {
     const timing = playwrightXml
       .replace('tests="3" failures="1" skipped="1" errors="0" time="1"', 'tests="1" failures="0" skipped="0" errors="0" time="2"')
-      .replace(/<testsuite [\s\S]*<\/testsuite>/, '<testsuite name="landing.spec.ts" tests="1"><testcase name="scenes › [LAND-006] frame rate" classname="landing.spec.ts" time="2"></testcase></testsuite>');
+      .replace(
+        /<testsuite [\s\S]*<\/testsuite>/,
+        '<testsuite name="landing.spec.ts" tests="1"><testcase name="scenes › [LAND-006] frame rate" classname="landing.spec.ts" time="2"></testcase></testsuite>',
+      );
     const merged = mergeJUnit([playwrightXml, timing]);
     expect(merged).toMatch(/<testsuites [^>]*tests="4" failures="1" skipped="1" errors="0" time="3"/);
     expect(parseJUnit(merged).map((t) => [t.title, t.outcome])).toEqual([...parseJUnit(playwrightXml), ...parseJUnit(timing)].map((t) => [t.title, t.outcome]));

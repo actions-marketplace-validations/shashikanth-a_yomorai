@@ -17,7 +17,30 @@ const AT = '2026-11-30T10:00:00.000Z';
 const SHA_PROD = 'a'.repeat(40);
 const SHA_PREV = 'b'.repeat(40);
 const png = encodePng({ width: 8, height: 8, data: new Uint8Array(8 * 8 * 4).fill(200) });
-const dom: DomSnapshot = { url: 'http://x/', title: 'Shop', viewport: { width: 1440, height: 900 }, document: { width: 1440, height: 900 }, nodes: [{ id: 0, parent: null, depth: 0, tag: 'body', attrs: {}, text: '', box: { x: 0, y: 0, width: 100, height: 100 }, visible: true, interactive: false, role: null, name: null, styles: {}, path: 'html>body' }], truncated: false };
+const dom: DomSnapshot = {
+  url: 'http://x/',
+  title: 'Shop',
+  viewport: { width: 1440, height: 900 },
+  document: { width: 1440, height: 900 },
+  nodes: [
+    {
+      id: 0,
+      parent: null,
+      depth: 0,
+      tag: 'body',
+      attrs: {},
+      text: '',
+      box: { x: 0, y: 0, width: 100, height: 100 },
+      visible: true,
+      interactive: false,
+      role: null,
+      name: null,
+      styles: {},
+      path: 'html>body',
+    },
+  ],
+  truncated: false,
+};
 
 function browser(log: string[]): BrowserProvider {
   return {
@@ -27,20 +50,49 @@ function browser(log: string[]): BrowserProvider {
       await new Promise((resolve) => setTimeout(resolve, 5));
       const runtime = req.environment === 'preview' ? [{ type: 'page_error' as const, message: 'TypeError: totals is undefined', url: req.baseUrl + '/', stepIndex: 0, timestamp: AT }] : [];
       return {
-        executionId: req.executionId, environment: req.environment, scenarioId: req.scenario.id, browserProvider: 'scripted', browserVersion: '1.0', startedAt: AT, endedAt: AT,
-        steps: { steps: req.scenario.steps.map((s, index) => ({ index, action: s.action, outcome: 'succeeded' as const, url: req.baseUrl + '/', dialogOpen: false, durationMs: 1 })), completed: true, stoppedBefore: null },
+        executionId: req.executionId,
+        environment: req.environment,
+        scenarioId: req.scenario.id,
+        browserProvider: 'scripted',
+        browserVersion: '1.0',
+        startedAt: AT,
+        endedAt: AT,
+        steps: {
+          steps: req.scenario.steps.map((s, index) => ({ index, action: s.action, outcome: 'succeeded' as const, url: req.baseUrl + '/', dialogOpen: false, durationMs: 1 })),
+          completed: true,
+          stoppedBefore: null,
+        },
         checkpoints: [{ name: 'final', afterStep: req.scenario.steps.length - 1, screenshot: png, dom, axTree: { nodes: [] }, focusOrder: null, axe: null, missing: [] }],
-        runtime, resources: { entries: [] }, blocked: [], firstGuardedStep: null, authChallenge: null, browserSeconds: 1, capture: req.capture ?? 'full',
+        runtime,
+        resources: { entries: [] },
+        blocked: [],
+        firstGuardedStep: null,
+        authChallenge: null,
+        browserSeconds: 1,
+        capture: req.capture ?? 'full',
       };
     },
     async close() {},
   };
 }
 
-const measurement = (url: string, formFactor: 'desktop' | 'mobile', lcp: number): PerfMeasurement => ({
-  url, formFactor, provider: 'scripted-lighthouse', lighthouseVersion: '13.0.0', settingsKey: 'navigation:' + formFactor, chromeVersion: '1.0',
-  runs: [{ index: 0, ok: true, metrics: { lcp, cls: 0, fcp: 100, tbt: 0, speedIndex: 200, inp: null, transferBytes: 1000, requestCount: 3, jsBytes: 100, imageBytes: 10 }, requestsByType: { document: 1, script: 2 } }],
-} as unknown as PerfMeasurement);
+const measurement = (url: string, formFactor: 'desktop' | 'mobile', lcp: number): PerfMeasurement =>
+  ({
+    url,
+    formFactor,
+    provider: 'scripted-lighthouse',
+    lighthouseVersion: '13.0.0',
+    settingsKey: 'navigation:' + formFactor,
+    chromeVersion: '1.0',
+    runs: [
+      {
+        index: 0,
+        ok: true,
+        metrics: { lcp, cls: 0, fcp: 100, tbt: 0, speedIndex: 200, inp: null, transferBytes: 1000, requestCount: 3, jsBytes: 100, imageBytes: 10 },
+        requestsByType: { document: 1, script: 2 },
+      },
+    ],
+  }) as unknown as PerfMeasurement;
 
 /** A performance provider that measures only once released, and records the order of its calls. */
 function gatedPerformance(calls: string[]): { provider: PerformanceProvider; release(): void; started: Promise<void> } {
@@ -63,7 +115,20 @@ function gatedPerformance(calls: string[]): { provider: PerformanceProvider; rel
   };
 }
 
-const pr: PullRequestInfo = { repository: 'acme/shop', number: 9, title: 'Totals', body: 'Refactor totals.', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: SHA_PROD, headSha: SHA_PREV, isFork: false, isDraft: false, files: [] };
+const pr: PullRequestInfo = {
+  repository: 'acme/shop',
+  number: 9,
+  title: 'Totals',
+  body: 'Refactor totals.',
+  labels: [],
+  author: 'dev-ada',
+  baseRef: 'main',
+  baseSha: SHA_PROD,
+  headSha: SHA_PREV,
+  isFork: false,
+  isDraft: false,
+  files: [],
+};
 
 const perfConfig = () =>
   RepoConfig.parse({
@@ -78,7 +143,17 @@ const perfConfig = () =>
   });
 
 async function setup(log: string[], perf: PerformanceProvider, publish: Parameters<typeof createLocalEngine>[0]['publish']) {
-  return createLocalEngine({ repository: 'acme/shop', config: perfConfig(), configVersion: 'test', browser: browser(log), performance: perf, publish, clock: new ManualClock(Date.parse(AT)), ids: new SequentialIds(), actor: 'local:test' });
+  return createLocalEngine({
+    repository: 'acme/shop',
+    config: perfConfig(),
+    configVersion: 'test',
+    browser: browser(log),
+    performance: perf,
+    publish,
+    clock: new ManualClock(Date.parse(AT)),
+    ids: new SequentialIds(),
+    actor: 'local:test',
+  });
 }
 const deployments = {
   production: { environment: 'production' as const, url: 'https://app.example.com', provider: 'static', deploymentId: 'p', sha: SHA_PROD, source: 'test', readyAt: null },
@@ -104,7 +179,7 @@ describe('performance off the critical path', () => {
     expect(outcome.status, outcome.reason).toBe('succeeded');
 
     expect(published.map((p) => p.interim)).toEqual([true, false]);
-    const [first, last] = published as [typeof published[number], typeof published[number]];
+    const [first, last] = published as [(typeof published)[number], (typeof published)[number]];
     expect(first.report.categories.performance).toEqual({ status: 'pending', reason: 'performance measurement is still running' });
     expect(first.report.performance).toEqual([]);
     // Everything else was already there: the runtime regression is in the first publication.
@@ -195,7 +270,12 @@ describe('performance off the critical path', () => {
     expect(outcome.status).toBe('succeeded');
     expect(permits).toEqual([{ interim: true, ok: true, completeOk: false }]);
     const audit = await engine.store.listAudit({ repository: 'acme/shop', limit: 200 });
-    expect(audit.filter((a) => a.action === 'result_published').map((a) => a.reason).sort()).toEqual(['interim_publication_authorized', 'publication_authorized']);
+    expect(
+      audit
+        .filter((a) => a.action === 'result_published')
+        .map((a) => a.reason)
+        .sort(),
+    ).toEqual(['interim_publication_authorized', 'publication_authorized']);
     await engine.close();
   });
 });

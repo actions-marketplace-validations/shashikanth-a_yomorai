@@ -57,8 +57,7 @@ export function harness(opts: { policy?: Policy; isOrgRepo?: boolean; state?: Co
     persisted: () => persisted,
     pr,
     deliver: (id, action, snapshot, changedPaths) => c.handlePullRequestEvent({ deliveryId: id, action, pr: snapshot, changedPaths }),
-    approve: (prNumber, headN, actor = 'maint-mia', permission = 'maintain') =>
-      c.approve({ prNumber, sha: sha(headN), actor, permission, channel: 'comment' }),
+    approve: (prNumber, headN, actor = 'maint-mia', permission = 'maintain') => c.approve({ prNumber, sha: sha(headN), actor, permission, channel: 'comment' }),
   };
 }
 

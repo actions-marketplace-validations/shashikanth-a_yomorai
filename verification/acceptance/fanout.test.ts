@@ -22,13 +22,21 @@ describe('wide fan-out within the launch rate', () => {
 
   it('[BROWSER-016] the adapter waits for its launch turn before acquiring a new browser', async () => {
     const events: string[] = [];
-    const provider = browserRunProvider({ fetch: async () => undefined } as never, {
-      launch: (async () => { throw new Error('not used'); }) as never,
-      acquire: (async () => (events.push('acquire'), { sessionId: 's1' })) as never,
-      connect: (async () => { events.push('connect'); throw Object.assign(new Error('session closed'), { status: 400 }); }) as never,
-      sessions: { take: async () => null, give: async () => {}, drop: async () => void events.push('drop'), launchTurn: async () => (events.push('turn'), 30) },
-      retry: { attempts: 1, baseMs: 1, maxMs: 1 },
-    } as never);
+    const provider = browserRunProvider(
+      { fetch: async () => undefined } as never,
+      {
+        launch: (async () => {
+          throw new Error('not used');
+        }) as never,
+        acquire: (async () => (events.push('acquire'), { sessionId: 's1' })) as never,
+        connect: (async () => {
+          events.push('connect');
+          throw Object.assign(new Error('session closed'), { status: 400 });
+        }) as never,
+        sessions: { take: async () => null, give: async () => {}, drop: async () => void events.push('drop'), launchTurn: async () => (events.push('turn'), 30) },
+        retry: { attempts: 1, baseMs: 1, maxMs: 1 },
+      } as never,
+    );
     const started = Date.now();
     await expect(provider.execute({ scenario: { steps: [] } } as never)).rejects.toThrow();
     expect(events.slice(0, 2)).toEqual(['turn', 'acquire']);

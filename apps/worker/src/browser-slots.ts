@@ -34,8 +34,15 @@ export interface SlotOptions {
 
 export type SlotAnswer = { granted: true } | { granted: false; position: number };
 
-interface Lease { holder: string; at: number }
-interface Place { holder: string; at: number; seq: number }
+interface Lease {
+  holder: string;
+  at: number;
+}
+interface Place {
+  holder: string;
+  at: number;
+  seq: number;
+}
 
 const SLOT = 'slot:';
 const WAIT = 'wait:';
@@ -44,7 +51,10 @@ const SEQ = 'wait-seq';
 const NEXT_LAUNCH = 'launch-next';
 
 export class BrowserSlots {
-  constructor(private readonly kv: SyncKv, private readonly opts: SlotOptions) {
+  constructor(
+    private readonly kv: SyncKv,
+    private readonly opts: SlotOptions,
+  ) {
     if (!Number.isInteger(opts.limit) || opts.limit < 1) throw new RangeError('the browser limit must be at least 1');
   }
 

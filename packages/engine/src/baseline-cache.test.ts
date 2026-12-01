@@ -29,7 +29,15 @@ describe('production-baseline cache key', () => {
     const variants: Partial<CacheKeyInput>[] = [
       { repository: 'acme/other' },
       { productionCommit: 'c'.repeat(40) },
-      { scenario: { ...base.scenario, steps: [{ action: 'navigate', path: '/' }, { action: 'click', target: { role: 'button', name: 'Buy' } }] } },
+      {
+        scenario: {
+          ...base.scenario,
+          steps: [
+            { action: 'navigate', path: '/' },
+            { action: 'click', target: { role: 'button', name: 'Buy' } },
+          ],
+        },
+      },
       { scenario: { ...base.scenario, productionStopBefore: 1 } },
       { scenario: { ...base.scenario, viewport: 'mobile-390' } },
       { viewport: { ...base.viewport, deviceScaleFactor: 3 } },
@@ -43,7 +51,8 @@ describe('production-baseline cache key', () => {
   });
 
   it('[STORE-006] production is re-read through its build identifier; without one nothing can be verified', async () => {
-    const fetcher = (async (url: string) => new Response(url.endsWith('/build-id') ? JSON.stringify({ sha: 'c'.repeat(40) }) : 'no', { status: url.endsWith('/build-id') ? 200 : 404 })) as unknown as typeof fetch;
+    const fetcher = (async (url: string) =>
+      new Response(url.endsWith('/build-id') ? JSON.stringify({ sha: 'c'.repeat(40) }) : 'no', { status: url.endsWith('/build-id') ? 200 : 404 })) as unknown as typeof fetch;
     expect(await productionCommitNow(fetcher, 'https://app.example.com', '/build-id')).toBe('c'.repeat(40));
     expect(await productionCommitNow(fetcher, 'https://app.example.com', undefined)).toBeNull();
     expect(await productionCommitNow(fetcher, 'https://app.example.com', '/missing')).toBeNull();

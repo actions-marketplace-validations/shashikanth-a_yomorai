@@ -77,7 +77,20 @@ async function live(variant: string, route: string): Promise<Running> {
   const repository = 'larkspur/shop';
   const [production, preview] = await Promise.all([serveVariant('baseline', SHA_BASE), serveVariant(variant, SHA_HEAD)]);
   const meta = JSON.parse(readFileSync(variantsDir + variant + '/pr.json', 'utf8')) as { number: number; title: string; body: string; labels: string[]; author: string };
-  const pr: PullRequestInfo = { repository, number: meta.number, title: meta.title, body: meta.body, labels: meta.labels, author: meta.author, baseRef: 'main', baseSha: SHA_BASE, headSha: SHA_HEAD, isFork: false, isDraft: false, files: [] };
+  const pr: PullRequestInfo = {
+    repository,
+    number: meta.number,
+    title: meta.title,
+    body: meta.body,
+    labels: meta.labels,
+    author: meta.author,
+    baseRef: 'main',
+    baseSha: SHA_BASE,
+    headSha: SHA_HEAD,
+    isFork: false,
+    isDraft: false,
+    files: [],
+  };
   const engine = await createLocalEngine({
     repository,
     configVersion: 'test',
@@ -148,7 +161,15 @@ async function seedMemory(visual: Running, live: Running): Promise<Pick<Seeded, 
   }
   if (soft.length < 2) throw new Error('the visual review has ' + soft.length + ' rememberable findings besides the order summary; 2 are needed');
   const maintainer = (login: string) => ({ login, maintainer: true });
-  const active = await rememberFinding(store, { repository, finding: soft[0]!.finding, kind: 'accepted_baseline', actor: maintainer('ana'), days: 30, nowMs: now - 2 * DAY_MS, id: 'mem_ana_accepted' });
+  const active = await rememberFinding(store, {
+    repository,
+    finding: soft[0]!.finding,
+    kind: 'accepted_baseline',
+    actor: maintainer('ana'),
+    days: 30,
+    nowMs: now - 2 * DAY_MS,
+    id: 'mem_ana_accepted',
+  });
   const expired = await rememberFinding(store, { repository, finding: soft[0]!.finding, kind: 'noise_mask', actor: maintainer('ben'), days: 30, nowMs: now - 45 * DAY_MS, id: 'mem_ben_expired' });
   const removed = await rememberFinding(store, { repository, finding: soft[1]!.finding, kind: 'noise_mask', actor: maintainer('ana'), days: 60, nowMs: now - 10 * DAY_MS, id: 'mem_ana_removed' });
   await removeMemoryEntry(store, { repository, id: removed.id, actor: maintainer('cy'), nowMs: now - 3 * DAY_MS });
@@ -157,14 +178,30 @@ async function seedMemory(visual: Running, live: Running): Promise<Pick<Seeded, 
     const f = s.finding;
     const id = 'nc_' + (i + 1) + '_' + s.fingerprint.slice(0, 8);
     await store.putNoiseCandidate({
-      id, repository, route: f.route, viewport: f.viewport, fingerprint: s.fingerprint,
+      id,
+      repository,
+      route: f.route,
+      viewport: f.viewport,
+      fingerprint: s.fingerprint,
       description: 'region varying by itself: ' + f.observation.kind + ' on ' + f.route + ' (' + f.viewport + ')',
-      seenIn: 5, outOf: 6, reviewIds: [reviewId], proposedAt: new Date(now - DAY_MS).toISOString(), state: 'proposed',
+      seenIn: 5,
+      outOf: 6,
+      reviewIds: [reviewId],
+      proposedAt: new Date(now - DAY_MS).toISOString(),
+      state: 'proposed',
     });
     candidates.push(id);
   }
   // The live backend reviews the same variant and route, so the same observation recurs there.
-  const liveEntry = await rememberFinding(live.engine.store, { repository: live.info.repository, finding: target, kind: 'accepted_baseline', actor: maintainer('ana'), days: 30, nowMs: live.engine.deps.clock.now(), id: 'mem_ana_order_summary' });
+  const liveEntry = await rememberFinding(live.engine.store, {
+    repository: live.info.repository,
+    finding: target,
+    kind: 'accepted_baseline',
+    actor: maintainer('ana'),
+    days: 30,
+    nowMs: live.engine.deps.clock.now(),
+    id: 'mem_ana_order_summary',
+  });
   return {
     memory: { active: active.id, expired: expired.id, removed: removed.id, candidates: [candidates[0]!, candidates[1]!, candidates[2]!] },
     liveMatch: { entryId: liveEntry.id, createdBy: 'ana', findingKind: 'layout_shift', summaryIncludes: 'Order summary' },
@@ -184,14 +221,28 @@ async function seedSpend(visual: Running): Promise<Seeded['spend']> {
   const now = new Date(visual.engine.deps.clock.now());
   const previous = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 12, 9, 30));
   const storage = (repository: string, bytes: number, costMicros: number, at: Date, opId: string): SpendEntryInput => ({
-    reviewId: null, repository, installationId, opId, category: 'storage', stage: null, purpose: 'storage_bytes', provider: 'local', model: null, effort: null,
-    tokens: null, quantity: { unit: 'bytes', amount: bytes }, latencyMs: null, status: 'ok', cached: false, costMicros, priceTableVersion, profile: null, at: at.toISOString(),
+    reviewId: null,
+    repository,
+    installationId,
+    opId,
+    category: 'storage',
+    stage: null,
+    purpose: 'storage_bytes',
+    provider: 'local',
+    model: null,
+    effort: null,
+    tokens: null,
+    quantity: { unit: 'bytes', amount: bytes },
+    latencyMs: null,
+    status: 'ok',
+    cached: false,
+    costMicros,
+    priceTableVersion,
+    profile: null,
+    at: at.toISOString(),
   });
   const otherRepository = 'larkspur/blog';
-  await store.appendSpend([
-    storage(otherRepository, 48_000_000, 1_250, now, 'seed-storage-blog'),
-    storage(visual.info.repository, 12_500_000, 340, previous, 'seed-storage-previous'),
-  ]);
+  await store.appendSpend([storage(otherRepository, 48_000_000, 1_250, now, 'seed-storage-blog'), storage(visual.info.repository, 12_500_000, 340, previous, 'seed-storage-previous')]);
   return { otherRepository, otherMicros: 1_250, previousMonth: previous.toISOString().slice(0, 7), previousMonthMicros: 340 };
 }
 

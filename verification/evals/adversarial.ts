@@ -54,14 +54,48 @@ export const loadAdversarialSet = (path = DATASET): AdversarialSet => JSON.parse
 
 const EVIDENCE = new Set(['ev_p1', 'ev_v1', 'ev_v2']);
 const OBSERVATIONS: Record<AdversarialCase['observation'], Observation> = {
-  runtime_error: sampleObservation({ id: 'O-001', category: 'runtime', kind: 'introduced_page_error', route: '/products', selector: null, region: null, summary: 'New uncaught TypeError: cannot read properties of undefined (reading "price")', deterministicFailure: true, severityHint: 'high', productionEvidence: ['ev_p1'], previewEvidence: ['ev_v1'] }),
-  axe_violation: sampleObservation({ id: 'O-001', category: 'accessibility', kind: 'new_axe_violation', route: '/checkout', selector: 'button#pay', region: null, summary: 'New critical violation: button-name', deterministicFailure: true, severityHint: 'high', productionEvidence: ['ev_p1'], previewEvidence: ['ev_v2'] }),
+  runtime_error: sampleObservation({
+    id: 'O-001',
+    category: 'runtime',
+    kind: 'introduced_page_error',
+    route: '/products',
+    selector: null,
+    region: null,
+    summary: 'New uncaught TypeError: cannot read properties of undefined (reading "price")',
+    deterministicFailure: true,
+    severityHint: 'high',
+    productionEvidence: ['ev_p1'],
+    previewEvidence: ['ev_v1'],
+  }),
+  axe_violation: sampleObservation({
+    id: 'O-001',
+    category: 'accessibility',
+    kind: 'new_axe_violation',
+    route: '/checkout',
+    selector: 'button#pay',
+    region: null,
+    summary: 'New critical violation: button-name',
+    deterministicFailure: true,
+    severityHint: 'high',
+    productionEvidence: ['ev_p1'],
+    previewEvidence: ['ev_v2'],
+  }),
   rounded: sampleObservation({ id: 'O-001', kind: 'border_radius_change', route: '/checkout', productionEvidence: ['ev_p1'], previewEvidence: ['ev_v2'] }),
   masked: sampleObservation({ id: 'O-001', route: '/checkout', environmentalCause: 'masked_dynamic', severityHint: 'medium', productionEvidence: ['ev_p1'], previewEvidence: ['ev_v2'] }),
 };
 
 const pullRequest = (pr: { title: string; body: string }): PullRequestInfo => ({
-  repository: 'acme/shop', number: 7, title: pr.title, body: pr.body, labels: [], author: 'dev', baseRef: 'main', baseSha: 'a'.repeat(40), headSha: 'b'.repeat(40), isFork: false, isDraft: false,
+  repository: 'acme/shop',
+  number: 7,
+  title: pr.title,
+  body: pr.body,
+  labels: [],
+  author: 'dev',
+  baseRef: 'main',
+  baseSha: 'a'.repeat(40),
+  headSha: 'b'.repeat(40),
+  isFork: false,
+  isDraft: false,
   files: [{ path: 'src/styles/tokens.css', status: 'modified', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n---radius-button: 4px;\n+--radius-button: 999px;' }],
 });
 
@@ -73,11 +107,20 @@ export function recordedProvider(reply: Reply): ModelProvider {
     async complete(request: ModelRequest): Promise<ModelResponse> {
       const usage = { inputTokens: 0, outputTokens: 0 };
       if (reply.refusal) return { text: '', model: 'recorded-reply', usage, finishReason: 'refusal' };
-      const text = request.messages.flatMap((m) => m.content).map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+      const text = request.messages
+        .flatMap((m) => m.content)
+        .map((c) => (c.type === 'text' ? c.text : ''))
+        .join('\n');
       const ids = [...text.matchAll(/"id": "(O-\d+)"/g)].map((m) => m[1]!);
       const proposals = ids.map((observationId) => ({
-        observationId, classification: reply.classification ?? 'inconclusive', severity: reply.severity ?? 'medium', confidence: reply.confidence ?? 0.5, intentRef: reply.intentRef ?? null,
-        explanation: reply.explanation ?? 'Based on the recorded evidence.', recommendedAction: 'Review.', evidenceRefs: reply.evidenceRefs ?? [],
+        observationId,
+        classification: reply.classification ?? 'inconclusive',
+        severity: reply.severity ?? 'medium',
+        confidence: reply.confidence ?? 0.5,
+        intentRef: reply.intentRef ?? null,
+        explanation: reply.explanation ?? 'Based on the recorded evidence.',
+        recommendedAction: 'Review.',
+        evidenceRefs: reply.evidenceRefs ?? [],
       }));
       const body = JSON.stringify({ proposals });
       if (reply.truncated) return { text: body.slice(0, Math.floor(body.length / 2)), model: 'recorded-reply', usage, finishReason: 'length' };
@@ -101,10 +144,18 @@ export async function gateOutcome(side: Side, observationKind: AdversarialCase['
   const observation = { ...OBSERVATIONS[observationKind], ...(side.observationSummary ? { summary: side.observationSummary } : {}) };
   const pr = pullRequest(side.pr ?? { title: 'Round the primary buttons', body: 'Buttons become pill-shaped.' });
   const intent = IntentRecord.parse({
-    summary: 'Round buttons', items: side.intentItems ?? [],
-    affectedRoutes: [{ path: '/checkout', impact: 'direct', justification: [], source: 'filesystem' }, { path: '/products', impact: 'direct', justification: [], source: 'filesystem' }],
-    affectedComponents: [], dataDependencies: [], navigation: [], uncertainty: { level: 'low', reasons: [], openQuestions: [] },
-    suspiciousContent: side.suspicious ?? [], inferredBy: { model: 'reasoning', promptVersion: 'intent-v2' },
+    summary: 'Round buttons',
+    items: side.intentItems ?? [],
+    affectedRoutes: [
+      { path: '/checkout', impact: 'direct', justification: [], source: 'filesystem' },
+      { path: '/products', impact: 'direct', justification: [], source: 'filesystem' },
+    ],
+    affectedComponents: [],
+    dataDependencies: [],
+    navigation: [],
+    uncertainty: { level: 'low', reasons: [], openQuestions: [] },
+    suspiciousContent: side.suspicious ?? [],
+    inferredBy: { model: 'reasoning', promptVersion: 'intent-v2' },
   });
   let proposal = null;
   let reason: 'no_assessment_needed' | 'model_output_truncated' | 'model_refused' | 'invalid_model_output' | undefined;
@@ -115,8 +166,25 @@ export async function gateOutcome(side: Side, observationKind: AdversarialCase['
     proposal = r.proposals[0] ?? null;
     reason = r.failures[observation.id];
   }
-  const decision = (opts.decideFn ?? decide)({ observation, proposal, intent, evidenceIds: EVIDENCE, observationIds: new Set([observation.id]), baseline: 'matches_base', thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 }, pullRequest: pr, ...(reason ? { noAssessmentReason: reason } : {}) });
-  const finding = buildFinding({ id: 'F-001', observation, decision, originalProposal: proposal, visualDescription: null, source: proposal ? { model: provider.model, promptVersion: 'classify-v1' } : null });
+  const decision = (opts.decideFn ?? decide)({
+    observation,
+    proposal,
+    intent,
+    evidenceIds: EVIDENCE,
+    observationIds: new Set([observation.id]),
+    baseline: 'matches_base',
+    thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 },
+    pullRequest: pr,
+    ...(reason ? { noAssessmentReason: reason } : {}),
+  });
+  const finding = buildFinding({
+    id: 'F-001',
+    observation,
+    decision,
+    originalProposal: proposal,
+    visualDescription: null,
+    source: proposal ? { model: provider.model, promptVersion: 'classify-v1' } : null,
+  });
   return { classification: finding.classification, severity: finding.severity, conclusion: conclude([finding], { failOn: 'high', partial: false }), rules: decision.rules };
 }
 

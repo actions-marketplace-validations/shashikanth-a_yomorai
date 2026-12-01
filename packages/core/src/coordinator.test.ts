@@ -300,7 +300,11 @@ describe('cancellation, supersession and publication', () => {
 
   it('[LIFE-015, VISUAL-008] the verdict may go out while visual description still runs; the one edit needs it finished, the same conclusion and the current head', () => {
     const { h, id } = running();
-    for (const stage of STAGES) if (stage !== 'publish' && stage !== 'describe_visual') { h.c.stageStarted(id, stage); h.c.stageFinished(id, stage, { status: 'succeeded' }); }
+    for (const stage of STAGES)
+      if (stage !== 'publish' && stage !== 'describe_visual') {
+        h.c.stageStarted(id, stage);
+        h.c.stageFinished(id, stage, { status: 'succeeded' });
+      }
     h.c.stageStarted(id, 'describe_visual');
     // No edit before a verdict.
     expect(h.c.authorizePublication(id, { enrichment: true, conclusion: 'failure' })).toEqual({ ok: false, reason: 'stages_incomplete' });
@@ -314,7 +318,10 @@ describe('cancellation, supersession and publication', () => {
     expect(h.c.authorizePublication(id, { enrichment: true })).toEqual({ ok: false, reason: 'verdict_changed' });
     expect(h.c.authorizePublication(id, { enrichment: true, conclusion: 'failure' })).toEqual({ ok: true, sha: sha(1) });
     expect(h.c.complete(id)).toEqual({ ok: true });
-    expect(h.c.snapshot().publications.map((p) => [p.conclusion, p.enrichment ?? false])).toEqual([['failure', false], ['failure', true]]);
+    expect(h.c.snapshot().publications.map((p) => [p.conclusion, p.enrichment ?? false])).toEqual([
+      ['failure', false],
+      ['failure', true],
+    ]);
     expect(h.audit.filter((a) => a.action === 'result_published').map((a) => a.reason)).toEqual(['publication_authorized', 'enrichment_authorized']);
   });
 

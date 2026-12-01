@@ -73,8 +73,7 @@ export function nextLink(header: string | null): string | null {
 function mapChangedFile(raw: unknown): ChangedFile {
   const f = obj(raw);
   const status = str(f.status);
-  const mapped: ChangedFile['status'] =
-    status === 'added' || status === 'copied' ? 'added' : status === 'removed' ? 'removed' : status === 'renamed' ? 'renamed' : 'modified';
+  const mapped: ChangedFile['status'] = status === 'added' || status === 'copied' ? 'added' : status === 'removed' ? 'removed' : status === 'renamed' ? 'renamed' : 'modified';
   return {
     path: str(f.filename),
     ...(typeof f.previous_filename === 'string' ? { previousPath: f.previous_filename } : {}),
@@ -129,8 +128,7 @@ export function createGitHubClient(opts: GitHubClientOptions): GitHubPort {
     if (Number.isFinite(retryAfter) && retryAfter > 0) details.retryAfterSeconds = retryAfter;
     // Primary limit: 403/429 with x-ratelimit-remaining 0. Secondary limit: 403/429 with retry-after or a "rate limit" message.
     // https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
-    const rateLimited = status === 429 ||
-      (status === 403 && (res.headers.has('retry-after') || res.headers.get('x-ratelimit-remaining') === '0' || /rate limit|abuse detection/i.test(message)));
+    const rateLimited = status === 429 || (status === 403 && (res.headers.has('retry-after') || res.headers.get('x-ratelimit-remaining') === '0' || /rate limit|abuse detection/i.test(message)));
     if (rateLimited) {
       const reset = Number(res.headers.get('x-ratelimit-reset'));
       if (Number.isFinite(reset) && reset > 0) details.rateLimitResetEpochSeconds = reset;
@@ -192,7 +190,9 @@ export function createGitHubClient(opts: GitHubClientOptions): GitHubPort {
         number: num(pr.number, prNumber),
         title: str(pr.title),
         body: str(pr.body),
-        labels: arr(pr.labels).map((l) => str(obj(l).name)).filter(Boolean),
+        labels: arr(pr.labels)
+          .map((l) => str(obj(l).name))
+          .filter(Boolean),
         author: str(obj(pr.user).login),
         baseRef: str(baseRef.ref),
         baseSha: str(baseRef.sha),
@@ -243,7 +243,10 @@ export function createGitHubClient(opts: GitHubClientOptions): GitHubPort {
           details: { reason: 'tree_truncated' },
         });
       }
-      return arr(tree.tree).map(obj).filter((e) => e.type === 'blob').map((e) => str(e.path));
+      return arr(tree.tree)
+        .map(obj)
+        .filter((e) => e.type === 'blob')
+        .map((e) => str(e.path));
     },
 
     async listDeployments(repository, sha) {
@@ -281,10 +284,9 @@ export function createGitHubClient(opts: GitHubClientOptions): GitHubPort {
         output: { title: input.title, summary: normalized.summary, ...(normalized.text === undefined ? {} : { text: normalized.text }) },
         actions: normalized.actions,
       };
-      const existing = (await paginate(
-        `${repo}/commits/${seg(input.headSha)}/check-runs?check_name=${seg(input.name)}&filter=all`,
-        (body) => arr(obj(body).check_runs),
-      )).map(obj).find((c) => c.external_id === input.externalId && typeof c.id === 'number');
+      const existing = (await paginate(`${repo}/commits/${seg(input.headSha)}/check-runs?check_name=${seg(input.name)}&filter=all`, (body) => arr(obj(body).check_runs)))
+        .map(obj)
+        .find((c) => c.external_id === input.externalId && typeof c.id === 'number');
       if (existing) {
         await request('PATCH', `${repo}/check-runs/${seg(num(existing.id))}`, { body: payload });
         return num(existing.id);

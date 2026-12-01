@@ -47,14 +47,7 @@ export function FiltersDialog({ selected, onToggle, onClose }: FiltersDialogProp
 
   return (
     <div className="dialog-backdrop" onMouseDown={onBackdropClick}>
-      <div
-        ref={dialogRef}
-        className="dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="filters-title"
-        onKeyDown={onKeyDown}
-      >
+      <div ref={dialogRef} className="dialog" role="dialog" aria-modal="true" aria-labelledby="filters-title" onKeyDown={onKeyDown}>
         <div className="dialog__header">
           <h2 id="filters-title">Filters</h2>
           <button ref={closeRef} type="button" className="icon-button" aria-label="Close dialog" onClick={onClose}>
@@ -67,13 +60,7 @@ export function FiltersDialog({ selected, onToggle, onClose }: FiltersDialogProp
           <legend>Show products in</legend>
           {categories.map((category) => (
             <label className="check" key={category}>
-              <input
-                type="checkbox"
-                name="category"
-                value={category}
-                checked={selected.includes(category)}
-                onChange={() => onToggle(category)}
-              />
+              <input type="checkbox" name="category" value={category} checked={selected.includes(category)} onChange={() => onToggle(category)} />
               {category}
             </label>
           ))}

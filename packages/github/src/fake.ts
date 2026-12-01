@@ -68,8 +68,17 @@ export class FakeGitHub implements GitHubPort {
 
   setPullRequest(pr: Partial<FakePullRequest> & Pick<PullRequestInfo, 'repository' | 'number' | 'headSha' | 'baseSha'>): this {
     this.prs.set(`${pr.repository}#${pr.number}`, {
-      title: '', body: '', labels: [], author: 'dev-ada', baseRef: 'main', isFork: false, isDraft: false, files: [],
-      updatedAtMs: this.now, open: true, ...pr,
+      title: '',
+      body: '',
+      labels: [],
+      author: 'dev-ada',
+      baseRef: 'main',
+      isFork: false,
+      isDraft: false,
+      files: [],
+      updatedAtMs: this.now,
+      open: true,
+      ...pr,
     });
     this.addBranch(pr.repository, pr.baseRef ?? 'main');
     return this;
@@ -172,9 +181,7 @@ export class FakeGitHub implements GitHubPort {
     this.enter('upsertCheckRun');
     const n = normalizeCheckRun(input);
     const stored: CheckRunInput = { ...input, summary: n.summary, ...(n.text === undefined ? {} : { text: n.text }), actions: n.actions };
-    const existing = this.checkRuns.find(
-      (c) => c.repository === input.repository && c.headSha === input.headSha && c.name === input.name && c.externalId === input.externalId,
-    );
+    const existing = this.checkRuns.find((c) => c.repository === input.repository && c.headSha === input.headSha && c.name === input.name && c.externalId === input.externalId);
     if (existing) {
       Object.assign(existing, stored, { history: [...existing.history, stored] });
       return existing.id;

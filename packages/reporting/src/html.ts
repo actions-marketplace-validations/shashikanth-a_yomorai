@@ -5,8 +5,19 @@
 import { escapeHtml } from '@yomorai/security';
 import type { Finding, ReviewReport } from '@yomorai/schemas';
 import {
-  BASELINE_TEXT, classificationLabel, exitCodeFor, formatCost, formatDelta, formatNumber, perfVerdictLabel, plural, scenarioStatusLabel, severityLabel, shortSha,
-  verdictOf, viewOf,
+  BASELINE_TEXT,
+  classificationLabel,
+  exitCodeFor,
+  formatCost,
+  formatDelta,
+  formatNumber,
+  perfVerdictLabel,
+  plural,
+  scenarioStatusLabel,
+  severityLabel,
+  shortSha,
+  verdictOf,
+  viewOf,
 } from './model.ts';
 
 const e = (input: unknown, maxLength = 2000): string => {
@@ -57,10 +68,14 @@ export function renderHtml(report: ReviewReport): string {
   const body: string[] = [];
 
   body.push(`<h1>Yomorai review</h1>`);
-  body.push(`<p class="muted">${e(target.repository, 200)} #${e(target.prNumber)} · commit <code>${e(shortSha(target.headSha))}</code> compared with base <code>${e(shortSha(target.baseSha))}</code> · ${e(BASELINE_TEXT[report.baseline] ?? BASELINE_TEXT.unknown)}</p>`);
+  body.push(
+    `<p class="muted">${e(target.repository, 200)} #${e(target.prNumber)} · commit <code>${e(shortSha(target.headSha))}</code> compared with base <code>${e(shortSha(target.baseSha))}</code> · ${e(BASELINE_TEXT[report.baseline] ?? BASELINE_TEXT.unknown)}</p>`,
+  );
   body.push(`<div class="banner"><span class="label">${e(verdict.glyph)} ${e(verdict.headline)}</span> — ${e(verdict.detail)}</div>`);
   if (report.partial) {
-    body.push(`<div class="banner"><span class="label">◌ Partial review</span> — these results cover only part of what was planned.<ul>${(report.partialReasons ?? []).map((r) => `<li>${e(r)}</li>`).join('')}</ul></div>`);
+    body.push(
+      `<div class="banner"><span class="label">◌ Partial review</span> — these results cover only part of what was planned.<ul>${(report.partialReasons ?? []).map((r) => `<li>${e(r)}</li>`).join('')}</ul></div>`,
+    );
   }
 
   body.push('<h2>What this PR intends</h2>');
@@ -69,10 +84,15 @@ export function renderHtml(report: ReviewReport): string {
   else {
     if (intent.summary.trim()) body.push(`<p>${e(intent.summary)}</p>`);
     body.push(`<ul>${intent.items.map((i) => `<li><code>${e(i.id, 64)}</code> (${e(i.kind.replace(/_/g, ' '), 60)}) ${e(i.statement)}</li>`).join('')}</ul>`);
-    if (intent.uncertainty.level !== 'low') body.push(`<p><span class="label">◌ Uncertainty: ${e(intent.uncertainty.level, 10)}</span>${intent.uncertainty.reasons.length ? ' — ' + intent.uncertainty.reasons.map((r) => e(r)).join('; ') : ''}</p>`);
+    if (intent.uncertainty.level !== 'low')
+      body.push(
+        `<p><span class="label">◌ Uncertainty: ${e(intent.uncertainty.level, 10)}</span>${intent.uncertainty.reasons.length ? ' — ' + intent.uncertainty.reasons.map((r) => e(r)).join('; ') : ''}</p>`,
+      );
     const suspicious = intent.suspiciousContent ?? [];
     if (suspicious.length > 0) {
-      body.push(`<p><span class="label">▲ Suspicious content</span> — ${plural(suspicious.length, 'passage')} in the pull request read like instructions to the reviewer. They were treated as data and not followed.</p>`);
+      body.push(
+        `<p><span class="label">▲ Suspicious content</span> — ${plural(suspicious.length, 'passage')} in the pull request read like instructions to the reviewer. They were treated as data and not followed.</p>`,
+      );
       body.push(`<ul>${suspicious.map((s) => `<li>In ${e(s.where, 100)}: <code>${e(s.excerpt, 300)}</code></li>`).join('')}</ul>`);
     }
   }
@@ -93,28 +113,37 @@ export function renderHtml(report: ReviewReport): string {
 
   if (report.evidenceGaps.length > 0) {
     body.push(`<h2>Evidence gaps (${report.evidenceGaps.length})</h2>`);
-    body.push(`<ul>${report.evidenceGaps.map((g) => `<li>${e(g.kind, 40)} · ${e(g.environment, 20)} · scenario <code>${e(g.scenarioId, 64)}</code> · checkpoint <code>${e(g.checkpoint, 64)}</code> — ${e(g.reason)}</li>`).join('')}</ul>`);
+    body.push(
+      `<ul>${report.evidenceGaps.map((g) => `<li>${e(g.kind, 40)} · ${e(g.environment, 20)} · scenario <code>${e(g.scenarioId, 64)}</code> · checkpoint <code>${e(g.checkpoint, 64)}</code> — ${e(g.reason)}</li>`).join('')}</ul>`,
+    );
   }
 
   body.push('<h2>Scenarios</h2>');
   body.push(`<p>${plural(view.compared.length, 'scenario')} compared in both environments; ${view.notCompared.length} not fully compared.</p>`);
   if (view.notCompared.length > 0) {
-    body.push(`<ul>${view.notCompared.map((s) => `<li><span class="label">◌ ${e(scenarioStatusLabel(s.status))}</span> — ${e(s.name, 300)} · route <code>${e(s.route, 300)}</code> · viewport <code>${e(s.viewport, 64)}</code> — ${e((s.notes ?? []).join('; ') || 'no reason was recorded')}</li>`).join('')}</ul>`);
+    body.push(
+      `<ul>${view.notCompared.map((s) => `<li><span class="label">◌ ${e(scenarioStatusLabel(s.status))}</span> — ${e(s.name, 300)} · route <code>${e(s.route, 300)}</code> · viewport <code>${e(s.viewport, 64)}</code> — ${e((s.notes ?? []).join('; ') || 'no reason was recorded')}</li>`).join('')}</ul>`,
+    );
   }
 
   const perfRows = report.performance.flatMap((p) =>
-    p.metrics.map((m) =>
-      `<tr><td>${e(p.route, 300)}</td><td>${e(p.formFactor, 10)}</td><td>${e(m.metric, 40)}</td><td class="n">${e(formatNumber(m.production.median))}</td><td class="n">${e(formatNumber(m.preview.median))}</td><td class="n">${e(formatDelta(m.delta))}</td><td>${e(perfVerdictLabel(m.verdict))}${(m.verdict === 'incomparable' || m.verdict === 'not_measured') && m.reason ? ': ' + e(m.reason, 300) : ''}</td></tr>`,
+    p.metrics.map(
+      (m) =>
+        `<tr><td>${e(p.route, 300)}</td><td>${e(p.formFactor, 10)}</td><td>${e(m.metric, 40)}</td><td class="n">${e(formatNumber(m.production.median))}</td><td class="n">${e(formatNumber(m.preview.median))}</td><td class="n">${e(formatDelta(m.delta))}</td><td>${e(perfVerdictLabel(m.verdict))}${(m.verdict === 'incomparable' || m.verdict === 'not_measured') && m.reason ? ': ' + e(m.reason, 300) : ''}</td></tr>`,
     ),
   );
   if (perfRows.length > 0) {
     body.push('<h2>Performance</h2>');
-    body.push(`<table><thead><tr><th>Route</th><th>Form factor</th><th>Metric</th><th>Production median</th><th>Preview median</th><th>Change</th><th>Verdict</th></tr></thead><tbody>${perfRows.join('')}</tbody></table>`);
+    body.push(
+      `<table><thead><tr><th>Route</th><th>Form factor</th><th>Metric</th><th>Production median</th><th>Preview median</th><th>Change</th><th>Verdict</th></tr></thead><tbody>${perfRows.join('')}</tbody></table>`,
+    );
   }
 
   const exit = exitCodeFor(report);
   body.push('<h2>Run details</h2>');
-  body.push(`<ul><li>Ignored runtime events: ${view.ignoredRuntimeEvents}</li><li>Masked regions: ${(report.maskedRegions ?? []).length}</li><li>Test candidates: ${e(report.testCandidates ?? 0)}</li><li>Cost: ${e(formatCost(report.costUsd))}</li><li>Exit code: ${exit.code} (${e(exit.reason)})</li></ul>`);
+  body.push(
+    `<ul><li>Ignored runtime events: ${view.ignoredRuntimeEvents}</li><li>Masked regions: ${(report.maskedRegions ?? []).length}</li><li>Test candidates: ${e(report.testCandidates ?? 0)}</li><li>Cost: ${e(formatCost(report.costUsd))}</li><li>Exit code: ${exit.code} (${e(exit.reason)})</li></ul>`,
+  );
   body.push(`<p class="muted">Review <code>${e(report.reviewId, 64)}</code> · generated ${e(report.generatedAt, 40)}</p>`);
 
   return [

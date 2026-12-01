@@ -1,9 +1,6 @@
 import { reviewEvents, ReviewEventHub, type ApiHost, type CoordinatorFacade, type Identity, type ScopeUsage } from '@yomorai/api';
 import { iso, randomIds, type BlobStore, type Clock, type GitHubPort, type MetadataStore, type PullRequestSnapshot } from '@yomorai/core';
-import {
-  YomoraiError, permissionAtLeast,
-  type Permission, type PullRequestInfo, type RepositoryDetail, type Review, type TestExportRequest, type TestExportResponse,
-} from '@yomorai/schemas';
+import { YomoraiError, permissionAtLeast, type Permission, type PullRequestInfo, type RepositoryDetail, type Review, type TestExportRequest, type TestExportResponse } from '@yomorai/schemas';
 import { exporterFromEnv, type Logger } from '@yomorai/telemetry';
 import { exportCandidates } from '@yomorai/testgen';
 import { publishReviewCheck } from './checks.ts';
@@ -168,9 +165,21 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
       return { available: false, detail: 'Secret ' + key + ' is not set for the ' + m.provider + ' model ' + m.model + '.' };
     };
     return [
-      { name: 'github', available: appReady && installation !== null, detail: !appReady ? 'The GitHub App credentials are not set.' : installation === null ? 'No webhook from this repository has been received yet, so its installation is unknown.' : 'GitHub App installation ' + installation + '.' },
+      {
+        name: 'github',
+        available: appReady && installation !== null,
+        detail: !appReady
+          ? 'The GitHub App credentials are not set.'
+          : installation === null
+            ? 'No webhook from this repository has been received yet, so its installation is unknown.'
+            : 'GitHub App installation ' + installation + '.',
+      },
       { name: 'browser', available: p.has.browser, detail: p.has.browser ? 'Cloudflare Browser Run.' : 'The Browser Run binding is missing.' },
-      { name: 'performance', available: p.has.performance, detail: p.has.performance ? 'Performance runner configured.' : 'No performance runner is configured (container binding or PERF_RUNNER_URL, and PERF_RUNNER_TOKEN).' },
+      {
+        name: 'performance',
+        available: p.has.performance,
+        detail: p.has.performance ? 'Performance runner configured.' : 'No performance runner is configured (container binding or PERF_RUNNER_URL, and PERF_RUNNER_TOKEN).',
+      },
       { name: 'visual_model', ...model('visual') },
       { name: 'reasoning_model', ...model('reasoning') },
       { name: 'tracing', ...(exporterFromEnv(s) ? { available: true, detail: 'Trace export is configured.' } : { available: false, detail: 'No trace destination is configured.' }) },
@@ -186,14 +195,21 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
     }
     const github = await githubOf(repository);
     const result = await exportCandidates({
-      candidates, mode: request.mode, directory: request.directory, repository, actor: identity.login,
+      candidates,
+      mode: request.mode,
+      directory: request.directory,
+      repository,
+      actor: identity.login,
       ...(github ? { github } : {}),
       ...(request.branch ? { branch: request.branch } : {}),
     });
     if (result.pullRequest) for (const c of result.candidates) await store.updateTestCandidate(c.id, { state: c.state, decidedBy: c.decidedBy, decidedAt: c.decidedAt });
     if (result.audit) await store.appendAudit(result.audit);
     return {
-      mode: result.mode, files: result.files, patch: result.patch, candidates: result.candidates,
+      mode: result.mode,
+      files: result.files,
+      patch: result.patch,
+      candidates: result.candidates,
       pullRequest: result.pullRequest ? { number: result.pullRequest.number, url: result.pullRequest.url, branch: result.pullRequest.branch } : null,
     };
   }
@@ -228,7 +244,17 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
       if (!github) throw new YomoraiError('provider_unavailable', 'The GitHub App installation of ' + repository + ' is not known yet.', { retryable: true });
       const pr = await github.getPullRequest(repository, request.prNumber);
       if (!pr.open) throw new YomoraiError('stale_review', 'Pull request #' + request.prNumber + ' is closed.');
-      const snapshot: PullRequestSnapshot = { number: pr.number, headSha: pr.headSha, baseSha: pr.baseSha, baseRef: pr.baseRef, author: pr.author, isFork: pr.isFork, isDraft: pr.isDraft, labels: pr.labels, seq: pr.updatedAtMs };
+      const snapshot: PullRequestSnapshot = {
+        number: pr.number,
+        headSha: pr.headSha,
+        baseSha: pr.baseSha,
+        baseRef: pr.baseRef,
+        author: pr.author,
+        isFork: pr.isFork,
+        isDraft: pr.isDraft,
+        labels: pr.labels,
+        seq: pr.updatedAtMs,
+      };
       // The API has already checked the caller for write access; a token's reach comes from its scope.
       const permission = identity.via === 'token' ? 'write' : await github.getPermission(repository, identity.login);
       if (!permissionAtLeast(permission, 'write')) throw new YomoraiError('not_authorized', 'Requesting a review needs write permission.');
@@ -278,7 +304,9 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
       // Applies now; a configuration file on the default branch, if there is one, takes over at the next event.
       const installation = await installationOf(repository);
       const info = await this.repositoryInfo(repository);
-      await p.agent(repository).configure({ repository, isOrgRepo: info.isOrgRepo, policy: { triggers: loaded.config.triggers, trust: loaded.config.trust }, configVersion: loaded.version, installationId: installation });
+      await p
+        .agent(repository)
+        .configure({ repository, isOrgRepo: info.isOrgRepo, policy: { triggers: loaded.config.triggers, trust: loaded.config.trust }, configVersion: loaded.version, installationId: installation });
     },
 
     exportTests,
@@ -290,7 +318,20 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
       if (!github) return null;
       return cached('pr:' + repository + '#' + prNumber, 60_000, async () => {
         const pr = await github.getPullRequest(repository, prNumber);
-        return { repository, number: pr.number, title: pr.title, body: pr.body, labels: pr.labels, author: pr.author, baseRef: pr.baseRef, baseSha: pr.baseSha, headSha: pr.headSha, isFork: pr.isFork, isDraft: pr.isDraft, files: await github.listChangedFiles(repository, prNumber) };
+        return {
+          repository,
+          number: pr.number,
+          title: pr.title,
+          body: pr.body,
+          labels: pr.labels,
+          author: pr.author,
+          baseRef: pr.baseRef,
+          baseSha: pr.baseSha,
+          headSha: pr.headSha,
+          isFork: pr.isFork,
+          isDraft: pr.isDraft,
+          files: await github.listChangedFiles(repository, prNumber),
+        };
       });
     },
 

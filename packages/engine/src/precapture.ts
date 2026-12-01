@@ -36,7 +36,13 @@ export async function setPrecapture(input: {
   nowIso: string;
 }): Promise<{ ok: true; settings: RepoSettings } | { ok: false; reason: 'not_maintainer' }> {
   const audit = (outcome: AuditInput['outcome'], reason: string) =>
-    input.store.appendAudit({ actor: { type: 'user', id: input.actor }, action: 'precapture_setting_changed', target: { repository: input.repository, subject: 'precapture:' + (input.enabled ? 'on' : 'off') }, outcome, reason });
+    input.store.appendAudit({
+      actor: { type: 'user', id: input.actor },
+      action: 'precapture_setting_changed',
+      target: { repository: input.repository, subject: 'precapture:' + (input.enabled ? 'on' : 'off') },
+      outcome,
+      reason,
+    });
   if (!input.maintainer) {
     await audit('denied', 'not_maintainer:' + input.permission);
     return { ok: false, reason: 'not_maintainer' };
@@ -82,17 +88,20 @@ const EXECUTION_ESTIMATE_MS = 90_000;
  * Run the pre-capture for one default-branch deployment. Nothing happens unless the repository's
  * setting is on; production must still report the deployed commit; only production is visited.
  */
-export async function precaptureProduction(deps: PrecaptureDeps, input: {
-  repository: string;
-  config: RepoConfig;
-  /** The deployed default-branch commit. */
-  commit: string;
-  /** Production as configured; must be in the production origin allowlist. */
-  productionUrl: string;
-  /** The ref the deployment was made from, and the repository's default branch. */
-  ref: string;
-  defaultBranch: string;
-}): Promise<PrecaptureOutcome> {
+export async function precaptureProduction(
+  deps: PrecaptureDeps,
+  input: {
+    repository: string;
+    config: RepoConfig;
+    /** The deployed default-branch commit. */
+    commit: string;
+    /** Production as configured; must be in the production origin allowlist. */
+    productionUrl: string;
+    /** The ref the deployment was made from, and the repository's default branch. */
+    ref: string;
+    defaultBranch: string;
+  },
+): Promise<PrecaptureOutcome> {
   const settings = await deps.store.getRepoSettings(input.repository);
   if (!settings.precapture.enabled) return { status: 'not_enabled' };
   if (input.ref !== input.defaultBranch && input.ref !== 'refs/heads/' + input.defaultBranch) return { status: 'skipped', reason: 'not_default_branch' };
@@ -114,7 +123,8 @@ export async function precaptureProduction(deps: PrecaptureDeps, input: {
   ];
   const profiles = viewportProfiles(config);
   // The configured production scenarios: configured routes and scenarios, with no pull request to scope them.
-  const planned = planScenarios({ config, intent: EMPTY_INTENT, routes: knownRoutes(config, []) }).scenarios
+  const planned = planScenarios({ config, intent: EMPTY_INTENT, routes: knownRoutes(config, []) })
+    .scenarios
     // Signed-in scenarios need an identity a pull request's review would choose; they are not pre-captured.
     .filter((s) => !profileFor(s, 'production', config));
   let executions = 0;
@@ -158,7 +168,17 @@ export async function precaptureProduction(deps: PrecaptureDeps, input: {
         executions++;
         const persisted = await persistExecution({
           result,
-          provenance: { reviewId: runId, repository: input.repository, prNumber: 0, commitSha: input.commit, deploymentId: 'precapture', route: scenario.route, viewport: scenario.viewport, pass, attempt: 1 },
+          provenance: {
+            reviewId: runId,
+            repository: input.repository,
+            prNumber: 0,
+            commitSha: input.commit,
+            deploymentId: 'precapture',
+            route: scenario.route,
+            viewport: scenario.viewport,
+            pass,
+            attempt: 1,
+          },
           blobs: deps.blobs,
           store: deps.store,
           ids,
@@ -166,23 +186,98 @@ export async function precaptureProduction(deps: PrecaptureDeps, input: {
           expiresAt: (kind) => expiryFor(kind, config.retention, now()),
         });
         const entries: SpendEntryInput[] = [
-          { reviewId: null, repository: input.repository, installationId: deps.installationId, opId, category: 'browser', stage: 'precapture', purpose: 'browser_seconds', provider: result.browserProvider, model: null, effort: null, tokens: null, quantity: { unit: 'ms', amount: Math.round(result.browserSeconds * 1000) }, latencyMs: Math.round(result.browserSeconds * 1000), status: 'ok', cached: false, costMicros: meterMicros(book, 'browser', Math.round(result.browserSeconds * 1000)), priceTableVersion: book.version, profile: null },
-          { reviewId: null, repository: input.repository, installationId: deps.installationId, opId, category: 'storage', stage: 'precapture', purpose: 'storage_bytes', provider: 'evidence', model: null, effort: null, tokens: null, quantity: { unit: 'bytes', amount: persisted.bytes }, latencyMs: null, status: 'ok', cached: false, costMicros: meterMicros(book, 'storage', persisted.bytes), priceTableVersion: book.version, profile: null },
+          {
+            reviewId: null,
+            repository: input.repository,
+            installationId: deps.installationId,
+            opId,
+            category: 'browser',
+            stage: 'precapture',
+            purpose: 'browser_seconds',
+            provider: result.browserProvider,
+            model: null,
+            effort: null,
+            tokens: null,
+            quantity: { unit: 'ms', amount: Math.round(result.browserSeconds * 1000) },
+            latencyMs: Math.round(result.browserSeconds * 1000),
+            status: 'ok',
+            cached: false,
+            costMicros: meterMicros(book, 'browser', Math.round(result.browserSeconds * 1000)),
+            priceTableVersion: book.version,
+            profile: null,
+          },
+          {
+            reviewId: null,
+            repository: input.repository,
+            installationId: deps.installationId,
+            opId,
+            category: 'storage',
+            stage: 'precapture',
+            purpose: 'storage_bytes',
+            provider: 'evidence',
+            model: null,
+            effort: null,
+            tokens: null,
+            quantity: { unit: 'bytes', amount: persisted.bytes },
+            latencyMs: null,
+            status: 'ok',
+            cached: false,
+            costMicros: meterMicros(book, 'storage', persisted.bytes),
+            priceTableVersion: book.version,
+            profile: null,
+          },
         ];
         micros = await settleOperation(deps, opId, entries);
         settled = true;
         for (const b of result.blocked) {
-          await deps.store.appendAudit({ actor: { type: 'system', id: 'browser' }, action: b.blockedBy === 'navigation_allowlist' ? 'navigation_blocked' : 'production_request_blocked', target: { repository: input.repository, sha: input.commit, executionId, subject: (b.method ?? '') + ' ' + redactor.redact(b.url).slice(0, 200) }, outcome: 'denied', reason: b.blockedBy ?? 'blocked' });
+          await deps.store.appendAudit({
+            actor: { type: 'system', id: 'browser' },
+            action: b.blockedBy === 'navigation_allowlist' ? 'navigation_blocked' : 'production_request_blocked',
+            target: { repository: input.repository, sha: input.commit, executionId, subject: (b.method ?? '') + ' ' + redactor.redact(b.url).slice(0, 200) },
+            outcome: 'denied',
+            reason: b.blockedBy ?? 'blocked',
+          });
         }
         const nav = result.steps.steps.find((s) => s.action === 'navigate');
         const last = result.checkpoints.at(-1);
         const run = {
-          ref: { executionId, index: persisted.index, checkpoints: result.checkpoints.map((c) => c.name), firstGuardedStep: result.firstGuardedStep, browserVersion: result.browserVersion, authenticated: false, completed: result.steps.completed, stoppedBefore: result.steps.stoppedBefore, authChallenge: result.authChallenge, navigationFailed: Boolean(nav && nav.outcome !== 'succeeded') },
+          ref: {
+            executionId,
+            index: persisted.index,
+            checkpoints: result.checkpoints.map((c) => c.name),
+            firstGuardedStep: result.firstGuardedStep,
+            browserVersion: result.browserVersion,
+            authenticated: false,
+            completed: result.steps.completed,
+            stoppedBefore: result.steps.stoppedBefore,
+            authChallenge: result.authChallenge,
+            navigationFailed: Boolean(nav && nav.outcome !== 'succeeded'),
+          },
           gaps: persisted.gaps,
-          domEvidence: last ? persisted.index[last.name + ':dom_snapshot'] ?? null : null,
+          domEvidence: last ? (persisted.index[last.name + ':dom_snapshot'] ?? null) : null,
         };
-        const key = await baselineCacheKey({ repository: input.repository, productionCommit: input.commit, scenario, viewport: profiles[scenario.viewport]!, browserVersion: result.browserVersion, authProfile: 'none', analysis: config.analysis, pass });
-        const entry = await cacheEntryFor({ store: deps.store, key, repository: input.repository, productionCommit: input.commit, scenarioId: scenario.id, pass, originReviewId: runId, run, nowMs: now(), ttlMs: config.cache.productionTtlMinutes * 60_000 });
+        const key = await baselineCacheKey({
+          repository: input.repository,
+          productionCommit: input.commit,
+          scenario,
+          viewport: profiles[scenario.viewport]!,
+          browserVersion: result.browserVersion,
+          authProfile: 'none',
+          analysis: config.analysis,
+          pass,
+        });
+        const entry = await cacheEntryFor({
+          store: deps.store,
+          key,
+          repository: input.repository,
+          productionCommit: input.commit,
+          scenarioId: scenario.id,
+          pass,
+          originReviewId: runId,
+          run,
+          nowMs: now(),
+          ttlMs: config.cache.productionTtlMinutes * 60_000,
+        });
         // A pass 2 without its pass 1 is useless for self-variance; a deploy during the capture voids it.
         const still = entry ? (await productionCommitNow(deps.fetch, input.productionUrl, production.readiness.buildIdPath)) === input.commit : false;
         if (entry && still) {
@@ -193,7 +288,29 @@ export async function precaptureProduction(deps: PrecaptureDeps, input: {
         }
       } finally {
         // A failed capture settles at zero, with an entry that says so.
-        if (!settled) await settleOperation(deps, opId, [{ reviewId: null, repository: input.repository, installationId: deps.installationId, opId, category: 'browser', stage: 'precapture', purpose: 'browser_seconds', provider: deps.browser.name, model: null, effort: null, tokens: null, quantity: null, latencyMs: null, status: 'error', cached: false, costMicros: micros, priceTableVersion: book.version, profile: null }]);
+        if (!settled)
+          await settleOperation(deps, opId, [
+            {
+              reviewId: null,
+              repository: input.repository,
+              installationId: deps.installationId,
+              opId,
+              category: 'browser',
+              stage: 'precapture',
+              purpose: 'browser_seconds',
+              provider: deps.browser.name,
+              model: null,
+              effort: null,
+              tokens: null,
+              quantity: null,
+              latencyMs: null,
+              status: 'error',
+              cached: false,
+              costMicros: micros,
+              priceTableVersion: book.version,
+              profile: null,
+            },
+          ]);
       }
     }
   }

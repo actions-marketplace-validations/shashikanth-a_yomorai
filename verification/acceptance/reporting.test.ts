@@ -73,24 +73,46 @@ describe('github-reporting', () => {
   });
 
   it('[GH-002] the comment summarises intent, findings by severity and classification, gaps, skipped scenarios, test candidates and cost, with evidence links', () => {
-    const body = renderComment(sampleReport({
-      findings: [sampleFinding(), sampleFinding({ id: 'F-002', severity: 'medium', classification: 'unintended_change' })],
-      evidenceGaps: [{ kind: 'ax_tree', environment: 'production', scenarioId: 'sc-1', checkpoint: 'final', reason: 'the page closed' }],
-      scenarios: [sampleScenario(), sampleScenario({ id: 'sc-2', name: 'Cart opens', status: 'skipped_limit', notes: ['scenario limit of 1'] })],
-      testCandidates: 1,
-    }), { dashboardUrl: DASHBOARD });
+    const body = renderComment(
+      sampleReport({
+        findings: [sampleFinding(), sampleFinding({ id: 'F-002', severity: 'medium', classification: 'unintended_change' })],
+        evidenceGaps: [{ kind: 'ax_tree', environment: 'production', scenarioId: 'sc-1', checkpoint: 'final', reason: 'the page closed' }],
+        scenarios: [sampleScenario(), sampleScenario({ id: 'sc-2', name: 'Cart opens', status: 'skipped_limit', notes: ['scenario limit of 1'] })],
+        testCandidates: 1,
+      }),
+      { dashboardUrl: DASHBOARD },
+    );
     for (const part of [
-      '### What this PR intends', 'The Pay button becomes green', '#### High', '**■ Confirmed regression**', '#### Medium', '**▲ Unintended change**',
-      '### Evidence gaps (1)', 'the page closed', 'Skipped (left out by the scenario limit)', 'Cart opens', 'Test candidates: 1', 'Cost: $0.0123',
+      '### What this PR intends',
+      'The Pay button becomes green',
+      '#### High',
+      '**■ Confirmed regression**',
+      '#### Medium',
+      '**▲ Unintended change**',
+      '### Evidence gaps (1)',
+      'the page closed',
+      'Skipped (left out by the scenario limit)',
+      'Cart opens',
+      'Test candidates: 1',
+      'Cost: $0.0123',
       `[Evidence in the dashboard](${DASHBOARD}/reviews/rev_1#finding-F-002)`,
-    ]) expect(body).toContain(part);
+    ])
+      expect(body).toContain(part);
   });
 
   it('[GH-003] Malicious page title: it is published as inert escaped text with no mention notification', async () => {
     const title = '@org/team <img src=x onerror=alert(1)>';
     const base = sampleFinding();
     const report = sampleReport({
-      findings: [{ ...base, component: title, observation: { ...base.observation, summary: `The page title is now ${title}`, selector: title }, assessment: { ...base.assessment!, explanation: title }, recommendedAction: title }],
+      findings: [
+        {
+          ...base,
+          component: title,
+          observation: { ...base.observation, summary: `The page title is now ${title}`, selector: title },
+          assessment: { ...base.assessment!, explanation: title },
+          recommendedAction: title,
+        },
+      ],
       scenarios: [sampleScenario({ name: title, status: 'preview_only', notes: [title] })],
     });
     const gh = github();
@@ -135,7 +157,9 @@ describe('finding-classification in reports', () => {
       expect(surface).not.toMatch(/\bpass(ed|es|ing)?\b/i);
       expect(surface).not.toMatch(/\bsucce(ss|eded)\b/i);
     }
-    const line = renderComment(report).split('\n').find((l) => l.includes('Wishlist'))!;
+    const line = renderComment(report)
+      .split('\n')
+      .find((l) => l.includes('Wishlist'))!;
     expect(line).toContain('**Skipped (left out by the scenario limit)**');
     expect(line).toContain('left out by the scenario limit of 1');
     expect(check.conclusion).toBe('neutral');
@@ -146,7 +170,13 @@ describe('dom-accessibility-analysis in reports', () => {
   it('[DOM-004] Viewing an accessibility finding: the deterministic result is shown as Observed and the model text as AI assessment', () => {
     const base = sampleFinding({ category: 'accessibility' });
     const report = sampleReport({
-      findings: [{ ...base, observation: { ...base.observation, category: 'accessibility', kind: 'axe_violation', summary: 'axe rule button-name: 1 new violation' }, assessment: { ...base.assessment!, explanation: 'The icon button lost its accessible name.' } }],
+      findings: [
+        {
+          ...base,
+          observation: { ...base.observation, category: 'accessibility', kind: 'axe_violation', summary: 'axe rule button-name: 1 new violation' },
+          assessment: { ...base.assessment!, explanation: 'The icon button lost its accessible name.' },
+        },
+      ],
     });
     for (const surface of [renderComment(report), renderHtml(report)]) {
       const observed = surface.indexOf('Observed:');
@@ -164,7 +194,11 @@ describe('cost footer', () => {
   const spend = {
     scope: { kind: 'review' as const, id: 'rev_1', period: null },
     totals: { totalMicros: 12_345, byCategory: { model: 10_000, browser: 2_345 }, byModel: { '@cf/qwen/qwen3.8-27b': 10_000 }, byStage: { classify: 10_000 }, entries: 4 },
-    byDay: {}, byMonth: {}, modelCalls: [], priceTable: { version: '2026-12-01.1', date: '2026-12-01' }, verified: true,
+    byDay: {},
+    byMonth: {},
+    modelCalls: [],
+    priceTable: { version: '2026-12-01.1', date: '2026-12-01' },
+    verified: true,
     notice: "Estimated cost at the dated price table; the provider's billing is authoritative.",
   };
 

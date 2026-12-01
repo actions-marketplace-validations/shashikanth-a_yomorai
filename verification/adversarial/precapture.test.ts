@@ -15,7 +15,30 @@ import { precaptureDecision } from '../../apps/worker/src/webhook.ts';
 const AT = Date.parse('2026-11-30T10:00:00.000Z');
 const DEPLOYED = 'abc123'.padEnd(40, '0');
 const png = encodePng({ width: 8, height: 8, data: new Uint8Array(8 * 8 * 4).fill(140) });
-const dom: DomSnapshot = { url: 'http://x/', title: 'Shop', viewport: { width: 1440, height: 900 }, document: { width: 1440, height: 900 }, nodes: [{ id: 0, parent: null, depth: 0, tag: 'body', attrs: {}, text: 'Shop', box: { x: 0, y: 0, width: 100, height: 100 }, visible: true, interactive: false, role: null, name: null, styles: {}, path: 'html>body' }], truncated: false };
+const dom: DomSnapshot = {
+  url: 'http://x/',
+  title: 'Shop',
+  viewport: { width: 1440, height: 900 },
+  document: { width: 1440, height: 900 },
+  nodes: [
+    {
+      id: 0,
+      parent: null,
+      depth: 0,
+      tag: 'body',
+      attrs: {},
+      text: 'Shop',
+      box: { x: 0, y: 0, width: 100, height: 100 },
+      visible: true,
+      interactive: false,
+      role: null,
+      name: null,
+      styles: {},
+      path: 'html>body',
+    },
+  ],
+  truncated: false,
+};
 
 function recordingBrowser(requests: ExecutionRequest[]): BrowserProvider {
   return {
@@ -23,26 +46,55 @@ function recordingBrowser(requests: ExecutionRequest[]): BrowserProvider {
     async execute(req): Promise<ExecutionResult> {
       requests.push(req);
       return {
-        executionId: req.executionId, environment: req.environment, scenarioId: req.scenario.id, browserProvider: 'scripted', browserVersion: '131.0', startedAt: '2026-11-30T10:00:00.000Z', endedAt: '2026-11-30T10:00:01.000Z',
-        steps: { steps: req.scenario.steps.map((s, index) => ({ index, action: s.action, outcome: 'succeeded' as const, url: req.baseUrl + '/', dialogOpen: false, durationMs: 1 })), completed: true, stoppedBefore: null },
+        executionId: req.executionId,
+        environment: req.environment,
+        scenarioId: req.scenario.id,
+        browserProvider: 'scripted',
+        browserVersion: '131.0',
+        startedAt: '2026-11-30T10:00:00.000Z',
+        endedAt: '2026-11-30T10:00:01.000Z',
+        steps: {
+          steps: req.scenario.steps.map((s, index) => ({ index, action: s.action, outcome: 'succeeded' as const, url: req.baseUrl + '/', dialogOpen: false, durationMs: 1 })),
+          completed: true,
+          stoppedBefore: null,
+        },
         checkpoints: [{ name: 'final', afterStep: req.scenario.steps.length - 1, screenshot: png, dom, axTree: { nodes: [] }, focusOrder: null, axe: null, missing: [] }],
-        runtime: [], resources: { entries: [] }, blocked: [], firstGuardedStep: null, authChallenge: null, browserSeconds: 1, capture: req.capture ?? 'full',
+        runtime: [],
+        resources: { entries: [] },
+        blocked: [],
+        firstGuardedStep: null,
+        authChallenge: null,
+        browserSeconds: 1,
+        capture: req.capture ?? 'full',
       };
     },
     async close() {},
   };
 }
 
-const configOf = (over: Partial<RepoConfigInput> = {}) => RepoConfig.parse({
-  version: 1,
-  environments: {
-    production: { origins: ['https://app.example.com'], discovery: [{ type: 'static', url: 'https://app.example.com' }], readiness: { buildIdPath: '/build-id' }, safeRequests: [{ method: 'POST', url: 'https://app.example.com/api/search*', reason: 'read-only search' }] },
-    preview: { origins: ['https://preview.example.com'], discovery: [{ type: 'static', url: 'https://preview.example.com' }], readiness: { buildIdPath: '/build-id' } },
-  },
-  routes: { framework: 'none', discover: [], include: [{ path: '/', critical: true }, { path: '/products', critical: true }] },
-  defaultViewports: ['desktop-1440'],
-  ...over,
-});
+const configOf = (over: Partial<RepoConfigInput> = {}) =>
+  RepoConfig.parse({
+    version: 1,
+    environments: {
+      production: {
+        origins: ['https://app.example.com'],
+        discovery: [{ type: 'static', url: 'https://app.example.com' }],
+        readiness: { buildIdPath: '/build-id' },
+        safeRequests: [{ method: 'POST', url: 'https://app.example.com/api/search*', reason: 'read-only search' }],
+      },
+      preview: { origins: ['https://preview.example.com'], discovery: [{ type: 'static', url: 'https://preview.example.com' }], readiness: { buildIdPath: '/build-id' } },
+    },
+    routes: {
+      framework: 'none',
+      discover: [],
+      include: [
+        { path: '/', critical: true },
+        { path: '/products', critical: true },
+      ],
+    },
+    defaultViewports: ['desktop-1440'],
+    ...over,
+  });
 
 async function setup(config = configOf()) {
   const requests: ExecutionRequest[] = [];
@@ -107,7 +159,20 @@ describe('opt-in production-baseline pre-capture (adversarial)', () => {
     await enable(s.engine.store, true);
     await precaptureProduction(s.deps, s.deployment);
     s.requests.length = 0;
-    const pr: PullRequestInfo = { repository: 'acme/shop', number: 3, title: 'Copy', body: 'Copy only.', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: DEPLOYED, headSha: 'f'.repeat(40), isFork: false, isDraft: false, files: [] };
+    const pr: PullRequestInfo = {
+      repository: 'acme/shop',
+      number: 3,
+      title: 'Copy',
+      body: 'Copy only.',
+      labels: [],
+      author: 'dev-ada',
+      baseRef: 'main',
+      baseSha: DEPLOYED,
+      headSha: 'f'.repeat(40),
+      isFork: false,
+      isDraft: false,
+      files: [],
+    };
     const outcome = await s.engine.review({
       pr,
       deployments: {
@@ -123,7 +188,9 @@ describe('opt-in production-baseline pre-capture (adversarial)', () => {
   it('[AUTHZ-008] never pull-request code: a deployment of another branch, a non-production URL, or another commit is not captured', async () => {
     const s = await setup();
     await enable(s.engine.store, true);
-    expect(precaptureDecision({ state: 'success', ref: 'feature/checkout', defaultBranch: 'main', environmentUrl: 'https://preview.example.com', installationId: 42 }, true)).toBe('not_default_branch');
+    expect(precaptureDecision({ state: 'success', ref: 'feature/checkout', defaultBranch: 'main', environmentUrl: 'https://preview.example.com', installationId: 42 }, true)).toBe(
+      'not_default_branch',
+    );
     expect(await precaptureProduction(s.deps, { ...s.deployment, ref: 'feature/checkout' })).toEqual({ status: 'skipped', reason: 'not_default_branch' });
     expect(await precaptureProduction(s.deps, { ...s.deployment, productionUrl: 'https://preview.example.com' })).toEqual({ status: 'skipped', reason: 'not_production' });
     // Production does not (yet) report the deployed commit: nothing is captured under it.

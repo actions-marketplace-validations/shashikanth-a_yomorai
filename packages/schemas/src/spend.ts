@@ -63,7 +63,7 @@ export type SpendEntry = z.infer<typeof SpendEntry>;
 export type SpendEntryInput = Omit<SpendEntry, 'seq' | 'id' | 'at' | 'prevHash' | 'hash'> & { at?: string };
 
 /** BUDGET-008: every spend view carries this notice and the price table's date. */
-export const SPEND_NOTICE = 'Estimated cost at the dated price table; the provider\'s billing is authoritative.';
+export const SPEND_NOTICE = "Estimated cost at the dated price table; the provider's billing is authoritative.";
 
 export const SpendTotals = z.strictObject({
   totalMicros: z.number().int(),
@@ -81,10 +81,23 @@ export const SpendView = z.strictObject({
   byDay: z.record(z.string(), z.number().int()).default({}),
   byMonth: z.record(z.string(), z.number().int()).default({}),
   /** Model calls, for a review view (BUDGET-008). */
-  modelCalls: z.array(z.strictObject({
-    id: Id, stage: z.string().nullable(), purpose: z.string(), provider: z.string(), model: z.string().nullable(), effort: z.string().nullable(),
-    tokens: SpendEntry.shape.tokens, latencyMs: z.number().int().nullable(), status: SpendStatus, cached: z.boolean(), costMicros: z.number().int(),
-  })).default([]),
+  modelCalls: z
+    .array(
+      z.strictObject({
+        id: Id,
+        stage: z.string().nullable(),
+        purpose: z.string(),
+        provider: z.string(),
+        model: z.string().nullable(),
+        effort: z.string().nullable(),
+        tokens: SpendEntry.shape.tokens,
+        latencyMs: z.number().int().nullable(),
+        status: SpendStatus,
+        cached: z.boolean(),
+        costMicros: z.number().int(),
+      }),
+    )
+    .default([]),
   priceTable: z.strictObject({ version: z.string(), date: z.string() }),
   /** False when audit verification of the ledger failed: the totals cannot be trusted (BUDGET-006). */
   verified: z.boolean(),
@@ -165,11 +178,13 @@ export type NoiseCandidate = z.infer<typeof NoiseCandidate>;
 /** Settings held by the deployment (not the repository's configuration file); changing one is audited. */
 export const RepoSettings = z.strictObject({
   /** AUTHZ-008: capture production baselines when the default branch deploys. Off by default. */
-  precapture: z.strictObject({
-    enabled: z.boolean(),
-    changedBy: z.string().nullable(),
-    changedAt: IsoTime.nullable(),
-  }).default({ enabled: false, changedBy: null, changedAt: null }),
+  precapture: z
+    .strictObject({
+      enabled: z.boolean(),
+      changedBy: z.string().nullable(),
+      changedAt: IsoTime.nullable(),
+    })
+    .default({ enabled: false, changedBy: null, changedAt: null }),
 });
 export type RepoSettings = z.infer<typeof RepoSettings>;
 export const DEFAULT_REPO_SETTINGS: RepoSettings = { precapture: { enabled: false, changedBy: null, changedAt: null } };

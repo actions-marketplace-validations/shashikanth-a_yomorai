@@ -56,7 +56,10 @@ function run(actions: BudgetAction[], plant?: (l: BudgetLedger) => void): void {
 
 describe('budget model conformance', () => {
   it('[BUDGET-002, BUDGET-003, BUDGET-005, VERIFY-004] the ledger follows Budget.tla over interleaved reviews', () => {
-    fc.assert(fc.property(fc.array(action, { maxLength: 60, size: 'max' }), (actions) => run(actions)), { numRuns: 10_000 });
+    fc.assert(
+      fc.property(fc.array(action, { maxLength: 60, size: 'max' }), (actions) => run(actions)),
+      { numRuns: 10_000 },
+    );
   });
 
   it('[BUDGET-002, VERIFY-004] detects a ledger that ignores open reservations, with a shrunk counterexample', () => {

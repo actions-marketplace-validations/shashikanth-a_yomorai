@@ -7,7 +7,18 @@ import { publishReviewCheck } from './checks.ts';
 import type { Env } from './env.ts';
 import { clock, githubOf, inputsOf, loggerOf, secretsOf, storeOf } from './platform.ts';
 import type { RepoAgent, ReviewWorkflowParams } from './repo-agent.ts';
-import { loadPrepared, plannedScenarios, prepareReview, probeDeployments, runPreparedBatch, runPreparedPerformance, runPreparedUntil, runPreparedVision, type EnginePorts, type Prepared } from './review-run.ts';
+import {
+  loadPrepared,
+  plannedScenarios,
+  prepareReview,
+  probeDeployments,
+  runPreparedBatch,
+  runPreparedPerformance,
+  runPreparedUntil,
+  runPreparedVision,
+  type EnginePorts,
+  type Prepared,
+} from './review-run.ts';
 import { runReviewSteps, type StepRuntime } from './review-steps.ts';
 import { browserLimitOf } from './browser-slots.ts';
 import { withEnginePorts, type AgentRpc, type LedgerRpc, type PortsContext } from './engine-ports.ts';
@@ -50,8 +61,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
     const github = selftest ? null : githubOf(env, installationId);
     const inputs = inputsOf(env);
     const context: PortsContext = { env, reviewId, repository, installationId, github, agent, ledger, logger };
-    const withPorts = <T>(holder: string, run: (ports: EnginePorts) => Promise<T>): Promise<T> =>
-      withEnginePorts(context, holder, run, (e) => new NonRetryableError(e.message, e.code));
+    const withPorts = <T>(holder: string, run: (ports: EnginePorts) => Promise<T>): Promise<T> => withEnginePorts(context, holder, run, (e) => new NonRetryableError(e.message, e.code));
     /**
      * A batch runs in its own Durable Object (`BatchRunner`), so its screenshots, DOM snapshots and browser
      * connection use that object's isolate and memory, not this instance's, whose steps share one isolate.
@@ -69,10 +79,12 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
         if (!github) return { status: 'failed', reason: 'The GitHub App credentials are not set.' };
         const effective = await effectiveConfig(github, storeOf(env), repository);
         if (!effective) return { status: 'skipped', reason: 'no configuration' };
-        const r = await withPorts('precapture', (ports) => precaptureProduction(
-          { store: ports.store, blobs: ports.blobs, browser: ports.browser, ledger: ports.ledger, clock: ports.clock, fetch: ports.fetch, installationId, secretValues: ports.secretValues },
-          { repository, config: effective.config, commit: pre.sha, productionUrl: pre.url, ref: pre.ref, defaultBranch: pre.defaultBranch },
-        ));
+        const r = await withPorts('precapture', (ports) =>
+          precaptureProduction(
+            { store: ports.store, blobs: ports.blobs, browser: ports.browser, ledger: ports.ledger, clock: ports.clock, fetch: ports.fetch, installationId, secretValues: ports.secretValues },
+            { repository, config: effective.config, commit: pre.sha, productionUrl: pre.url, ref: pre.ref, defaultBranch: pre.defaultBranch },
+          ),
+        );
         await ledger.closeReview(reviewId);
         return { status: r.status, ...('reason' in r ? { reason: r.reason } : {}) };
       });
@@ -109,11 +121,13 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
         runUntil: (stage) => withPorts('stage:' + stage, (ports) => runPreparedUntil(ports, inputs, inputKey, stage)),
         runPerformance: () => withPorts('stage:measure_performance', (ports) => runPreparedPerformance(ports, inputs, inputKey)),
         runVision: () => withPorts('stage:describe_visual', (ports) => runPreparedVision(ports, inputs, inputKey)),
-        planned: () => withPorts('plan', async (ports) => {
-          const { scenarios, config } = await plannedScenarios(ports, inputs, inputKey);
-          return { scenarios, maxScenarios: config.budgets.limits.maxScenarios, maxDerivedPerRoute: config.budgets.limits.maxDerivedPerRoute };
-        }),
-        runBatch: (name, scenarios) => (env.BATCH_RUNNER ? runBatchIsolated(env.BATCH_RUNNER, name, scenarios) : withPorts('exec:' + name, (ports) => runPreparedBatch(ports, inputs, inputKey, scenarios, 'batch:' + name))),
+        planned: () =>
+          withPorts('plan', async (ports) => {
+            const { scenarios, config } = await plannedScenarios(ports, inputs, inputKey);
+            return { scenarios, maxScenarios: config.budgets.limits.maxScenarios, maxDerivedPerRoute: config.budgets.limits.maxDerivedPerRoute };
+          }),
+        runBatch: (name, scenarios) =>
+          env.BATCH_RUNNER ? runBatchIsolated(env.BATCH_RUNNER, name, scenarios) : withPorts('exec:' + name, (ports) => runPreparedBatch(ports, inputs, inputKey, scenarios, 'batch:' + name)),
         chooseDerived: (planned, found, limits) => chooseDerived(planned, found, limits).run,
         now: () => Date.now(),
         maxParallelBatches: browserLimitOf(env),

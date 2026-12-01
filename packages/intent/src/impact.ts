@@ -80,9 +80,7 @@ export function analyzeImpact(input: ImpactInput): ImpactAnalysis {
   const affected = new Map<string, AffectedRoute>();
   const mark = (route: DiscoveredRoute, impact: 'direct' | 'speculative', justification: string[]): void => {
     const current = affected.get(route.path);
-    const better = !current
-      || (current.impact === 'speculative' && impact === 'direct')
-      || (current.impact === impact && justification.length < current.justification.length);
+    const better = !current || (current.impact === 'speculative' && impact === 'direct') || (current.impact === impact && justification.length < current.justification.length);
     if (better) affected.set(route.path, { path: route.path, impact, justification, source: route.source });
   };
 
@@ -231,8 +229,7 @@ export function analyzeImpact(input: ImpactInput): ImpactAnalysis {
     const current = deps.get(key);
     if (!current || (current.impact === 'speculative' && impact === 'direct')) deps.set(key, { endpoint, usedBy, impact });
   };
-  const joinUrl = (prefix: string, url: string): string =>
-    prefix === '' ? url : prefix.endsWith('/') && url.startsWith('/') ? prefix + url.slice(1) : prefix + url;
+  const joinUrl = (prefix: string, url: string): string => (prefix === '' ? url : prefix.endsWith('/') && url.startsWith('/') ? prefix + url.slice(1) : prefix + url);
   /** Resolved request targets of a module, each with the top-level function issuing it. */
   const endpointsOf = (file: string): { url: string; fn: string | null }[] => {
     const facts = graph.facts(file);
@@ -273,8 +270,7 @@ export function analyzeImpact(input: ImpactInput): ImpactAnalysis {
       if (targetFacts.requests.unresolved.some((u) => u.fn === fn)) unresolvedModules.add(target);
     }
   }
-  const dataDependencies = [...deps.values()].sort((a, b) =>
-    (a.endpoint !== b.endpoint ? (a.endpoint < b.endpoint ? -1 : 1) : a.usedBy < b.usedBy ? -1 : a.usedBy > b.usedBy ? 1 : 0));
+  const dataDependencies = [...deps.values()].sort((a, b) => (a.endpoint !== b.endpoint ? (a.endpoint < b.endpoint ? -1 : 1) : a.usedBy < b.usedBy ? -1 : a.usedBy > b.usedBy ? 1 : 0));
 
   // ---- navigation -------------------------------------------------------------------------
   const navigation = new Map<string, NavigationLink>();
@@ -335,7 +331,10 @@ export function analyzeImpact(input: ImpactInput): ImpactAnalysis {
     else for (const r of reachedHere) scopeRoutes.add(r.path);
   }
 
-  const byKey = <T>(key: (v: T) => string) => (a: T, b: T): number => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
+  const byKey =
+    <T>(key: (v: T) => string) =>
+    (a: T, b: T): number =>
+      key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0;
   return {
     changeScope: { allRoutes, routes: [...scopeRoutes].sort() },
     affectedComponents: [...components.values()].sort(byKey((c) => c.file)),
@@ -356,5 +355,5 @@ export function routeNotChangedReason(path: string, scope: { allRoutes: string |
   // Without a recorded scope (an older record) nothing is known to be unchanged.
   if (!scope || scope.allRoutes) return null;
   if (scope.routes.some((r) => r === path || ((r.includes(':') || r.includes('*')) && matchRoutePath(r, path) >= 0))) return null;
-  return 'no file the pull request changes is in this route\'s import graph';
+  return "no file the pull request changes is in this route's import graph";
 }

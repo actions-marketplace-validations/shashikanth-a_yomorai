@@ -49,16 +49,19 @@ export function renderPendingCheck(input: PendingCheckInput): CheckOutput {
         status: 'completed',
         conclusion: 'action_required',
         title: `Approval required for ${sha7}`,
-        summary: [
-          `This review has not started. A maintainer must approve commit ${commit} before any page is opened.`,
-          '',
-          'To approve, do one of the following:',
-          '',
-          `- Comment ${code('/yomorai approve ' + sha7)} on the pull request.`,
-          `- Press **Approve ${sha7}** on this check.`,
-          '',
-          `The approval covers this commit only (${code(input.headSha, 64)}). A new commit needs a new approval.`,
-        ].join('\n') + reasonLine(input.reason) + more,
+        summary:
+          [
+            `This review has not started. A maintainer must approve commit ${commit} before any page is opened.`,
+            '',
+            'To approve, do one of the following:',
+            '',
+            `- Comment ${code('/yomorai approve ' + sha7)} on the pull request.`,
+            `- Press **Approve ${sha7}** on this check.`,
+            '',
+            `The approval covers this commit only (${code(input.headSha, 64)}). A new commit needs a new approval.`,
+          ].join('\n') +
+          reasonLine(input.reason) +
+          more,
         actions: [{ label: `Approve ${sha7}`, description: 'Review exactly this commit', identifier: approveActionIdentifier(input.headSha) }],
       };
     case 'queued':
@@ -76,11 +79,17 @@ export function renderPendingCheck(input: PendingCheckInput): CheckOutput {
           `The review of commit ${commit} is paused: a scenario needs a person to complete a sign-in.\n\n` +
           (url ? `${link('Open the sign-in session', url)}.${expires}` : 'No sign-in session link is available; open the review in the dashboard to continue.') +
           '\n\nThe review resumes when the sign-in is completed and stops when the session expires.' +
-          reasonLine(input.reason) + more,
+          reasonLine(input.reason) +
+          more,
       };
     }
     case 'cancelled':
-      return { status: 'completed', conclusion: 'cancelled', title: 'Review cancelled', summary: `The review of commit ${commit} was cancelled. No result was produced for it.` + reasonLine(input.reason) + more };
+      return {
+        status: 'completed',
+        conclusion: 'cancelled',
+        title: 'Review cancelled',
+        summary: `The review of commit ${commit} was cancelled. No result was produced for it.` + reasonLine(input.reason) + more,
+      };
     case 'superseded':
       return {
         status: 'completed',
@@ -95,12 +104,17 @@ export function renderPendingCheck(input: PendingCheckInput): CheckOutput {
       return {
         status: 'completed',
         conclusion: 'failure',
-        title: f?.stage ? `Review failed at ${String(f.stage).replace(/[^a-z0-9_]/gi, '').slice(0, 40)}` : 'Review failed',
+        title: f?.stage
+          ? `Review failed at ${String(f.stage)
+              .replace(/[^a-z0-9_]/gi, '')
+              .slice(0, 40)}`
+          : 'Review failed',
         summary:
           `The review of commit ${commit} did not finish: stage ${stage} failed with error code ${codeText}.` +
           (f?.message?.trim() ? `\n\n${md(f.message, 400)}` : '') +
           '\n\nThis is a failure of the review itself, not a finding about the pull request.' +
-          reasonLine(input.reason) + more,
+          reasonLine(input.reason) +
+          more,
       };
     }
     case 'budget_exhausted':
@@ -108,11 +122,17 @@ export function renderPendingCheck(input: PendingCheckInput): CheckOutput {
         status: 'completed',
         conclusion: 'neutral',
         title: 'Partial review: budget exhausted',
-        summary: `**◌ Partial review** — the budget was exhausted before the review of commit ${commit} finished. Whatever was produced is partial and supports no verdict.` + reasonLine(input.reason) + more,
+        summary:
+          `**◌ Partial review** — the budget was exhausted before the review of commit ${commit} finished. Whatever was produced is partial and supports no verdict.` + reasonLine(input.reason) + more,
       };
     case 'succeeded':
     default:
-      return { status: 'completed', conclusion: 'neutral', title: 'Review finished', summary: `The review of commit ${commit} finished, but no report is available to show here.` + reasonLine(input.reason) + more };
+      return {
+        status: 'completed',
+        conclusion: 'neutral',
+        title: 'Review finished',
+        summary: `The review of commit ${commit} finished, but no report is available to show here.` + reasonLine(input.reason) + more,
+      };
   }
 }
 
@@ -167,9 +187,15 @@ export function renderCheck(report: ReviewReport | null, review: CheckReview, op
   const budgetExhausted = review.state === 'budget_exhausted';
   const partial = report.partial || review.partial === true || budgetExhausted;
   const conclusion: ReviewReport['conclusion'] = budgetExhausted ? 'neutral' : report.conclusion === 'success' && partial ? 'neutral' : report.conclusion;
-  const shown: ReviewReport = partial && !report.partial
-    ? { ...report, partial: true, conclusion, partialReasons: report.partialReasons?.length ? report.partialReasons : [budgetExhausted ? 'the budget was exhausted before the review finished' : 'the review was marked partial'] }
-    : { ...report, conclusion };
+  const shown: ReviewReport =
+    partial && !report.partial
+      ? {
+          ...report,
+          partial: true,
+          conclusion,
+          partialReasons: report.partialReasons?.length ? report.partialReasons : [budgetExhausted ? 'the budget was exhausted before the review finished' : 'the review was marked partial'],
+        }
+      : { ...report, conclusion };
   return {
     status: 'completed',
     conclusion,

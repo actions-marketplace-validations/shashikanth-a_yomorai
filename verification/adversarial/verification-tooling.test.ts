@@ -62,10 +62,7 @@ const traceability = (dir: string, ...args: string[]) => runTsx(join(dir, 'verif
 
 describe('traceability check under attack', () => {
   const base = () => {
-    const dir = miniRepo(
-      { alpha: spec(requirement('DEMO-001', 'Thing one', true), requirement('DEMO-002', 'Thing two')) },
-      '# Tasks\n\n- [x] 1.1 Build both things [DEMO-001, DEMO-002]\n',
-    );
+    const dir = miniRepo({ alpha: spec(requirement('DEMO-001', 'Thing one', true), requirement('DEMO-002', 'Thing two')) }, '# Tasks\n\n- [x] 1.1 Build both things [DEMO-001, DEMO-002]\n');
     expect(traceability(dir, '--write').status).toBe(0);
     return dir;
   };
@@ -78,11 +75,7 @@ describe('traceability check under attack', () => {
   }, 60_000);
 
   it('[VERIFY-001] a hand-edited registry is rejected: criticality flipped, a method dropped, a status written in', () => {
-    const tampers: ((yaml: string) => string)[] = [
-      (y) => y.replace('critical: true', 'critical: false'),
-      (y) => y.replace(/\n {6}- adversarial/, ''),
-      (y) => y + '    status: verified\n',
-    ];
+    const tampers: ((yaml: string) => string)[] = [(y) => y.replace('critical: true', 'critical: false'), (y) => y.replace(/\n {6}- adversarial/, ''), (y) => y + '    status: verified\n'];
     for (const tamper of tampers) {
       const dir = base();
       const path = join(dir, 'verification/traceability/requirements.yaml');
@@ -152,11 +145,19 @@ const fileFor = (m: Exclude<Method, 'model' | 'mutation'>, id: string): string =
   return dir === 'packages/' ? `packages/demo/src/${id}.test.ts` : `${dir}${id}.test.ts`;
 };
 const passingTests = (r: RegistryEntry): TestResult[] =>
-  r.methods.filter((m): m is Exclude<Method, 'model' | 'mutation'> => m !== 'model' && m !== 'mutation').map((m) => ({ file: fileFor(m, r.id), title: `[${r.id}] behaves as specified`, outcome: 'passed' }));
+  r.methods
+    .filter((m): m is Exclude<Method, 'model' | 'mutation'> => m !== 'model' && m !== 'mutation')
+    .map((m) => ({ file: fileFor(m, r.id), title: `[${r.id}] behaves as specified`, outcome: 'passed' }));
 
 function tlcFor(models: string[] = [...new Set(Object.values(MODEL).map((m) => m.model))]): TlcResult[] {
   return models.flatMap((model) => {
-    const checks = [...new Set(Object.values(MODEL).filter((m) => m.model === model).flatMap((m) => m.checks))];
+    const checks = [
+      ...new Set(
+        Object.values(MODEL)
+          .filter((m) => m.model === model)
+          .flatMap((m) => m.checks),
+      ),
+    ];
     return [
       { model, config: 'MC.cfg', expected: 'pass' as const, result: 'pass' as const, checks, states: 1000, detail: '' },
       { model, config: 'MC_bug.cfg', expected: 'violated' as const, result: 'violated' as const, checks, states: 10, detail: `Invariant ${checks[0]} is violated` },
@@ -269,9 +270,7 @@ describe('TLC runner under attack', () => {
       const path = join(formal, 'execution/Execution.tla');
       const before = readFileSync(path, 'utf8');
       // Publication no longer requires the review to be current: a superseded review whose stages finished may publish.
-      const after = before
-        .replace('Publish(s) == /\\ review[s] = "running"', 'Publish(s) == /\\ review[s] \\in {"running", "superseded"}')
-        .replace('/\\ (Bug \\/ s = known)', '/\\ TRUE');
+      const after = before.replace('Publish(s) == /\\ review[s] = "running"', 'Publish(s) == /\\ review[s] \\in {"running", "superseded"}').replace('/\\ (Bug \\/ s = known)', '/\\ TRUE');
       expect(after).not.toBe(before);
       writeFileSync(path, after);
     });
@@ -323,7 +322,10 @@ describe('TLC runner under attack', () => {
       ['planted bug passed', tlcFor().map((t) => (t.model === 'execution' && t.expected === 'violated' ? { ...t, result: 'pass' as const } : t))],
       ['planted bug errored', tlcFor().map((t) => (t.model === 'execution' && t.expected === 'violated' ? { ...t, result: 'error' as const } : t))],
       // A second planted bug of the same model that went unnoticed is as bad as the first.
-      ['one of several planted bugs passed', [...tlcFor(), { model: 'execution', config: 'MC_bug_other.cfg', expected: 'violated' as const, result: 'pass' as const, checks: ['NoPublishWhenStale'], states: 3, detail: '' }]],
+      [
+        'one of several planted bugs passed',
+        [...tlcFor(), { model: 'execution', config: 'MC_bug_other.cfg', expected: 'violated' as const, result: 'pass' as const, checks: ['NoPublishWhenStale'], states: 3, detail: '' }],
+      ],
       ['model not checked', tlcFor().filter((t) => t.model !== 'execution')],
     ];
     for (const [label, tlcResults] of variants) expect(requirementStatus(r, { ...ok, tlc: tlcResults }).status, label).not.toBe('verified');
@@ -357,7 +359,10 @@ describe('mutation catalogue under attack', () => {
     // The code moved on: the guarded line was reformatted.
     const moved = m.find.replace(' ', '  ');
     expect(moved).not.toBe(m.find);
-    writeFileSync(path, readFileSync(path, 'utf8').replace(m.find, () => moved));
+    writeFileSync(
+      path,
+      readFileSync(path, 'utf8').replace(m.find, () => moved),
+    );
     const r = catalogueCheck(dir);
     expect(r.status).toBe(2);
     expect(out(r)).toContain(`${m.name}: anchor occurs 0 times in ${m.file}`);

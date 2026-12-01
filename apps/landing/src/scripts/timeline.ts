@@ -13,4 +13,7 @@ export const PHASES = [
 export type PhaseKey = (typeof PHASES)[number]['key'];
 export const phaseAt = (p: number) => PHASES.find((s) => p < s.to) ?? PHASES[PHASES.length - 1]!;
 /** Progress through one phase, 0…1. */
-export const within = (p: number, k: PhaseKey) => { const s = PHASES.find((x) => x.key === k)!; return Math.min(1, Math.max(0, (p - s.from) / (s.to - s.from))); };
+export const within = (p: number, k: PhaseKey) => {
+  const s = PHASES.find((x) => x.key === k)!;
+  return Math.min(1, Math.max(0, (p - s.from) / (s.to - s.from)));
+};

@@ -15,13 +15,24 @@ import { chromium } from 'playwright';
 import { serve } from './serve.ts';
 
 export const BUDGET = { lcpMs: 2000, cls: 0.02, tbtMs: 200 };
-export interface PageResults { date: string; lcpMs: number; cls: number; tbtMs: number; performance: number; lcpElement: string; source: string }
+export interface PageResults {
+  date: string;
+  lcpMs: number;
+  cls: number;
+  tbtMs: number;
+  performance: number;
+  lcpElement: string;
+  source: string;
+}
 
 export async function measure(url?: string): Promise<PageResults> {
   const server = url ? null : await serve();
   // The real GPU where there is one (macOS: ANGLE on Metal), as the Playwright config does; a phone has a GPU.
   // LIGHTHOUSE_GL=swiftshader forces software GL.
-  const gl = process.platform === 'darwin' && process.env.LIGHTHOUSE_GL !== 'swiftshader' ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+  const gl =
+    process.platform === 'darwin' && process.env.LIGHTHOUSE_GL !== 'swiftshader'
+      ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist']
+      : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
   // A profile under this process's temporary directory, so a test run can recognise this Chrome (verification/browser-scope.ts).
   const userDataDir = mkdtempSync(join(tmpdir(), 'yomorai-lighthouse-'));
   const chrome = await launch({ chromePath: chromium.executablePath(), chromeFlags: ['--headless=new', '--no-first-run', ...gl], userDataDir, logLevel: 'silent' });
@@ -38,12 +49,22 @@ export async function measure(url?: string): Promise<PageResults> {
     const run = await lighthouse((url ?? server!.url) + '/', { port: chrome.port, onlyCategories: ['performance'], output: 'json', logLevel: 'silent' });
     const a = run!.lhr.audits;
     const nodes: { nodeLabel?: string; snippet?: string; selector?: string }[] = [];
-    const walk = (v: unknown) => { if (!v || typeof v !== 'object') return; const o = v as Record<string, unknown>; if (o.type === 'node') nodes.push(o as never); for (const x of Object.values(o)) walk(x); };
-    walk(a['lcp-breakdown-insight']?.details); walk(a['largest-contentful-paint-element']?.details);
+    const walk = (v: unknown) => {
+      if (!v || typeof v !== 'object') return;
+      const o = v as Record<string, unknown>;
+      if (o.type === 'node') nodes.push(o as never);
+      for (const x of Object.values(o)) walk(x);
+    };
+    walk(a['lcp-breakdown-insight']?.details);
+    walk(a['largest-contentful-paint-element']?.details);
     const el = nodes[0] ? `${nodes[0].selector ?? nodes[0].snippet} "${nodes[0].nodeLabel ?? ''}"` : 'unknown';
     return {
-      date: new Date().toISOString(), lcpMs: Math.round(a['largest-contentful-paint']!.numericValue!), cls: Math.round(a['cumulative-layout-shift']!.numericValue! * 1000) / 1000,
-      tbtMs: Math.round(a['total-blocking-time']!.numericValue!), performance: Math.round((run!.lhr.categories.performance!.score ?? 0) * 100), lcpElement: el,
+      date: new Date().toISOString(),
+      lcpMs: Math.round(a['largest-contentful-paint']!.numericValue!),
+      cls: Math.round(a['cumulative-layout-shift']!.numericValue! * 1000) / 1000,
+      tbtMs: Math.round(a['total-blocking-time']!.numericValue!),
+      performance: Math.round((run!.lhr.categories.performance!.score ?? 0) * 100),
+      lcpElement: el,
       source: `Lighthouse ${run!.lhr.lighthouseVersion}, mobile preset, local build`,
     };
   } finally {

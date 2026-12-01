@@ -160,12 +160,17 @@ export default {
         const message = error instanceof YomoraiError ? error.message : 'The deployment is not configured.';
         // The health check always answers: it reports what is missing instead of failing.
         if (url.pathname === '/healthz') {
-          const schema = await storeOf(env).schemaStatus().catch(() => null);
+          const schema = await storeOf(env)
+            .schemaStatus()
+            .catch(() => null);
           return Response.json({ ok: false, configured: false, reason: message, schema }, { status: 503 });
         }
         return Response.json({ code: 'invalid_config', message, retryable: false }, { status: 503 });
       }
-      const cors = (env.CORS_ORIGINS ?? '').split(',').map((o) => o.trim()).filter(Boolean);
+      const cors = (env.CORS_ORIGINS ?? '')
+        .split(',')
+        .map((o) => o.trim())
+        .filter(Boolean);
       const api = createApi(withRequest(entry.host, entry.parts, request), cors.length ? { cors: { origins: cors } } : {});
       return api.fetch(request, env, ctx);
     }

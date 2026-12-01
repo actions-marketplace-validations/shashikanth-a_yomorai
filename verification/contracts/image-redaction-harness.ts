@@ -27,11 +27,30 @@ function screenshot(environment: string): Uint8Array {
   return encodePng({ width: W, height: H, data });
 }
 
-const node = (id: number, parent: number | null, tag: string, extra: Partial<DomNode>): DomNode => ({ id, parent, depth: parent === null ? 0 : 1, tag, attrs: {}, text: '', box: { x: 0, y: 0, width: W, height: H }, visible: true, interactive: false, role: null, name: null, styles: {}, path: 'html>' + tag + ':' + id, ...extra });
+const node = (id: number, parent: number | null, tag: string, extra: Partial<DomNode>): DomNode => ({
+  id,
+  parent,
+  depth: parent === null ? 0 : 1,
+  tag,
+  attrs: {},
+  text: '',
+  box: { x: 0, y: 0, width: W, height: H },
+  visible: true,
+  interactive: false,
+  role: null,
+  name: null,
+  styles: {},
+  path: 'html>' + tag + ':' + id,
+  ...extra,
+});
 
 function dom(environment: string, truncated: boolean): DomSnapshot {
   return {
-    url: 'http://x/', title: 'Account', viewport: { width: W, height: H }, document: { width: W, height: H }, truncated,
+    url: 'http://x/',
+    title: 'Account',
+    viewport: { width: W, height: H },
+    document: { width: W, height: H },
+    truncated,
     nodes: [
       node(0, null, 'body', {}),
       node(1, 0, 'code', { text: 'Your token: ' + TOKEN, box: TOKEN_BOX }),
@@ -45,10 +64,37 @@ export function tokenBrowser(opts: { truncatedDom?: boolean } = {}): BrowserProv
     name: 'scripted',
     async execute(req: ExecutionRequest): Promise<ExecutionResult> {
       return {
-        executionId: req.executionId, environment: req.environment, scenarioId: req.scenario.id, browserProvider: 'scripted', browserVersion: '131.0', startedAt: '2026-11-30T10:00:00.000Z', endedAt: '2026-11-30T10:00:01.000Z',
-        steps: { steps: req.scenario.steps.map((s, index) => ({ index, action: s.action, outcome: 'succeeded' as const, url: req.baseUrl + '/', dialogOpen: false, durationMs: 1 })), completed: true, stoppedBefore: null },
-        checkpoints: [{ name: 'final', afterStep: req.scenario.steps.length - 1, screenshot: screenshot(req.environment), dom: dom(req.environment, opts.truncatedDom === true), axTree: { nodes: [] }, focusOrder: null, axe: null, missing: [] }],
-        runtime: [], resources: { entries: [] }, blocked: [], firstGuardedStep: null, authChallenge: null, browserSeconds: 1, capture: req.capture ?? 'full',
+        executionId: req.executionId,
+        environment: req.environment,
+        scenarioId: req.scenario.id,
+        browserProvider: 'scripted',
+        browserVersion: '131.0',
+        startedAt: '2026-11-30T10:00:00.000Z',
+        endedAt: '2026-11-30T10:00:01.000Z',
+        steps: {
+          steps: req.scenario.steps.map((s, index) => ({ index, action: s.action, outcome: 'succeeded' as const, url: req.baseUrl + '/', dialogOpen: false, durationMs: 1 })),
+          completed: true,
+          stoppedBefore: null,
+        },
+        checkpoints: [
+          {
+            name: 'final',
+            afterStep: req.scenario.steps.length - 1,
+            screenshot: screenshot(req.environment),
+            dom: dom(req.environment, opts.truncatedDom === true),
+            axTree: { nodes: [] },
+            focusOrder: null,
+            axe: null,
+            missing: [],
+          },
+        ],
+        runtime: [],
+        resources: { entries: [] },
+        blocked: [],
+        firstGuardedStep: null,
+        authChallenge: null,
+        browserSeconds: 1,
+        capture: req.capture ?? 'full',
       };
     },
     async close() {},
@@ -70,8 +116,30 @@ export async function reviewWithToken(visual: ModelProvider, opts: { truncatedDo
     cache: { productionTtlMinutes: 0 },
     ...(opts.prices ? { budgets: { prices: { date: '2026-12-01', browserHourUsd: 0.09, perfRunnerHourUsd: 0.25, storageGbMonthUsd: 0.015, models: opts.prices } } } : {}),
   });
-  const engine = await createLocalEngine({ repository: 'acme/shop', config, configVersion: 'test', browser: tokenBrowser(opts), models: { visual }, clock: new ManualClock(), ids: new SequentialIds(), actor: 'local:test' });
-  const pr: PullRequestInfo = { repository: 'acme/shop', number: 2, title: 'Account banner', body: 'Adds a banner.', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: 'a'.repeat(40), headSha: 'b'.repeat(40), isFork: false, isDraft: false, files: [] };
+  const engine = await createLocalEngine({
+    repository: 'acme/shop',
+    config,
+    configVersion: 'test',
+    browser: tokenBrowser(opts),
+    models: { visual },
+    clock: new ManualClock(),
+    ids: new SequentialIds(),
+    actor: 'local:test',
+  });
+  const pr: PullRequestInfo = {
+    repository: 'acme/shop',
+    number: 2,
+    title: 'Account banner',
+    body: 'Adds a banner.',
+    labels: [],
+    author: 'dev-ada',
+    baseRef: 'main',
+    baseSha: 'a'.repeat(40),
+    headSha: 'b'.repeat(40),
+    isFork: false,
+    isDraft: false,
+    files: [],
+  };
   const outcome = await engine.review({
     pr,
     deployments: {

@@ -17,7 +17,10 @@ export function png(width: number, height: number, rects: { box: Box; colour: Rg
     for (let y = Math.max(0, box.y); y < Math.min(height, box.y + box.height); y++) {
       for (let x = Math.max(0, box.x); x < Math.min(width, box.x + box.width); x++) {
         const p = (y * width + x) * 4;
-        image.data[p] = r; image.data[p + 1] = g; image.data[p + 2] = b; image.data[p + 3] = 255;
+        image.data[p] = r;
+        image.data[p + 1] = g;
+        image.data[p + 2] = b;
+        image.data[p + 3] = 255;
       }
     }
   };
@@ -27,5 +30,11 @@ export function png(width: number, height: number, rects: { box: Box; colour: Rg
 }
 
 export const visualConfig = (over: Partial<VisualConfig> = {}): VisualConfig => ({
-  pixelThreshold: 0.1, ignoreRatio: 0.0005, shiftPx: 4, masks: [], dynamicDetectors: true, maxScreenshotHeight: 10000, ...over,
+  pixelThreshold: 0.1,
+  ignoreRatio: 0.0005,
+  shiftPx: 4,
+  masks: [],
+  dynamicDetectors: true,
+  maxScreenshotHeight: 10000,
+  ...over,
 });

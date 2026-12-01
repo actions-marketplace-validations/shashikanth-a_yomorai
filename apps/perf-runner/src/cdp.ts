@@ -50,7 +50,13 @@ export function cdpPerformanceProvider(opts: CdpProviderOptions): PerformancePro
           await browser?.disconnect().catch(() => {});
         }
       }
-      return { provider: name, lighthouseVersion: lighthouseVersion(), settingsKey: settingsKey(input.formFactor, input.interaction?.length ? 'navigation+timespan' : 'navigation'), formFactor: input.formFactor, runs };
+      return {
+        provider: name,
+        lighthouseVersion: lighthouseVersion(),
+        settingsKey: settingsKey(input.formFactor, input.interaction?.length ? 'navigation+timespan' : 'navigation'),
+        formFactor: input.formFactor,
+        runs,
+      };
     },
   };
 }
@@ -108,7 +114,12 @@ export function median(values: number[]): number | null {
 }
 
 const medianOf = (m: PerfMeasurement, metric: PerfMetricName) =>
-  median(m.runs.filter((r) => r.ok).map((r) => r.metrics[metric]).filter((v): v is number => typeof v === 'number'));
+  median(
+    m.runs
+      .filter((r) => r.ok)
+      .map((r) => r.metrics[metric])
+      .filter((v): v is number => typeof v === 'number'),
+  );
 
 /** Compares two finished measurements of the same URL. */
 export function compareMeasurements(url: string, reference: PerfMeasurement, candidate: PerfMeasurement, tolerances = CONFORMANCE_TOLERANCES): ConformanceResult {
@@ -116,14 +127,17 @@ export function compareMeasurements(url: string, reference: PerfMeasurement, can
   const okRuns = (m: PerfMeasurement) => m.runs.filter((r) => r.ok).length;
   const settingsMatch = reference.settingsKey === candidate.settingsKey && reference.lighthouseVersion === candidate.lighthouseVersion && reference.formFactor === candidate.formFactor;
   if (!settingsMatch) reasons.push('the two providers measured under different settings');
-  for (const [label, m] of [['reference', reference], ['candidate', candidate]] as const) {
+  for (const [label, m] of [
+    ['reference', reference],
+    ['candidate', candidate],
+  ] as const) {
     if (okRuns(m) === 0) reasons.push('the ' + label + ' provider (' + m.provider + ') had no successful run' + (m.runs[0]?.error ? ': ' + m.runs[0].error : ''));
   }
   const metrics = (Object.keys(tolerances) as (keyof typeof tolerances)[]).map((metric): ConformanceRow => {
     const a = medianOf(reference, metric);
     const b = medianOf(candidate, metric);
     if (a === null || b === null) {
-      if (reasons.length === 0 || okRuns(reference) > 0 && okRuns(candidate) > 0) reasons.push(metric + ' is missing from ' + (a === null ? 'the reference' : 'the candidate'));
+      if (reasons.length === 0 || (okRuns(reference) > 0 && okRuns(candidate) > 0)) reasons.push(metric + ' is missing from ' + (a === null ? 'the reference' : 'the candidate'));
       return { metric, reference: a, candidate: b, allowed: null, agrees: false };
     }
     const allowed = Math.max(tolerances[metric].absolute, Math.abs(a) * tolerances[metric].relative);
@@ -156,17 +170,33 @@ export async function conformance(
   const total = opts.runs ?? 5;
   const collected: [PerfMeasurement | null, PerfMeasurement | null] = [null, null];
   for (let i = 0; i < total; i++) {
-    for (const [slot, provider] of [[0, reference], [1, candidate]] as const) {
+    for (const [slot, provider] of [
+      [0, reference],
+      [1, candidate],
+    ] as const) {
       let m: PerfMeasurement;
       try {
         m = await provider.measure({ url, formFactor, runs: 1, ...(opts.signal ? { signal: opts.signal } : {}) });
       } catch (error) {
-        m = { provider: provider.name, lighthouseVersion: collected[slot]?.lighthouseVersion ?? 'unknown', settingsKey: collected[slot]?.settingsKey ?? 'unknown', formFactor, runs: [failedRun(0, error)] };
+        m = {
+          provider: provider.name,
+          lighthouseVersion: collected[slot]?.lighthouseVersion ?? 'unknown',
+          settingsKey: collected[slot]?.settingsKey ?? 'unknown',
+          formFactor,
+          runs: [failedRun(0, error)],
+        };
       }
       const previous = collected[slot];
       const runs = m.runs.map((r, k) => ({ ...r, index: (previous?.runs.length ?? 0) + k }));
       // A provider that changes settings between runs is reported through the last key seen.
-      collected[slot] = previous ? { ...previous, settingsKey: previous.settingsKey === 'unknown' || previous.settingsKey === m.settingsKey ? m.settingsKey : previous.settingsKey + '|' + m.settingsKey, lighthouseVersion: previous.lighthouseVersion === 'unknown' ? m.lighthouseVersion : previous.lighthouseVersion, runs: [...previous.runs, ...runs] } : { ...m, runs };
+      collected[slot] = previous
+        ? {
+            ...previous,
+            settingsKey: previous.settingsKey === 'unknown' || previous.settingsKey === m.settingsKey ? m.settingsKey : previous.settingsKey + '|' + m.settingsKey,
+            lighthouseVersion: previous.lighthouseVersion === 'unknown' ? m.lighthouseVersion : previous.lighthouseVersion,
+            runs: [...previous.runs, ...runs],
+          }
+        : { ...m, runs };
     }
   }
   return compareMeasurements(url, collected[0]!, collected[1]!, opts.tolerances);

@@ -28,7 +28,12 @@ let file: string;
 /** Appends `n` ordinary records through the real store, then closes it. */
 async function seed(n = RECORDS): Promise<void> {
   const driver = nodeSqliteDriver(file);
-  const clock = { t: Date.UTC(2026, 10, 30, 10), now() { return this.t++; } };
+  const clock = {
+    t: Date.UTC(2026, 10, 30, 10),
+    now() {
+      return this.t++;
+    },
+  };
   const store = new SqlMetadataStore(driver, { clock });
   await store.migrate();
   for (let i = 1; i <= n; i++) {
@@ -69,9 +74,30 @@ async function verify(): Promise<{ code: number; result: { ok: boolean; records?
   return { code, result: JSON.parse(out.join('')) as { ok: boolean; records?: number; brokenAtSeq?: number; reason?: string }, text: textOut.join('') };
 }
 
-type Row = { seq: number; ts: string; actor_type: string; actor_id: string; action: string; target_json: string; outcome: string; reason: string; prev_hash: string; hash: string; repository: string | null };
+type Row = {
+  seq: number;
+  ts: string;
+  actor_type: string;
+  actor_id: string;
+  action: string;
+  target_json: string;
+  outcome: string;
+  reason: string;
+  prev_hash: string;
+  hash: string;
+  repository: string | null;
+};
 const rows = (db: DatabaseSync): Row[] => db.prepare('SELECT * FROM audit_log ORDER BY seq').all() as unknown as Row[];
-const recordOf = (r: Row) => ({ seq: r.seq, timestamp: r.ts, actor: { type: r.actor_type, id: r.actor_id }, action: r.action, target: JSON.parse(r.target_json) as unknown, outcome: r.outcome, reason: r.reason, prevHash: r.prev_hash });
+const recordOf = (r: Row) => ({
+  seq: r.seq,
+  timestamp: r.ts,
+  actor: { type: r.actor_type, id: r.actor_id },
+  action: r.action,
+  target: JSON.parse(r.target_json) as unknown,
+  outcome: r.outcome,
+  reason: r.reason,
+  prevHash: r.prev_hash,
+});
 /** The attacker knows the hash function (it is in the source) and recomputes it for the record it changes. */
 const rehash = async (r: Row): Promise<string> => sha256Hex(r.prev_hash + canonicalJson(recordOf(r)));
 
@@ -171,8 +197,11 @@ describe('audit chain under attack', () => {
     })();
     const forged: Row = { ...prev, seq: 5, actor_id: 'maint-mia', action: 'approval_granted', reason: 'forged approval', prev_hash: prev.hash, hash: '' };
     forged.hash = await rehash(forged);
-    tamper((db) => db.prepare('INSERT INTO audit_log (seq, ts, actor_type, actor_id, action, repository, target_json, outcome, reason, prev_hash, hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-      .run(forged.seq, forged.ts, forged.actor_type, forged.actor_id, forged.action, forged.repository, forged.target_json, forged.outcome, forged.reason, forged.prev_hash, forged.hash));
+    tamper((db) =>
+      db
+        .prepare('INSERT INTO audit_log (seq, ts, actor_type, actor_id, action, repository, target_json, outcome, reason, prev_hash, hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+        .run(forged.seq, forged.ts, forged.actor_type, forged.actor_id, forged.action, forged.repository, forged.target_json, forged.outcome, forged.reason, forged.prev_hash, forged.hash),
+    );
     // The forged record links correctly to record 4, so the break shows where the original record 5 (now 6) no longer links.
     expect((await verify()).result).toMatchObject({ ok: false, brokenAtSeq: 6 });
   });
@@ -201,8 +230,19 @@ describe('audit chain under attack', () => {
       await seed();
       tamper((db) => {
         const first = rows(db)[0]!;
-        db.prepare('INSERT INTO audit_log (seq, ts, actor_type, actor_id, action, repository, target_json, outcome, reason, prev_hash, hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-          .run(seq, first.ts, 'user', 'mallory', 'approval_granted', 'acme/shop', first.target_json, 'success', 'planted', '', first.hash);
+        db.prepare('INSERT INTO audit_log (seq, ts, actor_type, actor_id, action, repository, target_json, outcome, reason, prev_hash, hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(
+          seq,
+          first.ts,
+          'user',
+          'mallory',
+          'approval_granted',
+          'acme/shop',
+          first.target_json,
+          'success',
+          'planted',
+          '',
+          first.hash,
+        );
       });
       const r = await verify();
       expect(r.code, 'seq ' + seq).toBe(1);
@@ -247,17 +287,37 @@ async function credentialWorld() {
       preview: { origins: [PREVIEW], discovery: [{ type: 'github-deployments' }] },
     },
     // The login flow is never run here: a stored browser state is used when one exists.
-    authProfiles: { shopper: { mode: 'authenticated', environment: 'preview', origins: [PREVIEW], login: { path: '/login', steps: [{ action: 'click', target: { role: 'button', name: 'Sign in' } }], success: '#account' } } },
+    authProfiles: {
+      shopper: {
+        mode: 'authenticated',
+        environment: 'preview',
+        origins: [PREVIEW],
+        login: { path: '/login', steps: [{ action: 'click', target: { role: 'button', name: 'Sign in' } }], success: '#account' },
+      },
+    },
   });
   const resolver = createAuthResolver({
-    config, store, clock, browser: noBrowser, analysis: config.analysis,
+    config,
+    store,
+    clock,
+    browser: noBrowser,
+    analysis: config.analysis,
     secrets: { get: async (name) => (name === 'YOMORAI_PROFILE_KEY' ? KEY : null) },
     coordinator: { awaitHumanAuth: async () => ({ ok: true }) },
     audit: (record: AuditInput) => store.appendAudit(record).then(() => {}),
     sleep: () => new Promise(() => {}),
   });
   const save = (repository: string, profileId = 'shopper') =>
-    saveProfileSecret({ store, keyHex: KEY, keyVersion: 'k1', repository, environment: 'preview', profileId, clock, payload: { credentials: { password: PASSWORD }, storageState: { cookies: [{ name: 'session', value: COOKIE, domain: 'preview.example.com', path: '/' }], origins: [] } } });
+    saveProfileSecret({
+      store,
+      keyHex: KEY,
+      keyVersion: 'k1',
+      repository,
+      environment: 'preview',
+      profileId,
+      clock,
+      payload: { credentials: { password: PASSWORD }, storageState: { cookies: [{ name: 'session', value: COOKIE, domain: 'preview.example.com', path: '/' }], origins: [] } },
+    });
   const ask = (reviewId: string, executionId: string) => ({ reviewId, executionId, repository: REPO, environment: 'preview' as const, profileId: 'shopper', baseUrl: PREVIEW });
   return { driver, store, resolver, save, ask };
 }
@@ -304,7 +364,9 @@ describe('credential access under attack', () => {
     const w = await credentialWorld();
     const before = await w.store.verifyAudit();
     for (const smuggled of [{ reason: 'login with ' + PASSWORD }, { target: { subject: 'cookie=' + COOKIE } }]) {
-      await expect(w.store.appendAudit({ actor: { type: 'system', id: 'auth-profiles' }, action: 'credential_accessed', target: {}, outcome: 'success', reason: 'x', ...smuggled })).rejects.toMatchObject({ code: 'invalid_input' });
+      await expect(
+        w.store.appendAudit({ actor: { type: 'system', id: 'auth-profiles' }, action: 'credential_accessed', target: {}, outcome: 'success', reason: 'x', ...smuggled }),
+      ).rejects.toMatchObject({ code: 'invalid_input' });
     }
     expect(await w.store.verifyAudit()).toEqual(before);
     w.driver.close?.();

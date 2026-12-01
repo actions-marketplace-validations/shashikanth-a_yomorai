@@ -4,7 +4,11 @@ import { sha256Hex } from '@yomorai/security';
 import { assertBlobContent, assertBlobKey, MemoryBlobStore, putVerified, readVerified, type MemoryBlobObject } from './blobs.ts';
 import { bytesOf } from './testing.ts';
 
-const codeOf = async (p: Promise<unknown>): Promise<string> => p.then(() => 'no error', (e: unknown) => (e instanceof YomoraiError ? e.code : String(e)));
+const codeOf = async (p: Promise<unknown>): Promise<string> =>
+  p.then(
+    () => 'no error',
+    (e: unknown) => (e instanceof YomoraiError ? e.code : String(e)),
+  );
 
 describe('MemoryBlobStore', () => {
   it('[STORE-002] putVerified computes the key from the content', async () => {

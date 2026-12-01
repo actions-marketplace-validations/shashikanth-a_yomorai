@@ -109,7 +109,15 @@ describe('performance comparison conformance', () => {
     let judged = 0;
     fc.assert(
       fc.property(fc.integer({ min: 500, max: 3000 }), fc.integer({ min: 1500, max: 4000 }), (base, change) => {
-        const one = (lcp: number): PerfMeasurement => ({ ...settings, runs: [0, 1, 2].map((index) => ({ index, ok: true, metrics: { lcp, cls: 0, inp: null, fcp: 900, tbt: 100, speedIndex: 1500, transferBytes: 800_000, requestCount: 40, jsBytes: 300_000, imageBytes: 200_000 }, requestsByType: {} })) });
+        const one = (lcp: number): PerfMeasurement => ({
+          ...settings,
+          runs: [0, 1, 2].map((index) => ({
+            index,
+            ok: true,
+            metrics: { lcp, cls: 0, inp: null, fcp: 900, tbt: 100, speedIndex: 1500, transferBytes: 800_000, requestCount: 40, jsBytes: 300_000, imageBytes: 200_000 },
+            requestsByType: {},
+          })),
+        });
         const r = compare(one(base), one(base + change));
         const lcp = r.comparison.metrics.find((m) => m.metric === 'lcp')!;
         expect(perfVerdictAllowed(true, lcp.verdict as 'regression')).toBe(true);

@@ -29,7 +29,14 @@ describe('import scanning', () => {
       'src/legacy.cjs': 'module.exports = {};',
     });
     expect(graph.importsOf('src/main.tsx', { includeTypeOnly: true })).toEqual([
-      'src/App.tsx', 'src/components/index.ts', 'src/legacy.cjs', 'src/lib/extra.ts', 'src/pages/Lazy.tsx', 'src/styles/global.css', 'src/types.ts', 'src/utils/index.ts',
+      'src/App.tsx',
+      'src/components/index.ts',
+      'src/legacy.cjs',
+      'src/lib/extra.ts',
+      'src/pages/Lazy.tsx',
+      'src/styles/global.css',
+      'src/types.ts',
+      'src/utils/index.ts',
     ]);
     // Type-only imports are erased at build time and are not runtime edges.
     expect(graph.importsOf('src/main.tsx')).not.toContain('src/types.ts');
@@ -55,24 +62,36 @@ describe('import scanning', () => {
         `const generic = <T,>(x: T) => x;`,
         `import { late } from './late';`,
       ].join('\n'),
-      'real.ts': '', 'late.ts': '', 'comment.ts': '', 'block.ts': '', 'block2.ts': '', 'string.ts': '', 'template.ts': '', 'regex.ts': '',
-      'jsx-text.ts': '', 'jsx-comment.ts': '', 'real-in-template.ts': '',
+      'real.ts': '',
+      'late.ts': '',
+      'comment.ts': '',
+      'block.ts': '',
+      'block2.ts': '',
+      'string.ts': '',
+      'template.ts': '',
+      'regex.ts': '',
+      'jsx-text.ts': '',
+      'jsx-comment.ts': '',
+      'real-in-template.ts': '',
     });
     expect(graph.importsOf('a.tsx')).toEqual(['late.ts', 'real.ts']);
   });
 
   it('[INTENT-002] resolves tsconfig/jsconfig path aliases, baseUrl and caller-supplied aliases', () => {
-    const graph = buildImportGraph({
-      'tsconfig.json': `{
+    const graph = buildImportGraph(
+      {
+        'tsconfig.json': `{
         // comments and trailing commas are allowed here
         "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["./src/*"], "~lib": ["./src/lib/index.ts"], }, },
       }`,
-      'src/pages/Home.tsx': `import { Card } from '@/components/Card';\nimport lib from '~lib';\nimport { x } from 'src/lib/x';\nimport pkg from '@scope/pkg';\nimport { gone } from '@/missing';\nimport { z } from '#z/zed';`,
-      'src/components/Card.tsx': 'export const Card = () => null;',
-      'src/lib/index.ts': 'export default 1;',
-      'src/lib/x.ts': 'export const x = 1;',
-      'vendor/zed.ts': 'export const z = 1;',
-    }, { aliases: { '#z': 'vendor' } });
+        'src/pages/Home.tsx': `import { Card } from '@/components/Card';\nimport lib from '~lib';\nimport { x } from 'src/lib/x';\nimport pkg from '@scope/pkg';\nimport { gone } from '@/missing';\nimport { z } from '#z/zed';`,
+        'src/components/Card.tsx': 'export const Card = () => null;',
+        'src/lib/index.ts': 'export default 1;',
+        'src/lib/x.ts': 'export const x = 1;',
+        'vendor/zed.ts': 'export const z = 1;',
+      },
+      { aliases: { '#z': 'vendor' } },
+    );
     expect(graph.importsOf('src/pages/Home.tsx')).toEqual(['src/components/Card.tsx', 'src/lib/index.ts', 'src/lib/x.ts', 'vendor/zed.ts']);
     expect(graph.externals['src/pages/Home.tsx']).toEqual(['@scope/pkg']);
     expect(graph.unresolved).toEqual([{ from: 'src/pages/Home.tsx', specifier: '@/missing' }]);
@@ -118,16 +137,19 @@ describe('import scanning', () => {
   });
 
   it('[INTENT-002] reads the script, style and markup parts of Vue, Svelte and Astro files', () => {
-    const graph = buildImportGraph({
-      'src/App.vue': `<template><RouterLink to="/about" class="nav-link">About</RouterLink></template>\n<script setup lang="ts">\nimport Card from './Card.vue';\n</script>\n<style scoped>\n@import './card.css';\n.x { color: var(--brand); }\n</style>`,
-      'src/Card.vue': '<template><div /></template>',
-      'src/card.css': '.card { color: red }',
-      'src/routes/+page.svelte': `<script lang="ts">\n  import Widget from '$lib/Widget.svelte';\n</script>\n<a href="/pricing">Pricing</a>\n<Widget />`,
-      'src/lib/Widget.svelte': '<div class="widget">w</div>',
-      'src/pages/index.astro': `---\nimport Layout from '../layouts/Base.astro';\nconst title = "import nothing from './nope'";\n---\n<Layout><a href="/blog">Blog</a></Layout>\n<script>import '../scripts/client.ts';</script>`,
-      'src/layouts/Base.astro': '<slot />',
-      'src/scripts/client.ts': 'export {};',
-    }, { aliases: { $lib: 'src/lib' } });
+    const graph = buildImportGraph(
+      {
+        'src/App.vue': `<template><RouterLink to="/about" class="nav-link">About</RouterLink></template>\n<script setup lang="ts">\nimport Card from './Card.vue';\n</script>\n<style scoped>\n@import './card.css';\n.x { color: var(--brand); }\n</style>`,
+        'src/Card.vue': '<template><div /></template>',
+        'src/card.css': '.card { color: red }',
+        'src/routes/+page.svelte': `<script lang="ts">\n  import Widget from '$lib/Widget.svelte';\n</script>\n<a href="/pricing">Pricing</a>\n<Widget />`,
+        'src/lib/Widget.svelte': '<div class="widget">w</div>',
+        'src/pages/index.astro': `---\nimport Layout from '../layouts/Base.astro';\nconst title = "import nothing from './nope'";\n---\n<Layout><a href="/blog">Blog</a></Layout>\n<script>import '../scripts/client.ts';</script>`,
+        'src/layouts/Base.astro': '<slot />',
+        'src/scripts/client.ts': 'export {};',
+      },
+      { aliases: { $lib: 'src/lib' } },
+    );
     expect(graph.importsOf('src/App.vue')).toEqual(['src/Card.vue', 'src/card.css']);
     expect(graph.tokensUsedIn('src/App.vue')).toEqual(['--brand']);
     expect(graph.facts('src/App.vue')?.navTargets).toEqual(['/about']);
@@ -201,7 +223,7 @@ describe('scanner robustness', () => {
       '`${'.repeat(100_000),
       '<a>'.repeat(200_000),
       '{'.repeat(300_000) + "import x from './x'",
-      "import {".repeat(100_000),
+      'import {'.repeat(100_000),
       `const x = '${'\\'.repeat(999_990)}`,
       'export const A = () => <div className="a">{[1].map((i) => <b key={i}>it\'s</b>)}</div>;\n'.repeat(12_000),
     ];

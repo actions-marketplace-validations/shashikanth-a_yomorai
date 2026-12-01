@@ -106,8 +106,7 @@ export function assertNewPullRequestInput(input: NewPullRequestInput): void {
   const seen = new Set<string>();
   for (const f of input.files) {
     const segments = f.path.split('/');
-    const bad = !f.path || f.path.startsWith('/') || f.path.includes('\\') || f.path.includes('\0') ||
-      segments.some((s) => s === '' || s === '.' || s === '..') || segments[0] === '.git';
+    const bad = !f.path || f.path.startsWith('/') || f.path.includes('\\') || f.path.includes('\0') || segments.some((s) => s === '' || s === '.' || s === '..') || segments[0] === '.git';
     if (bad) throw new YomoraiError('invalid_input', 'file paths must be relative paths inside the repository', { details: { path: f.path.slice(0, 200) } });
     if (seen.has(f.path)) throw new YomoraiError('invalid_input', 'duplicate file path', { details: { path: f.path.slice(0, 200) } });
     seen.add(f.path);

@@ -27,7 +27,9 @@ export interface ModelCheck {
 
 /** A 64 × 64 solid red PNG. */
 const RED_PNG = Uint8Array.from(
-  atob('iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=='),
+  atob(
+    'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg==',
+  ),
   (c) => c.charCodeAt(0),
 );
 
@@ -43,7 +45,12 @@ async function timed<T extends object>(call: () => Promise<ModelResponse>, judge
     const r = await call();
     return { ok: true, ms: Date.now() - t0, finishReason: r.finishReason, tokens: r.usage, ...judge(r) };
   } catch (error) {
-    return { ...failed, ok: false, ms: Date.now() - t0, detail: error instanceof YomoraiError ? error.code + ': ' + error.message : error instanceof Error ? error.name + ': ' + error.message.slice(0, 200) : 'error' };
+    return {
+      ...failed,
+      ok: false,
+      ms: Date.now() - t0,
+      detail: error instanceof YomoraiError ? error.code + ': ' + error.message : error instanceof Error ? error.name + ': ' + error.message.slice(0, 200) : 'error',
+    };
   }
 }
 
@@ -54,7 +61,14 @@ export async function checkModel(binding: WorkersAiBindingLike, model: string): 
   const efforts: ModelCheck['efforts'] = {};
   for (const effort of effortsFor(model)) {
     efforts[effort] = await timed(
-      () => ask({ messages: [{ role: 'user', content: [{ type: 'text', text: 'What is 17 + 25? Answer as JSON {"answer": <integer>}.' }] }], json: true, structuredOutput: 'json_schema', jsonSchema: SCHEMA, effort }),
+      () =>
+        ask({
+          messages: [{ role: 'user', content: [{ type: 'text', text: 'What is 17 + 25? Answer as JSON {"answer": <integer>}.' }] }],
+          json: true,
+          structuredOutput: 'json_schema',
+          jsonSchema: SCHEMA,
+          effort,
+        }),
       (r) => {
         let validJson = false;
         try {
@@ -68,17 +82,34 @@ export async function checkModel(binding: WorkersAiBindingLike, model: string): 
     );
   }
   const lowest = effortsFor(model)[0];
-  const imageInput: ModelCheck['imageInput'] = DOCUMENTED_MODELS[model]?.imageInput === false
-    ? { skipped: 'the model documents no image input' }
-    : await timed(
-        () => ask({ messages: [{ role: 'user', content: [{ type: 'text', text: 'What colour fills this image? Answer with one word.' }, { type: 'image', mediaType: 'image/png', data: RED_PNG }] }], ...(lowest ? { effort: lowest } : {}) }),
-        (r) => ({ answered: /red/i.test(r.text), detail: r.text.slice(0, 80) }),
-        { answered: false as boolean },
-      );
+  const imageInput: ModelCheck['imageInput'] =
+    DOCUMENTED_MODELS[model]?.imageInput === false
+      ? { skipped: 'the model documents no image input' }
+      : await timed(
+          () =>
+            ask({
+              messages: [
+                {
+                  role: 'user',
+                  content: [
+                    { type: 'text', text: 'What colour fills this image? Answer with one word.' },
+                    { type: 'image', mediaType: 'image/png', data: RED_PNG },
+                  ],
+                },
+              ],
+              ...(lowest ? { effort: lowest } : {}),
+            }),
+          (r) => ({ answered: /red/i.test(r.text), detail: r.text.slice(0, 80) }),
+          { answered: false as boolean },
+        );
   const limit = 32;
   const maxTokens = await timed(
-    () => ask({ messages: [{ role: 'user', content: [{ type: 'text', text: 'Write the numbers from 1 to 300 separated by spaces.' }] }], maxOutputTokens: limit, ...(lowest ? { effort: lowest } : {}) }),
-    (r) => ({ honoured: r.usage.outputTokens <= limit && r.finishReason === 'length', detail: 'output ' + r.usage.outputTokens + ' tokens (reasoning ' + r.usage.reasoningTokens + '), finish ' + r.finishReason }),
+    () =>
+      ask({ messages: [{ role: 'user', content: [{ type: 'text', text: 'Write the numbers from 1 to 300 separated by spaces.' }] }], maxOutputTokens: limit, ...(lowest ? { effort: lowest } : {}) }),
+    (r) => ({
+      honoured: r.usage.outputTokens <= limit && r.finishReason === 'length',
+      detail: 'output ' + r.usage.outputTokens + ' tokens (reasoning ' + r.usage.reasoningTokens + '), finish ' + r.finishReason,
+    }),
     { honoured: false as boolean },
   );
   return { model, efforts, imageInput, maxTokens: { ...maxTokens, limit } };

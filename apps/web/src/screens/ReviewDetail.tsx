@@ -39,7 +39,9 @@ function useLiveReview(id: string, terminal: boolean, announce: (m: string) => v
               ...prev,
               review: {
                 ...prev.review,
-                stages: prev.review.stages.map((s) => (s.stage === event.stage ? { ...s, status: event.status as StageRecord['status'], attempts: event.attempt, errorCode: (event.errorCode as StageRecord['errorCode']) ?? null } : s)),
+                stages: prev.review.stages.map((s) =>
+                  s.stage === event.stage ? { ...s, status: event.status as StageRecord['status'], attempts: event.attempt, errorCode: (event.errorCode as StageRecord['errorCode']) ?? null } : s,
+                ),
               },
             });
           }
@@ -47,7 +49,11 @@ function useLiveReview(id: string, terminal: boolean, announce: (m: string) => v
         }
         if (prev) {
           const finished = !TERMINAL.has(prev.review.state) && TERMINAL.has(event.review.state);
-          client.setQueryData<ReviewDetail>(keys.review(id), { ...prev, review: event.review, summary: { ...prev.summary, state: event.review.state, partial: event.review.partial, updatedAt: event.review.updatedAt } });
+          client.setQueryData<ReviewDetail>(keys.review(id), {
+            ...prev,
+            review: event.review,
+            summary: { ...prev.summary, state: event.review.state, partial: event.review.partial, updatedAt: event.review.updatedAt },
+          });
           if (prev.review.state !== event.review.state) announce('Review ' + event.review.state.replace(/_/g, ' '));
           if (finished || event.review.stages.some((s, i) => s.status !== prev.review.stages[i]?.status && s.status === 'succeeded')) {
             void client.invalidateQueries({ queryKey: keys.review(id) });
@@ -126,8 +132,12 @@ function IntentBlock({ detail }: { detail: ReviewDetail }) {
     const s = detail.review.stages.find((x) => x.stage === 'analyze_intent');
     return (
       <section aria-labelledby="intent-h" className="side-block">
-        <h2 id="intent-h" className="section-title">Intent</h2>
-        <p className="muted small">{s?.status === 'failed' ? 'Intent analysis failed: ' + (s.message ?? s.errorCode) : s?.status === 'skipped' ? 'Skipped: ' + (s.message ?? 'no reason recorded') : 'Not analysed yet.'}</p>
+        <h2 id="intent-h" className="section-title">
+          Intent
+        </h2>
+        <p className="muted small">
+          {s?.status === 'failed' ? 'Intent analysis failed: ' + (s.message ?? s.errorCode) : s?.status === 'skipped' ? 'Skipped: ' + (s.message ?? 'no reason recorded') : 'Not analysed yet.'}
+        </p>
       </section>
     );
   }
@@ -137,7 +147,9 @@ function IntentBlock({ detail }: { detail: ReviewDetail }) {
     <section aria-labelledby="intent-h" className="side-block" data-testid="intent">
       <h2 id="intent-h" className="section-title">
         <span>Intent</span>
-        <span className="mono" style={{ textTransform: 'none', letterSpacing: 0 }}>{intent.inferredBy.model ? 'inferred by ' + intent.inferredBy.model : 'deterministic'}</span>
+        <span className="mono" style={{ textTransform: 'none', letterSpacing: 0 }}>
+          {intent.inferredBy.model ? 'inferred by ' + intent.inferredBy.model : 'deterministic'}
+        </span>
       </h2>
       <p className="intent-summary serif">{intent.summary}</p>
       {intended.length > 0 && (
@@ -148,7 +160,9 @@ function IntentBlock({ detail }: { detail: ReviewDetail }) {
               <li key={i.id}>
                 <span className="mono intent-id">{i.id}</span>
                 <span className="serif intent-text">{i.statement}</span>
-                <span className="intent-basis mono">{i.kind.replace(/_/g, ' ')} · from {i.basis}</span>
+                <span className="intent-basis mono">
+                  {i.kind.replace(/_/g, ' ')} · from {i.basis}
+                </span>
               </li>
             ))}
           </ul>
@@ -233,7 +247,9 @@ function Coverage({ detail }: { detail: ReviewDetail }) {
   const cats = detail.report ? Object.entries(detail.report.categories) : [];
   return (
     <section aria-labelledby="cov-h" className="side-block" data-testid="coverage">
-      <h2 id="cov-h" className="section-title">Coverage</h2>
+      <h2 id="cov-h" className="section-title">
+        Coverage
+      </h2>
       <dl className="cov-stats">
         <div>
           <dt>Scenarios run</dt>
@@ -464,7 +480,9 @@ function Findings({ detail, findings, base }: { detail: ReviewDetail; findings: 
       </div>
       {findings.length === 0 && (
         <p className="muted findings-empty">
-          {TERMINAL.has(detail.review.state) ? 'No differences were found between production and preview in what was compared.' : 'No findings yet. They appear when the comparison and classification stages finish.'}
+          {TERMINAL.has(detail.review.state)
+            ? 'No differences were found between production and preview in what was compared.'
+            : 'No findings yet. They appear when the comparison and classification stages finish.'}
         </p>
       )}
       {groups.map((g) => (
@@ -575,7 +593,13 @@ function Actions({ detail, repository }: { detail: ReviewDetail; repository: str
       <div className="btn-row">
         {r.state === 'pending_approval' && <ApproveButton review={{ ...detail.summary, canApprove: detail.summary.canApprove && rights.maintainer }} size="normal" />}
         {approvalActive && !terminal && (
-          <button type="button" className="btn" disabled={!rights.maintainer || revoke.isPending} title={rights.maintainer ? 'Revoke the approval of ' + sha7(r.approval!.headSha) : rights.reason} onClick={() => revoke.mutate()}>
+          <button
+            type="button"
+            className="btn"
+            disabled={!rights.maintainer || revoke.isPending}
+            title={rights.maintainer ? 'Revoke the approval of ' + sha7(r.approval!.headSha) : rights.reason}
+            onClick={() => revoke.mutate()}
+          >
             Revoke approval
           </button>
         )}
@@ -585,7 +609,13 @@ function Actions({ detail, repository }: { detail: ReviewDetail; repository: str
           </button>
         )}
         {terminal && (
-          <button type="button" className="btn" disabled={!rights.write || rerun.isPending} title={rights.write ? 'Review the current head of #' + r.target.prNumber + ' again' : 'Needs write permission.'} onClick={() => rerun.mutate()}>
+          <button
+            type="button"
+            className="btn"
+            disabled={!rights.write || rerun.isPending}
+            title={rights.write ? 'Review the current head of #' + r.target.prNumber + ' again' : 'Needs write permission.'}
+            onClick={() => rerun.mutate()}
+          >
             Re-run
           </button>
         )}
@@ -630,7 +660,10 @@ function HumanAuthBanner({ detail, repository }: { detail: ReviewDetail; reposit
   const rights = useRights(repository);
   const client = useQueryClient();
   const left = Math.max(0, Math.round((Date.parse(h.expiresAt) - now) / 1000));
-  const complete = useMutation({ mutationFn: () => sendJson('POST', '/api/reviews/' + encodeURIComponent(detail.review.id) + '/human-auth/complete'), onSuccess: () => void client.invalidateQueries() });
+  const complete = useMutation({
+    mutationFn: () => sendJson('POST', '/api/reviews/' + encodeURIComponent(detail.review.id) + '/human-auth/complete'),
+    onSuccess: () => void client.invalidateQueries(),
+  });
   return (
     <div className="blocking-banner" role="alert" data-testid="human-auth">
       <div>
@@ -646,7 +679,11 @@ function HumanAuthBanner({ detail, repository }: { detail: ReviewDetail; reposit
           )}
         </p>
         <p className="small muted">
-          Expires in <span className="mono">{Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</span> ({dateTime(h.expiresAt)}) · Notified: {h.notified.length ? h.notified.join(', ') : 'nobody'}
+          Expires in{' '}
+          <span className="mono">
+            {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
+          </span>{' '}
+          ({dateTime(h.expiresAt)}) · Notified: {h.notified.length ? h.notified.join(', ') : 'nobody'}
         </p>
       </div>
       <button type="button" className="btn" disabled={!rights.maintainer || complete.isPending} title={rights.maintainer ? '' : rights.reason} onClick={() => complete.mutate()}>
@@ -795,7 +832,9 @@ export function ReviewDetailScreen() {
           <Coverage detail={d} />
           {repo.data && (
             <section aria-labelledby="int-h" className="side-block" data-testid="integrations">
-              <h2 id="int-h" className="section-title">Integrations</h2>
+              <h2 id="int-h" className="section-title">
+                Integrations
+              </h2>
               <ul className="cat-list small">
                 {repo.data.integrations.map((x) => (
                   <li key={x.name}>

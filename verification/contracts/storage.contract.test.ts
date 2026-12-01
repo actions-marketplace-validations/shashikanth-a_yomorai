@@ -12,9 +12,22 @@ import type { BlobStore } from '@yomorai/core';
 import { RepoConfig, YomoraiError, type AuditInput } from '@yomorai/schemas';
 import { sha256Hex } from '@yomorai/security';
 import {
-  assertSchemaCurrent, EXPECTED_SCHEMA_VERSION, evidenceExpiredAt, expireEvidence, expiryFor, exportReview, MemoryBlobStore, MIGRATIONS,
-  putVerified, readTar, readVerified, SqlMetadataStore, verifyExport,
-  type MemoryBlobObject, type Migration, type SqlDriver,
+  assertSchemaCurrent,
+  EXPECTED_SCHEMA_VERSION,
+  evidenceExpiredAt,
+  expireEvidence,
+  expiryFor,
+  exportReview,
+  MemoryBlobStore,
+  MIGRATIONS,
+  putVerified,
+  readTar,
+  readVerified,
+  SqlMetadataStore,
+  verifyExport,
+  type MemoryBlobObject,
+  type Migration,
+  type SqlDriver,
 } from '@yomorai/storage';
 import { d1Driver, type D1DatabaseLike, type D1PreparedStatementLike, type D1ResultLike } from '../../packages/adapters-cloudflare/src/storage/d1.ts';
 import { R2BlobStore, type R2BucketLike, type R2PutOptionsLike } from '../../packages/adapters-cloudflare/src/storage/r2.ts';
@@ -22,12 +35,28 @@ import { FileBlobStore } from '../../packages/adapters-node/src/storage/file-blo
 import { nodeSqliteDriver } from '../../packages/adapters-node/src/storage/sqlite.ts';
 import { sampleConfig } from '../../packages/schemas/src/testing.ts';
 import {
-  bytesOf, DAY_MS, sampleCandidate, sampleEvidence, sampleFinding, sampleIntent, sampleReport, sampleReview, sampleScenario, sampleUsage, T0, T0_MS,
+  bytesOf,
+  DAY_MS,
+  sampleCandidate,
+  sampleEvidence,
+  sampleFinding,
+  sampleIntent,
+  sampleReport,
+  sampleReview,
+  sampleScenario,
+  sampleUsage,
+  T0,
+  T0_MS,
 } from '../../packages/storage/src/testing.ts';
 
 /* ------------------------------------------------------------ helpers */
 
-const clockAt = (ms: number) => ({ t: ms, now(): number { return this.t; } });
+const clockAt = (ms: number) => ({
+  t: ms,
+  now(): number {
+    return this.t;
+  },
+});
 
 async function codeOf(promise: Promise<unknown>): Promise<string> {
   try {
@@ -111,30 +140,39 @@ interface MetadataBackend {
 }
 
 const metadataBackends: [string, () => MetadataBackend][] = [
-  ['node:sqlite in memory', () => {
-    const driver = nodeSqliteDriver(':memory:');
-    return { open: () => driver, close: () => driver.close() };
-  }],
-  ['node:sqlite file, reopened', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'yomorai-meta-'));
-    let driver: ReturnType<typeof nodeSqliteDriver> | null = null;
-    return {
-      open: () => {
-        driver?.close();
-        driver = nodeSqliteDriver(join(dir, 'metadata.sqlite'));
-        return driver;
-      },
-      close: () => {
-        driver?.close();
-        rmSync(dir, { recursive: true, force: true });
-      },
-    };
-  }],
-  ['d1Driver on a D1 look-alike', () => {
-    const db = new DatabaseSync(':memory:');
-    const d1 = fakeD1(db);
-    return { open: () => d1Driver(d1), close: () => db.close() };
-  }],
+  [
+    'node:sqlite in memory',
+    () => {
+      const driver = nodeSqliteDriver(':memory:');
+      return { open: () => driver, close: () => driver.close() };
+    },
+  ],
+  [
+    'node:sqlite file, reopened',
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), 'yomorai-meta-'));
+      let driver: ReturnType<typeof nodeSqliteDriver> | null = null;
+      return {
+        open: () => {
+          driver?.close();
+          driver = nodeSqliteDriver(join(dir, 'metadata.sqlite'));
+          return driver;
+        },
+        close: () => {
+          driver?.close();
+          rmSync(dir, { recursive: true, force: true });
+        },
+      };
+    },
+  ],
+  [
+    'd1Driver on a D1 look-alike',
+    () => {
+      const db = new DatabaseSync(':memory:');
+      const d1 = fakeD1(db);
+      return { open: () => d1Driver(d1), close: () => db.close() };
+    },
+  ],
 ];
 
 describe.each(metadataBackends)('metadata store contract: %s', (_name, create) => {
@@ -213,7 +251,9 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
     await store.saveScenarios('rev-1', [sampleScenario(), sampleScenario({ id: 'sc-2', name: 'Second' })]);
     await store.saveFindings('rev-1', [sampleFinding(), sampleFinding({ id: 'F-002' })]);
     await store.saveGaps('rev-1', [{ kind: 'axe', environment: 'preview', scenarioId: 'sc-1', checkpoint: 'final', reason: 'timeout' }]);
-    await store.saveDeployments('rev-1', [{ environment: 'preview', url: 'https://preview.example.com/', provider: 'static', deploymentId: 'dep-1', sha: 'b'.repeat(40), source: 'config', readyAt: null }]);
+    await store.saveDeployments('rev-1', [
+      { environment: 'preview', url: 'https://preview.example.com/', provider: 'static', deploymentId: 'dep-1', sha: 'b'.repeat(40), source: 'config', readyAt: null },
+    ]);
     await store.saveReport(sampleReport());
     await store.saveTestCandidates([sampleCandidate()]);
     await store.putState('coordinator:acme/shop', '{"n":1}');
@@ -270,12 +310,15 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
 
   it('[STORE-001] usage is summarised per meter and subject and per review for one month', async () => {
     const store = await migrated();
-    await store.appendUsage([
-      sampleUsage({ id: 'u1', quantity: 10, costUsd: 0.25 }),
-      sampleUsage({ id: 'u2', quantity: 5, costUsd: 0.125 }),
-      sampleUsage({ id: 'u3', reviewId: 'rev-2', meter: 'model_input_tokens', subject: 'model-a', quantity: 1000, costUsd: 0.5 }),
-      sampleUsage({ id: 'u4', at: '2026-12-01T00:00:00.000Z', costUsd: 9 }),
-    ], 'acme/shop');
+    await store.appendUsage(
+      [
+        sampleUsage({ id: 'u1', quantity: 10, costUsd: 0.25 }),
+        sampleUsage({ id: 'u2', quantity: 5, costUsd: 0.125 }),
+        sampleUsage({ id: 'u3', reviewId: 'rev-2', meter: 'model_input_tokens', subject: 'model-a', quantity: 1000, costUsd: 0.5 }),
+        sampleUsage({ id: 'u4', at: '2026-12-01T00:00:00.000Z', costUsd: 9 }),
+      ],
+      'acme/shop',
+    );
     await store.appendUsage([sampleUsage({ id: 'u1', quantity: 10, costUsd: 0.25 })], 'acme/shop'); // a retry is not counted twice
     await store.appendUsage([sampleUsage({ id: 'u5', costUsd: 7 })], 'acme/other');
 
@@ -287,7 +330,10 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
         { meter: 'browser_seconds', subject: 'local-chromium', quantity: 15, costUsd: 0.375 },
         { meter: 'model_input_tokens', subject: 'model-a', quantity: 1000, costUsd: 0.5 },
       ],
-      byReview: [{ reviewId: 'rev-1', costUsd: 0.375 }, { reviewId: 'rev-2', costUsd: 0.5 }],
+      byReview: [
+        { reviewId: 'rev-1', costUsd: 0.375 },
+        { reviewId: 'rev-2', costUsd: 0.5 },
+      ],
     });
     expect((await store.usageSummary('acme/shop', '2026-10')).totalUsd).toBe(0);
     expect(await codeOf(store.usageSummary('acme/shop', 'November'))).toBe('invalid_input');
@@ -323,7 +369,10 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
     await store.putEvidence(sampleEvidence({ id: 'ev-shot-a1', metadata: { attempt: 1 } }));
     await store.putEvidence(sampleEvidence({ id: 'ev-shot-a2', sha256: '2'.repeat(64), metadata: { attempt: 2 } }));
     const items = await store.listEvidence('rev-1', { kind: 'screenshot' });
-    expect(items.map((e) => [e.id, e.metadata.attempt, e.sha256[0]])).toEqual([['ev-shot-a1', 1, '1'], ['ev-shot-a2', 2, '2']]);
+    expect(items.map((e) => [e.id, e.metadata.attempt, e.sha256[0]])).toEqual([
+      ['ev-shot-a1', 1, '1'],
+      ['ev-shot-a2', 2, '2'],
+    ]);
     expect(await store.listEvidence('rev-1', { kind: 'axe' })).toEqual([]);
     expect(await store.listEvidence('rev-1', { environment: 'production' })).toEqual([]);
     expect(await store.listEvidence('rev-1', { scenarioId: 'sc-1', environment: 'preview' })).toHaveLength(2);
@@ -373,8 +422,11 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
     const audit = await after.listAudit({ repository: 'acme/shop' });
     expect(audit).toHaveLength(1);
     expect(audit[0]).toMatchObject({
-      action: 'evidence_expired', actor: { type: 'system', id: 'retention' }, outcome: 'success',
-      target: { repository: 'acme/shop', subject: '2 evidence items' }, timestamp: iso(clock.t),
+      action: 'evidence_expired',
+      actor: { type: 'system', id: 'retention' },
+      outcome: 'success',
+      target: { repository: 'acme/shop', subject: '2 evidence items' },
+      timestamp: iso(clock.t),
     });
 
     // Nothing is left to expire, and an idle run writes no audit record.
@@ -422,10 +474,7 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
     const reopened = reopen();
     const tar = await exportReview({ store: reopened, blobs, reviewId: 'rev-1', now: clock.now() });
     const paths = readTar(tar).map((e) => e.path);
-    expect(paths).toEqual([
-      'manifest.json', 'review.json', 'report.json', 'findings.json', 'intent.json', 'scenarios.json',
-      `evidence/${png.sha256}.png`, `evidence/${dom.sha256}.json`,
-    ]);
+    expect(paths).toEqual(['manifest.json', 'review.json', 'report.json', 'findings.json', 'intent.json', 'scenarios.json', `evidence/${png.sha256}.png`, `evidence/${dom.sha256}.json`]);
 
     const verified = await verifyExport(tar);
     expect(verified.mismatches).toEqual([]);
@@ -476,7 +525,11 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
       reason: 'profile_loaded',
     });
     expect(record).toMatchObject({
-      seq: 1, timestamp: T0, prevHash: '', action: 'credential_accessed', actor: { type: 'system', id: 'orchestrator' },
+      seq: 1,
+      timestamp: T0,
+      prevHash: '',
+      action: 'credential_accessed',
+      actor: { type: 'system', id: 'orchestrator' },
       target: { reviewId: 'rev-1', executionId: 'ex-1', subject: 'auth-profile:member' },
     });
     const stored = await raw.all('SELECT * FROM audit_log');
@@ -603,11 +656,7 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
   it('[AUDIT-003] reordered records are reported at the first position out of order', async () => {
     await seedAudit(4);
     await dropAuditGuards();
-    await raw.batch([
-      { sql: 'UPDATE audit_log SET seq = -1 WHERE seq = 2' },
-      { sql: 'UPDATE audit_log SET seq = 2 WHERE seq = 3' },
-      { sql: 'UPDATE audit_log SET seq = 3 WHERE seq = -1' },
-    ]);
+    await raw.batch([{ sql: 'UPDATE audit_log SET seq = -1 WHERE seq = 2' }, { sql: 'UPDATE audit_log SET seq = 2 WHERE seq = 3' }, { sql: 'UPDATE audit_log SET seq = 3 WHERE seq = -1' }]);
     const result = await reopen().verifyAudit();
     expect(result).toMatchObject({ ok: false, brokenAtSeq: 2 });
     expect(result.ok === false && result.reason).toMatch(/reordered/);
@@ -616,9 +665,20 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
   /* --------------------------------------------- baseline cache, spend ledger */
 
   const cacheEntry = (over: Record<string, unknown> = {}) => ({
-    key: 'a'.repeat(64), repository: 'acme/shop', productionCommit: 'c'.repeat(40), scenarioId: 'sc-1', pass: 1, originReviewId: 'rev-1', originExecutionId: 'ex_1',
-    createdAt: T0, expiresAt: new Date(T0_MS + 30 * 60_000).toISOString(), run: { ref: { executionId: 'ex_1' } }, evidence: { 'ev-1': '1'.repeat(64) },
-    invalidatedAt: null, invalidatedReason: null, ...over,
+    key: 'a'.repeat(64),
+    repository: 'acme/shop',
+    productionCommit: 'c'.repeat(40),
+    scenarioId: 'sc-1',
+    pass: 1,
+    originReviewId: 'rev-1',
+    originExecutionId: 'ex_1',
+    createdAt: T0,
+    expiresAt: new Date(T0_MS + 30 * 60_000).toISOString(),
+    run: { ref: { executionId: 'ex_1' } },
+    evidence: { 'ev-1': '1'.repeat(64) },
+    invalidatedAt: null,
+    invalidatedReason: null,
+    ...over,
   });
 
   it('[STORE-006] cache metadata is stored durably, invalidated with its reason, and removed with its repository', async () => {
@@ -640,9 +700,25 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
   });
 
   const spendInput = (over: Record<string, unknown> = {}) => ({
-    reviewId: 'rev-1', repository: 'acme/shop', installationId: '42', opId: 'rev-1:model:classify:b0:1', category: 'model' as const, stage: 'classify', purpose: 'classify',
-    provider: 'workers-ai', model: '@cf/qwen/qwen3.8-27b', effort: 'low', tokens: { input: 1234, cachedInput: 0, output: 200, reasoning: 0 }, quantity: null, latencyMs: 900,
-    status: 'ok' as const, cached: false, costMicros: 1196, priceTableVersion: '2026-12-01.1', profile: null, ...over,
+    reviewId: 'rev-1',
+    repository: 'acme/shop',
+    installationId: '42',
+    opId: 'rev-1:model:classify:b0:1',
+    category: 'model' as const,
+    stage: 'classify',
+    purpose: 'classify',
+    provider: 'workers-ai',
+    model: '@cf/qwen/qwen3.8-27b',
+    effort: 'low',
+    tokens: { input: 1234, cachedInput: 0, output: 200, reasoning: 0 },
+    quantity: null,
+    latencyMs: 900,
+    status: 'ok' as const,
+    cached: false,
+    costMicros: 1196,
+    priceTableVersion: '2026-12-01.1',
+    profile: null,
+    ...over,
   });
 
   it('[BUDGET-006] spend entries are appended in order, chained by hash, and verify after reopening', async () => {
@@ -672,7 +748,23 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
 
   it('[CLASS-014] memory entries and noise candidates are stored per repository, and expired or removed entries are not active', async () => {
     const store = await migrated();
-    const entry = { id: 'mem-1', repository: 'acme/shop', kind: 'noise_mask' as const, route: '/', viewport: 'desktop-1440', fingerprint: 'f'.repeat(64), description: 'carousel', createdBy: 'ana', createdAt: T0, renewedBy: null, renewedAt: null, expiresAt: new Date(T0_MS + 30 * DAY_MS).toISOString(), removedBy: null, removedAt: null, fromCandidate: null };
+    const entry = {
+      id: 'mem-1',
+      repository: 'acme/shop',
+      kind: 'noise_mask' as const,
+      route: '/',
+      viewport: 'desktop-1440',
+      fingerprint: 'f'.repeat(64),
+      description: 'carousel',
+      createdBy: 'ana',
+      createdAt: T0,
+      renewedBy: null,
+      renewedAt: null,
+      expiresAt: new Date(T0_MS + 30 * DAY_MS).toISOString(),
+      removedBy: null,
+      removedAt: null,
+      fromCandidate: null,
+    };
     await store.putMemoryEntry(entry);
     await store.putMemoryEntry({ ...entry, id: 'mem-2', expiresAt: new Date(T0_MS + DAY_MS).toISOString() });
     await store.putMemoryEntry({ ...entry, id: 'mem-3', removedBy: 'ana', removedAt: T0 });
@@ -680,10 +772,21 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
     const again = reopen();
     expect((await again.listMemoryEntries('acme/shop', { activeAt: at })).map((e) => e.id)).toEqual(['mem-1']);
     expect((await again.listMemoryEntries('acme/shop')).length).toBe(3);
-    await again.putNoiseCandidate({ id: 'nc-1', repository: 'acme/shop', route: '/', viewport: 'desktop-1440', fingerprint: 'f'.repeat(64), description: 'carousel', seenIn: 5, outOf: 6, reviewIds: ['r1'], proposedAt: T0, state: 'proposed' });
+    await again.putNoiseCandidate({
+      id: 'nc-1',
+      repository: 'acme/shop',
+      route: '/',
+      viewport: 'desktop-1440',
+      fingerprint: 'f'.repeat(64),
+      description: 'carousel',
+      seenIn: 5,
+      outOf: 6,
+      reviewIds: ['r1'],
+      proposedAt: T0,
+      state: 'proposed',
+    });
     expect((await again.listNoiseCandidates('acme/shop')).map((c) => c.state)).toEqual(['proposed']);
   });
-
 });
 
 /* ------------------------------------------------------ blob backends */
@@ -718,26 +821,35 @@ interface BlobBackend {
 }
 
 const blobBackends: [string, () => BlobBackend][] = [
-  ['MemoryBlobStore', () => {
-    const objects = new Map<string, MemoryBlobObject>();
-    return { blobs: new MemoryBlobStore(objects), tamper: (sha, bytes) => void (objects.get(sha)!.bytes = bytes), close: () => undefined };
-  }],
-  ['FileBlobStore', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'yomorai-blobs-'));
-    const blobs = new FileBlobStore(dir);
-    return {
-      blobs,
-      tamper: (sha, bytes) => {
-        chmodSync(blobs.pathFor(sha), 0o644);
-        writeFileSync(blobs.pathFor(sha), bytes);
-      },
-      close: () => rmSync(dir, { recursive: true, force: true }),
-    };
-  }],
-  ['R2BlobStore on an R2 look-alike', () => {
-    const bucket = new FakeR2Bucket();
-    return { blobs: new R2BlobStore(bucket), tamper: (sha, bytes) => void (bucket.objects.get(`evidence/sha256/${sha}`)!.bytes = bytes), close: () => undefined };
-  }],
+  [
+    'MemoryBlobStore',
+    () => {
+      const objects = new Map<string, MemoryBlobObject>();
+      return { blobs: new MemoryBlobStore(objects), tamper: (sha, bytes) => void (objects.get(sha)!.bytes = bytes), close: () => undefined };
+    },
+  ],
+  [
+    'FileBlobStore',
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), 'yomorai-blobs-'));
+      const blobs = new FileBlobStore(dir);
+      return {
+        blobs,
+        tamper: (sha, bytes) => {
+          chmodSync(blobs.pathFor(sha), 0o644);
+          writeFileSync(blobs.pathFor(sha), bytes);
+        },
+        close: () => rmSync(dir, { recursive: true, force: true }),
+      };
+    },
+  ],
+  [
+    'R2BlobStore on an R2 look-alike',
+    () => {
+      const bucket = new FakeR2Bucket();
+      return { blobs: new R2BlobStore(bucket), tamper: (sha, bytes) => void (bucket.objects.get(`evidence/sha256/${sha}`)!.bytes = bytes), close: () => undefined };
+    },
+  ],
 ];
 
 describe.each(blobBackends)('blob store contract: %s', (_name, create) => {

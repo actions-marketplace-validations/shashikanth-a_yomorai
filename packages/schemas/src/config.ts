@@ -18,10 +18,12 @@ export const TrustPolicy = z.strictObject({
   /** Default: maintain on organization repositories, admin on user-owned ones (AUTHZ-004). */
   minApproverPermission: Permission.extract(['write', 'maintain', 'admin']).optional(),
   allowSelfApproval: z.boolean().default(false),
-  forks: z.strictObject({
-    allow: z.boolean().default(true),
-    allowAuthenticatedProfiles: z.boolean().default(false),
-  }).default({ allow: true, allowAuthenticatedProfiles: false }),
+  forks: z
+    .strictObject({
+      allow: z.boolean().default(true),
+      allowAuthenticatedProfiles: z.boolean().default(false),
+    })
+    .default({ allow: true, allowAuthenticatedProfiles: false }),
 });
 
 export const SafeRequest = z.object({
@@ -115,53 +117,81 @@ export type AuthProfile = z.infer<typeof AuthProfile>;
 export const Mask = z.object({ selector: z.string().min(1), reason: z.string().min(3) });
 
 export const AnalysisConfig = z.object({
-  visual: z.object({
-    /** Per-pixel colour distance threshold, 0–1 (pixelmatch). */
-    pixelThreshold: z.number().min(0).max(1).default(0.1),
-    /** Diff ratios at or below this are treated as identical. */
-    ignoreRatio: z.number().min(0).max(1).default(0.0005),
-    /** Minimum movement in CSS pixels reported as a layout shift. */
-    shiftPx: z.number().min(0).default(4),
-    masks: z.array(Mask).default([]),
-    dynamicDetectors: z.boolean().default(true),
-    maxScreenshotHeight: z.number().int().min(1000).max(20000).default(10000),
-  }).default({ pixelThreshold: 0.1, ignoreRatio: 0.0005, shiftPx: 4, masks: [], dynamicDetectors: true, maxScreenshotHeight: 10000 }),
+  visual: z
+    .object({
+      /** Per-pixel colour distance threshold, 0–1 (pixelmatch). */
+      pixelThreshold: z.number().min(0).max(1).default(0.1),
+      /** Diff ratios at or below this are treated as identical. */
+      ignoreRatio: z.number().min(0).max(1).default(0.0005),
+      /** Minimum movement in CSS pixels reported as a layout shift. */
+      shiftPx: z.number().min(0).default(4),
+      masks: z.array(Mask).default([]),
+      dynamicDetectors: z.boolean().default(true),
+      maxScreenshotHeight: z.number().int().min(1000).max(20000).default(10000),
+    })
+    .default({ pixelThreshold: 0.1, ignoreRatio: 0.0005, shiftPx: 4, masks: [], dynamicDetectors: true, maxScreenshotHeight: 10000 }),
   /**
    * BROWSER-010: when a page counts as ready after navigation and after each step. `events` waits for an
    * application signal when one is configured, otherwise for network idle observed from request events;
    * `legacy` restores the fixed quiet windows of earlier versions.
    */
-  readiness: z.strictObject({
-    mode: z.enum(['events', 'legacy']).default('events'),
-    /** Wait for `window.__APP_READY__ === true` instead of network idle. */
-    appSignal: z.boolean().default(false),
-    /** Wait for this selector to be visible instead of network idle. */
-    selector: z.string().min(1).optional(),
-    /** How long the network must stay idle (no request in flight, none started) to count as idle. */
-    quietMs: z.number().int().min(0).max(2000).default(150),
-    /** Longest wait after a navigation; capture proceeds afterwards and records `timeout`. */
-    maxWaitMs: z.number().int().min(500).max(60000).default(8000),
-  }).default({ mode: 'events', appSignal: false, quietMs: 150, maxWaitMs: 8000 }),
-  performance: z.object({
-    runs: z.number().int().min(1).max(15).default(5),
-    thresholds: z.object({
-      lcpMs: z.number().min(0).default(250),
-      fcpMs: z.number().min(0).default(200),
-      tbtMs: z.number().min(0).default(100),
-      speedIndexMs: z.number().min(0).default(300),
-      inpMs: z.number().min(0).default(50),
-      cls: z.number().min(0).default(0.03),
-      bytesRatio: z.number().min(0).default(0.05),
-    }).default({ lcpMs: 250, fcpMs: 200, tbtMs: 100, speedIndexMs: 300, inpMs: 50, cls: 0.03, bytesRatio: 0.05 }),
-  }).default({ runs: 5, thresholds: { lcpMs: 250, fcpMs: 200, tbtMs: 100, speedIndexMs: 300, inpMs: 50, cls: 0.03, bytesRatio: 0.05 } }),
-  runtime: z.object({
-    ignore: z.array(z.object({ pattern: z.string().min(1), reason: z.string().min(3) })).default([]),
-  }).default({ ignore: [] }),
+  readiness: z
+    .strictObject({
+      mode: z.enum(['events', 'legacy']).default('events'),
+      /** Wait for `window.__APP_READY__ === true` instead of network idle. */
+      appSignal: z.boolean().default(false),
+      /** Wait for this selector to be visible instead of network idle. */
+      selector: z.string().min(1).optional(),
+      /** How long the network must stay idle (no request in flight, none started) to count as idle. */
+      quietMs: z.number().int().min(0).max(2000).default(150),
+      /** Longest wait after a navigation; capture proceeds afterwards and records `timeout`. */
+      maxWaitMs: z.number().int().min(500).max(60000).default(8000),
+    })
+    .default({ mode: 'events', appSignal: false, quietMs: 150, maxWaitMs: 8000 }),
+  performance: z
+    .object({
+      runs: z.number().int().min(1).max(15).default(5),
+      thresholds: z
+        .object({
+          lcpMs: z.number().min(0).default(250),
+          fcpMs: z.number().min(0).default(200),
+          tbtMs: z.number().min(0).default(100),
+          speedIndexMs: z.number().min(0).default(300),
+          inpMs: z.number().min(0).default(50),
+          cls: z.number().min(0).default(0.03),
+          bytesRatio: z.number().min(0).default(0.05),
+        })
+        .default({ lcpMs: 250, fcpMs: 200, tbtMs: 100, speedIndexMs: 300, inpMs: 50, cls: 0.03, bytesRatio: 0.05 }),
+    })
+    .default({ runs: 5, thresholds: { lcpMs: 250, fcpMs: 200, tbtMs: 100, speedIndexMs: 300, inpMs: 50, cls: 0.03, bytesRatio: 0.05 } }),
+  runtime: z
+    .object({
+      ignore: z.array(z.object({ pattern: z.string().min(1), reason: z.string().min(3) })).default([]),
+    })
+    .default({ ignore: [] }),
   /** Accessible-name fragments of controls never activated in production (SCEN-004). */
-  destructiveDenylist: z.array(z.string().min(2)).default([
-    'delete', 'remove', 'destroy', 'pay', 'purchase', 'buy', 'checkout', 'place order', 'send', 'submit order',
-    'unsubscribe', 'transfer', 'withdraw', 'cancel subscription', 'deactivate', 'close account', 'publish', 'invite',
-  ]),
+  destructiveDenylist: z
+    .array(z.string().min(2))
+    .default([
+      'delete',
+      'remove',
+      'destroy',
+      'pay',
+      'purchase',
+      'buy',
+      'checkout',
+      'place order',
+      'send',
+      'submit order',
+      'unsubscribe',
+      'transfer',
+      'withdraw',
+      'cancel subscription',
+      'deactivate',
+      'close account',
+      'publish',
+      'invite',
+    ]),
 });
 
 const ModelRef = {
@@ -170,7 +200,10 @@ const ModelRef = {
   model: z.string().min(1),
   endpoint: z.url().optional(),
   /** Name of the secret holding the API key. Never the key itself. */
-  apiKeySecret: z.string().regex(/^[A-Z][A-Z0-9_]*$/).optional(),
+  apiKeySecret: z
+    .string()
+    .regex(/^[A-Z][A-Z0-9_]*$/)
+    .optional(),
 };
 
 /** MODEL-011: a model used only after the role's own model is unavailable or exhausts its retries. */
@@ -197,7 +230,10 @@ export const StructuredOutputMode = z.enum(['json_schema', 'json_object', 'none'
  */
 export const CallProfileConfig = z.strictObject({
   /** Reasoning effort as the model documents it (`none` where it has no reasoning control). */
-  effort: z.string().regex(/^[a-z]+$/).optional(),
+  effort: z
+    .string()
+    .regex(/^[a-z]+$/)
+    .optional(),
   maxOutputTokens: z.number().int().min(64).max(32000).optional(),
   temperature: z.number().min(0).max(2).optional(),
   timeoutMs: z.number().int().min(1000).max(600_000).optional(),
@@ -219,21 +255,25 @@ export const ModelsConfig = z.object({
   /** MODEL-014: per-call-site settings. */
   profiles: z.partialRecord(CallSite, CallProfileConfig).default({}),
   /** MODEL-008: what is filled in an image before any vision call, besides configured masks. */
-  redaction: z.strictObject({
-    /** Elements whose pixels are never sent to a model. */
-    selectors: z.array(z.string().min(1)).default(['input[type=password]']),
-    /** Further sensitive patterns (regular expressions) for page text, beside the secret detectors. */
-    patterns: z.array(z.string().min(1)).default([]),
-  }).default({ selectors: ['input[type=password]'], patterns: [] }),
+  redaction: z
+    .strictObject({
+      /** Elements whose pixels are never sent to a model. */
+      selectors: z.array(z.string().min(1)).default(['input[type=password]']),
+      /** Further sensitive patterns (regular expressions) for page text, beside the secret detectors. */
+      patterns: z.array(z.string().min(1)).default([]),
+    })
+    .default({ selectors: ['input[type=password]'], patterns: [] }),
   /**
    * MODEL-013: route model requests through this AI Gateway and cache identical requests (Cloudflare).
    * Requests under retention `none` skip the cache.
    */
-  gateway: z.strictObject({
-    id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
-    /** Seconds; the gateway's minimum is 60. */
-    cacheTtlSeconds: z.number().int().min(60).max(2_592_000).default(3600),
-  }).optional(),
+  gateway: z
+    .strictObject({
+      id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+      /** Seconds; the gateway's minimum is 60. */
+      cacheTtlSeconds: z.number().int().min(60).max(2_592_000).default(3600),
+    })
+    .optional(),
 });
 
 export const RetentionConfig = z.object({
@@ -260,22 +300,24 @@ export const BudgetConfig = z.object({
   perReviewUsd: z.number().positive().default(1),
   perRepositoryMonthlyUsd: z.number().positive().default(50),
   perInstallationMonthlyUsd: z.number().positive().default(200),
-  limits: z.object({
-    maxScenarios: z.number().int().min(1).max(200).default(25),
-    maxViewports: z.number().int().min(1).max(10).default(2),
-    maxPerformanceRoutes: z.number().int().min(0).max(50).default(3),
-    maxDurationMinutes: z.number().int().min(1).max(240).default(30),
-    /** SCEN-010: scenarios derived from discovered controls per route and viewport. */
-    maxDerivedPerRoute: z.number().int().min(0).max(10).default(2),
-    /**
-     * SCEN-011: where derived (interaction) scenarios run. `all_routes` (default): on every planned route.
-     * `changed_routes` (opt-in): only on routes with a changed file in their import graph, or on every route
-     * when the change is global or cannot be placed; the others are listed as `route_not_changed`.
-     */
-    deriveOn: z.enum(['all_routes', 'changed_routes']).default('all_routes'),
-    /** BROWSER-009: browser executions in flight at once. Unset: the host's default (4 locally, 2 on CI runners). */
-    maxConcurrentExecutions: z.number().int().min(1).max(16).optional(),
-  }).default({ maxScenarios: 25, maxViewports: 2, maxPerformanceRoutes: 3, maxDurationMinutes: 30, maxDerivedPerRoute: 2, deriveOn: 'all_routes' }),
+  limits: z
+    .object({
+      maxScenarios: z.number().int().min(1).max(200).default(25),
+      maxViewports: z.number().int().min(1).max(10).default(2),
+      maxPerformanceRoutes: z.number().int().min(0).max(50).default(3),
+      maxDurationMinutes: z.number().int().min(1).max(240).default(30),
+      /** SCEN-010: scenarios derived from discovered controls per route and viewport. */
+      maxDerivedPerRoute: z.number().int().min(0).max(10).default(2),
+      /**
+       * SCEN-011: where derived (interaction) scenarios run. `all_routes` (default): on every planned route.
+       * `changed_routes` (opt-in): only on routes with a changed file in their import graph, or on every route
+       * when the change is global or cannot be placed; the others are listed as `route_not_changed`.
+       */
+      deriveOn: z.enum(['all_routes', 'changed_routes']).default('all_routes'),
+      /** BROWSER-009: browser executions in flight at once. Unset: the host's default (4 locally, 2 on CI runners). */
+      maxConcurrentExecutions: z.number().int().min(1).max(16).optional(),
+    })
+    .default({ maxScenarios: 25, maxViewports: 2, maxPerformanceRoutes: 3, maxDurationMinutes: 30, maxDerivedPerRoute: 2, deriveOn: 'all_routes' }),
   prices: PriceTable.optional(),
 });
 
@@ -295,64 +337,66 @@ export const CacheConfig = z.strictObject({
   productionTtlMinutes: z.number().int().min(0).max(240).default(30),
 });
 
-export const RepoConfig = z.strictObject({
-  version: z.literal(1),
-  triggers: TriggerConfig.default(TriggerConfig.parse({})),
-  trust: TrustPolicy.default(TrustPolicy.parse({})),
-  environments: z.strictObject({ production: EnvironmentConfig, preview: EnvironmentConfig }),
-  routes: RoutesConfig.default(RoutesConfig.parse({})),
-  scenarios: z.array(ConfiguredScenario).default([]),
-  viewports: z.record(Id, ViewportProfile).default({}),
-  defaultViewports: z.array(Id).default(['desktop-1440', 'mobile-390']),
-  authProfiles: z.record(Id, AuthProfile).default({}),
-  analysis: AnalysisConfig.default(AnalysisConfig.parse({})),
-  models: ModelsConfig.default(ModelsConfig.parse({})),
-  report: ReportConfig.default(ReportConfig.parse({})),
-  retention: RetentionConfig.default(RetentionConfig.parse({})),
-  budgets: BudgetConfig.default(BudgetConfig.parse({})),
-  cache: CacheConfig.default({ productionTtlMinutes: 30 }),
-}).superRefine((cfg, ctx) => {
-  const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: 'custom', path, message });
-  const viewports = new Set([...Object.keys(BUILTIN_VIEWPORTS), ...Object.keys(cfg.viewports)]);
-  cfg.defaultViewports.forEach((v, i) => viewports.has(v) || issue(['defaultViewports', i], `unknown viewport profile "${v}"`));
-  for (const [name, p] of Object.entries(cfg.authProfiles)) {
-    // AUTH-005: a production identity must be declared read-only.
-    if (p.environment === 'production' && !p.readOnly) {
-      issue(['authProfiles', name, 'readOnly'], 'production authentication profiles must declare readOnly: true');
-    }
-    if (p.mode === 'authenticated' && !p.login) issue(['authProfiles', name, 'login'], 'authenticated profiles need a login flow');
-    if (p.counterpart !== undefined) {
-      const other = cfg.authProfiles[p.counterpart];
-      if (!other) issue(['authProfiles', name, 'counterpart'], 'unknown authentication profile "' + p.counterpart + '"');
-      else if (other.environment === p.environment) issue(['authProfiles', name, 'counterpart'], 'the counterpart must be a profile for the other environment');
-      else if (other.counterpart !== undefined && other.counterpart !== name) issue(['authProfiles', name, 'counterpart'], 'profile "' + p.counterpart + '" names a different counterpart');
-    }
-    const allowed = new Set(cfg.environments[p.environment].origins);
-    p.origins.forEach((o, i) => allowed.has(o) || issue(['authProfiles', name, 'origins', i], `origin ${o} is not in the ${p.environment} allowlist`));
-  }
-  const checkRef = (path: (string | number)[], ref: string | undefined) => {
-    if (ref !== undefined && !(ref in cfg.authProfiles)) issue(path, `unknown authentication profile "${ref}"`);
-  };
-  cfg.routes.include.forEach((r, i) => {
-    checkRef(['routes', 'include', i, 'authProfile'], r.authProfile);
-    r.viewports?.forEach((v, j) => viewports.has(v) || issue(['routes', 'include', i, 'viewports', j], `unknown viewport profile "${v}"`));
-  });
-  const ids = new Set<string>();
-  cfg.scenarios.forEach((s, i) => {
-    if (ids.has(s.id)) issue(['scenarios', i, 'id'], `duplicate scenario id "${s.id}"`);
-    ids.add(s.id);
-    checkRef(['scenarios', i, 'authProfile'], s.authProfile);
-    s.viewports?.forEach((v, j) => viewports.has(v) || issue(['scenarios', i, 'viewports', j], `unknown viewport profile "${v}"`));
-  });
-  for (const issueOf of modelProfileIssues(cfg.models)) issue(issueOf.path, issueOf.message);
-  for (const env of ['production', 'preview'] as const) {
-    cfg.environments[env].discovery.forEach((d, i) => {
-      if (d.type === 'static' && !cfg.environments[env].origins.includes(new URL(d.url).origin)) {
-        issue(['environments', env, 'discovery', i, 'url'], `configured URL is outside the ${env} origin allowlist`);
+export const RepoConfig = z
+  .strictObject({
+    version: z.literal(1),
+    triggers: TriggerConfig.default(TriggerConfig.parse({})),
+    trust: TrustPolicy.default(TrustPolicy.parse({})),
+    environments: z.strictObject({ production: EnvironmentConfig, preview: EnvironmentConfig }),
+    routes: RoutesConfig.default(RoutesConfig.parse({})),
+    scenarios: z.array(ConfiguredScenario).default([]),
+    viewports: z.record(Id, ViewportProfile).default({}),
+    defaultViewports: z.array(Id).default(['desktop-1440', 'mobile-390']),
+    authProfiles: z.record(Id, AuthProfile).default({}),
+    analysis: AnalysisConfig.default(AnalysisConfig.parse({})),
+    models: ModelsConfig.default(ModelsConfig.parse({})),
+    report: ReportConfig.default(ReportConfig.parse({})),
+    retention: RetentionConfig.default(RetentionConfig.parse({})),
+    budgets: BudgetConfig.default(BudgetConfig.parse({})),
+    cache: CacheConfig.default({ productionTtlMinutes: 30 }),
+  })
+  .superRefine((cfg, ctx) => {
+    const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: 'custom', path, message });
+    const viewports = new Set([...Object.keys(BUILTIN_VIEWPORTS), ...Object.keys(cfg.viewports)]);
+    cfg.defaultViewports.forEach((v, i) => viewports.has(v) || issue(['defaultViewports', i], `unknown viewport profile "${v}"`));
+    for (const [name, p] of Object.entries(cfg.authProfiles)) {
+      // AUTH-005: a production identity must be declared read-only.
+      if (p.environment === 'production' && !p.readOnly) {
+        issue(['authProfiles', name, 'readOnly'], 'production authentication profiles must declare readOnly: true');
       }
+      if (p.mode === 'authenticated' && !p.login) issue(['authProfiles', name, 'login'], 'authenticated profiles need a login flow');
+      if (p.counterpart !== undefined) {
+        const other = cfg.authProfiles[p.counterpart];
+        if (!other) issue(['authProfiles', name, 'counterpart'], 'unknown authentication profile "' + p.counterpart + '"');
+        else if (other.environment === p.environment) issue(['authProfiles', name, 'counterpart'], 'the counterpart must be a profile for the other environment');
+        else if (other.counterpart !== undefined && other.counterpart !== name) issue(['authProfiles', name, 'counterpart'], 'profile "' + p.counterpart + '" names a different counterpart');
+      }
+      const allowed = new Set(cfg.environments[p.environment].origins);
+      p.origins.forEach((o, i) => allowed.has(o) || issue(['authProfiles', name, 'origins', i], `origin ${o} is not in the ${p.environment} allowlist`));
+    }
+    const checkRef = (path: (string | number)[], ref: string | undefined) => {
+      if (ref !== undefined && !(ref in cfg.authProfiles)) issue(path, `unknown authentication profile "${ref}"`);
+    };
+    cfg.routes.include.forEach((r, i) => {
+      checkRef(['routes', 'include', i, 'authProfile'], r.authProfile);
+      r.viewports?.forEach((v, j) => viewports.has(v) || issue(['routes', 'include', i, 'viewports', j], `unknown viewport profile "${v}"`));
     });
-  }
-});
+    const ids = new Set<string>();
+    cfg.scenarios.forEach((s, i) => {
+      if (ids.has(s.id)) issue(['scenarios', i, 'id'], `duplicate scenario id "${s.id}"`);
+      ids.add(s.id);
+      checkRef(['scenarios', i, 'authProfile'], s.authProfile);
+      s.viewports?.forEach((v, j) => viewports.has(v) || issue(['scenarios', i, 'viewports', j], `unknown viewport profile "${v}"`));
+    });
+    for (const issueOf of modelProfileIssues(cfg.models)) issue(issueOf.path, issueOf.message);
+    for (const env of ['production', 'preview'] as const) {
+      cfg.environments[env].discovery.forEach((d, i) => {
+        if (d.type === 'static' && !cfg.environments[env].origins.includes(new URL(d.url).origin)) {
+          issue(['environments', env, 'discovery', i, 'url'], `configured URL is outside the ${env} origin allowlist`);
+        }
+      });
+    }
+  });
 export type RepoConfig = z.infer<typeof RepoConfig>;
 export type RepoConfigInput = z.input<typeof RepoConfig>;
 
@@ -379,21 +423,29 @@ export function modelForCallSite(models: ModelsInput, site: CallSite): { provide
 export function modelProfileIssues(models: ModelsInput): { path: (string | number)[]; message: string }[] {
   const out: { path: (string | number)[]; message: string }[] = [];
   const roles: [string, { model: string } | undefined][] = [
-    ['visual', models.visual], ['reasoning', models.reasoning], ['judge', models.judge],
-    ['visual.fallback', models.visual?.fallback], ['reasoning.fallback', models.reasoning?.fallback],
+    ['visual', models.visual],
+    ['reasoning', models.reasoning],
+    ['judge', models.judge],
+    ['visual.fallback', models.visual?.fallback],
+    ['reasoning.fallback', models.reasoning?.fallback],
   ];
   for (const [name, role] of roles) {
     if (!role) continue;
     const documented = DOCUMENTED_MODELS[role.model];
-    if (documented?.unverified) out.push({ path: ['models', ...name.split('.'), 'model'], message: `model "${role.model}" has not been verified against its documentation and may not be configured yet` });
-    if (name.startsWith('visual') && documented && documented.imageInput !== true) out.push({ path: ['models', ...name.split('.'), 'model'], message: `model "${role.model}" is not documented to accept images` });
+    if (documented?.unverified)
+      out.push({ path: ['models', ...name.split('.'), 'model'], message: `model "${role.model}" has not been verified against its documentation and may not be configured yet` });
+    if (name.startsWith('visual') && documented && documented.imageInput !== true)
+      out.push({ path: ['models', ...name.split('.'), 'model'], message: `model "${role.model}" is not documented to accept images` });
   }
   for (const site of CallSite.options) {
     const profile = models.profiles[site];
     const target = modelForCallSite(models, site);
     if (!profile || !target) continue;
     if (profile.effort !== undefined && !effortsFor(target.model).includes(profile.effort)) {
-      out.push({ path: ['models', 'profiles', site, 'effort'], message: `model "${target.model}" documents no reasoning effort "${profile.effort}" (accepted: ${effortsFor(target.model).join(', ')})` });
+      out.push({
+        path: ['models', 'profiles', site, 'effort'],
+        message: `model "${target.model}" documents no reasoning effort "${profile.effort}" (accepted: ${effortsFor(target.model).join(', ')})`,
+      });
     }
     if (profile.structuredOutput !== undefined && !structuredModesFor(target.model).includes(profile.structuredOutput)) {
       out.push({ path: ['models', 'profiles', site, 'structuredOutput'], message: `model "${target.model}" documents no structured output "${profile.structuredOutput}"` });

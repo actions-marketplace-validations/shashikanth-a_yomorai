@@ -153,7 +153,10 @@ export function Settings() {
       />
       {rights.loaded && readOnly && !config.error && (
         <div style={{ marginBottom: 16 }} data-testid="read-only-notice">
-          <Notice title="Read only">{rights.reason || 'Settings are changed only by maintainers signed in to the dashboard.'} Values are shown; every control that changes them is disabled, and the server refuses changes from you.</Notice>
+          <Notice title="Read only">
+            {rights.reason || 'Settings are changed only by maintainers signed in to the dashboard.'} Values are shown; every control that changes them is disabled, and the server refuses changes from
+            you.
+          </Notice>
         </div>
       )}
       <div className="settings">
@@ -169,81 +172,95 @@ export function Settings() {
             <Precapture repository={repository} enabled={rights.loaded && rights.settings} reason={rights.reason || 'Settings are changed only by maintainers signed in to the dashboard.'} />
           </div>
         ) : (
-        <div>
-          {config.isPending && <SkeletonRows rows={6} label="Loading configuration" />}
-          {config.error && (
-            <ErrorPanel
-              error={config.error}
-              retry={() => void config.refetch()}
-              title={isApiFailure(config.error) && config.error.notFound ? 'This repository has no configuration yet' : isApiFailure(config.error) && config.error.forbidden ? 'You are not authorised to see these settings' : undefined}
-            />
-          )}
-          {draft !== null && (
-            <Form.Provider value={ctx}>
-              <div className="settings-body">
-                <form
-                  className="settings-form"
-                  aria-labelledby="section-h"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!readOnly) save.mutate();
-                  }}
-                >
-                  <h2 id="section-h" className="sr-only">
-                    {current.title}
-                  </h2>
-                  {body()}
-                  {current.id !== 'tokens' && current.id !== 'auth' && (
-                    <div className="save-bar">
-                      <button type="submit" className="btn primary" disabled={readOnly || !dirty || save.isPending} data-testid="save-config">
-                        Save configuration
-                      </button>
-                      <button type="button" className="btn" disabled={readOnly || !dirty} onClick={() => setDraft(structuredClone(config.data!.config))}>
-                        Discard changes
-                      </button>
-                      <span className="small muted" aria-live="polite">
-                        {readOnly ? 'Read only' : validating ? 'Validating…' : dirty ? (issues.length ? issues.length + ' problem' + (issues.length === 1 ? '' : 's') : 'Valid · not saved') : saved ?? 'No changes'}
-                      </span>
-                      {saveError && (
-                        <span className="err" role="alert">
-                          {saveError}
+          <div>
+            {config.isPending && <SkeletonRows rows={6} label="Loading configuration" />}
+            {config.error && (
+              <ErrorPanel
+                error={config.error}
+                retry={() => void config.refetch()}
+                title={
+                  isApiFailure(config.error) && config.error.notFound
+                    ? 'This repository has no configuration yet'
+                    : isApiFailure(config.error) && config.error.forbidden
+                      ? 'You are not authorised to see these settings'
+                      : undefined
+                }
+              />
+            )}
+            {draft !== null && (
+              <Form.Provider value={ctx}>
+                <div className="settings-body">
+                  <form
+                    className="settings-form"
+                    aria-labelledby="section-h"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!readOnly) save.mutate();
+                    }}
+                  >
+                    <h2 id="section-h" className="sr-only">
+                      {current.title}
+                    </h2>
+                    {body()}
+                    {current.id !== 'tokens' && current.id !== 'auth' && (
+                      <div className="save-bar">
+                        <button type="submit" className="btn primary" disabled={readOnly || !dirty || save.isPending} data-testid="save-config">
+                          Save configuration
+                        </button>
+                        <button type="button" className="btn" disabled={readOnly || !dirty} onClick={() => setDraft(structuredClone(config.data!.config))}>
+                          Discard changes
+                        </button>
+                        <span className="small muted" aria-live="polite">
+                          {readOnly
+                            ? 'Read only'
+                            : validating
+                              ? 'Validating…'
+                              : dirty
+                                ? issues.length
+                                  ? issues.length + ' problem' + (issues.length === 1 ? '' : 's')
+                                  : 'Valid · not saved'
+                                : (saved ?? 'No changes')}
                         </span>
-                      )}
-                      {otherIssues.length > 0 && (
-                        <ul className="issue-list" style={{ flexBasis: '100%' }}>
-                          {otherIssues.map((i, n) => (
-                            <li key={n}>
-                              <code>{i.path || '(root)'}</code> {i.message}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  )}
-                </form>
-                {current.id !== 'tokens' && (
-                  <aside className="yaml-pane" aria-label="Equivalent yomorai.config.yaml">
-                    <div className="section-title">
-                      <span>yomorai.config.yaml {dirty ? '· draft' : ''}</span>
-                      <CopyButton text={yaml} label="Copy file" />
-                    </div>
-                    <pre className="code-block" tabIndex={0} data-testid="yaml">
-                      {sectionYaml || yaml}
-                    </pre>
-                    {sectionYaml && (
-                      <details>
-                        <summary className="small muted">Whole file</summary>
-                        <pre className="code-block" tabIndex={0}>
-                          {yaml}
-                        </pre>
-                      </details>
+                        {saveError && (
+                          <span className="err" role="alert">
+                            {saveError}
+                          </span>
+                        )}
+                        {otherIssues.length > 0 && (
+                          <ul className="issue-list" style={{ flexBasis: '100%' }}>
+                            {otherIssues.map((i, n) => (
+                              <li key={n}>
+                                <code>{i.path || '(root)'}</code> {i.message}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
                     )}
-                  </aside>
-                )}
-              </div>
-            </Form.Provider>
-          )}
-        </div>
+                  </form>
+                  {current.id !== 'tokens' && (
+                    <aside className="yaml-pane" aria-label="Equivalent yomorai.config.yaml">
+                      <div className="section-title">
+                        <span>yomorai.config.yaml {dirty ? '· draft' : ''}</span>
+                        <CopyButton text={yaml} label="Copy file" />
+                      </div>
+                      <pre className="code-block" tabIndex={0} data-testid="yaml">
+                        {sectionYaml || yaml}
+                      </pre>
+                      {sectionYaml && (
+                        <details>
+                          <summary className="small muted">Whole file</summary>
+                          <pre className="code-block" tabIndex={0}>
+                            {yaml}
+                          </pre>
+                        </details>
+                      )}
+                    </aside>
+                  )}
+                </div>
+              </Form.Provider>
+            )}
+          </div>
         )}
       </div>
     </div>

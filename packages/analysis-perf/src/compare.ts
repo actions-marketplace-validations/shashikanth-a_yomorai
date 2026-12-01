@@ -7,7 +7,16 @@ export type PerfThresholds = RepoConfig['analysis']['performance']['thresholds']
 
 export const PERF_METRICS: PerfMetricName[] = ['lcp', 'cls', 'inp', 'fcp', 'tbt', 'speedIndex', 'transferBytes', 'requestCount', 'jsBytes', 'imageBytes'];
 const UNIT: Record<PerfMetricName, string> = {
-  lcp: 'ms', fcp: 'ms', tbt: 'ms', speedIndex: 'ms', inp: 'ms', cls: '', transferBytes: 'bytes', jsBytes: 'bytes', imageBytes: 'bytes', requestCount: 'requests',
+  lcp: 'ms',
+  fcp: 'ms',
+  tbt: 'ms',
+  speedIndex: 'ms',
+  inp: 'ms',
+  cls: '',
+  transferBytes: 'bytes',
+  jsBytes: 'bytes',
+  imageBytes: 'bytes',
+  requestCount: 'requests',
 };
 const RELATIVE = new Set<PerfMetricName>(['transferBytes', 'jsBytes', 'imageBytes', 'requestCount']);
 
@@ -30,21 +39,26 @@ export function metricStats(measurement: PerfMeasurement | null, metric: PerfMet
   const values = (measurement?.runs ?? []).filter((r) => r.ok).map((r) => r.metrics[metric] ?? null);
   const present = values.filter((v): v is number => v !== null).sort((a, b) => a - b);
   if (present.length === 0) return { median: null, spread: null, values };
-  const spread = present.length >= 5
-    ? quantile(present, 0.75) - quantile(present, 0.25)
-    : present.length >= 2 ? (present[present.length - 1] ?? 0) - (present[0] ?? 0) : null;
+  const spread = present.length >= 5 ? quantile(present, 0.75) - quantile(present, 0.25) : present.length >= 2 ? (present[present.length - 1] ?? 0) - (present[0] ?? 0) : null;
   return { median: quantile(present, 0.5), spread, values };
 }
 
 function absoluteThreshold(metric: PerfMetricName, thresholds: PerfThresholds, productionMedian: number): number {
   switch (metric) {
-    case 'lcp': return thresholds.lcpMs;
-    case 'fcp': return thresholds.fcpMs;
-    case 'tbt': return thresholds.tbtMs;
-    case 'speedIndex': return thresholds.speedIndexMs;
-    case 'inp': return thresholds.inpMs;
-    case 'cls': return thresholds.cls;
-    default: return thresholds.bytesRatio * Math.abs(productionMedian);
+    case 'lcp':
+      return thresholds.lcpMs;
+    case 'fcp':
+      return thresholds.fcpMs;
+    case 'tbt':
+      return thresholds.tbtMs;
+    case 'speedIndex':
+      return thresholds.speedIndexMs;
+    case 'inp':
+      return thresholds.inpMs;
+    case 'cls':
+      return thresholds.cls;
+    default:
+      return thresholds.bytesRatio * Math.abs(productionMedian);
   }
 }
 
@@ -78,7 +92,10 @@ export function comparePerformance(input: ComparePerformanceInput): ComparePerfo
   const gaps: AnalysisGap[] = [];
   let blocker: string | null = null;
 
-  for (const [environment, m] of [['production', production], ['preview', preview]] as const) {
+  for (const [environment, m] of [
+    ['production', production],
+    ['preview', preview],
+  ] as const) {
     if (!m) gaps.push({ kind: 'lighthouse', environment, reason: `${environment} performance measurement is missing` });
     else if (okRuns(m) === 0) {
       const error = m.runs.find((r) => r.error)?.error;
@@ -98,8 +115,15 @@ export function comparePerformance(input: ComparePerformanceInput): ComparePerfo
   const metrics: MetricRow[] = PERF_METRICS.map((metric) => {
     const prod = metricStats(production, metric);
     const prev = metricStats(preview, metric);
-    const row = (verdict: PerfComparisonVerdict, reason: string, delta: number | null = null, threshold: number | null = null): MetricRow =>
-      ({ metric, production: prod, preview: prev, delta, threshold, verdict, reason });
+    const row = (verdict: PerfComparisonVerdict, reason: string, delta: number | null = null, threshold: number | null = null): MetricRow => ({
+      metric,
+      production: prod,
+      preview: prev,
+      delta,
+      threshold,
+      verdict,
+      reason,
+    });
 
     if (blocker !== null) return row('incomparable', blocker);
     if (prod.median === null || prev.median === null) {
@@ -122,18 +146,29 @@ export function comparePerformance(input: ComparePerformanceInput): ComparePerfo
     const caveat = noiseKnown ? '' : '; only one run in an environment, so run-to-run spread is unknown';
     const reason = `median changed by ${fmt(delta)}${unit}, beyond the threshold of ${fmt(threshold)}${unit} and the run-to-run spread of ${fmt(spread)}${unit}${caveat}`;
     drafts.push({
-      category: 'performance', kind: regression ? 'perf_regression' : 'perf_improvement',
+      category: 'performance',
+      kind: regression ? 'perf_regression' : 'perf_improvement',
       severityHint: !regression ? 'info' : RELATIVE.has(metric) ? 'low' : size >= 2 * threshold && threshold > 0 ? 'high' : 'medium',
       // Without a spread estimate the change is not proven to be beyond noise.
       deterministicFailure: regression && noiseKnown,
       completeness: noiseKnown ? 1 : 0.5,
       summary: `${metric} ${regression ? 'regressed' : 'improved'} on ${input.route}: ${fmt(prod.median)}${unit} → ${fmt(prev.median)}${unit} (${reason})`,
       facts: {
-        metric, unit: UNIT[metric], route: input.route,
-        productionMedian: prod.median, previewMedian: prev.median, productionSpread: prod.spread, previewSpread: prev.spread,
-        productionValues: prod.values, previewValues: prev.values, delta, threshold,
+        metric,
+        unit: UNIT[metric],
+        route: input.route,
+        productionMedian: prod.median,
+        previewMedian: prev.median,
+        productionSpread: prod.spread,
+        previewSpread: prev.spread,
+        productionValues: prod.values,
+        previewValues: prev.values,
+        delta,
+        threshold,
         ...(RELATIVE.has(metric) ? { thresholdRatio: thresholds.bytesRatio } : {}),
-        formFactor: preview?.formFactor, provider: preview?.provider, lighthouseVersion: preview?.lighthouseVersion,
+        formFactor: preview?.formFactor,
+        provider: preview?.provider,
+        lighthouseVersion: preview?.lighthouseVersion,
       },
     });
     return row(regression ? 'regression' : 'improvement', reason, delta, threshold);

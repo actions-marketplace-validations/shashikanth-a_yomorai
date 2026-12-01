@@ -100,7 +100,11 @@ export async function validateCandidate(input: SelfCheckInput & { typecheck?: Ty
       result = { ok: false, errors: ['the type check could not run: ' + (error instanceof Error ? error.message : String(error))] };
     }
     if (!result.ok) {
-      return { ...input.candidate, selfCheck: { status: 'not_run', message: clip('the generated code does not type-check: ' + (result.errors.slice(0, 3).join(' | ') || 'unknown error')) }, state: 'invalid' };
+      return {
+        ...input.candidate,
+        selfCheck: { status: 'not_run', message: clip('the generated code does not type-check: ' + (result.errors.slice(0, 3).join(' | ') || 'unknown error')) },
+        state: 'invalid',
+      };
     }
   } else note = ' (the code was not type-checked on this host)';
   const checked = await selfCheck(input);

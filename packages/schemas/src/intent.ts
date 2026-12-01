@@ -85,7 +85,10 @@ export const IntentModelOutput = z.strictObject({
   // A model never states its own provenance; code records it as `model`. It must quote the PR verbatim.
   items: z.array(IntentItem.omit({ id: true, source: true }).extend({ quote: z.string().min(1).max(500) })).max(30),
   uncertainty: IntentRecord.shape.uncertainty,
-  speculativeRoutes: z.array(z.strictObject({ path: z.string().startsWith('/'), reason: z.string() })).max(20).default([]),
+  speculativeRoutes: z
+    .array(z.strictObject({ path: z.string().startsWith('/'), reason: z.string() }))
+    .max(20)
+    .default([]),
 });
 export type IntentModelOutput = z.infer<typeof IntentModelOutput>;
 

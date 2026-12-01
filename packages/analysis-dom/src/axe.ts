@@ -24,8 +24,7 @@ function flatten(result: AxeResult): Map<string, AxeViolationRef> {
   return out;
 }
 
-const ordered = (refs: AxeViolationRef[]): AxeViolationRef[] =>
-  [...refs].sort((a, b) => (a.ruleId < b.ruleId ? -1 : a.ruleId > b.ruleId ? 1 : a.target < b.target ? -1 : a.target > b.target ? 1 : 0));
+const ordered = (refs: AxeViolationRef[]): AxeViolationRef[] => [...refs].sort((a, b) => (a.ruleId < b.ruleId ? -1 : a.ruleId > b.ruleId ? 1 : a.target < b.target ? -1 : a.target > b.target ? 1 : 0));
 
 export interface CompareAxeInput {
   production: AxeResult | null;
@@ -66,21 +65,32 @@ export function compareAxe(input: CompareAxeInput): CompareAxeResult {
   let order = 0;
   for (const v of newViolations) {
     drafts.push({
-      category: 'accessibility', kind: 'axe_violation', severityHint: SEVERITY[v.impact ?? 'moderate'] ?? 'medium', deterministicFailure: true,
-      selector: v.target, position: { y: 0, x: order++ },
+      category: 'accessibility',
+      kind: 'axe_violation',
+      severityHint: SEVERITY[v.impact ?? 'moderate'] ?? 'medium',
+      deterministicFailure: true,
+      selector: v.target,
+      position: { y: 0, x: order++ },
       summary: `New accessibility violation ${v.ruleId} (${v.impact ?? 'impact unknown'}) at ${v.target}: ${v.help}`,
       facts: { ...v, engine: preview.engine },
     });
   }
   for (const v of resolvedViolations) {
     drafts.push({
-      category: 'accessibility', kind: 'axe_violation_resolved', severityHint: 'info', selector: v.target, position: { y: 1, x: order++ },
+      category: 'accessibility',
+      kind: 'axe_violation_resolved',
+      severityHint: 'info',
+      selector: v.target,
+      position: { y: 1, x: order++ },
       summary: `Accessibility violation ${v.ruleId} at ${v.target} is present in production and absent in preview`,
       facts: { ...v, engine: production.engine },
     });
   }
   return {
     observations: finalizeObservations(drafts, input.context, input.evidence, input.idPrefix),
-    newViolations, resolvedViolations, persistingViolations, gaps,
+    newViolations,
+    resolvedViolations,
+    persistingViolations,
+    gaps,
   };
 }

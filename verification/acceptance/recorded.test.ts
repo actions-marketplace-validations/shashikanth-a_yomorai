@@ -16,8 +16,24 @@ import { Coordinator, emptyState, ManualClock, SequentialIds, type BrowserProvid
 import { discoverDeployment } from '@yomorai/deployments';
 import { FakeGitHub } from '@yomorai/github';
 import {
-  AuditRecord, AxeResult, AxTree, Deployment, DomSnapshot, EvidenceItem, Finding, FocusOrder, PerfMeasurement, RepoConfig, ResourceTiming, Review,
-  ReviewReport, RuntimeEvents, Scenario, StepOutcomes, YomoraiError, type EvidenceKind,
+  AuditRecord,
+  AxeResult,
+  AxTree,
+  Deployment,
+  DomSnapshot,
+  EvidenceItem,
+  Finding,
+  FocusOrder,
+  PerfMeasurement,
+  RepoConfig,
+  ResourceTiming,
+  Review,
+  ReviewReport,
+  RuntimeEvents,
+  Scenario,
+  StepOutcomes,
+  YomoraiError,
+  type EvidenceKind,
 } from '@yomorai/schemas';
 import { generateKeyHex, sha256Hex } from '@yomorai/security';
 import { SqlMetadataStore } from '@yomorai/storage';
@@ -26,15 +42,17 @@ import { nodeSqliteDriver } from '../../packages/adapters-node/src/storage/index
 const dir = fileURLToPath(new URL('../../fixtures/recorded/', import.meta.url));
 const NAMES = ['auth-failure', 'concurrent-events', 'missing-evidence', 'stale-deployment'];
 
-const Manifest = z.array(z.strictObject({
-  name: z.string(),
-  capturedAt: z.string().datetime(),
-  engine: z.strictObject({ version: z.string(), commit: z.string().nullable(), browser: z.string() }),
-  command: z.string().startsWith('pnpm exec tsx scripts/record-fixtures.ts'),
-  demonstrates: z.string().min(40),
-  requirements: z.array(z.string().regex(/^[A-Z]+-\d{3}$/)).min(1),
-  expected: z.record(z.string(), z.unknown()),
-}));
+const Manifest = z.array(
+  z.strictObject({
+    name: z.string(),
+    capturedAt: z.string().datetime(),
+    engine: z.strictObject({ version: z.string(), commit: z.string().nullable(), browser: z.string() }),
+    command: z.string().startsWith('pnpm exec tsx scripts/record-fixtures.ts'),
+    demonstrates: z.string().min(40),
+    requirements: z.array(z.string().regex(/^[A-Z]+-\d{3}$/)).min(1),
+    expected: z.record(z.string(), z.unknown()),
+  }),
+);
 
 const Record_ = z.object({
   config: RepoConfig,
@@ -51,8 +69,14 @@ type Recorded = z.infer<typeof Record_>;
 
 /** The schema each kind of JSON evidence is written with. */
 const CONTENT: Partial<Record<EvidenceKind, z.ZodType>> = {
-  dom_snapshot: DomSnapshot, ax_tree: AxTree, axe: AxeResult, focus_order: FocusOrder, lighthouse: PerfMeasurement,
-  runtime_events: RuntimeEvents, resource_timing: ResourceTiming, step_outcomes: StepOutcomes,
+  dom_snapshot: DomSnapshot,
+  ax_tree: AxTree,
+  axe: AxeResult,
+  focus_order: FocusOrder,
+  lighthouse: PerfMeasurement,
+  runtime_events: RuntimeEvents,
+  resource_timing: ResourceTiming,
+  step_outcomes: StepOutcomes,
 };
 
 const manifest = () => Manifest.parse(JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')));
@@ -65,7 +89,11 @@ describe('recorded fixtures load through the evidence schemas', () => {
   it('[BROWSER-005] the manifest lists every fixture with its capture command, engine version and expected outcome', () => {
     const m = manifest();
     expect(m.map((e) => e.name)).toEqual(NAMES);
-    expect(readdirSync(dir).filter((f) => statSync(join(dir, f)).isDirectory()).sort()).toEqual(NAMES);
+    expect(
+      readdirSync(dir)
+        .filter((f) => statSync(join(dir, f)).isDirectory())
+        .sort(),
+    ).toEqual(NAMES);
     for (const e of m) expect(e.command).toBe('pnpm exec tsx scripts/record-fixtures.ts ' + e.name);
   });
 
@@ -112,7 +140,15 @@ describe('recorded fixtures replayed through the analyses and gates', () => {
       expect(preview.runs.length).toBeGreaterThan(0);
       expect(preview.runs.every((run) => !run.ok && run.error)).toBe(true);
 
-      const replay = comparePerformance({ production, preview, route: '/pricing', thresholds: r.config.analysis.performance.thresholds, context: { route: '/pricing', viewport: formFactor, scenarioId: 'perf', checkpoint: 'lighthouse-' + formFactor }, evidence: { productionEvidence: [], previewEvidence: [] }, idPrefix: 'replay' });
+      const replay = comparePerformance({
+        production,
+        preview,
+        route: '/pricing',
+        thresholds: r.config.analysis.performance.thresholds,
+        context: { route: '/pricing', viewport: formFactor, scenarioId: 'perf', checkpoint: 'lighthouse-' + formFactor },
+        evidence: { productionEvidence: [], previewEvidence: [] },
+        idPrefix: 'replay',
+      });
       expect(replay.comparison.metrics.map((m) => m.verdict)).toEqual(replay.comparison.metrics.map(() => 'incomparable'));
       expect(replay.observations).toEqual([]);
       expect(replay.gaps.map((g) => g.environment)).toEqual(['preview']);
@@ -141,10 +177,26 @@ describe('recorded fixtures replayed through the analyses and gates', () => {
       const replayFetch = (async (url: string) => (new URL(url).pathname === '/build-id' ? new Response(buildId, { status: 200 }) : new Response('<!doctype html>', { status: 200 }))) as typeof fetch;
       const github = new FakeGitHub().setRepository('larkspur/shop');
       const run = discoverDeployment(
-        { repository: 'larkspur/shop', prNumber: r.review.target.prNumber, headSha: s.headSha, baseSha: r.review.target.baseSha, environment: 'preview', config: r.config.environments.preview, github, secrets: { get: async () => null }, fetch: replayFetch },
+        {
+          repository: 'larkspur/shop',
+          prNumber: r.review.target.prNumber,
+          headSha: s.headSha,
+          baseSha: r.review.target.baseSha,
+          environment: 'preview',
+          config: r.config.environments.preview,
+          github,
+          secrets: { get: async () => null },
+          fetch: replayFetch,
+        },
         { clock, sleep: async (ms) => clock.advance(ms), onRejected: (_c, reason) => void rejected.push(reason) },
       );
-      return { result: await run.then((v) => v, (e: unknown) => e), rejected };
+      return {
+        result: await run.then(
+          (v) => v,
+          (e: unknown) => e,
+        ),
+        rejected,
+      };
     };
     const stale = await discover(s.previewBuildIdResponse);
     expect(stale.result).toBeInstanceOf(YomoraiError);
@@ -157,12 +209,22 @@ describe('recorded fixtures replayed through the analyses and gates', () => {
 
   it('[LIFE-004, LIFE-007] concurrent-events: replaying the recorded deliveries supersedes the running review, ignores the redelivery and the late event, and permits no publication', () => {
     const r = load('concurrent-events');
-    const s = r.situation as { head: { number: number; headSha: string; baseSha: string; author: string }; deliveries: PullRequestEvent[]; deliveryResults: { outcome: string }[]; reviewsAfter: Review[]; published: string[] };
+    const s = r.situation as {
+      head: { number: number; headSha: string; baseSha: string; author: string };
+      deliveries: PullRequestEvent[];
+      deliveryResults: { outcome: string }[];
+      reviewsAfter: Review[];
+      published: string[];
+    };
     expect(r.review.state).toBe('superseded');
     expect(s.published).toEqual([]);
     expect(r.report).toBeNull();
 
-    const coordinator = new Coordinator(emptyState('larkspur/shop', false), { triggers: r.config.triggers, trust: r.config.trust }, { clock: new ManualClock(), ids: new SequentialIds(), configVersion: 'replay', audit: () => {} });
+    const coordinator = new Coordinator(
+      emptyState('larkspur/shop', false),
+      { triggers: r.config.triggers, trust: r.config.trust },
+      { clock: new ManualClock(), ids: new SequentialIds(), configVersion: 'replay', audit: () => {} },
+    );
     const pr = { number: s.head.number, headSha: s.head.headSha, baseSha: s.head.baseSha, baseRef: 'main', author: s.head.author, isFork: false, isDraft: false, labels: [], seq: 1000 };
     const requested = coordinator.requestReview({ pr, actor: 'maint-mia', permission: 'admin', trigger: 'cli' });
     if (!requested.ok) throw new Error(requested.reason);
@@ -184,7 +246,12 @@ describe('recorded fixtures replayed through the analyses and gates', () => {
 
   it('[AUTH-001, AUDIT-001] auth-failure: the recorded sign-in replayed through the profile resolver is refused as not signed in, audited without the secret', async () => {
     const r = load('auth-failure');
-    const s = r.situation as { profileId: string; previewUrl: string; loginExecutions: (Omit<ExecutionResult, 'checkpoints'> & { checkpoints: (Omit<ExecutionResult['checkpoints'][number], 'screenshot'> & { screenshot: { $blob: string } | null })[] })[]; secretSha256: string };
+    const s = r.situation as {
+      profileId: string;
+      previewUrl: string;
+      loginExecutions: (Omit<ExecutionResult, 'checkpoints'> & { checkpoints: (Omit<ExecutionResult['checkpoints'][number], 'screenshot'> & { screenshot: { $blob: string } | null })[] })[];
+      secretSha256: string;
+    };
     const WRONG = 'not-the-password-0451';
     expect(await sha256Hex(new TextEncoder().encode(WRONG))).toBe(s.secretSha256);
     // The secret is nowhere in the fixture.
@@ -199,17 +266,43 @@ describe('recorded fixtures replayed through the analyses and gates', () => {
     expect(JSON.stringify(load_)).not.toContain(WRONG);
 
     // Replay: the resolver gets the recorded browser results for the same login flow.
-    const results = s.loginExecutions.map((x) => ({ ...x, checkpoints: x.checkpoints.map((c) => ({ ...c, screenshot: c.screenshot ? blob('auth-failure', c.screenshot.$blob) : null })) }) as ExecutionResult);
+    const results = s.loginExecutions.map(
+      (x) => ({ ...x, checkpoints: x.checkpoints.map((c) => ({ ...c, screenshot: c.screenshot ? blob('auth-failure', c.screenshot.$blob) : null })) }) as ExecutionResult,
+    );
     expect(results.at(-1)!.steps.steps.at(-1)).toMatchObject({ action: 'waitFor', outcome: 'element_not_found' });
     let n = 0;
     const replay: BrowserProvider = { name: 'replay', execute: async (req) => ({ ...results[n++]!, executionId: req.executionId }), close: async () => {} };
     const store = new SqlMetadataStore(nodeSqliteDriver(':memory:'), { clock: new ManualClock() });
     await store.migrate();
     const key = generateKeyHex();
-    await saveProfileSecret({ store, keyHex: key, keyVersion: 'k1', repository: 'larkspur/shop', environment: 'preview', profileId: s.profileId, payload: { credentials: { email: 'tester@larkspur.example', password: WRONG } }, clock: new ManualClock() });
+    await saveProfileSecret({
+      store,
+      keyHex: key,
+      keyVersion: 'k1',
+      repository: 'larkspur/shop',
+      environment: 'preview',
+      profileId: s.profileId,
+      payload: { credentials: { email: 'tester@larkspur.example', password: WRONG } },
+      clock: new ManualClock(),
+    });
     const audits: AuditRecord[] = [];
-    const resolver = createAuthResolver({ config: r.config, store, secrets: { get: async (k) => (k === 'YOMORAI_PROFILE_KEY' ? key : null) }, browser: replay, coordinator: { awaitHumanAuth: async () => ({ ok: true }) }, audit: async (a) => void audits.push(a as AuditRecord), clock: new ManualClock(), sleep: async () => {}, analysis: r.config.analysis });
-    const refused = await resolver.stateFor({ reviewId: 'rev-replay', repository: 'larkspur/shop', environment: 'preview', profileId: s.profileId, baseUrl: s.previewUrl, executionId: 'ex-replay' }).then(() => null, (e: unknown) => e);
+    const resolver = createAuthResolver({
+      config: r.config,
+      store,
+      secrets: { get: async (k) => (k === 'YOMORAI_PROFILE_KEY' ? key : null) },
+      browser: replay,
+      coordinator: { awaitHumanAuth: async () => ({ ok: true }) },
+      audit: async (a) => void audits.push(a as AuditRecord),
+      clock: new ManualClock(),
+      sleep: async () => {},
+      analysis: r.config.analysis,
+    });
+    const refused = await resolver
+      .stateFor({ reviewId: 'rev-replay', repository: 'larkspur/shop', environment: 'preview', profileId: s.profileId, baseUrl: s.previewUrl, executionId: 'ex-replay' })
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
     expect(refused).toBeInstanceOf(YomoraiError);
     expect((refused as YomoraiError).code).toBe('not_authorized');
     expect((refused as YomoraiError).message).toContain('the success selector did not appear');

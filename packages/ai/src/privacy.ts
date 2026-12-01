@@ -63,7 +63,8 @@ export function projectFacts(facts: Record<string, unknown>, depth = 0): Record<
     if (/cookie|authorization|token|password|secret|storage/i.test(k)) continue;
     if (typeof v === 'string') out[k] = clip(v, 300);
     else if (typeof v === 'number' || typeof v === 'boolean' || v === null) out[k] = v;
-    else if (Array.isArray(v)) out[k] = v.slice(0, 10).map((x) => (typeof x === 'string' ? clip(x, 200) : typeof x === 'object' && x && depth < 2 ? projectFacts(x as Record<string, unknown>, depth + 1) : x));
+    else if (Array.isArray(v))
+      out[k] = v.slice(0, 10).map((x) => (typeof x === 'string' ? clip(x, 200) : typeof x === 'object' && x && depth < 2 ? projectFacts(x as Record<string, unknown>, depth + 1) : x));
     else if (typeof v === 'object' && depth < 2) out[k] = projectFacts(v as Record<string, unknown>, depth + 1);
   }
   return out;
@@ -100,7 +101,10 @@ const nonce = (): string => [...crypto.getRandomValues(new Uint8Array(6))].map((
  */
 export function delimit(label: string, content: string | object, boundary: string = nonce()): string {
   const text = typeof content === 'string' ? content : JSON.stringify(content, null, 1);
-  const safe = text.replace(/<\/?untrusted[^>]*>/gi, '[tag removed]').split(boundary).join('[boundary removed]');
+  const safe = text
+    .replace(/<\/?untrusted[^>]*>/gi, '[tag removed]')
+    .split(boundary)
+    .join('[boundary removed]');
   return '<untrusted-data kind="' + label.replace(/[^a-z0-9_-]/gi, '') + '" boundary="' + boundary + '">\n' + safe + '\n</untrusted-data boundary="' + boundary + '">';
 }
 

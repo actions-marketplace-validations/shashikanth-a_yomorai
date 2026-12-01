@@ -198,7 +198,10 @@ export async function completeJson<T>(o: CompleteJsonOptions<T>): Promise<Comple
             system: guarded.request.system,
             messages: guarded.request.messages.map((m) => ({
               role: m.role,
-              text: m.content.filter((c) => c.type === 'text').map((c) => (c as { text: string }).text).join('\n'),
+              text: m.content
+                .filter((c) => c.type === 'text')
+                .map((c) => (c as { text: string }).text)
+                .join('\n'),
               images: m.content.filter((c) => c.type === 'image').length,
             })),
           },
@@ -211,13 +214,24 @@ export async function completeJson<T>(o: CompleteJsonOptions<T>): Promise<Comple
    * One attempt: reserved, sent, judged, then settled with what it used and how it ended, and traced.
    * `mayRetryInvalid` decides whether invalid output is recorded as `retried` or as `error`.
    */
-  async function attempt(t: CallTarget, callSite: string, request: ModelRequest, mayRetryInvalid: boolean): Promise<{ res: ModelResponse | null; error: unknown; call: ModelAttempt; value?: T; invalid?: string }> {
+  async function attempt(
+    t: CallTarget,
+    callSite: string,
+    request: ModelRequest,
+    mayRetryInvalid: boolean,
+  ): Promise<{ res: ModelResponse | null; error: unknown; call: ModelAttempt; value?: T; invalid?: string }> {
     const estimate = { provider: t.provider.provider, model: t.provider.model, inputTokens: estimateInputTokens(request), outputTokens: request.maxOutputTokens, callSite };
     const reservation = await o.hooks?.reserve?.(estimate);
     const generation = o.span?.child(o.task, {
       type: 'generation',
       model: t.provider.model,
-      modelParameters: { maxOutputTokens: request.maxOutputTokens, temperature: request.temperature ?? 0, effort: request.effort ?? 'none', structuredOutput: request.structuredOutput ?? 'none', callSite },
+      modelParameters: {
+        maxOutputTokens: request.maxOutputTokens,
+        temperature: request.temperature ?? 0,
+        effort: request.effort ?? 'none',
+        structuredOutput: request.structuredOutput ?? 'none',
+        callSite,
+      },
       metadata: { promptVersion: o.promptVersion, attempt: calls.length + 1, provider: t.provider.provider },
       input: o.retention === 'full' ? request.messages.map((m) => ({ role: m.role, content: m.content.map((c) => (c.type === 'text' ? c.text : '[image]')) })) : undefined,
     });
@@ -244,21 +258,50 @@ export async function completeJson<T>(o: CompleteJsonOptions<T>): Promise<Comple
         const raw = extractJson(res.text);
         const parsed = o.schema.safeParse(o.sanitize ? o.sanitize(raw) : raw);
         if (parsed.success) value = parsed.data;
-        else invalid = parsed.error.issues.slice(0, 5).map((i) => i.path.join('.') + ': ' + i.message).join('; ');
+        else
+          invalid = parsed.error.issues
+            .slice(0, 5)
+            .map((i) => i.path.join('.') + ': ' + i.message)
+            .join('; ');
       } catch (e) {
         invalid = e instanceof Error ? e.message : String(e);
       }
       if (invalid !== undefined) status = mayRetryInvalid ? 'retried' : 'error';
     }
-    const call: ModelAttempt = { provider: t.provider.provider, model: res?.model ?? t.provider.model, callSite, status, finishReason, usage, latencyMs: Date.now() - t0, cached: res?.cached === true, maxOutputTokens: request.maxOutputTokens };
+    const call: ModelAttempt = {
+      provider: t.provider.provider,
+      model: res?.model ?? t.provider.model,
+      callSite,
+      status,
+      finishReason,
+      usage,
+      latencyMs: Date.now() - t0,
+      cached: res?.cached === true,
+      maxOutputTokens: request.maxOutputTokens,
+    };
     calls.push(call);
-    const costMicros = await o.hooks?.settle?.(reservation, { provider: call.provider, model: call.model, callSite, usage, status, latencyMs: call.latencyMs, cached: call.cached, profile: t.profile });
+    const costMicros = await o.hooks?.settle?.(reservation, {
+      provider: call.provider,
+      model: call.model,
+      callSite,
+      usage,
+      status,
+      latencyMs: call.latencyMs,
+      cached: call.cached,
+      profile: t.profile,
+    });
     // BUDGET-009: each generation carries its tokens and its priced cost.
     const tokens = { input: usage.inputTokens, output: usage.outputTokens, total: usage.inputTokens + usage.outputTokens, reasoning: usage.reasoningTokens, cached_input: usage.cachedInputTokens };
     const meta = { status, cached: call.cached, finishReason, ...(typeof costMicros === 'number' ? { costMicros } : {}) };
     const cost = typeof costMicros === 'number' ? { costUsd: costMicros / 1_000_000 } : {};
     if (!res) generation?.end({ level: 'ERROR', statusMessage: error instanceof Error ? error.message : String(error), usage: tokens, metadata: meta, ...cost });
-    else generation?.end({ ...(status === 'ok' ? { output: o.retention === 'full' ? value : { valid: true } } : { level: 'WARNING', statusMessage: status + (invalid ? ': ' + invalid : '') }), usage: tokens, metadata: meta, ...cost });
+    else
+      generation?.end({
+        ...(status === 'ok' ? { output: o.retention === 'full' ? value : { valid: true } } : { level: 'WARNING', statusMessage: status + (invalid ? ': ' + invalid : '') }),
+        usage: tokens,
+        metadata: meta,
+        ...cost,
+      });
     return { res, error, call, ...(value !== undefined ? { value } : {}), ...(invalid !== undefined ? { invalid } : {}) };
   }
 
@@ -306,7 +349,9 @@ export async function completeJson<T>(o: CompleteJsonOptions<T>): Promise<Comple
       if (call.status === 'truncated') {
         // MODEL-009: a reply cut off by the output limit is never parsed. One repair with double the limit.
         if (truncationRepaired) {
-          throw new YomoraiError('model_output_truncated', 'The ' + o.task + ' reply was cut off by the output limit again after a repair with ' + request.maxOutputTokens + ' tokens.', { details: { io: record('model_output_truncated') } });
+          throw new YomoraiError('model_output_truncated', 'The ' + o.task + ' reply was cut off by the output limit again after a repair with ' + request.maxOutputTokens + ' tokens.', {
+            details: { io: record('model_output_truncated') },
+          });
         }
         truncationRepaired = true;
         request = { ...request, maxOutputTokens: Math.min(64_000, request.maxOutputTokens * 2) };
@@ -317,7 +362,13 @@ export async function completeJson<T>(o: CompleteJsonOptions<T>): Promise<Comple
         if (problem && !checked) {
           checked = { value, count: problem.count };
           const repair = callSite === 'fallback' ? target.profile : (o.repair ?? target.profile);
-          request = { ...shaped(guarded.request, repair, repair.maxOutputTokens, jsonSchema, cache), messages: repairMessages(res.text, 'Your previous reply was valid JSON but not accepted: ' + o.redactor.redact(problem.message).slice(0, 1_500) + ' Reply again with only the complete JSON object in the requested format.') };
+          request = {
+            ...shaped(guarded.request, repair, repair.maxOutputTokens, jsonSchema, cache),
+            messages: repairMessages(
+              res.text,
+              'Your previous reply was valid JSON but not accepted: ' + o.redactor.redact(problem.message).slice(0, 1_500) + ' Reply again with only the complete JSON object in the requested format.',
+            ),
+          };
           if (callSite !== 'fallback') callSite = 'repair';
           continue;
         }

@@ -2,10 +2,7 @@
 import type { Browser, BrowserContext, Locator, Page, Request, Route } from 'playwright';
 import type { BrowserProvider, CapturedCheckpoint, ExecutionRequest, ExecutionResult, ImageDiffRequest, ImageDiffResult, Readiness } from '@yomorai/core';
 import { diffCore, rasteriseMask } from '@yomorai/analysis-visual';
-import {
-  AxTree, DomSnapshot, YomoraiError, type AxeResult, type AxNode, type FocusOrder, type RuntimeEvent, type ScenarioStep, type StepOutcome,
-  type Target,
-} from '@yomorai/schemas';
+import { AxTree, DomSnapshot, YomoraiError, type AxeResult, type AxNode, type FocusOrder, type RuntimeEvent, type ScenarioStep, type StepOutcome, type Target } from '@yomorai/schemas';
 import { decideRequest, isMutating, originOf, restrictStorageState, wouldBeGuardedInProduction } from './guard.ts';
 import { collectDom, collectResources, describeFocus, detectChallenge, dialogOpen, NO_MOTION_CSS } from './page-scripts.ts';
 
@@ -120,8 +117,7 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
     let context: BrowserContext | null = null;
     const production = req.environment === 'production';
     const policy = { environment: req.environment, allowedOrigins: req.allowedOrigins, safeRequests: req.safeRequests };
-    const event = (e: Omit<RuntimeEvent, 'timestamp' | 'stepIndex'>, list = runtime) =>
-      void list.push({ ...e, message: e.message.slice(0, 1000), stepIndex: currentStep, timestamp: iso(now()) });
+    const event = (e: Omit<RuntimeEvent, 'timestamp' | 'stepIndex'>, list = runtime) => void list.push({ ...e, message: e.message.slice(0, 1000), stepIndex: currentStep, timestamp: iso(now()) });
     const noteGuarded = () => {
       if (firstGuardedStep === null && currentStep !== null) firstGuardedStep = currentStep;
     };
@@ -254,7 +250,9 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
         else if (/ERR_BLOCKED_BY_CLIENT/.test(text)) return;
         else event({ type: type === 'error' ? 'console_error' : 'console_warning', message: text, url: m.location().url });
       });
-      page.on('pageerror', (e) => event({ type: /unhandled.*rejection/i.test(e.message) ? 'unhandled_rejection' : 'page_error', message: e.message, stack: (e.stack ?? '').slice(0, 2000), url: page.url() }));
+      page.on('pageerror', (e) =>
+        event({ type: /unhandled.*rejection/i.test(e.message) ? 'unhandled_rejection' : 'page_error', message: e.message, stack: (e.stack ?? '').slice(0, 2000), url: page.url() }),
+      );
       page.on('requestfailed', (r) => {
         const failure = r.failure()?.errorText ?? 'failed';
         if (/ERR_BLOCKED_BY_CLIENT|ERR_ABORTED/.test(failure)) return;
@@ -267,8 +265,18 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
       // Fail closed: prove the guard is intercepting before production is touched.
       if (production) {
         await page.goto('about:blank');
-        await page.evaluate((u) => fetch(u, { method: 'POST', mode: 'no-cors' }).then(() => true, () => false), req.baseUrl.replace(/\/+$/, '') + GUARD_PROBE_PATH).catch(() => false);
-        if (!probeBlocked) throw new YomoraiError('production_guard_failed', 'The production request guard did not intercept a test request; the execution was aborted before production was contacted.');
+        await page
+          .evaluate(
+            (u) =>
+              fetch(u, { method: 'POST', mode: 'no-cors' }).then(
+                () => true,
+                () => false,
+              ),
+            req.baseUrl.replace(/\/+$/, '') + GUARD_PROBE_PATH,
+          )
+          .catch(() => false);
+        if (!probeBlocked)
+          throw new YomoraiError('production_guard_failed', 'The production request guard did not intercept a test request; the execution was aborted before production was contacted.');
       }
 
       const ready = async (): Promise<void> => {
@@ -280,7 +288,10 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
           const signalled = readiness.selector
             ? page.locator(readiness.selector).first().waitFor({ state: 'visible', timeout: readiness.maxWaitMs })
             : page.waitForFunction(() => (window as unknown as { __APP_READY__?: boolean }).__APP_READY__ === true, undefined, { timeout: readiness.maxWaitMs });
-          lastReadiness = await signalled.then(() => 'app_signal' as const, () => 'timeout' as const);
+          lastReadiness = await signalled.then(
+            () => 'app_signal' as const,
+            () => 'timeout' as const,
+          );
           return;
         } else {
           lastReadiness = await networkIdle(readiness.quietMs, readiness.maxWaitMs);
@@ -341,10 +352,20 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
             if (!(await page.evaluate('typeof window.axe === "object" && typeof window.axe.run === "function"'))) await page.evaluate(o.axeSource);
             cp.axe = (await page.evaluate(async () => {
               const axe = (window as unknown as { axe: { run: (c: unknown, o: unknown) => Promise<Record<string, unknown>>; version: string } }).axe;
-              const r = (await axe.run(document, { resultTypes: ['violations'] })) as { violations: { id: string; impact: string | null; help: string; helpUrl: string; nodes: { target: unknown[]; html: string; failureSummary?: string }[] }[]; incomplete: unknown[]; passes: unknown[] };
+              const r = (await axe.run(document, { resultTypes: ['violations'] })) as {
+                violations: { id: string; impact: string | null; help: string; helpUrl: string; nodes: { target: unknown[]; html: string; failureSummary?: string }[] }[];
+                incomplete: unknown[];
+                passes: unknown[];
+              };
               return {
                 engine: 'axe-core ' + axe.version,
-                violations: r.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, helpUrl: v.helpUrl, nodes: v.nodes.map((n) => ({ target: n.target.map(String).join(' '), html: n.html.slice(0, 300), failureSummary: (n.failureSummary ?? '').slice(0, 500) })) })),
+                violations: r.violations.map((v) => ({
+                  id: v.id,
+                  impact: v.impact,
+                  help: v.help,
+                  helpUrl: v.helpUrl,
+                  nodes: v.nodes.map((n) => ({ target: n.target.map(String).join(' '), html: n.html.slice(0, 300), failureSummary: (n.failureSummary ?? '').slice(0, 500) })),
+                })),
                 incomplete: r.incomplete.length,
                 passes: r.passes.length,
               };
@@ -378,7 +399,16 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
           stoppedBefore = i;
           completed = false;
           await capture('pre-step-' + i, i - 1, false);
-          for (let j = i; j < steps.length; j++) outcomes.push({ index: j, action: steps[j]!.action, outcome: 'not_run', url: page.url(), dialogOpen: false, durationMs: 0, message: 'not executed in production: follows a state-changing step' });
+          for (let j = i; j < steps.length; j++)
+            outcomes.push({
+              index: j,
+              action: steps[j]!.action,
+              outcome: 'not_run',
+              url: page.url(),
+              dialogOpen: false,
+              durationMs: 0,
+              message: 'not executed in production: follows a state-changing step',
+            });
           break;
         }
         if (before.has(i)) await capture('pre-step-' + i, i - 1, false);
@@ -409,17 +439,36 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
           outcome = 'blocked';
           message = 'blocked_by_production_guard';
         }
-        outcomes.push({ index: i, action: step.action, outcome, url: page.url(), dialogOpen: await inPage(page, dialogOpen).catch(() => false), durationMs: now() - t0, ...(message ? { message } : {}), ...(stepReadiness ? { readiness: stepReadiness } : {}) });
+        outcomes.push({
+          index: i,
+          action: step.action,
+          outcome,
+          url: page.url(),
+          dialogOpen: await inPage(page, dialogOpen).catch(() => false),
+          durationMs: now() - t0,
+          ...(message ? { message } : {}),
+          ...(stepReadiness ? { readiness: stepReadiness } : {}),
+        });
         authChallenge ??= await inPage(page, detectChallenge).catch(() => null);
         if (guardHit) {
           // The page is now in a state production data could not have produced; stop here.
           completed = false;
-          for (let j = i + 1; j < steps.length; j++) outcomes.push({ index: j, action: steps[j]!.action, outcome: 'not_run', url: page.url(), dialogOpen: false, durationMs: 0, message: 'not executed: an earlier step was blocked by the production guard' });
+          for (let j = i + 1; j < steps.length; j++)
+            outcomes.push({
+              index: j,
+              action: steps[j]!.action,
+              outcome: 'not_run',
+              url: page.url(),
+              dialogOpen: false,
+              durationMs: 0,
+              message: 'not executed: an earlier step was blocked by the production guard',
+            });
           break;
         }
         if (outcome !== 'succeeded' && (step.action === 'navigate' || outcome === 'error')) {
           completed = false;
-          for (let j = i + 1; j < steps.length; j++) outcomes.push({ index: j, action: steps[j]!.action, outcome: 'not_run', url: page.url(), dialogOpen: false, durationMs: 0, message: 'not executed: an earlier step failed' });
+          for (let j = i + 1; j < steps.length; j++)
+            outcomes.push({ index: j, action: steps[j]!.action, outcome: 'not_run', url: page.url(), dialogOpen: false, durationMs: 0, message: 'not executed: an earlier step failed' });
           break;
         }
       }
@@ -477,13 +526,26 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
           return route.fulfill({ status: 200, headers: { 'content-type': 'image/png', 'access-control-allow-origin': '*' }, body: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) });
         });
         const page = await scratch.newPage();
-        const script = '(async (input) => {' +
-          'const pixelmatch = (() => {' + o.pixelmatchSource!.replace(/export\s+default\s+function\s+pixelmatch/, 'function pixelmatch') + '\n;return pixelmatch; })();' +
+        const script =
+          '(async (input) => {' +
+          'const pixelmatch = (() => {' +
+          o.pixelmatchSource!.replace(/export\s+default\s+function\s+pixelmatch/, 'function pixelmatch') +
+          '\n;return pixelmatch; })();' +
           'const __name = (f) => f;' +
-          'const diffCore = ' + diffCore.toString() + ';' +
-          'const rasteriseMask = ' + rasteriseMask.toString() + ';' +
-          IN_PAGE_DIFF + '})';
-        const out = (await page.evaluate(script + '(' + JSON.stringify({ a: 'https://yomorai-diff.invalid/a', b: 'https://yomorai-diff.invalid/b', maskBoxes: req.maskBoxes, threshold: req.threshold, scale: req.scale, mask: req.mask }) + ')')) as Omit<ImageDiffResult, 'maskPng'> & { maskPng: string | null };
+          'const diffCore = ' +
+          diffCore.toString() +
+          ';' +
+          'const rasteriseMask = ' +
+          rasteriseMask.toString() +
+          ';' +
+          IN_PAGE_DIFF +
+          '})';
+        const out = (await page.evaluate(
+          script +
+            '(' +
+            JSON.stringify({ a: 'https://yomorai-diff.invalid/a', b: 'https://yomorai-diff.invalid/b', maskBoxes: req.maskBoxes, threshold: req.threshold, scale: req.scale, mask: req.mask }) +
+            ')',
+        )) as Omit<ImageDiffResult, 'maskPng'> & { maskPng: string | null };
         return { ...out, maskPng: out.maskPng === null ? null : new Uint8Array(Buffer.from(out.maskPng, 'base64')) };
       } finally {
         await scratch.close().catch(() => {});
@@ -576,10 +638,18 @@ async function runStep(page: Page, step: ScenarioStep, base: string, ready: () =
       const fail = (m: string) => {
         throw new StepAssertionError(m);
       };
-      if (e.kind === 'visible') await locate(page, e.target).waitFor({ state: 'visible', timeout }).catch(() => fail('expected element to be visible'));
-      else if (e.kind === 'hidden') await locate(page, e.target).waitFor({ state: 'hidden', timeout }).catch(() => fail('expected element to be hidden'));
+      if (e.kind === 'visible')
+        await locate(page, e.target)
+          .waitFor({ state: 'visible', timeout })
+          .catch(() => fail('expected element to be visible'));
+      else if (e.kind === 'hidden')
+        await locate(page, e.target)
+          .waitFor({ state: 'hidden', timeout })
+          .catch(() => fail('expected element to be hidden'));
       else if (e.kind === 'text') {
-        const text = await locate(page, e.target).innerText({ timeout }).catch(() => null);
+        const text = await locate(page, e.target)
+          .innerText({ timeout })
+          .catch(() => null);
         if (text === null) fail('expected element with text was not found');
         else if (!text.includes(e.contains)) fail('expected text to contain "' + e.contains.slice(0, 80) + '"');
       } else if (e.kind === 'url') {
@@ -619,7 +689,16 @@ async function walkFocus(page: Page): Promise<FocusOrder> {
 
 /** Map Chrome's accessibility tree to the stored form, dropping ignored nodes. */
 export function mapAxNodes(nodes: Record<string, unknown>[]): AxNode[] {
-  type Raw = { nodeId: string; ignored?: boolean; parentId?: string; role?: { value?: unknown }; name?: { value?: unknown }; description?: { value?: unknown }; value?: { value?: unknown }; properties?: { name: string; value?: { value?: unknown } }[] };
+  type Raw = {
+    nodeId: string;
+    ignored?: boolean;
+    parentId?: string;
+    role?: { value?: unknown };
+    name?: { value?: unknown };
+    description?: { value?: unknown };
+    value?: { value?: unknown };
+    properties?: { name: string; value?: { value?: unknown } }[];
+  };
   const raw = nodes as unknown as Raw[];
   const byId = new Map(raw.map((n) => [n.nodeId, n]));
   const SKIP_ROLES = new Set(['none', 'generic', 'InlineTextBox', 'StaticText', 'LineBreak', 'presentation']);

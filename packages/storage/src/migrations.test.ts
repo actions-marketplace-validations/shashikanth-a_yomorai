@@ -17,9 +17,30 @@ describe('migrations', () => {
     expect(await applyMigrations(driver, { now })).toBe(EXPECTED_SCHEMA_VERSION);
     const tables = (await driver.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")).map((r) => r.name);
     expect(tables).toEqual([
-      'api_tokens', 'audit_head', 'audit_log', 'auth_profiles', 'baseline_cache', 'deployments', 'evidence', 'evidence_gaps', 'findings', 'host_state',
-      'intent_records', 'memory_entries', 'noise_candidates', 'repo_config_versions', 'repo_settings', 'reports', 'reviews', 'scenarios', 'schema_version',
-      'spend_entries', 'spend_head', 'stage_results', 'test_candidates', 'usage_events',
+      'api_tokens',
+      'audit_head',
+      'audit_log',
+      'auth_profiles',
+      'baseline_cache',
+      'deployments',
+      'evidence',
+      'evidence_gaps',
+      'findings',
+      'host_state',
+      'intent_records',
+      'memory_entries',
+      'noise_candidates',
+      'repo_config_versions',
+      'repo_settings',
+      'reports',
+      'reviews',
+      'scenarios',
+      'schema_version',
+      'spend_entries',
+      'spend_head',
+      'stage_results',
+      'test_candidates',
+      'usage_events',
     ]);
     driver.close();
   });

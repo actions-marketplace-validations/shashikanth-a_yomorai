@@ -6,12 +6,28 @@ export const CONTEXT: AnalysisContext = { route: '/products', viewport: 'desktop
 export const EVIDENCE: EvidenceRefs = { productionEvidence: ['rt-prod-1'], previewEvidence: ['rt-prev-1'] };
 
 export const event = (over: Partial<RuntimeEvent> & { type: RuntimeEvent['type']; message: string }): RuntimeEvent => ({
-  url: '', stepIndex: null, timestamp: '2026-11-30T10:00:00.000Z', ...over,
+  url: '',
+  stepIndex: null,
+  timestamp: '2026-11-30T10:00:00.000Z',
+  ...over,
 });
 
 export const scenario = (steps: ScenarioStep[], over: Partial<Scenario> = {}): Scenario => ({
-  id: 'sc-1', name: 'Scenario', route: '/products', viewport: 'desktop-1440', authProfile: null, sources: ['configured'], impact: 'configured',
-  priority: 100, requires: [], steps, removedInProduction: [], productionStopBefore: null, status: 'planned', notes: [], ...over,
+  id: 'sc-1',
+  name: 'Scenario',
+  route: '/products',
+  viewport: 'desktop-1440',
+  authProfile: null,
+  sources: ['configured'],
+  impact: 'configured',
+  priority: 100,
+  requires: [],
+  steps,
+  removedInProduction: [],
+  productionStopBefore: null,
+  status: 'planned',
+  notes: [],
+  ...over,
 });
 
 /** Outcomes for consecutive steps; each entry overrides the defaults of a succeeded step. */

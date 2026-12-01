@@ -14,7 +14,12 @@ export type Target = z.infer<typeof Target>;
 
 export const ScenarioStep = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('navigate'), path: z.string().startsWith('/') }),
-  z.strictObject({ action: z.literal('waitFor'), target: Target.optional(), state: z.enum(['visible', 'hidden', 'ready']).default('visible'), timeoutMs: z.number().int().min(100).max(60000).optional() }),
+  z.strictObject({
+    action: z.literal('waitFor'),
+    target: Target.optional(),
+    state: z.enum(['visible', 'hidden', 'ready']).default('visible'),
+    timeoutMs: z.number().int().min(100).max(60000).optional(),
+  }),
   z.strictObject({ action: z.literal('scroll'), to: z.enum(['top', 'bottom']).optional(), target: Target.optional() }),
   z.strictObject({ action: z.literal('click'), target: Target }),
   z.strictObject({ action: z.literal('hover'), target: Target }),
@@ -58,21 +63,11 @@ export const BUILTIN_VIEWPORTS: Record<string, ViewportProfile> = {
     deviceScaleFactor: 2,
     isMobile: true,
     hasTouch: true,
-    userAgent:
-      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
   },
 };
 
-export const ScenarioSource = z.enum([
-  'configured',
-  'changed_route',
-  'changed_component',
-  'pr_description',
-  'discovered_navigation',
-  'discovered_form',
-  'discovered_control',
-  'model_proposed',
-]);
+export const ScenarioSource = z.enum(['configured', 'changed_route', 'changed_component', 'pr_description', 'discovered_navigation', 'discovered_form', 'discovered_control', 'model_proposed']);
 export type ScenarioSource = z.infer<typeof ScenarioSource>;
 
 export const ScenarioStatus = z.enum([

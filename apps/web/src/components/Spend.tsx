@@ -26,7 +26,11 @@ export function SpendNotice({ view }: { view: SpendView }) {
       )}
       <div data-testid="spend-notice">
         <Notice title="Estimated cost">
-          {view.notice} Price table <span className="mono">{view.priceTable.version}</span> dated <span className="mono" data-testid="price-table-date">{view.priceTable.date}</span>.
+          {view.notice} Price table <span className="mono">{view.priceTable.version}</span> dated{' '}
+          <span className="mono" data-testid="price-table-date">
+            {view.priceTable.date}
+          </span>
+          .
         </Notice>
       </div>
     </div>
@@ -52,7 +56,23 @@ const rowLabel = (kind: 'category' | 'model' | 'stage' | 'day' | 'month', key: s
 };
 
 /** Amounts by one key, largest first (dates in order), each with its share of the total as a thin bar. */
-export function Breakdown({ title, kind, values, total, testId, empty, keepOrder }: { title: string; kind: 'category' | 'model' | 'stage' | 'day' | 'month'; values: Record<string, number>; total: number; testId: string; empty: string; keepOrder?: string[] }) {
+export function Breakdown({
+  title,
+  kind,
+  values,
+  total,
+  testId,
+  empty,
+  keepOrder,
+}: {
+  title: string;
+  kind: 'category' | 'model' | 'stage' | 'day' | 'month';
+  values: Record<string, number>;
+  total: number;
+  testId: string;
+  empty: string;
+  keepOrder?: string[];
+}) {
   const keys = keepOrder ?? (kind === 'day' || kind === 'month' ? Object.keys(values).sort() : Object.keys(values).sort((a, b) => (values[b] ?? 0) - (values[a] ?? 0)));
   const headId = testId + '-h';
   return (

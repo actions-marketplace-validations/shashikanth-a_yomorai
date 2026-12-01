@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { RepoConfig, Scenario, type DomNode, type DomSnapshot, type IntentRecord, type RepoConfigInput } from '@yomorai/schemas';
 import { sampleConfig } from '../../schemas/src/testing.ts';
-import { applyDenylist, applyGuardedStep, countsAsPartial, deriveFromPage, equivalence, isDestructive, limitDerived, planScenarios, prioritise, profileFor, runnableIn, validateProposed, type KnownRoute } from './index.ts';
+import {
+  applyDenylist,
+  applyGuardedStep,
+  countsAsPartial,
+  deriveFromPage,
+  equivalence,
+  isDestructive,
+  limitDerived,
+  planScenarios,
+  prioritise,
+  profileFor,
+  runnableIn,
+  validateProposed,
+  type KnownRoute,
+} from './index.ts';
 
 const cfg = (over: Partial<RepoConfigInput> = {}) => RepoConfig.parse(sampleConfig(over));
 
@@ -21,9 +35,28 @@ const routes: KnownRoute[] = [{ path: '/' }, { path: '/products' }, { path: '/ch
 
 let id = 0;
 const node = (over: Partial<DomNode> & { tag: string }): DomNode => ({
-  id: id++, parent: null, depth: 1, attrs: {}, text: '', box: { x: 0, y: 0, width: 100, height: 30 }, visible: true, interactive: false, role: null, name: null, styles: {}, path: 'body/' + over.tag + '[' + id + ']', ...over,
+  id: id++,
+  parent: null,
+  depth: 1,
+  attrs: {},
+  text: '',
+  box: { x: 0, y: 0, width: 100, height: 30 },
+  visible: true,
+  interactive: false,
+  role: null,
+  name: null,
+  styles: {},
+  path: 'body/' + over.tag + '[' + id + ']',
+  ...over,
 });
-const snapshot = (nodes: DomNode[]): DomSnapshot => ({ url: 'https://preview.example.com/', title: 't', viewport: { width: 1440, height: 900 }, document: { width: 1440, height: 2000 }, nodes, truncated: false });
+const snapshot = (nodes: DomNode[]): DomSnapshot => ({
+  url: 'https://preview.example.com/',
+  title: 't',
+  viewport: { width: 1440, height: 900 },
+  document: { width: 1440, height: 2000 },
+  nodes,
+  truncated: false,
+});
 
 describe('scenario definition', () => {
   it('[SCEN-001] every planned scenario validates against the schema and records its sources', () => {
@@ -106,9 +139,18 @@ describe('signed-in comparison', () => {
 
   it('[DASH-002] a counterpart must exist and belong to the other environment', () => {
     const login = { path: '/login', steps: [{ action: 'click' as const, target: { text: 'x' } }], success: '#a' };
-    const bad = RepoConfig.safeParse(sampleConfig({ authProfiles: { a: { mode: 'authenticated', environment: 'preview', origins: ['https://preview.example.com'], login, counterpart: 'b' }, b: { mode: 'authenticated', environment: 'preview', origins: ['https://preview.example.com'], login } } }));
+    const bad = RepoConfig.safeParse(
+      sampleConfig({
+        authProfiles: {
+          a: { mode: 'authenticated', environment: 'preview', origins: ['https://preview.example.com'], login, counterpart: 'b' },
+          b: { mode: 'authenticated', environment: 'preview', origins: ['https://preview.example.com'], login },
+        },
+      }),
+    );
     expect(bad.success).toBe(false);
-    const missing = RepoConfig.safeParse(sampleConfig({ authProfiles: { a: { mode: 'authenticated', environment: 'preview', origins: ['https://preview.example.com'], login, counterpart: 'ghost' } } }));
+    const missing = RepoConfig.safeParse(
+      sampleConfig({ authProfiles: { a: { mode: 'authenticated', environment: 'preview', origins: ['https://preview.example.com'], login, counterpart: 'ghost' } } }),
+    );
     expect(missing.success).toBe(false);
   });
 });
@@ -116,7 +158,7 @@ describe('signed-in comparison', () => {
 describe('production safety', () => {
   const denylist = cfg().analysis.destructiveDenylist;
 
-  it('[SCEN-004] removes a step that activates a destructive control, whatever the scenario\'s origin', () => {
+  it("[SCEN-004] removes a step that activates a destructive control, whatever the scenario's origin", () => {
     expect(isDestructive('Delete account', denylist)).toBe(true);
     expect(isDestructive('Place order', denylist)).toBe(true);
     expect(isDestructive('Send message', denylist)).toBe(true);
@@ -125,13 +167,25 @@ describe('production safety', () => {
     expect(isDestructive('Payment details', denylist)).toBe(false);
     expect(isDestructive('Resend-free newsletter', denylist)).toBe(false);
 
-    const config = cfg({ scenarios: [{ id: 'account', route: '/account', steps: [{ action: 'click', target: { role: 'button', name: 'Order history' } }, { action: 'click', target: { role: 'button', name: 'Delete account' } }, { action: 'assert', expect: { kind: 'url', matches: '^/login' } }] }] });
+    const config = cfg({
+      scenarios: [
+        {
+          id: 'account',
+          route: '/account',
+          steps: [
+            { action: 'click', target: { role: 'button', name: 'Order history' } },
+            { action: 'click', target: { role: 'button', name: 'Delete account' } },
+            { action: 'assert', expect: { kind: 'url', matches: '^/login' } },
+          ],
+        },
+      ],
+    });
     const s = planScenarios({ config, intent: null, routes: [] }).scenarios[0]!;
     expect(s).toMatchObject({ status: 'reduced_for_safety', removedInProduction: [2], productionStopBefore: 2 });
     expect(s.notes.join(' ')).toContain('destructive');
   });
 
-  it('[SCEN-004] resolves a control\'s name from the page when the step uses a test id', () => {
+  it("[SCEN-004] resolves a control's name from the page when the step uses a test id", () => {
     const base = planScenarios({ config: cfg(), intent: intent([{ path: '/account', impact: 'direct' }]), routes: [{ path: '/account' }] }).scenarios[0]!;
     const withStep = { ...base, steps: [...base.steps, { action: 'click' as const, target: { testId: 'btn-7' } }] };
     expect(applyDenylist(withStep, denylist).removedInProduction).toEqual([]);
@@ -168,7 +222,12 @@ describe('selection', () => {
 
   it('[SCEN-005, BUDGET-004] runs each scenario in the configured viewports, up to the viewport limit', () => {
     const plan = planScenarios({ config: cfg({ budgets: { limits: { maxViewports: 2 } } }), intent: intent([{ path: '/checkout', impact: 'direct' }]), routes });
-    expect(plan.scenarios.filter((s) => s.route === '/checkout').map((s) => s.viewport).sort()).toEqual(['desktop-1440', 'mobile-390']);
+    expect(
+      plan.scenarios
+        .filter((s) => s.route === '/checkout')
+        .map((s) => s.viewport)
+        .sort(),
+    ).toEqual(['desktop-1440', 'mobile-390']);
     const one = planScenarios({ config: cfg({ budgets: { limits: { maxViewports: 1 } } }), intent: intent([{ path: '/checkout', impact: 'direct' }]), routes });
     expect(one.scenarios.filter((s) => s.route === '/checkout')).toHaveLength(1);
   });
@@ -179,7 +238,14 @@ describe('selection', () => {
   });
 
   it('visits a parameterised route through its concrete path, and skips one that has none', () => {
-    const plan = planScenarios({ config: cfg(), intent: intent([{ path: '/products/:id', impact: 'direct' }, { path: '/orders/:id', impact: 'direct' }]), routes });
+    const plan = planScenarios({
+      config: cfg(),
+      intent: intent([
+        { path: '/products/:id', impact: 'direct' },
+        { path: '/orders/:id', impact: 'direct' },
+      ]),
+      routes,
+    });
     expect(plan.scenarios.some((s) => s.route === '/products/stoneware-mug')).toBe(true);
     expect(plan.scenarios.some((s) => s.route.includes(':'))).toBe(false);
   });
@@ -225,7 +291,15 @@ describe('scenario sources', () => {
 describe('diff-scoped planning', () => {
   it('[SCEN-010] a footer change rendered on 3 of 11 routes plans those 3 and the critical route; the others are listed as not affected, never as passed', () => {
     const all: KnownRoute[] = [...['/', '/a', '/b', '/c', '/d', '/e', '/f', '/g', '/h', '/i'].map((path): KnownRoute => ({ path })), { path: '/pricing', critical: true }];
-    const plan = planScenarios({ config: cfg({ defaultViewports: ['desktop-1440'] }), intent: intent([{ path: '/a', impact: 'direct' }, { path: '/b', impact: 'direct' }, { path: '/c', impact: 'direct' }]), routes: all });
+    const plan = planScenarios({
+      config: cfg({ defaultViewports: ['desktop-1440'] }),
+      intent: intent([
+        { path: '/a', impact: 'direct' },
+        { path: '/b', impact: 'direct' },
+        { path: '/c', impact: 'direct' },
+      ]),
+      routes: all,
+    });
     expect(new Set(plan.scenarios.map((s) => s.route))).toEqual(new Set(['/a', '/b', '/c', '/pricing']));
     const notAffected = plan.omitted.filter((s) => s.status === 'not_affected');
     expect(notAffected.map((s) => s.route).sort()).toEqual(['/', '/d', '/e', '/f', '/g', '/h', '/i']);

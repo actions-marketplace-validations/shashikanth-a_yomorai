@@ -92,10 +92,7 @@ export interface StageContext {
   span?: Span;
 }
 
-export type StageResult<T> =
-  | { status: 'succeeded'; value: T; cached: boolean }
-  | { status: 'stopped'; reason: string }
-  | { status: 'failed'; code: ErrorCode; message: string };
+export type StageResult<T> = { status: 'succeeded'; value: T; cached: boolean } | { status: 'stopped'; reason: string } | { status: 'failed'; code: ErrorCode; message: string };
 
 export function isRetryable(error: unknown): boolean {
   return error instanceof YomoraiError && error.retryable;
@@ -107,9 +104,7 @@ export function backoffDelay(policy: RetryPolicy, attempt: number, random: () =>
 }
 
 const toError = (error: unknown): { code: ErrorCode; message: string } =>
-  error instanceof YomoraiError
-    ? { code: error.code, message: error.message }
-    : { code: 'internal', message: error instanceof Error ? error.message : String(error) };
+  error instanceof YomoraiError ? { code: error.code, message: error.message } : { code: 'internal', message: error instanceof Error ? error.message : String(error) };
 
 export async function runStage<T>(host: StageHost, reviewId: string, stage: StageName, fn: (ctx: StageContext) => Promise<T>): Promise<StageResult<T>> {
   const log = host.logger.child({ reviewId, stage });
@@ -200,11 +195,7 @@ export function localCoordinatorPort(c: {
 }
 
 interface CoordinatorPortSync {
-  stageFinished(
-    reviewId: string,
-    stage: StageName,
-    outcome: { status: 'succeeded' } | { status: 'skipped'; message: string } | { status: 'failed'; errorCode: ErrorCode; message: string },
-  ): OpResult;
+  stageFinished(reviewId: string, stage: StageName, outcome: { status: 'succeeded' } | { status: 'skipped'; message: string } | { status: 'failed'; errorCode: ErrorCode; message: string }): OpResult;
   fail(reviewId: string, failure: { code: ErrorCode; message: string; stage: StageName | null }): OpResult;
   cancel(input: { reviewId: string; reason: string; actor: { type: 'user' | 'system' | 'github_app'; id: string } }): OpResult;
 }

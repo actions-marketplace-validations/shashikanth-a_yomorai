@@ -2,8 +2,16 @@ import { providerForRole, withPlanDefaults } from '@yomorai/ai';
 import { createAuthResolver } from '@yomorai/auth-profiles';
 import { workersAiProvider, type WorkersAiBindingLike } from '@yomorai/adapters-cloudflare';
 import {
-  randomIds, type BlobStore, type BrowserProvider, type Clock, type GitHubPort, type IdGenerator, type MetadataStore, type ModelProvider,
-  type PerformanceProvider, type SecretStore,
+  randomIds,
+  type BlobStore,
+  type BrowserProvider,
+  type Clock,
+  type GitHubPort,
+  type IdGenerator,
+  type MetadataStore,
+  type ModelProvider,
+  type PerformanceProvider,
+  type SecretStore,
 } from '@yomorai/core';
 import { runReview, type EngineCoordinator, type EngineDeps, type LedgerPort, type ReviewInput, type ReviewOutcome } from '@yomorai/engine';
 import { publisher } from '@yomorai/reporting';
@@ -102,11 +110,28 @@ export async function prepareReview(ctx: PrepareContext, review: Review): Promis
   const info = await ctx.github.getPullRequest(repository, prNumber);
   const changed = await ctx.github.listChangedFiles(repository, prNumber);
   const pr: PullRequestInfo = {
-    repository, number: info.number, title: info.title, body: info.body, labels: info.labels, author: info.author, baseRef: info.baseRef,
+    repository,
+    number: info.number,
+    title: info.title,
+    body: info.body,
+    labels: info.labels,
+    author: info.author,
+    baseRef: info.baseRef,
     // The review is bound to its target; if the head has moved the coordinator stops the review at the next checkpoint.
-    baseSha: review.target.baseSha, headSha, isFork: info.isFork, isDraft: info.isDraft, files: changed,
+    baseSha: review.target.baseSha,
+    headSha,
+    isFork: info.isFork,
+    isDraft: info.isDraft,
+    files: changed,
   };
-  const source = await collectSourceFiles(ctx.github, repository, headSha, effective.config, changed.map((f) => f.path), ctx.limits);
+  const source = await collectSourceFiles(
+    ctx.github,
+    repository,
+    headSha,
+    effective.config,
+    changed.map((f) => f.path),
+    ctx.limits,
+  );
   if (source.truncated) ctx.logger.warn('source_files_truncated', { reviewId: review.id, files: Object.keys(source.files).length });
   const input: ReviewInput = { reviewId: review.id, traceId: review.traceId, target: review.target, pr, config: effective.config, isFork: review.isFork, files: source.files };
   const stored = await putVerified(ctx.inputs, new TextEncoder().encode(JSON.stringify(input)), 'application/json');
@@ -122,8 +147,18 @@ export async function loadPrepared(inputs: BlobStore, inputKey: string): Promise
 
 /** Names of the secrets whose values are removed from logs, traces, evidence and model input. */
 export const SECRET_NAMES = [
-  'GITHUB_APP_PRIVATE_KEY', 'GITHUB_WEBHOOK_SECRET', 'GITHUB_CLIENT_SECRET', 'SESSION_SECRET', 'YOMORAI_PROFILE_KEY', 'DEEPSEEK_API_KEY',
-  'MODEL_API_KEY', 'CLOUDFLARE_API_TOKEN', 'LANGFUSE_SECRET_KEY', 'LANGFUSE_PUBLIC_KEY', 'OTEL_EXPORTER_OTLP_HEADERS', 'PERF_RUNNER_TOKEN',
+  'GITHUB_APP_PRIVATE_KEY',
+  'GITHUB_WEBHOOK_SECRET',
+  'GITHUB_CLIENT_SECRET',
+  'SESSION_SECRET',
+  'YOMORAI_PROFILE_KEY',
+  'DEEPSEEK_API_KEY',
+  'MODEL_API_KEY',
+  'CLOUDFLARE_API_TOKEN',
+  'LANGFUSE_SECRET_KEY',
+  'LANGFUSE_PUBLIC_KEY',
+  'OTEL_EXPORTER_OTLP_HEADERS',
+  'PERF_RUNNER_TOKEN',
 ] as const;
 
 export interface EnginePorts {
@@ -164,14 +199,29 @@ export function withPlan<T extends { config: RepoConfig }>(p: Pick<EnginePorts, 
   return { ...input, config: { ...input.config, models: withPlanDefaults(input.config.models, plan) } };
 }
 
-async function modelFor(role: Pick<ModelRole, 'provider' | 'model' | 'endpoint' | 'apiKeySecret'> | undefined, name: string, p: EnginePorts, gateway?: RepoConfig['models']['gateway']): Promise<ModelProvider | null> {
+async function modelFor(
+  role: Pick<ModelRole, 'provider' | 'model' | 'endpoint' | 'apiKeySecret'> | undefined,
+  name: string,
+  p: EnginePorts,
+  gateway?: RepoConfig['models']['gateway'],
+): Promise<ModelProvider | null> {
   if (!role) return null;
   try {
-    return await providerForRole(role, { secrets: p.secrets, fetch: p.fetch, ...(p.settings.CLOUDFLARE_ACCOUNT_ID ? { cloudflareAccountId: p.settings.CLOUDFLARE_ACCOUNT_ID } : {}), ...(gateway ? { gateway } : {}) });
+    return await providerForRole(role, {
+      secrets: p.secrets,
+      fetch: p.fetch,
+      ...(p.settings.CLOUDFLARE_ACCOUNT_ID ? { cloudflareAccountId: p.settings.CLOUDFLARE_ACCOUNT_ID } : {}),
+      ...(gateway ? { gateway } : {}),
+    });
   } catch (error) {
     if (role.provider === 'workers-ai' && !role.endpoint && p.ai) return workersAiProvider(p.ai, role.model, gateway ? { gateway: { id: gateway.id } } : {});
     // The review still runs on deterministic analysis alone; the report says no model took part.
-    p.logger.error('model_not_available', { role: name, model: role.model, errorCode: error instanceof YomoraiError ? error.code : 'internal', error: error instanceof Error ? error.message : String(error) });
+    p.logger.error('model_not_available', {
+      role: name,
+      model: role.model,
+      errorCode: error instanceof YomoraiError ? error.code : 'internal',
+      error: error instanceof Error ? error.message : String(error),
+    });
     return null;
   }
 }
@@ -293,7 +343,13 @@ export async function plannedScenarios(p: EnginePorts, inputs: BlobStore, inputK
 }
 
 /** One batch step: the scenarios' executions and comparisons, recorded; what their visits found. */
-export async function runPreparedBatch(p: EnginePorts, inputs: BlobStore, inputKey: string, scenarios: Scenario[], generation: string): Promise<{ derived: Record<string, Scenario[]>; status: ReviewOutcome['status'] }> {
+export async function runPreparedBatch(
+  p: EnginePorts,
+  inputs: BlobStore,
+  inputKey: string,
+  scenarios: Scenario[],
+  generation: string,
+): Promise<{ derived: Record<string, Scenario[]>; status: ReviewOutcome['status'] }> {
   const input = withPlan(p, await loadPrepared(inputs, inputKey));
   const outcome = await runReview(await engineDeps(p, input.config), input, { batch: { scenarios, generation } });
   return { derived: outcome.derived ?? {}, status: outcome.status };
@@ -303,7 +359,12 @@ export async function runPreparedBatch(p: EnginePorts, inputs: BlobStore, inputK
  * Are both deployments ready? One check, no waiting: discovery is run with a sleep that ends the check,
  * and the Workflow sleeps durably before the next one (LIFE-013).
  */
-export async function probeDeployments(p: Pick<EnginePorts, 'github' | 'secrets' | 'fetch' | 'clock'>, inputs: BlobStore, inputKey: string, startedAtMs: number): Promise<{ ready: true } | { ready: false; retryInMs: number; deadlineMs: number }> {
+export async function probeDeployments(
+  p: Pick<EnginePorts, 'github' | 'secrets' | 'fetch' | 'clock'>,
+  inputs: BlobStore,
+  inputKey: string,
+  startedAtMs: number,
+): Promise<{ ready: true } | { ready: false; retryInMs: number; deadlineMs: number }> {
   const input = await loadPrepared(inputs, inputKey);
   const { target, config } = input;
   // Deployments given with the input (an operator self-test) are not discovered; without GitHub the stage decides.
@@ -314,8 +375,23 @@ export async function probeDeployments(p: Pick<EnginePorts, 'github' | 'secrets'
   for (const environment of ['preview', 'production'] as const) {
     try {
       await discoverDeployment(
-        { repository: target.repository, prNumber: target.prNumber, headSha: target.headSha, baseSha: target.baseSha, environment, config: config.environments[environment], github, secrets: p.secrets, fetch: p.fetch },
-        { clock: p.clock, sleep: async () => { throw new NotYet(); } },
+        {
+          repository: target.repository,
+          prNumber: target.prNumber,
+          headSha: target.headSha,
+          baseSha: target.baseSha,
+          environment,
+          config: config.environments[environment],
+          github,
+          secrets: p.secrets,
+          fetch: p.fetch,
+        },
+        {
+          clock: p.clock,
+          sleep: async () => {
+            throw new NotYet();
+          },
+        },
       );
     } catch (error) {
       if (error instanceof NotYet) return { ready: false, retryInMs: 10_000, deadlineMs };

@@ -49,7 +49,7 @@ export function browsersIn(scope: string): BrowserProcess[] {
   const all = processes();
   const found = new Map<number, BrowserProcess>();
   for (const p of all) if (p.command.includes(scope) && BROWSER.test(p.command) && p.pid !== process.pid) found.set(p.pid, p);
-  for (let grew = true; grew; ) {
+  for (let grew = true; grew;) {
     grew = false;
     for (const p of all) {
       if (!found.has(p.pid) && found.has(p.ppid)) {
@@ -120,4 +120,8 @@ export function openScope(label: string): Scope {
 export const outerTmpdir = (): string => process.env[OUTER_TMP_ENV] ?? tmpdir();
 
 export const describeLeaks = (list: BrowserProcess[]): string =>
-  `${list.length} browser process(es) were still running when the run ended (now killed):\n` + list.slice(0, 20).map((p) => `  ${p.pid} ${p.command.slice(0, 160)}`).join('\n');
+  `${list.length} browser process(es) were still running when the run ended (now killed):\n` +
+  list
+    .slice(0, 20)
+    .map((p) => `  ${p.pid} ${p.command.slice(0, 160)}`)
+    .join('\n');

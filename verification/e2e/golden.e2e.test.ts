@@ -25,8 +25,7 @@ interface Expected {
   noOtherRegressionsAtOrAbove: Severity;
 }
 
-const expectedOf = (variant: string) =>
-  JSON.parse(readFileSync(fileURLToPath(new URL('../../fixtures/variants/' + variant + '/expected.json', import.meta.url)), 'utf8')) as Expected;
+const expectedOf = (variant: string) => JSON.parse(readFileSync(fileURLToPath(new URL('../../fixtures/variants/' + variant + '/expected.json', import.meta.url)), 'utf8')) as Expected;
 
 let browser: BrowserProvider;
 const open: VariantReview[] = [];
@@ -134,7 +133,15 @@ describe.concurrent('golden evaluation of the sample application', () => {
     const same = await reviewVariant('noise-only', {
       browser,
       models: { reasoning: fixtureModel('noise-only') },
-      config: { routes: { framework: 'react-router', include: [{ path: '/', critical: true }, { path: '/pricing', critical: true }] } },
+      config: {
+        routes: {
+          framework: 'react-router',
+          include: [
+            { path: '/', critical: true },
+            { path: '/pricing', critical: true },
+          ],
+        },
+      },
     });
     open.push(same);
     const findings = same.outcome.report!.findings;
@@ -221,7 +228,9 @@ describe.concurrent('golden evaluation of the sample application', () => {
     const { r, report, events } = await review('runtime-error');
     const stored = (await r.engine.store.getReview(r.outcome.reviewId))!;
     expect(stored.state).toBe('succeeded');
-    expect(stored.stages.filter((s) => s.status === 'succeeded').map((s) => s.stage)).toEqual(expect.arrayContaining(['discover_deployments', 'analyze_intent', 'plan_scenarios', 'execute_preview', 'execute_production', 'compare', 'classify', 'report', 'publish']));
+    expect(stored.stages.filter((s) => s.status === 'succeeded').map((s) => s.stage)).toEqual(
+      expect.arrayContaining(['discover_deployments', 'analyze_intent', 'plan_scenarios', 'execute_preview', 'execute_production', 'compare', 'classify', 'report', 'publish']),
+    );
     expect(stored.stages.filter((s) => s.status === 'skipped').every((s) => (s.message ?? '').length > 0)).toBe(true);
     expect(new Set(events.map((e) => e.traceId))).toEqual(new Set([stored.traceId]));
     expect(report.costUsd).toBeGreaterThan(0);

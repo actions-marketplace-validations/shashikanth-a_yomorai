@@ -75,9 +75,7 @@ describe('requirements registry', () => {
   });
 
   it('expands ranges and wildcards in task references', () => {
-    expect(idsIn('[CLASS-001..003, LIFE-*]', ['LIFE-001', 'LIFE-002', 'GH-001']).sort()).toEqual(
-      ['CLASS-001', 'CLASS-002', 'CLASS-003', 'LIFE-001', 'LIFE-002'],
-    );
+    expect(idsIn('[CLASS-001..003, LIFE-*]', ['LIFE-001', 'LIFE-002', 'GH-001']).sort()).toEqual(['CLASS-001', 'CLASS-002', 'CLASS-003', 'LIFE-001', 'LIFE-002']);
   });
 });
 
@@ -161,7 +159,10 @@ describe('TLC runner', () => {
     expect(r.stdout + r.stderr).toContain('ok');
     expect(r.status).toBe(0);
     const results = JSON.parse(readFileSync(report, 'utf8')) as TlcResult[];
-    expect(results.map((x) => [x.config, x.result])).toEqual([['MC.cfg', 'pass'], ['MC_bug.cfg', 'violated']]);
+    expect(results.map((x) => [x.config, x.result])).toEqual([
+      ['MC.cfg', 'pass'],
+      ['MC_bug.cfg', 'violated'],
+    ]);
     expect(results[1]!.detail).toContain('Bounded');
   }, 120_000);
 });

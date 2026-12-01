@@ -4,14 +4,7 @@
  * critical mutation catalogue (VERIFY-005).
  */
 
-export type Method =
-  | 'acceptance'
-  | 'integration'
-  | 'e2e'
-  | 'model'
-  | 'property'
-  | 'mutation'
-  | 'adversarial';
+export type Method = 'acceptance' | 'integration' | 'e2e' | 'model' | 'property' | 'mutation' | 'adversarial';
 
 /** Requirement -> formal model and the invariants or properties that cover it. */
 export const MODEL: Record<string, { model: string; module: string; checks: string[] }> = {
@@ -68,16 +61,10 @@ export const MUTATION: Record<string, string> = {
 };
 
 /** Capabilities whose acceptance evidence must include contract or integration tests. */
-export const INTEGRATION = new Set([
-  'deployment-discovery', 'github-reporting', 'self-hosted-deployment',
-  'evidence-storage', 'model-adapters', 'mcp-server', 'cli',
-]);
+export const INTEGRATION = new Set(['deployment-discovery', 'github-reporting', 'self-hosted-deployment', 'evidence-storage', 'model-adapters', 'mcp-server', 'cli']);
 
 /** Capabilities whose acceptance evidence must include browser end-to-end tests. */
-export const E2E = new Set([
-  'browser-execution', 'scenario-planning', 'review-dashboard', 'landing-site',
-  'test-authentication', 'performance-analysis', 'test-generation',
-]);
+export const E2E = new Set(['browser-execution', 'scenario-planning', 'review-dashboard', 'landing-site', 'test-authentication', 'performance-analysis', 'test-generation']);
 
 /** Where evidence of each method lives. The report maps test files to methods with this. */
 export const METHOD_LOCATIONS: Record<Exclude<Method, 'model' | 'mutation'>, string[]> = {

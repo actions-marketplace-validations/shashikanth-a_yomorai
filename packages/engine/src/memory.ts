@@ -50,19 +50,33 @@ const days = (n: number | undefined): number => {
   return d;
 };
 
-async function refuse(store: MemoryStore, repository: string, actor: MemoryActor, subject: string, reason: string, code: 'not_authorized' | 'deterministic_failure_not_acceptable' | 'invalid_input'): Promise<never> {
+async function refuse(
+  store: MemoryStore,
+  repository: string,
+  actor: MemoryActor,
+  subject: string,
+  reason: string,
+  code: 'not_authorized' | 'deterministic_failure_not_acceptable' | 'invalid_input',
+): Promise<never> {
   await store.appendAudit({ actor: { type: 'user', id: actor.login }, action: 'memory_entry_refused', target: { repository, subject }, outcome: 'denied', reason });
-  throw new MemoryError(code, code === 'deterministic_failure_not_acceptable' ? 'A deterministic failure (' + subject + ') cannot be remembered as accepted: deterministic_failure_not_acceptable.' : reason);
+  throw new MemoryError(
+    code,
+    code === 'deterministic_failure_not_acceptable' ? 'A deterministic failure (' + subject + ') cannot be remembered as accepted: deterministic_failure_not_acceptable.' : reason,
+  );
 }
 
 /**
  * CLASS-014: a maintainer remembers one finding: as an accepted difference, or as a noise mask. Scoped to
  * the finding's route, viewport and fingerprint; expiring; audited. A deterministic failure is refused.
  */
-export async function rememberFinding(store: MemoryStore, input: { repository: string; finding: Finding; kind: 'noise_mask' | 'accepted_baseline'; actor: MemoryActor; days?: number; nowMs: number; id: string; fromCandidate?: string | null }): Promise<MemoryEntry> {
+export async function rememberFinding(
+  store: MemoryStore,
+  input: { repository: string; finding: Finding; kind: 'noise_mask' | 'accepted_baseline'; actor: MemoryActor; days?: number; nowMs: number; id: string; fromCandidate?: string | null },
+): Promise<MemoryEntry> {
   const f = input.finding;
   if (!input.actor.maintainer) return refuse(store, input.repository, input.actor, 'finding ' + f.id, 'not_maintainer', 'not_authorized');
-  if (f.observation.deterministicFailure) return refuse(store, input.repository, input.actor, f.observation.kind + ' on ' + f.route, 'deterministic_failure_not_acceptable', 'deterministic_failure_not_acceptable');
+  if (f.observation.deterministicFailure)
+    return refuse(store, input.repository, input.actor, f.observation.kind + ' on ' + f.route, 'deterministic_failure_not_acceptable', 'deterministic_failure_not_acceptable');
   const d = days(input.days);
   const entry = {
     id: input.id,
@@ -82,7 +96,13 @@ export async function rememberFinding(store: MemoryStore, input: { repository: s
     fromCandidate: input.fromCandidate ?? null,
   };
   await store.putMemoryEntry(entry);
-  await store.appendAudit({ actor: { type: 'user', id: input.actor.login }, action: 'memory_entry_created', target: { repository: input.repository, subject: entry.id + ' ' + entry.kind + ' ' + entry.description }, outcome: 'success', reason: 'expires:' + entry.expiresAt });
+  await store.appendAudit({
+    actor: { type: 'user', id: input.actor.login },
+    action: 'memory_entry_created',
+    target: { repository: input.repository, subject: entry.id + ' ' + entry.kind + ' ' + entry.description },
+    outcome: 'success',
+    reason: 'expires:' + entry.expiresAt,
+  });
   return entry;
 }
 
@@ -93,7 +113,13 @@ export async function renewMemoryEntry(store: MemoryStore, input: { repository: 
   if (!entry || entry.repository !== input.repository || entry.removedAt) throw new MemoryError('not_found', 'No memory entry ' + input.id + '.');
   const next = { ...entry, renewedBy: input.actor.login, renewedAt: new Date(input.nowMs).toISOString(), expiresAt: new Date(input.nowMs + days(input.days) * DAY_MS).toISOString() };
   await store.putMemoryEntry(next);
-  await store.appendAudit({ actor: { type: 'user', id: input.actor.login }, action: 'memory_entry_renewed', target: { repository: input.repository, subject: entry.id }, outcome: 'success', reason: 'expires:' + next.expiresAt });
+  await store.appendAudit({
+    actor: { type: 'user', id: input.actor.login },
+    action: 'memory_entry_renewed',
+    target: { repository: input.repository, subject: entry.id },
+    outcome: 'success',
+    reason: 'expires:' + next.expiresAt,
+  });
   return next;
 }
 
@@ -103,7 +129,13 @@ export async function removeMemoryEntry(store: MemoryStore, input: { repository:
   if (!entry || entry.repository !== input.repository) throw new MemoryError('not_found', 'No memory entry ' + input.id + '.');
   const next = { ...entry, removedBy: input.actor.login, removedAt: new Date(input.nowMs).toISOString() };
   await store.putMemoryEntry(next);
-  await store.appendAudit({ actor: { type: 'user', id: input.actor.login }, action: 'memory_entry_removed', target: { repository: input.repository, subject: entry.id }, outcome: 'success', reason: 'removed' });
+  await store.appendAudit({
+    actor: { type: 'user', id: input.actor.login },
+    action: 'memory_entry_removed',
+    target: { repository: input.repository, subject: entry.id },
+    outcome: 'success',
+    reason: 'removed',
+  });
   return next;
 }
 
@@ -112,7 +144,10 @@ export async function removeMemoryEntry(store: MemoryStore, input: { repository:
  * `minSeen` of the last `window` reviews of a route and viewport becomes a proposal, which applies to
  * nothing until a maintainer accepts it. Nothing is ever learned automatically.
  */
-export async function proposeNoiseCandidates(store: MemoryStore, input: { repository: string; recent: { reviewId: string; findings: Finding[] }[]; window?: number; minSeen?: number; nowMs: number; idFor: (fingerprint: string) => string }): Promise<NoiseCandidate[]> {
+export async function proposeNoiseCandidates(
+  store: MemoryStore,
+  input: { repository: string; recent: { reviewId: string; findings: Finding[] }[]; window?: number; minSeen?: number; nowMs: number; idFor: (fingerprint: string) => string },
+): Promise<NoiseCandidate[]> {
   const window = input.window ?? 6;
   const minSeen = input.minSeen ?? 5;
   const recent = input.recent.slice(0, window);
@@ -134,12 +169,27 @@ export async function proposeNoiseCandidates(store: MemoryStore, input: { reposi
     // A dismissed or accepted proposal is not proposed again.
     if (prior && prior.state !== 'proposed') continue;
     const candidate: NoiseCandidate = {
-      id: prior?.id ?? input.idFor(fp), repository: input.repository, route: s.finding.route, viewport: s.finding.viewport, fingerprint: fp,
+      id: prior?.id ?? input.idFor(fp),
+      repository: input.repository,
+      route: s.finding.route,
+      viewport: s.finding.viewport,
+      fingerprint: fp,
       description: 'region varying by itself: ' + s.finding.observation.kind + ' on ' + s.finding.route + ' (' + s.finding.viewport + ')',
-      seenIn: s.reviews.size, outOf: recent.length, reviewIds: [...s.reviews], proposedAt: prior?.proposedAt ?? new Date(input.nowMs).toISOString(), state: 'proposed',
+      seenIn: s.reviews.size,
+      outOf: recent.length,
+      reviewIds: [...s.reviews],
+      proposedAt: prior?.proposedAt ?? new Date(input.nowMs).toISOString(),
+      state: 'proposed',
     };
     await store.putNoiseCandidate(candidate);
-    if (!prior) await store.appendAudit({ actor: { type: 'system', id: 'memory' }, action: 'noise_candidate_proposed', target: { repository: input.repository, subject: candidate.id + ' ' + candidate.description }, outcome: 'success', reason: 'seen_in:' + s.reviews.size + '/' + recent.length });
+    if (!prior)
+      await store.appendAudit({
+        actor: { type: 'system', id: 'memory' },
+        action: 'noise_candidate_proposed',
+        target: { repository: input.repository, subject: candidate.id + ' ' + candidate.description },
+        outcome: 'success',
+        reason: 'seen_in:' + s.reviews.size + '/' + recent.length,
+      });
     out.push(candidate);
   }
   return out;
@@ -151,13 +201,31 @@ export async function acceptNoiseCandidate(store: MemoryStore, input: { reposito
   const candidate = (await store.listNoiseCandidates(input.repository)).find((c) => c.id === input.candidateId);
   if (!candidate || candidate.state !== 'proposed') throw new MemoryError('not_found', 'No proposed noise mask ' + input.candidateId + '.');
   const entry = {
-    id: input.id, repository: input.repository, kind: 'noise_mask' as const, route: candidate.route, viewport: candidate.viewport, fingerprint: candidate.fingerprint,
-    description: candidate.description, createdBy: input.actor.login, createdAt: new Date(input.nowMs).toISOString(), renewedBy: null, renewedAt: null,
-    expiresAt: new Date(input.nowMs + days(input.days) * DAY_MS).toISOString(), removedBy: null, removedAt: null, fromCandidate: candidate.id,
+    id: input.id,
+    repository: input.repository,
+    kind: 'noise_mask' as const,
+    route: candidate.route,
+    viewport: candidate.viewport,
+    fingerprint: candidate.fingerprint,
+    description: candidate.description,
+    createdBy: input.actor.login,
+    createdAt: new Date(input.nowMs).toISOString(),
+    renewedBy: null,
+    renewedAt: null,
+    expiresAt: new Date(input.nowMs + days(input.days) * DAY_MS).toISOString(),
+    removedBy: null,
+    removedAt: null,
+    fromCandidate: candidate.id,
   };
   await store.putMemoryEntry(entry);
   await store.putNoiseCandidate({ ...candidate, state: 'accepted' });
-  await store.appendAudit({ actor: { type: 'user', id: input.actor.login }, action: 'memory_entry_created', target: { repository: input.repository, subject: entry.id + ' noise_mask from ' + candidate.id }, outcome: 'success', reason: 'expires:' + entry.expiresAt });
+  await store.appendAudit({
+    actor: { type: 'user', id: input.actor.login },
+    action: 'memory_entry_created',
+    target: { repository: input.repository, subject: entry.id + ' noise_mask from ' + candidate.id },
+    outcome: 'success',
+    reason: 'expires:' + entry.expiresAt,
+  });
   return entry;
 }
 
@@ -166,5 +234,11 @@ export async function dismissNoiseCandidate(store: MemoryStore, input: { reposit
   const candidate = (await store.listNoiseCandidates(input.repository)).find((c) => c.id === input.candidateId);
   if (!candidate) throw new MemoryError('not_found', 'No noise mask proposal ' + input.candidateId + '.');
   await store.putNoiseCandidate({ ...candidate, state: 'dismissed' });
-  await store.appendAudit({ actor: { type: 'user', id: input.actor.login }, action: 'noise_candidate_dismissed', target: { repository: input.repository, subject: candidate.id }, outcome: 'success', reason: 'dismissed' });
+  await store.appendAudit({
+    actor: { type: 'user', id: input.actor.login },
+    action: 'noise_candidate_dismissed',
+    target: { repository: input.repository, subject: candidate.id },
+    outcome: 'success',
+    reason: 'dismissed',
+  });
 }

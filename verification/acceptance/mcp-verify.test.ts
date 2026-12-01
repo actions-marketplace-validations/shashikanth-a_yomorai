@@ -34,7 +34,9 @@ afterAll(async () => {
 });
 
 const verify = async (changedUrl: string) =>
-  (await client.callTool({ name: 'verify_change', arguments: { baselineUrl: baseline.url, changedUrl, routes: ['/products'], viewports: ['desktop-1440'], categories: ['functional'] } }, undefined, { timeout: 170_000 })) as Result;
+  (await client.callTool({ name: 'verify_change', arguments: { baselineUrl: baseline.url, changedUrl, routes: ['/products'], viewports: ['desktop-1440'], categories: ['functional'] } }, undefined, {
+    timeout: 170_000,
+  })) as Result;
 
 describe('verify_change', () => {
   it('[MCP-002] reports the broken modal before the fix and not after it, with an overall status each time', async () => {

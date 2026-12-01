@@ -27,12 +27,7 @@ export interface ApprovalState {
   everOk: number[];
 }
 
-export type ApprovalAction =
-  | { type: 'push' }
-  | { type: 'approve'; user: string; sha: number }
-  | { type: 'revoke' }
-  | { type: 'start' }
-  | { type: 'finish' };
+export type ApprovalAction = { type: 'push' } | { type: 'approve'; user: string; sha: number } | { type: 'revoke' } | { type: 'start' } | { type: 'finish' };
 
 export const approvalInit = (): ApprovalState => ({ head: 1, state: 'pending_approval', approvals: [], executed: [], everOk: [] });
 
@@ -305,8 +300,7 @@ export interface ClassificationOutcome {
 export const quoteGrounded = (f: ClassificationFacts): boolean => f.quote === 'diff' || f.quote === 'author';
 
 /** The model's `NotContradicted` (CLASS-013 specificity). */
-const notContradicted = (f: ClassificationFacts): boolean =>
-  f.inv === 'none' || f.inv === 'ungrounded' || (f.inv === 'broad' && f.itemScope === 'explicit' && f.quote === 'author' && f.element);
+const notContradicted = (f: ClassificationFacts): boolean => f.inv === 'none' || f.inv === 'ungrounded' || (f.inv === 'broad' && f.itemScope === 'explicit' && f.quote === 'author' && f.element);
 
 /** The model's `IntentAccepted` (CLASS-013, INTENT-007). */
 const intentAccepted = (f: ClassificationFacts, proposal: Label): boolean =>

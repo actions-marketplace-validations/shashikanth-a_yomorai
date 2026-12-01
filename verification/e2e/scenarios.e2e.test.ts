@@ -38,7 +38,20 @@ async function withoutRoute(upstream: SampleServer, missing: string): Promise<{ 
   return { url: 'http://127.0.0.1:' + (server.address() as AddressInfo).port, close: () => new Promise<void>((resolve) => (server.closeAllConnections(), server.close(() => resolve()))) };
 }
 
-const pr: PullRequestInfo = { repository: 'larkspur/shop', number: 31, title: 'Add a pricing page', body: '', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: SHA_BASE, headSha: SHA_HEAD, isFork: false, isDraft: false, files: [] };
+const pr: PullRequestInfo = {
+  repository: 'larkspur/shop',
+  number: 31,
+  title: 'Add a pricing page',
+  body: '',
+  labels: [],
+  author: 'dev-ada',
+  baseRef: 'main',
+  baseSha: SHA_BASE,
+  headSha: SHA_HEAD,
+  isFork: false,
+  isDraft: false,
+  files: [],
+};
 
 /** The comment as read: Markdown escapes removed. */
 const unescaped = (markdown: string) => markdown.replace(/\\(.)/g, '$1');
@@ -50,10 +63,29 @@ let production: { url: string; close(): Promise<void> };
 const engines: LocalEngine[] = [];
 
 async function review(config: Partial<RepoConfigInput>, only?: { categories?: ('functional' | 'visual')[] }) {
-  const engine = await createLocalEngine({ repository: pr.repository, config: sampleConfig({ production: production.url, preview: preview.url }, config), configVersion: 'scenarios', actor: 'local:reviewer', browser });
+  const engine = await createLocalEngine({
+    repository: pr.repository,
+    config: sampleConfig({ production: production.url, preview: preview.url }, config),
+    configVersion: 'scenarios',
+    actor: 'local:reviewer',
+    browser,
+  });
   engines.push(engine);
-  const deployment = (environment: 'production' | 'preview', url: string, sha: string) => ({ environment, url, provider: 'static', deploymentId: environment + '-scenarios', sha, source: 'test', readyAt: null });
-  const outcome = await engine.review({ pr, deployments: { production: deployment('production', production.url, SHA_BASE), preview: deployment('preview', preview.url, SHA_HEAD) }, files: {}, ...(only ? { only } : {}) });
+  const deployment = (environment: 'production' | 'preview', url: string, sha: string) => ({
+    environment,
+    url,
+    provider: 'static',
+    deploymentId: environment + '-scenarios',
+    sha,
+    source: 'test',
+    readyAt: null,
+  });
+  const outcome = await engine.review({
+    pr,
+    deployments: { production: deployment('production', production.url, SHA_BASE), preview: deployment('preview', preview.url, SHA_HEAD) },
+    files: {},
+    ...(only ? { only } : {}),
+  });
   expect(outcome.status, outcome.reason).toBe('succeeded');
   const report = ReviewReport.parse(outcome.report);
   const stored = (await engine.store.listScenarios(outcome.reviewId)).map((s) => Scenario.parse(s));
@@ -86,7 +118,16 @@ describe('environment equivalence and preconditions', () => {
       scenarios: [
         { id: 'home', route: '/', steps: [{ action: 'navigate', path: '/' }] },
         { id: 'pricing', route: '/pricing', steps: [{ action: 'navigate', path: '/pricing' }] },
-        { id: 'order-history', name: 'Order history', route: '/products', requires: ['demo-orders'], steps: [{ action: 'navigate', path: '/products' }, { action: 'click', target: { role: 'button', name: 'Open filters' } }] },
+        {
+          id: 'order-history',
+          name: 'Order history',
+          route: '/products',
+          requires: ['demo-orders'],
+          steps: [
+            { action: 'navigate', path: '/products' },
+            { action: 'click', target: { role: 'button', name: 'Open filters' } },
+          ],
+        },
       ],
     });
   }, 300_000);
@@ -129,7 +170,9 @@ describe('environment equivalence and preconditions', () => {
     const ofOrders = r.evidence.filter((e) => e.metadata.scenarioId === orders.id);
     expect(ofOrders.some((e) => e.metadata.environment === 'preview')).toBe(true);
     expect(ofOrders.filter((e) => e.metadata.environment === 'production')).toEqual([]);
-    expect(unescaped(renderComment(r.report))).toContain(scenarioStatusLabel('precondition_unavailable') + '** — Order history · route `/products` · viewport `desktop-1440` — production does not provide seed set demo-orders');
+    expect(unescaped(renderComment(r.report))).toContain(
+      scenarioStatusLabel('precondition_unavailable') + '** — Order history · route `/products` · viewport `desktop-1440` — production does not provide seed set demo-orders',
+    );
     // Nothing was created, changed or deleted in production to satisfy it.
     expect(mutating(baseline)).toEqual([]);
   });
@@ -180,7 +223,12 @@ describe('priorities and the scenario limit', () => {
       expect(s.sources.length, s.id).toBeGreaterThan(0);
       expect(s.steps[0]!.action, s.id).toBe('navigate');
     }
-    expect(first.stored.filter((s) => s.sources.includes('configured')).map((s) => s.name).sort()).toEqual(['checkout', 'contact', 'home', 'products', 'search']);
+    expect(
+      first.stored
+        .filter((s) => s.sources.includes('configured'))
+        .map((s) => s.name)
+        .sort(),
+    ).toEqual(['checkout', 'contact', 'home', 'products', 'search']);
     const ids = (x: typeof first) => x.stored.map((s) => s.id + ' ' + s.route + ' ' + s.viewport + ' ' + s.status).sort();
     expect(ids(second)).toEqual(ids(first));
     expect(first.outcome.reviewId).not.toBe(second.outcome.reviewId);

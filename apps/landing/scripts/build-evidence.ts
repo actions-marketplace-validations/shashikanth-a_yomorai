@@ -58,7 +58,9 @@ async function collect(r: VariantReview) {
   const intent = await store.getIntent(id);
   const scenarios = await store.listScenarios(id);
   const pick = (kind: string, environment: string, scenarioId: string, checkpoint = 'final') => {
-    const item = evidence.find((e) => e.kind === kind && e.metadata.environment === environment && e.metadata.scenarioId === scenarioId && e.metadata.checkpoint === checkpoint && e.metadata.pass === 1);
+    const item = evidence.find(
+      (e) => e.kind === kind && e.metadata.environment === environment && e.metadata.scenarioId === scenarioId && e.metadata.checkpoint === checkpoint && e.metadata.pass === 1,
+    );
     if (!item) throw new Error(`missing evidence ${kind}/${environment}/${scenarioId}/${checkpoint}`);
     return item;
   };
@@ -69,9 +71,18 @@ async function collect(r: VariantReview) {
 const exported: Exported[] = [];
 function record(file: string, role: string, item: EvidenceItem) {
   exported.push({
-    file, role, evidenceId: item.id, kind: item.kind, sha256: item.sha256, bytes: item.bytes,
-    environment: item.metadata.environment, viewport: item.metadata.viewport, scenarioId: item.metadata.scenarioId, checkpoint: item.metadata.checkpoint,
-    capturedAt: item.metadata.timestamp, browser: item.metadata.browserProvider + ' ' + item.metadata.browserVersion,
+    file,
+    role,
+    evidenceId: item.id,
+    kind: item.kind,
+    sha256: item.sha256,
+    bytes: item.bytes,
+    environment: item.metadata.environment,
+    viewport: item.metadata.viewport,
+    scenarioId: item.metadata.scenarioId,
+    checkpoint: item.metadata.checkpoint,
+    capturedAt: item.metadata.timestamp,
+    browser: item.metadata.browserProvider + ' ' + item.metadata.browserVersion,
   });
 }
 
@@ -124,20 +135,44 @@ function domPlate(s: DomSnapshot) {
   return s.nodes
     .filter((n) => n.box && n.visible && n.box.width > 0 && n.box.height > 0 && n.tag !== 'body' && n.tag !== 'html')
     .map((n) => ({
-      id: n.id, d: n.depth, t: n.tag, r: n.role, n: n.name ? n.name.slice(0, 60) : null,
+      id: n.id,
+      d: n.depth,
+      t: n.tag,
+      r: n.role,
+      n: n.name ? n.name.slice(0, 60) : null,
       b: [round(n.box!.x, 1), round(n.box!.y, 1), round(n.box!.width, 1), round(n.box!.height, 1)],
-      l: LANDMARKS.has(n.tag) ? 1 : 0, i: n.interactive ? 1 : 0,
+      l: LANDMARKS.has(n.tag) ? 1 : 0,
+      i: n.interactive ? 1 : 0,
     }));
 }
 
 const AX_SKIP = new Set(['StaticText', 'InlineTextBox', 'RootWebArea', 'generic', 'none', 'LineBreak', 'ListMarker']);
-const TAG_ROLE: Record<string, string> = { banner: 'header', contentinfo: 'footer', main: 'main', navigation: 'nav', list: 'ul', listitem: 'li', LabelText: 'label', paragraph: 'p', time: 'time', form: 'form' };
+const TAG_ROLE: Record<string, string> = {
+  banner: 'header',
+  contentinfo: 'footer',
+  main: 'main',
+  navigation: 'nav',
+  list: 'ul',
+  listitem: 'li',
+  LabelText: 'label',
+  paragraph: 'p',
+  time: 'time',
+  form: 'form',
+};
 
 /** Places accessibility nodes on the page by pairing them with DOM elements of the same role and name, in document order. */
 function axPlate(tree: AxTree, dom: DomSnapshot) {
   const used = new Set<number>();
   const parentOf = new Map(tree.nodes.map((n) => [n.id, n.parent]));
-  const depthOf = (id: string) => { let d = 0; let p = parentOf.get(id) ?? null; while (p) { d++; p = parentOf.get(p) ?? null; } return d; };
+  const depthOf = (id: string) => {
+    let d = 0;
+    let p = parentOf.get(id) ?? null;
+    while (p) {
+      d++;
+      p = parentOf.get(p) ?? null;
+    }
+    return d;
+  };
   const find = (role: string, name: string): DomNode | undefined => {
     const ok = (n: DomNode) => !used.has(n.id) && n.box && n.visible;
     return (
@@ -152,21 +187,51 @@ function axPlate(tree: AxTree, dom: DomSnapshot) {
     if (AX_SKIP.has(n.role)) continue;
     const m = find(n.role, n.name);
     if (m) used.add(m.id);
-    out.push({ id: n.id, role: n.role, name: n.name.slice(0, 60), d: depthOf(n.id), b: m?.box ? [round(m.box.x, 1), round(m.box.y, 1), round(m.box.width, 1), round(m.box.height, 1)] : null, f: n.focusable ? 1 : 0 });
+    out.push({
+      id: n.id,
+      role: n.role,
+      name: n.name.slice(0, 60),
+      d: depthOf(n.id),
+      b: m?.box ? [round(m.box.x, 1), round(m.box.y, 1), round(m.box.width, 1), round(m.box.height, 1)] : null,
+      f: n.focusable ? 1 : 0,
+    });
   }
   return { total: tree.nodes.length, nodes: out };
 }
 
 function waterfall(t: ResourceTiming) {
-  return t.entries.map((e) => ({ path: new URL(e.url).pathname.replace(/index-[\w-]+\./, 'index-[hash].'), type: e.type, start: round(e.startTime, 1), duration: round(e.duration, 1), bytes: e.transferSize, status: e.status ?? null }));
+  return t.entries.map((e) => ({
+    path: new URL(e.url).pathname.replace(/index-[\w-]+\./, 'index-[hash].'),
+    type: e.type,
+    start: round(e.startTime, 1),
+    duration: round(e.duration, 1),
+    bytes: e.transferSize,
+    status: e.status ?? null,
+  }));
 }
 
 const compactFinding = (f: Finding) => ({
-  id: f.id, category: f.category, kind: f.observation.kind, classification: f.classification, severity: f.severity, confidence: f.confidence,
-  route: f.route, viewport: f.viewport, scenarioId: f.observation.scenarioId, checkpoint: f.observation.checkpoint, intentRef: f.intentRef,
-  summary: f.observation.summary, explanation: f.explanation, recommendedAction: f.recommendedAction,
-  region: f.observation.region ? { x: round(f.observation.region.x, 1), y: round(f.observation.region.y, 1), width: round(f.observation.region.width, 1), height: round(f.observation.region.height, 1) } : null,
-  selector: f.observation.selector ?? null, environmentalCause: f.environmentalCause, rules: f.gate.rules, proposed: f.gate.proposed,
+  id: f.id,
+  category: f.category,
+  kind: f.observation.kind,
+  classification: f.classification,
+  severity: f.severity,
+  confidence: f.confidence,
+  route: f.route,
+  viewport: f.viewport,
+  scenarioId: f.observation.scenarioId,
+  checkpoint: f.observation.checkpoint,
+  intentRef: f.intentRef,
+  summary: f.observation.summary,
+  explanation: f.explanation,
+  recommendedAction: f.recommendedAction,
+  region: f.observation.region
+    ? { x: round(f.observation.region.x, 1), y: round(f.observation.region.y, 1), width: round(f.observation.region.width, 1), height: round(f.observation.region.height, 1) }
+    : null,
+  selector: f.observation.selector ?? null,
+  environmentalCause: f.environmentalCause,
+  rules: f.gate.rules,
+  proposed: f.gate.proposed,
   evidence: { production: f.productionEvidence.length, preview: f.previewEvidence.length },
 });
 
@@ -188,7 +253,13 @@ async function main() {
   const shaOf = async (variant: string) => {
     const dir = await builtVariant(variant);
     const lines: string[] = [];
-    const walk = (d: string) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else lines.push(relative(dir, p).split('\\').join('/') + ':' + sha256(readFileSync(p))); } };
+    const walk = (d: string) => {
+      for (const n of readdirSync(d)) {
+        const p = join(d, n);
+        if (statSync(p).isDirectory()) walk(p);
+        else lines.push(relative(dir, p).split('\\').join('/') + ':' + sha256(readFileSync(p)));
+      }
+    };
     walk(dir);
     return createHash('sha1').update(lines.sort().join('\n')).digest('hex');
   };
@@ -208,15 +279,22 @@ async function main() {
     if (r.outcome.status !== 'succeeded') throw new Error('review did not succeed: ' + r.outcome.status + ' ' + (r.outcome.reason ?? ''));
     const c = await collect(r);
     const items = {
-      prodShot: c.pick('screenshot', 'production', MAIN.scenario), prevShot: c.pick('screenshot', 'preview', MAIN.scenario),
-      prodDom: c.pick('dom_snapshot', 'production', MAIN.scenario), prevDom: c.pick('dom_snapshot', 'preview', MAIN.scenario),
-      prodAx: c.pick('ax_tree', 'production', MAIN.scenario), prevAx: c.pick('ax_tree', 'preview', MAIN.scenario),
-      prodRes: c.pick('resource_timing', 'production', MAIN.scenario), prevRes: c.pick('resource_timing', 'preview', MAIN.scenario),
+      prodShot: c.pick('screenshot', 'production', MAIN.scenario),
+      prevShot: c.pick('screenshot', 'preview', MAIN.scenario),
+      prodDom: c.pick('dom_snapshot', 'production', MAIN.scenario),
+      prevDom: c.pick('dom_snapshot', 'preview', MAIN.scenario),
+      prodAx: c.pick('ax_tree', 'production', MAIN.scenario),
+      prevAx: c.pick('ax_tree', 'preview', MAIN.scenario),
+      prodRes: c.pick('resource_timing', 'production', MAIN.scenario),
+      prevRes: c.pick('resource_timing', 'preview', MAIN.scenario),
       mask: c.pick('diff_mask', 'preview', MAIN.scenario),
     };
     const bytes = Object.fromEntries(await Promise.all(Object.entries(items).map(async ([k, v]) => [k, await c.read(v)] as const))) as Record<keyof typeof items, Uint8Array>;
 
-    const write = (file: string, role: string, item: EvidenceItem, data: Uint8Array) => { writeFileSync(join(pubDir, file), data); record('evidence/' + file, role, item); };
+    const write = (file: string, role: string, item: EvidenceItem, data: Uint8Array) => {
+      writeFileSync(join(pubDir, file), data);
+      record('evidence/' + file, role, item);
+    };
     write('production.png', 'pixels plate, production', items.prodShot, bytes.prodShot);
     write('preview.png', 'pixels plate, preview', items.prevShot, bytes.prevShot);
     write('diff-mask.png', 'diff mask written by the visual analysis', items.mask, bytes.mask);
@@ -241,8 +319,19 @@ async function main() {
     const qById = new Map(prevDom.nodes.map((n) => [n.id, n]));
     const moved = match.pairs
       .map(([p, q]) => ({ p: pById.get(p)!, q: qById.get(q)! }))
-      .filter(({ p, q }) => p.box && q.box && (Math.abs(p.box.x - q.box.x) > 0.5 || Math.abs(p.box.y - q.box.y) > 0.5 || Math.abs(p.box.width - q.box.width) > 0.5 || Math.abs(p.box.height - q.box.height) > 0.5))
-      .map(({ p, q }) => ({ p: p.id, q: q.id, path: q.path, dx: round(q.box!.x - p.box!.x, 1), dy: round(q.box!.y - p.box!.y, 1), dw: round(q.box!.width - p.box!.width, 1), dh: round(q.box!.height - p.box!.height, 1) }));
+      .filter(
+        ({ p, q }) =>
+          p.box && q.box && (Math.abs(p.box.x - q.box.x) > 0.5 || Math.abs(p.box.y - q.box.y) > 0.5 || Math.abs(p.box.width - q.box.width) > 0.5 || Math.abs(p.box.height - q.box.height) > 0.5),
+      )
+      .map(({ p, q }) => ({
+        p: p.id,
+        q: q.id,
+        path: q.path,
+        dx: round(q.box!.x - p.box!.x, 1),
+        dy: round(q.box!.y - p.box!.y, 1),
+        dw: round(q.box!.width - p.box!.width, 1),
+        dh: round(q.box!.height - p.box!.height, 1),
+      }));
 
     const prodAx = axPlate(json(bytes.prodAx) as AxTree, prodDom);
     const prevAx = axPlate(json(bytes.prevAx) as AxTree, prevDom);
@@ -251,8 +340,10 @@ async function main() {
     for (const n of prodAx.nodes) prodAxKeys.set(axKey(n), (prodAxKeys.get(axKey(n)) ?? 0) + 1);
     const axChanged: string[] = [];
     for (const n of prevAx.nodes) {
-      const k = axKey(n); const left = prodAxKeys.get(k) ?? 0;
-      if (left > 0) prodAxKeys.set(k, left - 1); else axChanged.push(n.id);
+      const k = axKey(n);
+      const left = prodAxKeys.get(k) ?? 0;
+      if (left > 0) prodAxKeys.set(k, left - 1);
+      else axChanged.push(n.id);
     }
     const axRemoved = [...prodAxKeys.values()].reduce((a, b) => a + b, 0);
 
@@ -273,27 +364,49 @@ async function main() {
       return {
         ...compactFinding(f),
         plate: f.category === 'visual' ? 'dom' : f.category === 'dom' ? 'dom' : f.category === 'accessibility' ? 'a11y' : f.category === 'performance' ? 'perf' : 'pixels',
-        productionBox: box(facts.productionBox), previewBox: box(facts.previewBox),
+        productionBox: box(facts.productionBox),
+        previewBox: box(facts.previewBox),
         pixelRegions: Array.isArray(facts.pixelRegions) ? (facts.pixelRegions as { x: number; y: number; width: number; height: number }[]) : [],
       };
     });
     // Evidence crops for the findings shown in the ledger.
     for (const d of differences) {
       if (!d.region) continue;
-      const union = d.productionBox ? { x: Math.min(d.region.x, d.productionBox.x), y: Math.min(d.region.y, d.productionBox.y), width: Math.max(d.region.x + d.region.width, d.productionBox.x + d.productionBox.width) - Math.min(d.region.x, d.productionBox.x), height: Math.max(d.region.y + d.region.height, d.productionBox.y + d.productionBox.height) - Math.min(d.region.y, d.productionBox.y) } : d.region;
+      const union = d.productionBox
+        ? {
+            x: Math.min(d.region.x, d.productionBox.x),
+            y: Math.min(d.region.y, d.productionBox.y),
+            width: Math.max(d.region.x + d.region.width, d.productionBox.x + d.productionBox.width) - Math.min(d.region.x, d.productionBox.x),
+            height: Math.max(d.region.y + d.region.height, d.productionBox.y + d.productionBox.height) - Math.min(d.region.y, d.productionBox.y),
+          }
+        : d.region;
       if (union.width > 900) continue;
       writeFileSync(join(pubDir, `crop-${d.id}-production.png`), PNG.sync.write(crop(prodPng, union)));
       writeFileSync(join(pubDir, `crop-${d.id}-preview.png`), PNG.sync.write(crop(prevPng, union)));
-      (d as { crop?: unknown }).crop = { production: `evidence/crop-${d.id}-production.png`, preview: `evidence/crop-${d.id}-preview.png`, width: crop(prevPng, union).width, height: crop(prevPng, union).height };
+      (d as { crop?: unknown }).crop = {
+        production: `evidence/crop-${d.id}-production.png`,
+        preview: `evidence/crop-${d.id}-preview.png`,
+        width: crop(prevPng, union).width,
+        height: crop(prevPng, union).height,
+      };
     }
 
     const maskedSel = c.report.maskedRegions.find((m) => m.viewport === 'desktop-1440');
     const maskedNode = prevDom.nodes.find((n) => n.attrs['data-testid'] === 'now');
     const count = (cls: string, list = c.findings) => list.filter((f) => f.classification === cls).length;
-    const tally = (list: Finding[]) => ({ total: list.length, intended: count('intended_change', list), unintended: count('unintended_change', list), regression: count('confirmed_regression', list), inconclusive: count('inconclusive', list), environmental: count('environmental_difference', list) });
+    const tally = (list: Finding[]) => ({
+      total: list.length,
+      intended: count('intended_change', list),
+      unintended: count('unintended_change', list),
+      regression: count('confirmed_regression', list),
+      inconclusive: count('inconclusive', list),
+      environmental: count('environmental_difference', list),
+    });
 
     const specimen = {
-      route: MAIN.route, viewport: { name: 'desktop-1440', width: prodDom.viewport.width, height: prodDom.viewport.height }, scenarioId: MAIN.scenario,
+      route: MAIN.route,
+      viewport: { name: 'desktop-1440', width: prodDom.viewport.width, height: prodDom.viewport.height },
+      scenarioId: MAIN.scenario,
       textures: { production: 'evidence/production.png', preview: 'evidence/preview.png', mask: 'evidence/diff-mask.png', delta: 'evidence/delta.png', width: prodPng.width, height: prodPng.height },
       production: { sha: c.report.target.baseSha, dom: domPlate(prodDom), domTotal: prodDom.nodes.length, maxDepth: Math.max(...prodDom.nodes.map((n) => n.depth)), ax: prodAx, waterfall: prodWf },
       preview: { sha: c.report.target.headSha, dom: domPlate(prevDom), domTotal: prevDom.nodes.length, maxDepth: Math.max(...prevDom.nodes.map((n) => n.depth)), ax: prevAx, waterfall: prevWf },
@@ -306,17 +419,47 @@ async function main() {
     };
     writeFileSync(join(dataDir, 'specimen.json'), JSON.stringify(specimen));
 
-
     const review = {
-      reviewId: c.id, variant: MAIN.variant, status: r.outcome.status, conclusion: c.report.conclusion, generatedAt: c.report.generatedAt, wallMs,
-      pr: { repository: r.pr.repository, number: r.pr.number, title: r.pr.title, body: r.pr.body, author: r.pr.author, labels: r.pr.labels, baseSha: r.pr.baseSha, headSha: r.pr.headSha, files: r.pr.files.map((f) => ({ path: f.path, status: f.status, additions: f.additions, deletions: f.deletions })) },
-      baseline: c.report.baseline, partial: c.report.partial, categories: c.report.categories, costUsd: c.report.costUsd,
-      intent: c.intent, scenarios: c.scenarios.map((s) => ({ id: s.id, name: s.name, route: s.route, viewport: s.viewport, impact: s.impact, status: s.status, steps: s.steps.length, sources: s.sources })),
-      maskedRegions: c.report.maskedRegions, evidenceGaps: c.report.evidenceGaps, performance: c.report.performance, performanceProvider: performanceNote,
-      findings: c.findings.map(compactFinding), tally: tally(c.findings), sceneTally: tally(sceneFindings),
-      viewports: [...new Set(c.scenarios.map((s) => s.viewport))], evidenceCount: c.evidence.length,
+      reviewId: c.id,
+      variant: MAIN.variant,
+      status: r.outcome.status,
+      conclusion: c.report.conclusion,
+      generatedAt: c.report.generatedAt,
+      wallMs,
+      pr: {
+        repository: r.pr.repository,
+        number: r.pr.number,
+        title: r.pr.title,
+        body: r.pr.body,
+        author: r.pr.author,
+        labels: r.pr.labels,
+        baseSha: r.pr.baseSha,
+        headSha: r.pr.headSha,
+        files: r.pr.files.map((f) => ({ path: f.path, status: f.status, additions: f.additions, deletions: f.deletions })),
+      },
+      baseline: c.report.baseline,
+      partial: c.report.partial,
+      categories: c.report.categories,
+      costUsd: c.report.costUsd,
+      intent: c.intent,
+      scenarios: c.scenarios.map((s) => ({ id: s.id, name: s.name, route: s.route, viewport: s.viewport, impact: s.impact, status: s.status, steps: s.steps.length, sources: s.sources })),
+      maskedRegions: c.report.maskedRegions,
+      evidenceGaps: c.report.evidenceGaps,
+      performance: c.report.performance,
+      performanceProvider: performanceNote,
+      findings: c.findings.map(compactFinding),
+      tally: tally(c.findings),
+      sceneTally: tally(sceneFindings),
+      viewports: [...new Set(c.scenarios.map((s) => s.viewport))],
+      evidenceCount: c.evidence.length,
       browser: items.prevShot.metadata.browserProvider + ' ' + items.prevShot.metadata.browserVersion,
-      diff: { visualRatio: specimen.visual.maskRatio, domMoved: moved.length, domOnlyProduction: match.onlyProduction.length, domOnlyPreview: match.onlyPreview.length, axNew: c.findings.filter((f) => f.category === 'accessibility').length },
+      diff: {
+        visualRatio: specimen.visual.maskRatio,
+        domMoved: moved.length,
+        domOnlyProduction: match.onlyProduction.length,
+        domOnlyPreview: match.onlyPreview.length,
+        axNew: c.findings.filter((f) => f.category === 'accessibility').length,
+      },
       model: { reasoning: 'fixture-reasoning-model', note: (JSON.parse(readFileSync(join(here, '..', '..', 'fixtures', 'variants', MAIN.variant, 'model.json'), 'utf8')) as { note: string }).note },
     };
     writeFileSync(join(dataDir, 'review.json'), JSON.stringify(review, null, 1));
@@ -352,7 +495,16 @@ async function main() {
           }
           examples.push(out);
         }
-        extraProvenance.push({ variant, reviewId: xc.id, pr: { number: x.pr.number, title: x.pr.title }, baseSha: x.pr.baseSha, headSha: x.pr.headSha, conclusion: xc.report.conclusion, findings: xc.findings.length, generatedAt: xc.report.generatedAt });
+        extraProvenance.push({
+          variant,
+          reviewId: xc.id,
+          pr: { number: x.pr.number, title: x.pr.title },
+          baseSha: x.pr.baseSha,
+          headSha: x.pr.headSha,
+          conclusion: xc.report.conclusion,
+          findings: xc.findings.length,
+          generatedAt: xc.report.generatedAt,
+        });
       } finally {
         await x.close();
       }
@@ -363,11 +515,25 @@ async function main() {
       description: 'Everything the landing page shows about a review was exported from these local reviews of the sample application (apps/sample-app) by the engine in this repository.',
       generatedAt: new Date().toISOString(),
       generator: 'apps/landing/scripts/build-evidence.ts',
-      review: { id: c.id, variant: MAIN.variant, repository: r.pr.repository, pr: { number: r.pr.number, title: r.pr.title, author: r.pr.author }, baseSha: r.pr.baseSha, headSha: r.pr.headSha, conclusion: c.report.conclusion, findings: c.findings.length, evidenceItems: c.evidence.length, reportGeneratedAt: c.report.generatedAt, costUsd: c.report.costUsd },
+      review: {
+        id: c.id,
+        variant: MAIN.variant,
+        repository: r.pr.repository,
+        pr: { number: r.pr.number, title: r.pr.title, author: r.pr.author },
+        baseSha: r.pr.baseSha,
+        headSha: r.pr.headSha,
+        conclusion: c.report.conclusion,
+        findings: c.findings.length,
+        evidenceItems: c.evidence.length,
+        reportGeneratedAt: c.report.generatedAt,
+        costUsd: c.report.costUsd,
+      },
       notes: [
         'Production is the sample application baseline and the preview is the "' + MAIN.variant + '" variant, both served on the loopback interface and captured with local Chromium.',
         'The commit SHAs are the content hash of each build: the SHA-1 of the sorted list of path:sha256 for every file in the built variant (apps/landing/scripts/build-evidence.ts). The sample application has no public repository; each build serves its id at /build-id.',
-        'Model proposals came from the repository\'s authored evaluation fixture (fixtures/variants/' + MAIN.variant + '/model.json), not from a live model. Classifications were decided by the deterministic gate.',
+        "Model proposals came from the repository's authored evaluation fixture (fixtures/variants/" +
+          MAIN.variant +
+          '/model.json), not from a live model. Classifications were decided by the deterministic gate.',
         'delta.png is derived at export time from the two stored screenshots (per-pixel colour distance, the metric the visual analysis uses) so the tolerance control can be shown; crops are cut from the stored screenshots.',
         'Performance (Lighthouse) measurement: ' + performanceNote + '.',
       ],

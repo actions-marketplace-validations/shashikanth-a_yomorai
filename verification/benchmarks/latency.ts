@@ -39,7 +39,8 @@ const median = (xs: number[]) => {
 /** Pass/fail against the nightly thresholds, with the reason. */
 export function judge(result: Pick<LatencyResult, 'totalMs'>, baseline: Pick<LatencyResult, 'totalMs'> | null): { ok: boolean; reason: string } {
   if (result.totalMs > LIMIT_MS) return { ok: false, reason: 'total ' + Math.round(result.totalMs) + ' ms exceeds ' + LIMIT_MS + ' ms' };
-  if (baseline && result.totalMs > baseline.totalMs * REGRESSION) return { ok: false, reason: 'total ' + Math.round(result.totalMs) + ' ms exceeds the baseline ' + Math.round(baseline.totalMs) + ' ms by more than 20%' };
+  if (baseline && result.totalMs > baseline.totalMs * REGRESSION)
+    return { ok: false, reason: 'total ' + Math.round(result.totalMs) + ' ms exceeds the baseline ' + Math.round(baseline.totalMs) + ' ms by more than 20%' };
   return { ok: true, reason: 'total ' + Math.round(result.totalMs) + ' ms' + (baseline ? ' (baseline ' + Math.round(baseline.totalMs) + ' ms)' : '') };
 }
 
@@ -53,8 +54,11 @@ export async function runBenchmark(runs: number): Promise<LatencyResult> {
       const spans: SpanRecord[] = [];
       const tracer = createTracer({ exporter: { export: async (b) => void spans.push(...b) }, batchSize: 1_000_000 });
       const r = await reviewVariant('visual-regression', {
-        browser, tracer, models: { reasoning: fixtureModel('visual-regression') },
-        only: { routes: ROUTES, viewports: VIEWPORTS }, config: { defaultViewports: VIEWPORTS },
+        browser,
+        tracer,
+        models: { reasoning: fixtureModel('visual-regression') },
+        only: { routes: ROUTES, viewports: VIEWPORTS },
+        config: { defaultViewports: VIEWPORTS },
       });
       try {
         if (r.outcome.status !== 'succeeded') throw new Error('the reference review did not succeed: ' + r.outcome.reason);
@@ -78,8 +82,14 @@ export async function runBenchmark(runs: number): Promise<LatencyResult> {
     /* not a checkout */
   }
   return {
-    commit, date: new Date().toISOString(), review: 'visual-regression, ' + ROUTES.length + ' routes x ' + VIEWPORTS.length + ' viewports', runs,
-    totalMs: median(totals), totalsMs: totals, stagesMs: Object.fromEntries(Object.entries(stageRuns).map(([k, v]) => [k, Math.round(median(v))])), executions,
+    commit,
+    date: new Date().toISOString(),
+    review: 'visual-regression, ' + ROUTES.length + ' routes x ' + VIEWPORTS.length + ' viewports',
+    runs,
+    totalMs: median(totals),
+    totalsMs: totals,
+    stagesMs: Object.fromEntries(Object.entries(stageRuns).map(([k, v]) => [k, Math.round(median(v))])),
+    executions,
   };
 }
 

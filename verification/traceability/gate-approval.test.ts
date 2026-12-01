@@ -24,7 +24,10 @@ function table(after: string): [string, string][] {
   for (const line of lines) {
     if (/^\|.*\|$/.test(line.trim())) {
       inTable = true;
-      const cells = line.split('|').slice(1, -1).map((c) => c.trim());
+      const cells = line
+        .split('|')
+        .slice(1, -1)
+        .map((c) => c.trim());
       if (cells.every((c) => /^-+$/.test(c))) continue;
       rows.push([cells[0]!, cells[1]!]);
     } else if (inTable) break;
@@ -52,7 +55,10 @@ describe('pre-implementation gate', () => {
     const group1 = tasks.split('## 1.')[1]!.split('\n## ')[0]!;
     const items = group1.split('\n').filter((l) => /^- \[[ x]\] 1\.\d+ /.test(l));
     expect(items.length).toBeGreaterThanOrEqual(11);
-    expect(items.filter((l) => !l.startsWith('- [x]')), 'unchecked gate tasks').toEqual([]);
+    expect(
+      items.filter((l) => !l.startsWith('- [x]')),
+      'unchecked gate tasks',
+    ).toEqual([]);
     expect(group1).toMatch(/1\.11 .*docs\/gate-approval\.md.*\[VERIFY-008\]/);
   });
 
@@ -73,28 +79,32 @@ describe('pre-implementation gate', () => {
     expect(git('merge-base', '--is-ancestor', commit, 'HEAD').status).toBe(0);
   });
 
-  it.skipIf(!history)('[VERIFY-008] the initial models at the approved commit pass TLC and every planted bug yields a counterexample', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'yomorai-gate-models-'));
-    try {
-      const archive = execFileSync('git', ['archive', '--format=tar', commit, 'formal'], { cwd: root, maxBuffer: 64 * 1024 * 1024 });
-      const untar = spawnSync('tar', ['-x', '-C', dir], { input: archive });
-      expect(untar.status).toBe(0);
-      // Today's runner (which writes machine-readable results) and the checksummed TLC jar, on the models as approved.
-      copyFileSync(join(root, 'formal/run-tlc.sh'), join(dir, 'formal/run-tlc.sh'));
-      mkdirSync(join(dir, 'formal/.tools'), { recursive: true });
-      // Without a local copy the runner downloads the jar itself and verifies its checksum.
-      if (existsSync(join(root, 'formal/.tools/tla2tools.jar'))) symlinkSync(join(root, 'formal/.tools/tla2tools.jar'), join(dir, 'formal/.tools/tla2tools.jar'));
-      const report = join(dir, 'tlc.json');
-      const r = spawnSync('bash', [join(dir, 'formal/run-tlc.sh')], { encoding: 'utf8', timeout: 540_000, env: { ...process.env, TLC_REPORT: report } });
-      expect(r.status, r.stdout + r.stderr).toBe(0);
-      const results = JSON.parse(readFileSync(report, 'utf8')) as TlcResult[];
-      expect(new Set(results.map((x) => x.model))).toEqual(new Set(['approval', 'execution', 'budget', 'isolation', 'classification']));
-      for (const x of results) {
-        expect(x.result, `${x.model}/${x.config}`).toBe(x.expected);
-        expect(x.states, `${x.model}/${x.config}`).toBeGreaterThan(0);
+  it.skipIf(!history)(
+    '[VERIFY-008] the initial models at the approved commit pass TLC and every planted bug yields a counterexample',
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), 'yomorai-gate-models-'));
+      try {
+        const archive = execFileSync('git', ['archive', '--format=tar', commit, 'formal'], { cwd: root, maxBuffer: 64 * 1024 * 1024 });
+        const untar = spawnSync('tar', ['-x', '-C', dir], { input: archive });
+        expect(untar.status).toBe(0);
+        // Today's runner (which writes machine-readable results) and the checksummed TLC jar, on the models as approved.
+        copyFileSync(join(root, 'formal/run-tlc.sh'), join(dir, 'formal/run-tlc.sh'));
+        mkdirSync(join(dir, 'formal/.tools'), { recursive: true });
+        // Without a local copy the runner downloads the jar itself and verifies its checksum.
+        if (existsSync(join(root, 'formal/.tools/tla2tools.jar'))) symlinkSync(join(root, 'formal/.tools/tla2tools.jar'), join(dir, 'formal/.tools/tla2tools.jar'));
+        const report = join(dir, 'tlc.json');
+        const r = spawnSync('bash', [join(dir, 'formal/run-tlc.sh')], { encoding: 'utf8', timeout: 540_000, env: { ...process.env, TLC_REPORT: report } });
+        expect(r.status, r.stdout + r.stderr).toBe(0);
+        const results = JSON.parse(readFileSync(report, 'utf8')) as TlcResult[];
+        expect(new Set(results.map((x) => x.model))).toEqual(new Set(['approval', 'execution', 'budget', 'isolation', 'classification']));
+        for (const x of results) {
+          expect(x.result, `${x.model}/${x.config}`).toBe(x.expected);
+          expect(x.states, `${x.model}/${x.config}`).toBeGreaterThan(0);
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
       }
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }, 600_000);
+    },
+    600_000,
+  );
 });

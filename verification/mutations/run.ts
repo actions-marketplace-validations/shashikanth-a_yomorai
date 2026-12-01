@@ -79,8 +79,23 @@ const selected = only.length ? CATALOGUE.filter((m) => only.includes(m.name)) : 
 
 /** Never copied: dependencies, version control, build output, caches, reports, local secrets and tooling. */
 const SKIP_NAMES = new Set([
-  'node_modules', '.git', 'dist', '.turbo', '.wrangler', '.astro', '.cache', 'coverage', 'test-results', 'playwright-report',
-  '.stryker-tmp', '.local', '.claude', '.agents', '.tools', '.DS_Store', '.dev.vars',
+  'node_modules',
+  '.git',
+  'dist',
+  '.turbo',
+  '.wrangler',
+  '.astro',
+  '.cache',
+  'coverage',
+  'test-results',
+  'playwright-report',
+  '.stryker-tmp',
+  '.local',
+  '.claude',
+  '.agents',
+  '.tools',
+  '.DS_Store',
+  '.dev.vars',
 ]);
 const skipped = (path: string): boolean => {
   const rel = relative(root, path).split(sep).join('/');
@@ -129,7 +144,6 @@ interface VitestJson {
   testResults?: { name: string; status: string; message?: string; assertionResults?: { fullName: string; status: string }[] }[];
 }
 
-
 /** Process groups of the test runs in progress. */
 const running = new Set<number>();
 function killGroup(pid: number): void {
@@ -155,11 +169,16 @@ function runVitest(cwd: string, tests: string[], label: string): Promise<TestRun
     });
     running.add(child.pid!);
     let log = '';
-    const collect = (chunk: Buffer): void => { log = (log + chunk.toString('utf8')).slice(-4000); };
+    const collect = (chunk: Buffer): void => {
+      log = (log + chunk.toString('utf8')).slice(-4000);
+    };
     child.stdout.on('data', collect);
     child.stderr.on('data', collect);
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; killGroup(child.pid!); }, timeoutMs);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killGroup(child.pid!);
+    }, timeoutMs);
     const finish = (code: number | null, spawnError?: Error): void => {
       clearTimeout(timer);
       running.delete(child.pid!);
@@ -207,13 +226,10 @@ async function schedule(tasks: { ready: () => boolean; run: () => Promise<void> 
         if (i < 0) break;
         const [task] = waiting.splice(i, 1);
         running++;
-        task!.run().then(
-          () => {
-            running--;
-            next();
-          },
-          reject,
-        );
+        task!.run().then(() => {
+          running--;
+          next();
+        }, reject);
       }
       if (running === 0 && waiting.length === 0) resolve();
       else if (running === 0) reject(new Error(`${waiting.length} task(s) can never start`));
@@ -270,8 +286,14 @@ async function main(): Promise<number> {
     if (left.length) leaks = describeLeaks(left);
     if (!keep) rmSync(work, { recursive: true, force: true });
   };
-  process.on('SIGINT', () => { cleanup(); process.exit(130); });
-  process.on('SIGTERM', () => { cleanup(); process.exit(143); });
+  process.on('SIGINT', () => {
+    cleanup();
+    process.exit(130);
+  });
+  process.on('SIGTERM', () => {
+    cleanup();
+    process.exit(143);
+  });
 
   try {
     const base = join(work, 'baseline');
@@ -326,7 +348,11 @@ async function main(): Promise<number> {
     // Longest first: a mutant's previous duration; a test file's, the longest mutant that runs it.
     const took = previousDurations();
     const fileCost = (f: string): number => Math.max(0, ...selected.filter((m) => m.tests.includes(f)).map((m) => took.get(m.name) ?? 0));
-    const byCost = <T>(items: T[], cost: (t: T) => number): T[] => items.map((t, i) => ({ t, i, c: cost(t) })).sort((a, b) => b.c - a.c || a.i - b.i).map((x) => x.t);
+    const byCost = <T>(items: T[], cost: (t: T) => number): T[] =>
+      items
+        .map((t, i) => ({ t, i, c: cost(t) }))
+        .sort((a, b) => b.c - a.c || a.i - b.i)
+        .map((x) => x.t);
     await schedule(
       [
         ...byCost(files, fileCost).map((file) => ({ ready: () => true, run: () => runBaseline(file) })),
@@ -384,7 +410,7 @@ if (!statSync(root).isDirectory()) throw new Error(`not a directory: ${root}`);
 main().then(
   (code) => process.exit(code),
   (error: unknown) => {
-    process.stderr.write(`mutation run failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`);
+    process.stderr.write(`mutation run failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
     process.exit(2);
   },
 );

@@ -14,8 +14,15 @@ describe('retention', () => {
     const retention = RepoConfig.parse(sampleConfig({ retention: { screenshotsDays: 3, domDays: 5, performanceDays: 7, modelIoDays: 11, auditDays: 400 } })).retention;
     const days = Object.fromEntries(EvidenceKind.options.map((kind) => [kind, retentionDaysFor(kind, retention)]));
     expect(days).toEqual({
-      screenshot: 3, diff_mask: 3,
-      dom_snapshot: 5, ax_tree: 5, focus_order: 5, axe: 5, step_outcomes: 5, runtime_events: 5, resource_timing: 5,
+      screenshot: 3,
+      diff_mask: 3,
+      dom_snapshot: 5,
+      ax_tree: 5,
+      focus_order: 5,
+      axe: 5,
+      step_outcomes: 5,
+      runtime_events: 5,
+      resource_timing: 5,
       lighthouse: 7,
       model_io: 11,
     });
@@ -30,7 +37,12 @@ describe('retention', () => {
   });
 
   it('[STORE-004] an interrupted run is repeated safely and audit records go to the given sink, one per repository', async () => {
-    const clock = { t: T0_MS, now(): number { return this.t; } };
+    const clock = {
+      t: T0_MS,
+      now(): number {
+        return this.t;
+      },
+    };
     const store = new SqlMetadataStore(nodeSqliteDriver(':memory:'), { clock });
     await store.migrate();
     const blobs = new MemoryBlobStore();

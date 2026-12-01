@@ -7,11 +7,37 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApi, reviewEvents, ReviewEventHub, type ApiHost, type CoordinatorFacade } from '@yomorai/api';
 import { BudgetLedger, Coordinator, emptyState, iso, ManualClock, monthKey, SequentialIds, type PullRequestSnapshot } from '@yomorai/core';
 import {
-  ApiError, RepoConfig, STAGES, YomoraiError,
-  type ApiTokenView, type ApproveResponse, type AuditRecord, type AuthProfileView, type ConfigResponse, type CreateTokenResponse,
-  type EvidenceView, type Finding, type FindingDetail, type MeResponse, type Page, type Permission, type RepoConfigInput,
-  type RepositoryDetail, type RepositorySummary, type Review, type ReviewDetail, type ReviewEvent, type ReviewSummary,
-  type StartReviewResponse, type TestCandidate, type TestExportResponse, type UsageResponse, MemoryEntry, SPEND_NOTICE, SpendView } from '@yomorai/schemas';
+  ApiError,
+  RepoConfig,
+  STAGES,
+  YomoraiError,
+  type ApiTokenView,
+  type ApproveResponse,
+  type AuditRecord,
+  type AuthProfileView,
+  type ConfigResponse,
+  type CreateTokenResponse,
+  type EvidenceView,
+  type Finding,
+  type FindingDetail,
+  type MeResponse,
+  type Page,
+  type Permission,
+  type RepoConfigInput,
+  type RepositoryDetail,
+  type RepositorySummary,
+  type Review,
+  type ReviewDetail,
+  type ReviewEvent,
+  type ReviewSummary,
+  type StartReviewResponse,
+  type TestCandidate,
+  type TestExportResponse,
+  type UsageResponse,
+  MemoryEntry,
+  SPEND_NOTICE,
+  SpendView,
+} from '@yomorai/schemas';
 import { generateKeyHex, sha256Hex } from '@yomorai/security';
 import { MemoryBlobStore, MIGRATIONS, putVerified, readTar, SqlMetadataStore, type MemoryBlobObject } from '@yomorai/storage';
 import { noopLogger } from '@yomorai/telemetry';
@@ -53,14 +79,25 @@ interface World {
 }
 
 const config = (over: Partial<RepoConfigInput> = {}): RepoConfig =>
-  RepoConfig.parse(sampleConfig({
-    authProfiles: { shopper: { mode: 'human_assisted', environment: 'preview', origins: ['https://preview.example.com'] } },
-    budgets: { perReviewUsd: 1, perRepositoryMonthlyUsd: 10, perInstallationMonthlyUsd: 100 },
-    ...over,
-  }));
+  RepoConfig.parse(
+    sampleConfig({
+      authProfiles: { shopper: { mode: 'human_assisted', environment: 'preview', origins: ['https://preview.example.com'] } },
+      budgets: { perReviewUsd: 1, perRepositoryMonthlyUsd: 10, perInstallationMonthlyUsd: 100 },
+      ...over,
+    }),
+  );
 
 const snapshot = (n: number, headN: number, seq: number, over: Partial<PullRequestSnapshot> = {}): PullRequestSnapshot => ({
-  number: n, headSha: sha(headN), baseSha: sha(0), baseRef: 'main', author: 'dev-ada', isFork: false, isDraft: false, labels: [], seq, ...over,
+  number: n,
+  headSha: sha(headN),
+  baseSha: sha(0),
+  baseRef: 'main',
+  author: 'dev-ada',
+  isFork: false,
+  isDraft: false,
+  labels: [],
+  seq,
+  ...over,
 });
 
 async function world(opts: { migrations?: typeof MIGRATIONS; heartbeatMs?: number } = {}): Promise<World> {
@@ -83,20 +120,24 @@ async function world(opts: { migrations?: typeof MIGRATIONS; heartbeatMs?: numbe
   const coordinatorOf = (repository: string): Coordinator => {
     let c = coordinators.get(repository);
     if (!c) {
-      c = new Coordinator(emptyState(repository, true), { triggers: cfg.triggers, trust: cfg.trust }, {
-        clock,
-        ids,
-        configVersion: 'cfg-1',
-        audit: (record) => queue(() => store.appendAudit(record)),
-        onChange: (state) => {
-          for (const review of Object.values(state.reviews)) {
-            const copy = structuredClone(review);
-            for (const event of reviewEvents(last.get(copy.id) ?? null, copy, iso(clock.now()))) hub.publish(copy.id, event);
-            last.set(copy.id, copy);
-            queue(() => store.saveReview(copy));
-          }
+      c = new Coordinator(
+        emptyState(repository, true),
+        { triggers: cfg.triggers, trust: cfg.trust },
+        {
+          clock,
+          ids,
+          configVersion: 'cfg-1',
+          audit: (record) => queue(() => store.appendAudit(record)),
+          onChange: (state) => {
+            for (const review of Object.values(state.reviews)) {
+              const copy = structuredClone(review);
+              for (const event of reviewEvents(last.get(copy.id) ?? null, copy, iso(clock.now()))) hub.publish(copy.id, event);
+              last.set(copy.id, copy);
+              queue(() => store.saveReview(copy));
+            }
+          },
         },
-      });
+      );
       coordinators.set(repository, c);
     }
     return c;
@@ -169,7 +210,17 @@ async function world(opts: { migrations?: typeof MIGRATIONS; heartbeatMs?: numbe
     }),
     profileKey: async () => ({ keyHex: profileKey, keyVersion: 'v1' }),
     pullRequest: async (repository, prNumber) => ({
-      repository, number: prNumber, title: 'Round the primary button', body: '', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: sha(0), headSha: sha(1), isFork: false, isDraft: false,
+      repository,
+      number: prNumber,
+      title: 'Round the primary button',
+      body: '',
+      labels: [],
+      author: 'dev-ada',
+      baseRef: 'main',
+      baseSha: sha(0),
+      headSha: sha(1),
+      isFork: false,
+      isDraft: false,
       files: [{ path: 'src/Button.tsx', status: 'modified', additions: 1, deletions: 1, patch: '-radius: 0\n+radius: 8' }],
     }),
   };
@@ -179,7 +230,16 @@ async function world(opts: { migrations?: typeof MIGRATIONS; heartbeatMs?: numbe
   await writes;
   const app = createApi(host, { heartbeatMs: opts.heartbeatMs ?? 15_000 });
   return {
-    app, host, store, driver, clock, objects, coordinator: coordinatorOf(REPO), ledger, reviewId: delivered.reviewId!, started,
+    app,
+    host,
+    store,
+    driver,
+    clock,
+    objects,
+    coordinator: coordinatorOf(REPO),
+    ledger,
+    reviewId: delivered.reviewId!,
+    started,
     settled: async () => void (await writes),
     call: async (user, method, path, body, headers = {}) =>
       app.request('http://yomorai.test' + path, {
@@ -259,9 +319,17 @@ describe('API contract: reading', () => {
     expect(reviews.nextCursor).toBeNull();
     expect(reviews.items).toHaveLength(1);
     expect(reviews.items[0]).toMatchObject({
-      id: w.reviewId, repository: REPO, prNumber: 7, author: 'dev-ada', headSha: sha(1), baseSha: sha(0), partial: false, conclusion: 'neutral',
+      id: w.reviewId,
+      repository: REPO,
+      prNumber: 7,
+      author: 'dev-ada',
+      headSha: sha(1),
+      baseSha: sha(0),
+      partial: false,
+      conclusion: 'neutral',
       findings: { intended_change: 0, confirmed_regression: 0, unintended_change: 1, environmental_difference: 0, inconclusive: 0 },
-      evidenceCompleteness: 1, costUsd: 0.12,
+      evidenceCompleteness: 1,
+      costUsd: 0.12,
     });
     expect((await json<Page<ReviewSummary>>(await w.call('maint-mia', 'GET', '/api/repos/acme/shop/reviews?state=running'))).items).toEqual([]);
 
@@ -337,7 +405,10 @@ describe('API contract: reading', () => {
         buffer += decoder.decode(chunk.value, { stream: true });
         let end: number;
         while ((end = buffer.indexOf('\n\n')) >= 0) {
-          const data = buffer.slice(0, end).split('\n').find((l) => l.startsWith('data: '));
+          const data = buffer
+            .slice(0, end)
+            .split('\n')
+            .find((l) => l.startsWith('data: '));
           buffer = buffer.slice(end + 2);
           if (data) events.push(JSON.parse(data.slice(6)) as ReviewEvent);
         }
@@ -358,7 +429,13 @@ describe('API contract: reading', () => {
 
 describe('API contract: who may do what', () => {
   it('[DASH-001] requests without an identity are answered 401 and nothing else', async () => {
-    for (const [method, path] of [['GET', '/api/me'], ['GET', '/api/repos'], ['GET', '/api/reviews/' + w.reviewId], ['POST', '/api/reviews/' + w.reviewId + '/approve'], ['GET', '/api/audit/verify']] as const) {
+    for (const [method, path] of [
+      ['GET', '/api/me'],
+      ['GET', '/api/repos'],
+      ['GET', '/api/reviews/' + w.reviewId],
+      ['POST', '/api/reviews/' + w.reviewId + '/approve'],
+      ['GET', '/api/audit/verify'],
+    ] as const) {
       const res = await w.call(null, method, path, method === 'POST' ? { sha: sha(1) } : undefined);
       expect(res.status, method + ' ' + path).toBe(401);
       expect((await errorOf(res)).code).toBe('not_authorized');
@@ -458,7 +535,7 @@ describe('API contract: who may do what', () => {
     expect(w.coordinator.getReview(w.reviewId)!.approval!.channel).toBe('cli');
   });
 
-  it('[AUTHZ-004] approval with a wrong SHA, too little permission, or by the author returns the coordinator\'s reason and audits a denial', async () => {
+  it("[AUTHZ-004] approval with a wrong SHA, too little permission, or by the author returns the coordinator's reason and audits a denial", async () => {
     const cases: [string, string, number, string, string][] = [
       ['maint-mia', sha(2), 409, 'sha_mismatch', 'stale_review'],
       ['triage-tom', sha(1), 403, 'insufficient_permission', 'not_authorized'],
@@ -584,7 +661,11 @@ describe('API contract: settings', () => {
     expect(saved.version).not.toBe('cfg-1');
     expect(saved.config.trust.minApproverPermission).toBe('write');
     expect((await json<RepositoryDetail>(await w.call('maint-mia', 'GET', '/api/repos/acme/shop'))).minApproverPermission).toBe('write');
-    expect((await auditOf(w)).find((r) => r.action === 'config_changed')).toMatchObject({ actor: { type: 'user', id: 'maint-mia' }, outcome: 'success', target: { repository: REPO, subject: 'config:' + saved.version } });
+    expect((await auditOf(w)).find((r) => r.action === 'config_changed')).toMatchObject({
+      actor: { type: 'user', id: 'maint-mia' },
+      outcome: 'success',
+      target: { repository: REPO, subject: 'config:' + saved.version },
+    });
   });
 
   it('[DASH-002] an allowlist entry that is not an HTTPS origin is rejected with a field-level error', async () => {
@@ -620,8 +701,17 @@ describe('API contract: settings', () => {
     const texts = [await put.text()];
     expect(JSON.parse(texts[0]!)).toMatchObject({ profileId: 'shopper', environment: 'preview', secretSetAt: iso(w.clock.now()) });
     for (const path of [
-      '/api/me', '/api/repos', '/api/repos/acme/shop', '/api/repos/acme/shop/auth-profiles', '/api/repos/acme/shop/config', '/api/repos/acme/shop/audit',
-      '/api/repos/acme/shop/reviews', '/api/reviews/' + w.reviewId, '/api/repos/acme/shop/usage', '/api/repos/acme/shop/tokens', '/api/reviews/' + w.reviewId + '/export',
+      '/api/me',
+      '/api/repos',
+      '/api/repos/acme/shop',
+      '/api/repos/acme/shop/auth-profiles',
+      '/api/repos/acme/shop/config',
+      '/api/repos/acme/shop/audit',
+      '/api/repos/acme/shop/reviews',
+      '/api/reviews/' + w.reviewId,
+      '/api/repos/acme/shop/usage',
+      '/api/repos/acme/shop/tokens',
+      '/api/reviews/' + w.reviewId + '/export',
     ]) {
       const res = await w.call('maint-mia', 'GET', path);
       expect(res.status, path).toBe(200);
@@ -657,7 +747,10 @@ describe('API contract: usage', () => {
   it('[DASH-006] usage lists meters with prices and warns once committed plus reserved reaches 80% of a budget', async () => {
     await withResults(w);
     const month = monthKey(w.clock.now());
-    const scopes = [{ scope: 'repo:' + REPO + ':' + month, limitUsd: 10 }, { scope: 'installation:42:' + month, limitUsd: 100 }];
+    const scopes = [
+      { scope: 'repo:' + REPO + ':' + month, limitUsd: 10 },
+      { scope: 'installation:42:' + month, limitUsd: 100 },
+    ];
     expect(w.ledger.reserve({ opId: 'op-1', reviewId: w.reviewId, amountUsd: 5, scopes }).ok).toBe(true);
     w.ledger.settle('op-1', 5);
     expect(w.ledger.reserve({ opId: 'op-2', reviewId: w.reviewId, amountUsd: 2.9, scopes }).ok).toBe(true);
@@ -682,16 +775,44 @@ describe('API contract: usage', () => {
   });
 });
 
-
 describe('API contract: spend, settings and memory', () => {
   const spendEntry = (reviewId: string, over: Record<string, unknown> = {}) => ({
-    reviewId, repository: REPO, installationId: 'local', opId: reviewId + ':model:classify:b0:1', category: 'model' as const, stage: 'classify', purpose: 'classify', provider: 'workers-ai',
-    model: '@cf/qwen/qwen3.8-27b', effort: 'low', tokens: { input: 1000, cachedInput: 0, output: 100, reasoning: 0 }, quantity: null, latencyMs: 900, status: 'ok' as const, cached: false,
-    costMicros: 770, priceTableVersion: '2026-12-01.1', profile: null, at: iso(w.clock.now()), ...over,
+    reviewId,
+    repository: REPO,
+    installationId: 'local',
+    opId: reviewId + ':model:classify:b0:1',
+    category: 'model' as const,
+    stage: 'classify',
+    purpose: 'classify',
+    provider: 'workers-ai',
+    model: '@cf/qwen/qwen3.8-27b',
+    effort: 'low',
+    tokens: { input: 1000, cachedInput: 0, output: 100, reasoning: 0 },
+    quantity: null,
+    latencyMs: 900,
+    status: 'ok' as const,
+    cached: false,
+    costMicros: 770,
+    priceTableVersion: '2026-12-01.1',
+    profile: null,
+    at: iso(w.clock.now()),
+    ...over,
   });
 
   it('[BUDGET-008] spend per review lists model calls, and per repository and installation by day and month, each with the price table date and the estimate notice', async () => {
-    await w.store.appendSpend([spendEntry(w.reviewId), spendEntry(w.reviewId, { category: 'browser', model: null, effort: null, tokens: null, quantity: { unit: 'ms', amount: 2000 }, purpose: 'browser_seconds', provider: 'scripted', costMicros: 50 })]);
+    await w.store.appendSpend([
+      spendEntry(w.reviewId),
+      spendEntry(w.reviewId, {
+        category: 'browser',
+        model: null,
+        effort: null,
+        tokens: null,
+        quantity: { unit: 'ms', amount: 2000 },
+        purpose: 'browser_seconds',
+        provider: 'scripted',
+        costMicros: 50,
+      }),
+    ]);
     const review = SpendView.parse(await json(await w.call('reader-rae', 'GET', '/api/reviews/' + w.reviewId + '/spend')));
     expect(review.totals).toMatchObject({ totalMicros: 820, byCategory: { model: 770, browser: 50 }, byModel: { '@cf/qwen/qwen3.8-27b': 770 } });
     expect(review.modelCalls).toHaveLength(1);
@@ -715,7 +836,12 @@ describe('API contract: spend, settings and memory', () => {
     expect(on.status).toBe(200);
     expect(await json(on)).toMatchObject({ precapture: { enabled: true, changedBy: 'maint-mia' } });
     const audit = (await auditOf(w)).filter((a) => a.action === 'precapture_setting_changed');
-    expect(audit.map((a) => [a.actor.id, a.outcome])).toEqual(expect.arrayContaining([['writer-wes', 'denied'], ['maint-mia', 'success']]));
+    expect(audit.map((a) => [a.actor.id, a.outcome])).toEqual(
+      expect.arrayContaining([
+        ['writer-wes', 'denied'],
+        ['maint-mia', 'success'],
+      ]),
+    );
   });
 
   it('[CLASS-014] memory is created, renewed and removed by maintainers only; a deterministic failure is refused; every action is audited', async () => {
@@ -730,7 +856,10 @@ describe('API contract: spend, settings and memory', () => {
     expect(listed.entries).toEqual([expect.objectContaining({ id: entry.id, active: true })]);
     expect((await w.call('maint-mia', 'DELETE', '/api/repos/acme/shop/memory/' + entry.id)).status).toBe(200);
     // A runtime error is never remembered.
-    await w.store.saveFindings(w.reviewId, [finding, { ...finding, id: 'F-002', category: 'runtime', observation: { ...finding.observation, category: 'runtime', kind: 'introduced_page_error', deterministicFailure: true } }]);
+    await w.store.saveFindings(w.reviewId, [
+      finding,
+      { ...finding, id: 'F-002', category: 'runtime', observation: { ...finding.observation, category: 'runtime', kind: 'introduced_page_error', deterministicFailure: true } },
+    ]);
     const refused = await w.call('maint-mia', 'POST', '/api/repos/acme/shop/memory', { reviewId: w.reviewId, findingId: 'F-002', kind: 'accepted_baseline' });
     expect(refused.status).toBe(422);
     expect((await errorOf(refused)).code).toBe('deterministic_failure_not_acceptable');
@@ -745,7 +874,13 @@ describe('API contract: operations', () => {
     w = await world({ migrations: [...MIGRATIONS, { version: MIGRATIONS.length + 1, name: 'next', statements: [] }] });
     let webhooks = 0;
     w.host.handleWebhook = async () => ({ status: 200, body: { ok: true, n: ++webhooks } });
-    for (const [user, method, path] of [['maint-mia', 'GET', '/api/me'], [null, 'GET', '/api/repos'], ['maint-mia', 'GET', '/api/reviews/' + w.reviewId], ['maint-mia', 'POST', '/api/reviews/' + w.reviewId + '/approve'], [null, 'POST', '/webhooks/github']] as const) {
+    for (const [user, method, path] of [
+      ['maint-mia', 'GET', '/api/me'],
+      [null, 'GET', '/api/repos'],
+      ['maint-mia', 'GET', '/api/reviews/' + w.reviewId],
+      ['maint-mia', 'POST', '/api/reviews/' + w.reviewId + '/approve'],
+      [null, 'POST', '/webhooks/github'],
+    ] as const) {
       const res = await w.call(user, method, path, method === 'POST' ? { sha: sha(1) } : undefined);
       expect(res.status, path).toBe(503);
       const error = await errorOf(res);
@@ -811,7 +946,13 @@ describe('local server', () => {
       config: config(),
       configVersion: 'cfg-1',
       actor: 'local:tester',
-      browser: { name: 'unused', execute: async () => { throw new Error('no browser in this test'); }, close: async () => {} },
+      browser: {
+        name: 'unused',
+        execute: async () => {
+          throw new Error('no browser in this test');
+        },
+        close: async () => {},
+      },
     });
     const server = await startLocalServer({ engine, port: 0, staticDir, actor: 'local:tester' });
     try {
@@ -835,7 +976,11 @@ describe('local server', () => {
       expect(signIn.status).toBe(302);
       expect(signIn.headers.get('set-cookie')).toContain('HttpOnly');
       expect((await get('/?token=nope')).status).toBe(401);
-      const start = await fetch(server.url + '/api/repos/acme/shop/reviews', { method: 'POST', headers: { authorization: 'Bearer ' + server.token, 'content-type': 'application/json' }, body: JSON.stringify({ prNumber: 3 }) });
+      const start = await fetch(server.url + '/api/repos/acme/shop/reviews', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + server.token, 'content-type': 'application/json' },
+        body: JSON.stringify({ prNumber: 3 }),
+      });
       expect(start.status).toBe(422);
     } finally {
       await server.close();

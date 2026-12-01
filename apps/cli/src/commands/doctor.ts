@@ -59,13 +59,23 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
   }
 
   const lighthouse = await loadLighthouse();
-  add('lighthouse', lighthouse.provider ? 'pass' : 'warn', lighthouse.provider ? 'performance measurement is available (' + lighthouse.detail + ')' : lighthouse.detail + '; performance will be reported as skipped');
+  add(
+    'lighthouse',
+    lighthouse.provider ? 'pass' : 'warn',
+    lighthouse.provider ? 'performance measurement is available (' + lighthouse.detail + ')' : lighthouse.detail + '; performance will be reported as skipped',
+  );
 
   // MODEL-002: a configured model that cannot be used is a failure. Nothing is substituted.
   for (const name of ['visual', 'reasoning'] as const) {
     const role = config?.models[name];
     if (!role) {
-      add('model:' + name, config ? 'warn' : 'warn', config ? 'no ' + name + ' model is configured; ' + (name === 'visual' ? 'visual differences are reported without a description' : 'findings rest on deterministic analysis only') : 'not checked: no valid configuration');
+      add(
+        'model:' + name,
+        config ? 'warn' : 'warn',
+        config
+          ? 'no ' + name + ' model is configured; ' + (name === 'visual' ? 'visual differences are reported without a description' : 'findings rest on deterministic analysis only')
+          : 'not checked: no valid configuration',
+      );
       continue;
     }
     const label = role.provider + ' model "' + role.model + '"';
@@ -78,7 +88,13 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
       const caps = await probeRole(provider, name);
       if (caps.ok) add('model:' + name, 'pass', label + ' is available' + (name === 'visual' ? ' and accepts images' : '') + ' and returns JSON');
       else {
-        const why = !caps.reachable ? 'the provider is not reachable' : !caps.modelFound ? 'the model is not available from the provider' : name === 'visual' && !caps.imageInput ? 'the model does not accept image input' : 'the model does not return JSON';
+        const why = !caps.reachable
+          ? 'the provider is not reachable'
+          : !caps.modelFound
+            ? 'the model is not available from the provider'
+            : name === 'visual' && !caps.imageInput
+              ? 'the model does not accept image input'
+              : 'the model does not return JSON';
         add('model:' + name, 'fail', label + ' is unusable: ' + why + (caps.detail ? ' (' + caps.detail + ')' : ''));
       }
     } catch (error) {
@@ -89,9 +105,20 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
   // MODEL-014: the call profiles in force; VERIFY-012: the judge's family; BUDGET-007: every model is priced.
   if (config) {
     const book = priceBook(config.budgets.prices ?? null);
-    for (const [name, role] of [['visual', config.models.visual], ['reasoning', config.models.reasoning], ['judge', config.models.judge], ['reasoning fallback', config.models.reasoning?.fallback], ['visual fallback', config.models.visual?.fallback]] as const) {
+    for (const [name, role] of [
+      ['visual', config.models.visual],
+      ['reasoning', config.models.reasoning],
+      ['judge', config.models.judge],
+      ['reasoning fallback', config.models.reasoning?.fallback],
+      ['visual fallback', config.models.visual?.fallback],
+    ] as const) {
       if (!role) continue;
-      if (!modelPrice(book, role.provider, role.model)) add('price:' + name, 'fail', 'model "' + role.model + '" has no price in price table ' + book.version + ' (' + book.date + '); it would not be called (unpriced_operation). Add it under budgets.prices.');
+      if (!modelPrice(book, role.provider, role.model))
+        add(
+          'price:' + name,
+          'fail',
+          'model "' + role.model + '" has no price in price table ' + book.version + ' (' + book.date + '); it would not be called (unpriced_operation). Add it under budgets.prices.',
+        );
     }
     const sites = CallSite.options.filter((site) => modelForCallSite(config.models, site));
     if (sites.length) {
@@ -106,7 +133,8 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
   }
 
   // Trace destination, when one is configured.
-  const traceUrl = io.env.LANGFUSE_PUBLIC_KEY && io.env.LANGFUSE_SECRET_KEY ? (io.env.LANGFUSE_BASE_URL ?? io.env.LANGFUSE_HOST ?? 'https://cloud.langfuse.com') : io.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
+  const traceUrl =
+    io.env.LANGFUSE_PUBLIC_KEY && io.env.LANGFUSE_SECRET_KEY ? (io.env.LANGFUSE_BASE_URL ?? io.env.LANGFUSE_HOST ?? 'https://cloud.langfuse.com') : io.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
   if (!traceUrl) add('tracing', 'pass', 'no trace destination is configured; tracing is off');
   else {
     let origin = traceUrl;
@@ -133,7 +161,8 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
     try {
       const health = await new RemoteClient({ baseUrl: url, token: null, fetch: io.fetch }).health();
       if (!health.ok) add('deployment', 'fail', url + ' reports that it is not healthy');
-      else if (!health.schema?.upToDate) add('deployment', 'fail', url + ' has a database schema at version ' + health.schema?.current + ' but needs ' + health.schema?.expected + '; apply migrations');
+      else if (!health.schema?.upToDate)
+        add('deployment', 'fail', url + ' has a database schema at version ' + health.schema?.current + ' but needs ' + health.schema?.expected + '; apply migrations');
       else add('deployment', 'pass', url + ' is healthy; schema version ' + health.schema.current + ' is up to date');
     } catch (error) {
       add('deployment', 'fail', url + ': ' + errorMessage(error));
@@ -151,9 +180,19 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
   // Contributors only: the formal models need Java and the TLA+ tools.
   const run = io.run ?? capturingRunner(io);
   const java = await run('java', ['-version'], { cwd: io.cwd }).catch(() => ({ code: 127, stdout: '', stderr: '' }));
-  add('java', java.code === 0 ? 'pass' : 'warn', java.code === 0 ? 'Java is installed (' + ((java.stderr || java.stdout).split('\n')[0] ?? '').trim() + ')' : 'Java was not found; it is needed only to run the formal models (pnpm tlc)', true);
+  add(
+    'java',
+    java.code === 0 ? 'pass' : 'warn',
+    java.code === 0 ? 'Java is installed (' + ((java.stderr || java.stdout).split('\n')[0] ?? '').trim() + ')' : 'Java was not found; it is needed only to run the formal models (pnpm tlc)',
+    true,
+  );
   const jar = io.env.TLA_TOOLS_JAR ?? abs(io, 'formal/.tools/tla2tools.jar');
-  add('tla-tools', existsSync(jar) ? 'pass' : 'warn', existsSync(jar) ? 'TLA+ tools found at ' + jar : 'TLA+ tools not found at ' + jar + '; `pnpm tlc` downloads them. Needed only by contributors', true);
+  add(
+    'tla-tools',
+    existsSync(jar) ? 'pass' : 'warn',
+    existsSync(jar) ? 'TLA+ tools found at ' + jar : 'TLA+ tools not found at ' + jar + '; `pnpm tlc` downloads them. Needed only by contributors',
+    true,
+  );
   return checks;
 }
 

@@ -29,12 +29,21 @@ function describeStep(index: number, step: ScenarioStep | undefined, outcome: St
 
 /** Path of a URL without origin, query or trailing slash. */
 function pathOf(url: string): string {
-  const path = url.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+  const path = url
+    .replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '')
+    .replace(/[?#].*$/, '')
+    .replace(/\/+$/, '');
   return path === '' ? '/' : path;
 }
 
 const outcomeFacts = (o: StepOutcome): Record<string, unknown> => ({
-  index: o.index, action: o.action, outcome: o.outcome, url: o.url, dialogOpen: o.dialogOpen, durationMs: o.durationMs, message: o.message ?? null,
+  index: o.index,
+  action: o.action,
+  outcome: o.outcome,
+  url: o.url,
+  dialogOpen: o.dialogOpen,
+  durationMs: o.durationMs,
+  message: o.message ?? null,
 });
 
 /** The functional difference a step that fails only in preview amounts to (SCEN-006). */
@@ -43,11 +52,15 @@ function failureKind(step: ScenarioStep | undefined, outcome: StepOutcome): stri
   if (action === 'navigate') return 'broken_navigation';
   if (step?.action === 'assert') {
     switch (step.expect.kind) {
-      case 'url': return 'broken_navigation';
-      case 'dialog': return 'broken_modal';
+      case 'url':
+        return 'broken_navigation';
+      case 'dialog':
+        return 'broken_modal';
       case 'visible':
-      case 'text': return 'missing_content';
-      default: return 'failed_interaction';
+      case 'text':
+        return 'missing_content';
+      default:
+        return 'failed_interaction';
     }
   }
   if ((action === 'click' || action === 'hover' || action === 'check') && (outcome.outcome === 'element_not_found' || outcome.outcome === 'not_actionable')) return 'nonfunctional_control';
@@ -100,21 +113,45 @@ export function compareSteps(input: CompareStepsInput): { observations: Observat
       const action = step?.action ?? b.action;
       const submission = action === 'submit' || action === 'click';
       const failedRequest = submission
-        ? (input.previewRuntime ?? []).find((e) => e.stepIndex === b.index && e.blockedBy === undefined
-          && (e.type === 'http_error' || e.type === 'request_failed') && (e.method === undefined || e.method.toUpperCase() !== 'GET' || (e.status ?? 0) >= 500))
+        ? (input.previewRuntime ?? []).find(
+            (e) =>
+              e.stepIndex === b.index &&
+              e.blockedBy === undefined &&
+              (e.type === 'http_error' || e.type === 'request_failed') &&
+              (e.method === undefined || e.method.toUpperCase() !== 'GET' || (e.status ?? 0) >= 500),
+          )
         : undefined;
       if (b.outcome === 'succeeded' && !failedRequest) continue;
-      const why = b.outcome !== 'succeeded'
-        ? `ended as ${b.outcome}${b.message ? ` (${b.message})` : ''}`
-        : `sent a request that ${failedRequest?.status !== undefined ? `returned HTTP ${failedRequest.status}` : 'failed'}`;
+      const why =
+        b.outcome !== 'succeeded'
+          ? `ended as ${b.outcome}${b.message ? ` (${b.message})` : ''}`
+          : `sent a request that ${failedRequest?.status !== undefined ? `returned HTTP ${failedRequest.status}` : 'failed'}`;
       drafts.push({
-        category: 'functional', kind: submission ? 'form_submission_failure' : 'preview_only_failure', severityHint: 'high', deterministicFailure: true,
-        previewOnly: true, completeness: 0.5, selector,
+        category: 'functional',
+        kind: submission ? 'form_submission_failure' : 'preview_only_failure',
+        severityHint: 'high',
+        deterministicFailure: true,
+        previewOnly: true,
+        completeness: 0.5,
+        selector,
         summary: `Preview-only ${label} ${why}; production did not run this step, so there is no production comparison`,
         facts: {
-          stepIndex: b.index, step: step ?? null, preview: outcomeFacts(b), productionStoppedBefore: stop,
+          stepIndex: b.index,
+          step: step ?? null,
+          preview: outcomeFacts(b),
+          productionStoppedBefore: stop,
           removedInProduction: removed.has(b.index),
-          ...(failedRequest ? { request: { type: failedRequest.type, status: failedRequest.status ?? null, method: failedRequest.method ?? null, path: normalizeUrl(failedRequest.url), message: failedRequest.message } } : {}),
+          ...(failedRequest
+            ? {
+                request: {
+                  type: failedRequest.type,
+                  status: failedRequest.status ?? null,
+                  method: failedRequest.method ?? null,
+                  path: normalizeUrl(failedRequest.url),
+                  message: failedRequest.message,
+                },
+              }
+            : {}),
         },
       });
       continue;
@@ -129,7 +166,11 @@ export function compareSteps(input: CompareStepsInput): { observations: Observat
     if (okA && !okB) {
       const kind = failureKind(step, b);
       drafts.push({
-        category: 'functional', kind, severityHint: 'high', deterministicFailure: true, selector,
+        category: 'functional',
+        kind,
+        severityHint: 'high',
+        deterministicFailure: true,
+        selector,
         summary: `${label} succeeded in production and ended as ${b.outcome} in preview${b.message ? `: ${b.message}` : ''}`,
         facts: both,
       });
@@ -137,8 +178,12 @@ export function compareSteps(input: CompareStepsInput): { observations: Observat
     }
     if (!okA && okB) {
       drafts.push({
-        category: 'functional', kind: 'resolved_interaction', severityHint: 'info', selector,
-        summary: `${label} ended as ${a.outcome} in production and succeeded in preview`, facts: both,
+        category: 'functional',
+        kind: 'resolved_interaction',
+        severityHint: 'info',
+        selector,
+        summary: `${label} ended as ${a.outcome} in production and succeeded in preview`,
+        facts: both,
       });
       continue;
     }
@@ -146,20 +191,33 @@ export function compareSteps(input: CompareStepsInput): { observations: Observat
 
     if (a.dialogOpen && !b.dialogOpen) {
       drafts.push({
-        category: 'functional', kind: 'broken_modal', severityHint: 'high', deterministicFailure: true, selector,
-        summary: `${label} leaves a dialog open in production and no dialog in preview`, facts: both,
+        category: 'functional',
+        kind: 'broken_modal',
+        severityHint: 'high',
+        deterministicFailure: true,
+        selector,
+        summary: `${label} leaves a dialog open in production and no dialog in preview`,
+        facts: both,
       });
     } else if (!a.dialogOpen && b.dialogOpen) {
       drafts.push({
-        category: 'functional', kind: 'unexpected_dialog', severityHint: 'medium', selector,
-        summary: `${label} leaves a dialog open in preview and none in production`, facts: both,
+        category: 'functional',
+        kind: 'unexpected_dialog',
+        severityHint: 'medium',
+        selector,
+        summary: `${label} leaves a dialog open in preview and none in production`,
+        facts: both,
       });
     }
     const pathA = pathOf(a.url);
     const pathB = pathOf(b.url);
     if (pathA !== pathB) {
       drafts.push({
-        category: 'functional', kind: 'unexpected_redirect', severityHint: 'high', deterministicFailure: true, selector,
+        category: 'functional',
+        kind: 'unexpected_redirect',
+        severityHint: 'high',
+        deterministicFailure: true,
+        selector,
         summary: `After ${label} production is at ${pathA} and preview is at ${pathB}`,
         facts: { ...both, productionPath: pathA, previewPath: pathB },
       });
@@ -167,7 +225,10 @@ export function compareSteps(input: CompareStepsInput): { observations: Observat
   }
 
   // Steps production was meant to run and did not are a gap in the comparison, not a difference.
-  const uncompared = preview.steps.filter((b) => executed(b) && plannedInProduction(b.index) && !executed(prodAt.get(b.index))).map((b) => b.index).sort((x, y) => x - y);
+  const uncompared = preview.steps
+    .filter((b) => executed(b) && plannedInProduction(b.index) && !executed(prodAt.get(b.index)))
+    .map((b) => b.index)
+    .sort((x, y) => x - y);
   if (uncompared.length > 0) {
     gaps.push({ kind: 'step_outcomes', environment: 'production', reason: `production has no outcome for step(s) ${uncompared.join(', ')} that preview executed` });
   }

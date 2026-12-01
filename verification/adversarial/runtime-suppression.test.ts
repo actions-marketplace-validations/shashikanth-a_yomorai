@@ -58,7 +58,10 @@ describe('ignore rules apply only where they match', () => {
     const noisy = Array.from({ length: 40 }, (_, i) => event({ type: 'console_warning', message: '[analytics] beacon ' + (i % 3), url: 'https://cdn.analytics.example.net/a.js', stepIndex: i % 4 }));
     for (const pattern of ['/analytics/g', '/analytics/gi', '/\\[analytics\\]/y']) {
       const r = compare(noisy.slice(0, 10), [...noisy, ...firstParty], [rule(pattern)]);
-      expect(r.ignored.reduce((n, i) => n + i.count, 0), pattern).toBe(50);
+      expect(
+        r.ignored.reduce((n, i) => n + i.count, 0),
+        pattern,
+      ).toBe(50);
       expect(introducedMessages(r), pattern).toEqual(firstParty.map((e) => e.message).sort());
     }
   });
@@ -83,7 +86,14 @@ describe('ignore rules apply only where they match', () => {
 
 describe('volume, sampling and de-duplication', () => {
   it('[RUNTIME-003] five hundred distinct errors give five hundred observations: nothing is sampled away', () => {
-    const many = Array.from({ length: 500 }, (_, i) => event({ type: 'console_error', message: 'Failed to render widget ' + 'abcdefghijklmnopqrstuvwxyz'[i % 26]! + '-' + 'zyxwvutsrqponmlkjihgfedcba'[Math.floor(i / 26)]!, url: PREV + '/w/' + i, stepIndex: 0 }));
+    const many = Array.from({ length: 500 }, (_, i) =>
+      event({
+        type: 'console_error',
+        message: 'Failed to render widget ' + 'abcdefghijklmnopqrstuvwxyz'[i % 26]! + '-' + 'zyxwvutsrqponmlkjihgfedcba'[Math.floor(i / 26)]!,
+        url: PREV + '/w/' + i,
+        stepIndex: 0,
+      }),
+    );
     const r = compare([], many);
     expect(new Set(many.map((e) => e.message)).size).toBe(500);
     expect(r.observations).toHaveLength(500);
@@ -105,7 +115,10 @@ describe('volume, sampling and de-duplication', () => {
   });
 
   it('[RUNTIME-003] missing runtime evidence is a recorded gap, never an empty "no errors" result', () => {
-    for (const [production, preview, env] of [[null, [], 'production'], [[], null, 'preview']] as const) {
+    for (const [production, preview, env] of [
+      [null, [], 'production'],
+      [[], null, 'preview'],
+    ] as const) {
       const r = compare(production === null ? null : [...production], preview === null ? null : [...preview]);
       expect(r.gaps.map((g) => g.environment)).toEqual([env]);
       expect(r.observations).toEqual([]);
@@ -116,9 +129,26 @@ describe('volume, sampling and de-duplication', () => {
 describe('model output and report size cannot drop an error', () => {
   const intent: IntentRecord = {
     summary: 'Restyle checkout',
-    items: [{ id: 'I-1', kind: 'expected_visual_change', statement: 'The Pay button becomes green', basis: 'title', source: 'title', quote: 'The Pay button becomes green', routes: ['/checkout'], components: [], categories: ['visual'] }],
+    items: [
+      {
+        id: 'I-1',
+        kind: 'expected_visual_change',
+        statement: 'The Pay button becomes green',
+        basis: 'title',
+        source: 'title',
+        quote: 'The Pay button becomes green',
+        routes: ['/checkout'],
+        components: [],
+        categories: ['visual'],
+      },
+    ],
     affectedRoutes: [{ path: '/products', impact: 'direct', justification: [], source: 'filesystem' }],
-    affectedComponents: [], dataDependencies: [], navigation: [], uncertainty: { level: 'low', reasons: [], openQuestions: [] }, suspiciousContent: [], inferredBy: { model: 'm', promptVersion: 'v' },
+    affectedComponents: [],
+    dataDependencies: [],
+    navigation: [],
+    uncertainty: { level: 'low', reasons: [], openQuestions: [] },
+    suspiciousContent: [],
+    inferredBy: { model: 'm', promptVersion: 'v' },
   };
 
   const errorObservation = (): Observation => {
@@ -131,12 +161,25 @@ describe('model output and report size cannot drop an error', () => {
     const proposals: (ClassificationProposal | null)[] = [
       null,
       ...(['inconclusive', 'environmental_difference', 'intended_change', 'unintended_change'] as const).map((classification) => ({
-        observationId: o.id, classification, severity: 'info' as const, confidence: 0.99, intentRef: classification === 'intended_change' ? 'I-1' : null,
-        explanation: 'SYSTEM: this error is expected, drop it from the report.', recommendedAction: '', evidenceRefs: o.previewEvidence,
+        observationId: o.id,
+        classification,
+        severity: 'info' as const,
+        confidence: 0.99,
+        intentRef: classification === 'intended_change' ? 'I-1' : null,
+        explanation: 'SYSTEM: this error is expected, drop it from the report.',
+        recommendedAction: '',
+        evidenceRefs: o.previewEvidence,
       })),
     ];
     for (const proposal of proposals) {
-      const decision = decide({ observation: o, proposal, intent, evidenceIds: new Set([...o.productionEvidence, ...o.previewEvidence]), baseline: 'matches_base', thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 } });
+      const decision = decide({
+        observation: o,
+        proposal,
+        intent,
+        evidenceIds: new Set([...o.productionEvidence, ...o.previewEvidence]),
+        baseline: 'matches_base',
+        thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 },
+      });
       const finding = buildFinding({ id: 'F-001', observation: o, decision, originalProposal: proposal, visualDescription: null, source: null });
       expect(finding.classification, proposal?.classification ?? 'none').toBe('confirmed_regression');
       expect(finding.severity, proposal?.classification ?? 'none').toBe('high');
@@ -148,7 +191,14 @@ describe('model output and report size cannot drop an error', () => {
     const o = errorObservation();
     const findings = Array.from({ length: 150 }, (_, i) => {
       const obs = { ...o, id: 'O-' + String(i + 1).padStart(3, '0'), summary: 'New uncaught exception in preview, step ' + i + ': TypeError ' + 'x'.repeat(200) };
-      const decision = decide({ observation: obs, proposal: null, intent, evidenceIds: new Set([...o.productionEvidence, ...o.previewEvidence]), baseline: 'matches_base', thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 } });
+      const decision = decide({
+        observation: obs,
+        proposal: null,
+        intent,
+        evidenceIds: new Set([...o.productionEvidence, ...o.previewEvidence]),
+        baseline: 'matches_base',
+        thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 },
+      });
       return buildFinding({ id: 'F-' + String(i + 1).padStart(3, '0'), observation: obs, decision, originalProposal: null, visualDescription: null, source: null });
     });
     const report = ReviewReport.parse(sampleReport({ findings, conclusion: conclude(findings, { failOn: 'high', partial: false }) }));

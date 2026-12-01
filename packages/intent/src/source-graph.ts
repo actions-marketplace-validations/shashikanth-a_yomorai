@@ -68,7 +68,9 @@ export interface TokenUsage {
   global: boolean;
 }
 
-export interface EdgeFilter { includeTypeOnly?: boolean }
+export interface EdgeFilter {
+  includeTypeOnly?: boolean;
+}
 
 export interface ImportGraph {
   /** Every analysed file, sorted. */
@@ -145,8 +147,17 @@ function parseJsonc(text: string): unknown {
   }
 }
 
-interface AliasRule { prefix: string; suffix: string; wildcard: boolean; targets: string[] }
-interface AliasScope { dir: string; baseUrl: string | null; rules: AliasRule[] }
+interface AliasRule {
+  prefix: string;
+  suffix: string;
+  wildcard: boolean;
+  targets: string[];
+}
+interface AliasScope {
+  dir: string;
+  baseUrl: string | null;
+  rules: AliasRule[];
+}
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -283,7 +294,10 @@ export function buildImportGraph(files: Record<string, string>, opts: GraphOptio
   const incoming = new Map<string, Map<string, boolean>>();
   const link = (index: Map<string, Map<string, boolean>>, a: string, b: string, runtime: boolean): void => {
     let row = index.get(a);
-    if (!row) { row = new Map(); index.set(a, row); }
+    if (!row) {
+      row = new Map();
+      index.set(a, row);
+    }
     row.set(b, (row.get(b) ?? false) || runtime);
   };
   for (const file of nodes) {
@@ -291,8 +305,14 @@ export function buildImportGraph(files: Record<string, string>, opts: GraphOptio
     const seen = new Map<string, ImportEdge>();
     for (const ref of factsByFile.get(file)!.imports) {
       const res = resolveSpec(file, ref.spec);
-      if ('external' in res) { ext.add(ref.spec); continue; }
-      if ('missing' in res) { unresolved.push({ from: file, specifier: ref.spec }); continue; }
+      if ('external' in res) {
+        ext.add(ref.spec);
+        continue;
+      }
+      if ('missing' in res) {
+        unresolved.push({ from: file, specifier: ref.spec });
+        continue;
+      }
       if (res.file === file) continue;
       const existing = seen.get(res.file);
       if (existing) {
@@ -458,7 +478,10 @@ export function buildImportGraph(files: Record<string, string>, opts: GraphOptio
       const queue = [...tokens];
       for (let head = 0; head < queue.length; head++) {
         for (const dependent of tokenDeps.get(queue[head]!) ?? []) {
-          if (!all.has(dependent)) { all.add(dependent); queue.push(dependent); }
+          if (!all.has(dependent)) {
+            all.add(dependent);
+            queue.push(dependent);
+          }
         }
       }
       return [...all].sort();

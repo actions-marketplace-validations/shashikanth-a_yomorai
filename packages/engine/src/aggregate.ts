@@ -32,7 +32,13 @@ export function aggregateObservations(observations: Observation[]): Observation[
     const key = [o.category, o.kind, o.route, o.viewport, element, signature(o), o.environmentalCause ?? '', o.deterministicFailure, o.previewOnly].join('|');
     const prior = byElement.get(key);
     if (!prior) byElement.set(key, o);
-    else byElement.set(key, { ...prior, productionEvidence: union(prior.productionEvidence, o.productionEvidence), previewEvidence: union(prior.previewEvidence, o.previewEvidence), completeness: Math.max(prior.completeness, o.completeness) });
+    else
+      byElement.set(key, {
+        ...prior,
+        productionEvidence: union(prior.productionEvidence, o.productionEvidence),
+        previewEvidence: union(prior.previewEvidence, o.previewEvidence),
+        completeness: Math.max(prior.completeness, o.completeness),
+      });
   }
 
   // Pass 2: many elements, one identical change.
@@ -52,7 +58,14 @@ export function aggregateObservations(observations: Observation[]): Observation[
     out.push({
       ...first,
       summary: first.summary + ' (and ' + (group.length - 1) + ' more element' + (group.length === 2 ? '' : 's') + ' with the same change)',
-      facts: { ...first.facts, instances: group.length, selectors: group.map((g) => g.selector ?? (typeof g.facts.target === 'string' ? g.facts.target : null)).filter(Boolean).slice(0, 12) },
+      facts: {
+        ...first.facts,
+        instances: group.length,
+        selectors: group
+          .map((g) => g.selector ?? (typeof g.facts.target === 'string' ? g.facts.target : null))
+          .filter(Boolean)
+          .slice(0, 12),
+      },
       productionEvidence: group.reduce((acc, g) => union(acc, g.productionEvidence), [] as string[]),
       previewEvidence: group.reduce((acc, g) => union(acc, g.previewEvidence), [] as string[]),
       completeness: Math.min(...group.map((g) => g.completeness)),
@@ -62,7 +75,20 @@ export function aggregateObservations(observations: Observation[]): Observation[
 }
 
 /** Which kind names a merged finding when one element changed in several ways: the most telling first. */
-const KIND_RANK = ['overlay', 'missing_element', 'missing_control', 'broken_accessible_name', 'layout_shift', 'size_change', 'spacing_change', 'typography_change', 'colour_change', 'border_radius_change', 'image_change', 'text_change'];
+const KIND_RANK = [
+  'overlay',
+  'missing_element',
+  'missing_control',
+  'broken_accessible_name',
+  'layout_shift',
+  'size_change',
+  'spacing_change',
+  'typography_change',
+  'colour_change',
+  'border_radius_change',
+  'image_change',
+  'text_change',
+];
 const SEVERITY_RANK = ['info', 'low', 'medium', 'high', 'critical'];
 const rank = (o: Observation) => [-SEVERITY_RANK.indexOf(o.severityHint), KIND_RANK.includes(o.kind) ? KIND_RANK.indexOf(o.kind) : KIND_RANK.length];
 

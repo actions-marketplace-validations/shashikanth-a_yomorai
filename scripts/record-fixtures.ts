@@ -50,7 +50,21 @@ export interface ManifestEntry {
   expected: Record<string, unknown>;
 }
 
-const pr = (over: Partial<PullRequestInfo> = {}): PullRequestInfo => ({ repository: REPO, number: 17, title: 'Refresh the storefront', body: '', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: SHA_BASE, headSha: SHA_HEAD, isFork: false, isDraft: false, files: [], ...over });
+const pr = (over: Partial<PullRequestInfo> = {}): PullRequestInfo => ({
+  repository: REPO,
+  number: 17,
+  title: 'Refresh the storefront',
+  body: '',
+  labels: [],
+  author: 'dev-ada',
+  baseRef: 'main',
+  baseSha: SHA_BASE,
+  headSha: SHA_HEAD,
+  isFork: false,
+  isDraft: false,
+  files: [],
+  ...over,
+});
 
 const config = (production: string, preview: string, over: Partial<RepoConfigInput> = {}): RepoConfig =>
   RepoConfig.parse({
@@ -64,7 +78,15 @@ const config = (production: string, preview: string, over: Partial<RepoConfigInp
     ...over,
   });
 
-const deployment = (environment: 'production' | 'preview', url: string, sha: string) => ({ environment, url, provider: 'static', deploymentId: environment + '-recorded', sha, source: 'configured', readyAt: null });
+const deployment = (environment: 'production' | 'preview', url: string, sha: string) => ({
+  environment,
+  url,
+  provider: 'static',
+  deploymentId: environment + '-recorded',
+  sha,
+  source: 'configured',
+  readyAt: null,
+});
 
 /** Blobs are written once by content hash; JSON refers to them as {"$blob": "<sha256>"}. */
 class FixtureWriter {
@@ -144,11 +166,16 @@ async function missingEvidence(browser: BrowserProvider): Promise<Omit<ManifestE
     },
   };
   try {
-    const outcome = await engine.review({ pr: pr(), deployments: { production: deployment('production', production.url, SHA_BASE), preview: deployment('preview', preview.url, SHA_HEAD) }, files: {} });
+    const outcome = await engine.review({
+      pr: pr(),
+      deployments: { production: deployment('production', production.url, SHA_BASE), preview: deployment('preview', preview.url, SHA_HEAD) },
+      files: {},
+    });
     const w = new FixtureWriter('missing-evidence');
     await dumpReview(w, engine, outcome.reviewId, { situation: { previewStoppedAt, previewUrl: preview.url, productionUrl: production.url } });
     return {
-      demonstrates: 'Lighthouse succeeded for production and failed for preview, because the preview deployment stopped answering after the browser stages and before performance was measured. Evidence: screenshots, DOM snapshots, accessibility trees, axe results, runtime events and the Lighthouse JSON of both environments (the preview one holding only failed runs).',
+      demonstrates:
+        'Lighthouse succeeded for production and failed for preview, because the preview deployment stopped answering after the browser stages and before performance was measured. Evidence: screenshots, DOM snapshots, accessibility trees, axe results, runtime events and the Lighthouse JSON of both environments (the preview one holding only failed runs).',
       requirements: ['PERF-004', 'BROWSER-004'],
       expected: { performanceRoute: '/pricing', everyMetric: 'incomparable', performanceFindings: 0, reviewState: outcome.status },
     };
@@ -187,7 +214,12 @@ async function staleDeployment(browser: BrowserProvider): Promise<Omit<ManifestE
     const w = new FixtureWriter('stale-deployment');
     await dumpReview(w, engine, outcome.reviewId, { situation: { headSha: head.headSha, previewUrl: preview.url, previewBuildIdResponse: buildId, browserExecutions: counting.executions } });
     return {
-      demonstrates: 'The only preview deployment serves the previous head commit (its /build-id answers ' + SHA_BASE.slice(0, 7) + '… while the pull request head is ' + SHA_HEAD.slice(0, 7) + '…). Discovery waits until its timeout and the review fails without opening a browser.',
+      demonstrates:
+        'The only preview deployment serves the previous head commit (its /build-id answers ' +
+        SHA_BASE.slice(0, 7) +
+        '… while the pull request head is ' +
+        SHA_HEAD.slice(0, 7) +
+        '…). Discovery waits until its timeout and the review fails without opening a browser.',
       requirements: ['DEPLOY-002', 'DEPLOY-003'],
       expected: { reviewState: 'failed', failureStage: 'discover_deployments', failureCode: 'preview_not_found_for_sha', browserExecutions: 0, evidenceItems: 0 },
     };
@@ -201,13 +233,32 @@ async function concurrentEvents(browser: BrowserProvider): Promise<Omit<Manifest
   const [production, preview] = await Promise.all([serveVariant('baseline', SHA_BASE), serveVariant('baseline', SHA_HEAD)]);
   const cfg = config(production.url, preview.url, { routes: { discover: [], include: [{ path: '/products', critical: true }] } });
   const published: string[] = [];
-  const engine = await createLocalEngine({ repository: REPO, config: cfg, configVersion: 'recorded', actor: 'maint-mia', browser, publish: async (input) => void published.push(JSON.stringify(input).slice(0, 200)) });
+  const engine = await createLocalEngine({
+    repository: REPO,
+    config: cfg,
+    configVersion: 'recorded',
+    actor: 'maint-mia',
+    browser,
+    publish: async (input) => void published.push(JSON.stringify(input).slice(0, 200)),
+  });
   const head = pr();
   // While production is being executed, GitHub delivers a push (twice, as redeliveries happen) and a late event from before the review.
   const deliveries = [
-    { deliveryId: 'd-push-c', action: 'synchronize' as const, pr: { number: head.number, headSha: SHA_NEXT, baseSha: SHA_BASE, baseRef: 'main', author: head.author, isFork: false, isDraft: false, labels: [], seq: Number.MAX_SAFE_INTEGER - 10 } },
-    { deliveryId: 'd-push-c', action: 'synchronize' as const, pr: { number: head.number, headSha: SHA_NEXT, baseSha: SHA_BASE, baseRef: 'main', author: head.author, isFork: false, isDraft: false, labels: [], seq: Number.MAX_SAFE_INTEGER - 10 } },
-    { deliveryId: 'd-late-open', action: 'opened' as const, pr: { number: head.number, headSha: SHA_BASE, baseSha: SHA_BASE, baseRef: 'main', author: head.author, isFork: false, isDraft: false, labels: [], seq: 1 } },
+    {
+      deliveryId: 'd-push-c',
+      action: 'synchronize' as const,
+      pr: { number: head.number, headSha: SHA_NEXT, baseSha: SHA_BASE, baseRef: 'main', author: head.author, isFork: false, isDraft: false, labels: [], seq: Number.MAX_SAFE_INTEGER - 10 },
+    },
+    {
+      deliveryId: 'd-push-c',
+      action: 'synchronize' as const,
+      pr: { number: head.number, headSha: SHA_NEXT, baseSha: SHA_BASE, baseRef: 'main', author: head.author, isFork: false, isDraft: false, labels: [], seq: Number.MAX_SAFE_INTEGER - 10 },
+    },
+    {
+      deliveryId: 'd-late-open',
+      action: 'opened' as const,
+      pr: { number: head.number, headSha: SHA_BASE, baseSha: SHA_BASE, baseRef: 'main', author: head.author, isFork: false, isDraft: false, labels: [], seq: 1 },
+    },
   ];
   const results: unknown[] = [];
   const inner = engine.deps.coordinator;
@@ -223,12 +274,19 @@ async function concurrentEvents(browser: BrowserProvider): Promise<Omit<Manifest
     },
   };
   try {
-    const outcome = await engine.review({ pr: head, deployments: { production: deployment('production', production.url, SHA_BASE), preview: deployment('preview', preview.url, SHA_HEAD) }, files: {} });
+    const outcome = await engine.review({
+      pr: head,
+      deployments: { production: deployment('production', production.url, SHA_BASE), preview: deployment('preview', preview.url, SHA_HEAD) },
+      files: {},
+    });
     const w = new FixtureWriter('concurrent-events');
     const reviews = engine.coordinator.listReviews(head.number);
-    await dumpReview(w, engine, outcome.reviewId, { situation: { head: { number: head.number, headSha: head.headSha, baseSha: head.baseSha, author: head.author }, deliveries, deliveryResults: results, reviewsAfter: reviews, published } });
+    await dumpReview(w, engine, outcome.reviewId, {
+      situation: { head: { number: head.number, headSha: head.headSha, baseSha: head.baseSha, author: head.author }, deliveries, deliveryResults: results, reviewsAfter: reviews, published },
+    });
     return {
-      demonstrates: 'A push to the pull request arrives while the review of the previous head is executing production, together with a redelivery of the same event and an older event delivered late. The running review is superseded and stops; nothing is published for either commit; the redelivery and the late event change nothing.',
+      demonstrates:
+        'A push to the pull request arrives while the review of the previous head is executing production, together with a redelivery of the same event and an older event delivered late. The running review is superseded and stops; nothing is published for either commit; the redelivery and the late event change nothing.',
       requirements: ['LIFE-004', 'LIFE-007'],
       expected: { reviewedHead: SHA_HEAD, reviewState: 'superseded', newHead: SHA_NEXT, newReviewState: 'pending_approval', deliveryOutcomes: ['created', 'duplicate', 'stale'], published: 0 },
     };
@@ -245,26 +303,85 @@ async function authFailure(browser: BrowserProvider): Promise<Omit<ManifestEntry
   const cfg = config(production.url, preview.url, {
     authProfiles: {
       tester: {
-        mode: 'authenticated', environment: 'preview', origins: [new URL(preview.url).origin],
-        login: { path: '/login', steps: [{ action: 'type', target: { label: 'Email' }, text: '{{credentials.email}}' }, { action: 'type', target: { label: 'Password' }, text: '{{credentials.password}}' }, { action: 'click', target: { role: 'button', name: 'Sign in' } }], success: '#account' },
+        mode: 'authenticated',
+        environment: 'preview',
+        origins: [new URL(preview.url).origin],
+        login: {
+          path: '/login',
+          steps: [
+            { action: 'type', target: { label: 'Email' }, text: '{{credentials.email}}' },
+            { action: 'type', target: { label: 'Password' }, text: '{{credentials.password}}' },
+            { action: 'click', target: { role: 'button', name: 'Sign in' } },
+          ],
+          success: '#account',
+        },
       },
     },
     scenarios: [{ id: 'account', route: '/account', authProfile: 'tester', steps: [{ action: 'navigate', path: '/account' }] }],
   });
   // The resolver's browser calls (the sign-in attempt) are kept as raw execution results.
   const logins: ExecutionResult[] = [];
-  const recordingBrowser: BrowserProvider = { name: browser.name, execute: async (r) => { const res = await browser.execute(r); if (r.scenario.id.startsWith('auth-login-')) logins.push(structuredClone(res)); return res; }, close: async () => {} };
-  const engine = await createLocalEngine({ repository: REPO, config: cfg, configVersion: 'recorded', actor: 'local:recorder', browser: recordingBrowser, secrets: { get: async (name) => (name === 'YOMORAI_PROFILE_KEY' ? key : null) }, secretValues: [WRONG_PASSWORD] });
-  await saveProfileSecret({ store: engine.store, keyHex: key, keyVersion: 'k1', repository: REPO, environment: 'preview', profileId: 'tester', payload: { credentials: { email: TEST_EMAIL, password: WRONG_PASSWORD } }, clock: systemClock });
-  engine.deps.auth = createAuthResolver({ config: cfg, store: engine.store, secrets: engine.deps.secrets, browser: recordingBrowser, coordinator: engine.deps.coordinator, audit: async (r) => void (await engine.store.appendAudit(r)), clock: systemClock, sleep: engine.deps.sleep, analysis: cfg.analysis });
+  const recordingBrowser: BrowserProvider = {
+    name: browser.name,
+    execute: async (r) => {
+      const res = await browser.execute(r);
+      if (r.scenario.id.startsWith('auth-login-')) logins.push(structuredClone(res));
+      return res;
+    },
+    close: async () => {},
+  };
+  const engine = await createLocalEngine({
+    repository: REPO,
+    config: cfg,
+    configVersion: 'recorded',
+    actor: 'local:recorder',
+    browser: recordingBrowser,
+    secrets: { get: async (name) => (name === 'YOMORAI_PROFILE_KEY' ? key : null) },
+    secretValues: [WRONG_PASSWORD],
+  });
+  await saveProfileSecret({
+    store: engine.store,
+    keyHex: key,
+    keyVersion: 'k1',
+    repository: REPO,
+    environment: 'preview',
+    profileId: 'tester',
+    payload: { credentials: { email: TEST_EMAIL, password: WRONG_PASSWORD } },
+    clock: systemClock,
+  });
+  engine.deps.auth = createAuthResolver({
+    config: cfg,
+    store: engine.store,
+    secrets: engine.deps.secrets,
+    browser: recordingBrowser,
+    coordinator: engine.deps.coordinator,
+    audit: async (r) => void (await engine.store.appendAudit(r)),
+    clock: systemClock,
+    sleep: engine.deps.sleep,
+    analysis: cfg.analysis,
+  });
   try {
-    const outcome = await engine.review({ pr: pr(), deployments: { production: deployment('production', production.url, SHA_BASE), preview: deployment('preview', preview.url, SHA_HEAD) }, files: {} });
+    const outcome = await engine.review({
+      pr: pr(),
+      deployments: { production: deployment('production', production.url, SHA_BASE), preview: deployment('preview', preview.url, SHA_HEAD) },
+      files: {},
+    });
     const w = new FixtureWriter('auth-failure');
     const stored = [];
     for (const l of logins) stored.push(await storableResult(w, l));
-    await dumpReview(w, engine, outcome.reviewId, { situation: { profileId: 'tester', previewUrl: preview.url, loginFlow: cfg.authProfiles.tester!.login, loginExecutions: stored, secretPlanted: 'the wrong password is not stored in this fixture; tests check its absence by its sha256 below', secretSha256: await (await import('@yomorai/security')).sha256Hex(new TextEncoder().encode(WRONG_PASSWORD)) } });
+    await dumpReview(w, engine, outcome.reviewId, {
+      situation: {
+        profileId: 'tester',
+        previewUrl: preview.url,
+        loginFlow: cfg.authProfiles.tester!.login,
+        loginExecutions: stored,
+        secretPlanted: 'the wrong password is not stored in this fixture; tests check its absence by its sha256 below',
+        secretSha256: await (await import('@yomorai/security')).sha256Hex(new TextEncoder().encode(WRONG_PASSWORD)),
+      },
+    });
     return {
-      demonstrates: 'An authenticated profile whose stored password is wrong: the sign-in flow runs, the success selector never appears, and the scenario that needs the profile is not reported as passed or compared. The credential load is audited without the secret.',
+      demonstrates:
+        'An authenticated profile whose stored password is wrong: the sign-in flow runs, the success selector never appears, and the scenario that needs the profile is not reported as passed or compared. The credential load is audited without the secret.',
       requirements: ['AUTH-001', 'AUDIT-001', 'CLASS-007'],
       expected: { loginOutcome: 'success selector did not appear', errorCode: 'not_authorized', reviewState: outcome.status, secretInFixture: false },
     };
@@ -301,7 +418,13 @@ async function main(): Promise<void> {
       if (!recorder) throw new Error('unknown fixture ' + name);
       console.log('recording ' + name + ' …');
       const entry = await recorder(browser);
-      const record: ManifestEntry = { name, capturedAt: new Date().toISOString(), engine: { version, commit, browser: browser.name }, command: 'pnpm exec tsx scripts/record-fixtures.ts ' + name, ...entry };
+      const record: ManifestEntry = {
+        name,
+        capturedAt: new Date().toISOString(),
+        engine: { version, commit, browser: browser.name },
+        command: 'pnpm exec tsx scripts/record-fixtures.ts ' + name,
+        ...entry,
+      };
       manifest = [...manifest.filter((m) => m.name !== name), record].sort((a, b) => a.name.localeCompare(b.name));
       writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
     }
@@ -311,4 +434,3 @@ async function main(): Promise<void> {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
-

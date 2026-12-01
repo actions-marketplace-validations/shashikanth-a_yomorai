@@ -101,13 +101,20 @@ export function diffCore(a: RasterLike, b: RasterLike, ignore: Uint8Array | null
         for (let x = y >= commonH ? 0 : commonW; x < width; x++) {
           if (ignore && ignore[y * width + x]) continue;
           const p = (row * width + x) * 4;
-          out[p] = 255; out[p + 1] = 0; out[p + 2] = 0; out[p + 3] = 255;
+          out[p] = 255;
+          out[p + 1] = 0;
+          out[p + 2] = 0;
+          out[p + 3] = 255;
         }
       }
       tileIgnore = merged;
     }
     pixelmatch(tileOf(a, y0, h), tileOf(b, y0, h), out, width, h, {
-      threshold: options.threshold, includeAA: false, diffMask: true, diffColor: [255, 0, 0], ...(tileIgnore ? { ignoreMask: tileIgnore } : {}),
+      threshold: options.threshold,
+      includeAA: false,
+      diffMask: true,
+      diffColor: [255, 0, 0],
+      ...(tileIgnore ? { ignoreMask: tileIgnore } : {}),
     });
     for (let row = 0; row < h; row++) {
       const y = y0 + row;
@@ -131,20 +138,29 @@ export function diffCore(a: RasterLike, b: RasterLike, ignore: Uint8Array | null
   const queue: number[] = [];
   for (let start = 0; start < count.length; start++) {
     if (!count[start] || seen[start]) continue;
-    let x0 = width; let y0 = height; let x1 = -1; let y1 = -1; let pixels = 0;
+    let x0 = width;
+    let y0 = height;
+    let x1 = -1;
+    let y1 = -1;
+    let pixels = 0;
     seen[start] = 1;
     queue.push(start);
     while (queue.length > 0) {
       const c = queue.pop() ?? 0;
       pixels += count[c] ?? 0;
-      x0 = Math.min(x0, minX[c] ?? x0); y0 = Math.min(y0, minY[c] ?? y0);
-      x1 = Math.max(x1, maxX[c] ?? x1); y1 = Math.max(y1, maxY[c] ?? y1);
+      x0 = Math.min(x0, minX[c] ?? x0);
+      y0 = Math.min(y0, minY[c] ?? y0);
+      x1 = Math.max(x1, maxX[c] ?? x1);
+      y1 = Math.max(y1, maxY[c] ?? y1);
       const cx = c % cols;
       const cy = (c - cx) / cols;
       for (let ny = Math.max(0, cy - MERGE_CELLS); ny <= Math.min(rows - 1, cy + MERGE_CELLS); ny++) {
         for (let nx = Math.max(0, cx - MERGE_CELLS); nx <= Math.min(cols - 1, cx + MERGE_CELLS); nx++) {
           const n = ny * cols + nx;
-          if (count[n] && !seen[n]) { seen[n] = 1; queue.push(n); }
+          if (count[n] && !seen[n]) {
+            seen[n] = 1;
+            queue.push(n);
+          }
         }
       }
     }

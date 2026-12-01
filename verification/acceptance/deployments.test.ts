@@ -83,7 +83,20 @@ async function world(previewDiscovery: DiscoverySource[], sites: Record<string, 
     return site(url);
   }) as typeof fetch;
 
-  const pr: PullRequestInfo = { repository: REPO, number: 7, title: 'Tweak header', body: '', labels: [], author: 'dev', baseRef: 'main', baseSha: BASE, headSha: HEAD, isFork: false, isDraft: false, files: [] };
+  const pr: PullRequestInfo = {
+    repository: REPO,
+    number: 7,
+    title: 'Tweak header',
+    body: '',
+    labels: [],
+    author: 'dev',
+    baseRef: 'main',
+    baseSha: BASE,
+    headSha: HEAD,
+    isFork: false,
+    isDraft: false,
+    files: [],
+  };
   const run = () => {
     const c = engine.coordinator;
     const snapshot = { number: 7, headSha: HEAD, baseSha: BASE, baseRef: 'main', author: 'dev', isFork: false, isDraft: false, labels: [], seq: 1 };
@@ -133,7 +146,13 @@ describe('deployment discovery in a review', () => {
     w.github.addDeploymentStatus(REPO, d.id, 'success', `${PREVIEW}/pr-7`);
     await w.run();
     const stored = await w.engine.store.listDeployments(w.reviewId());
-    expect(stored.find((x) => x.environment === 'preview')).toMatchObject({ url: `${PREVIEW}/pr-7`, sha: HEAD, provider: 'github-deployments', source: 'github-deployment', deploymentId: String(d.id) });
+    expect(stored.find((x) => x.environment === 'preview')).toMatchObject({
+      url: `${PREVIEW}/pr-7`,
+      sha: HEAD,
+      provider: 'github-deployments',
+      source: 'github-deployment',
+      deploymentId: String(d.id),
+    });
     expect(w.browser.calls.length).toBeGreaterThan(0);
     const previews = w.browser.calls.filter((c) => c.environment === 'preview');
     expect(previews.length).toBeGreaterThan(0);

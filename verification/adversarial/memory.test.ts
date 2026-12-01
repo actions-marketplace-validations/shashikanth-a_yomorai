@@ -14,7 +14,22 @@ import { createLocalEngine } from '../../packages/adapters-node/src/local.ts';
 const AT = Date.parse('2026-11-30T10:00:00.000Z');
 const DAY = 86_400_000;
 const png = encodePng({ width: 8, height: 8, data: new Uint8Array(8 * 8 * 4).fill(160) });
-const node = (id: number, parent: number | null, tag: string, extra: Partial<DomNode> = {}): DomNode => ({ id, parent, depth: parent === null ? 0 : 1, tag, attrs: {}, text: '', box: { x: 0, y: id * 40, width: 300, height: 30 }, visible: true, interactive: false, role: null, name: null, styles: {}, path: 'html>' + tag + ':' + id, ...extra });
+const node = (id: number, parent: number | null, tag: string, extra: Partial<DomNode> = {}): DomNode => ({
+  id,
+  parent,
+  depth: parent === null ? 0 : 1,
+  tag,
+  attrs: {},
+  text: '',
+  box: { x: 0, y: id * 40, width: 300, height: 30 },
+  visible: true,
+  interactive: false,
+  role: null,
+  name: null,
+  styles: {},
+  path: 'html>' + tag + ':' + id,
+  ...extra,
+});
 
 /** Preview adds a promotional button (a structural change a model would judge), and, optionally, a page error. */
 function browser(opts: { pageError: boolean }): BrowserProvider {
@@ -22,13 +37,39 @@ function browser(opts: { pageError: boolean }): BrowserProvider {
     name: 'scripted',
     async execute(req: ExecutionRequest): Promise<ExecutionResult> {
       const extra = req.environment === 'preview' ? [node(2, 0, 'button', { attrs: { class: 'promo-cta' }, interactive: true, role: 'button', name: 'Join the sale' })] : [];
-      const dom: DomSnapshot = { url: req.baseUrl + '/', title: 'Shop', viewport: { width: 1440, height: 900 }, document: { width: 1440, height: 900 }, nodes: [node(0, null, 'body'), node(1, 0, 'p', { text: 'Autumn sale', attrs: { class: 'promo' } }), ...extra], truncated: false };
-      const runtime = opts.pageError && req.environment === 'preview' ? [{ type: 'page_error' as const, message: 'TypeError: cart is undefined', url: req.baseUrl + '/', stepIndex: 0, timestamp: '2026-11-30T10:00:00.000Z' }] : [];
+      const dom: DomSnapshot = {
+        url: req.baseUrl + '/',
+        title: 'Shop',
+        viewport: { width: 1440, height: 900 },
+        document: { width: 1440, height: 900 },
+        nodes: [node(0, null, 'body'), node(1, 0, 'p', { text: 'Autumn sale', attrs: { class: 'promo' } }), ...extra],
+        truncated: false,
+      };
+      const runtime =
+        opts.pageError && req.environment === 'preview'
+          ? [{ type: 'page_error' as const, message: 'TypeError: cart is undefined', url: req.baseUrl + '/', stepIndex: 0, timestamp: '2026-11-30T10:00:00.000Z' }]
+          : [];
       return {
-        executionId: req.executionId, environment: req.environment, scenarioId: req.scenario.id, browserProvider: 'scripted', browserVersion: '131.0', startedAt: '2026-11-30T10:00:00.000Z', endedAt: '2026-11-30T10:00:01.000Z',
-        steps: { steps: req.scenario.steps.map((s, index) => ({ index, action: s.action, outcome: 'succeeded' as const, url: req.baseUrl + '/', dialogOpen: false, durationMs: 1 })), completed: true, stoppedBefore: null },
+        executionId: req.executionId,
+        environment: req.environment,
+        scenarioId: req.scenario.id,
+        browserProvider: 'scripted',
+        browserVersion: '131.0',
+        startedAt: '2026-11-30T10:00:00.000Z',
+        endedAt: '2026-11-30T10:00:01.000Z',
+        steps: {
+          steps: req.scenario.steps.map((s, index) => ({ index, action: s.action, outcome: 'succeeded' as const, url: req.baseUrl + '/', dialogOpen: false, durationMs: 1 })),
+          completed: true,
+          stoppedBefore: null,
+        },
         checkpoints: [{ name: 'final', afterStep: req.scenario.steps.length - 1, screenshot: png, dom, axTree: { nodes: [] }, focusOrder: null, axe: null, missing: [] }],
-        runtime, resources: { entries: [] }, blocked: [], firstGuardedStep: null, authChallenge: null, browserSeconds: 1, capture: req.capture ?? 'full',
+        runtime,
+        resources: { entries: [] },
+        blocked: [],
+        firstGuardedStep: null,
+        authChallenge: null,
+        browserSeconds: 1,
+        capture: req.capture ?? 'full',
       };
     },
     async close() {},
@@ -53,7 +94,20 @@ async function world(pageError = false) {
   const review = async () => {
     head++;
     const headSha = head.toString(16).padStart(40, 'b');
-    const pr: PullRequestInfo = { repository: 'acme/shop', number: 4, title: 'Checkout tweaks', body: 'Small fixes.', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: 'a'.repeat(40), headSha, isFork: false, isDraft: false, files: [] };
+    const pr: PullRequestInfo = {
+      repository: 'acme/shop',
+      number: 4,
+      title: 'Checkout tweaks',
+      body: 'Small fixes.',
+      labels: [],
+      author: 'dev-ada',
+      baseRef: 'main',
+      baseSha: 'a'.repeat(40),
+      headSha,
+      isFork: false,
+      isDraft: false,
+      files: [],
+    };
     const outcome = await engine.review({
       pr,
       deployments: {
@@ -94,7 +148,9 @@ describe('repository memory (adversarial)', () => {
     const w = await world();
     const f = textChange((await w.review()).report!.findings);
     const dan = { login: 'dev-dan', maintainer: false };
-    await expect(rememberFinding(w.engine.store, { repository: 'acme/shop', finding: f, kind: 'noise_mask', actor: dan, nowMs: w.clock.now(), id: 'mem-x' })).rejects.toMatchObject({ code: 'not_authorized' });
+    await expect(rememberFinding(w.engine.store, { repository: 'acme/shop', finding: f, kind: 'noise_mask', actor: dan, nowMs: w.clock.now(), id: 'mem-x' })).rejects.toMatchObject({
+      code: 'not_authorized',
+    });
     await rememberFinding(w.engine.store, { repository: 'acme/shop', finding: f, kind: 'noise_mask', actor: ana, nowMs: w.clock.now(), id: 'mem-2' });
     await expect(renewMemoryEntry(w.engine.store, { repository: 'acme/shop', id: 'mem-2', actor: dan, nowMs: w.clock.now() })).rejects.toMatchObject({ code: 'not_authorized' });
     await expect(removeMemoryEntry(w.engine.store, { repository: 'acme/shop', id: 'mem-2', actor: dan, nowMs: w.clock.now() })).rejects.toMatchObject({ code: 'not_authorized' });
@@ -112,7 +168,9 @@ describe('repository memory (adversarial)', () => {
     const later = textChange((await w.review()).report!.findings);
     expect(later.classification).toBe(f.classification);
     expect(later.memory ?? null).toBeNull();
-    await expect(rememberFinding(w.engine.store, { repository: 'acme/shop', finding: f, kind: 'accepted_baseline', actor: ana, nowMs: w.clock.now(), id: 'mem-4', days: 181 })).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(rememberFinding(w.engine.store, { repository: 'acme/shop', finding: f, kind: 'accepted_baseline', actor: ana, nowMs: w.clock.now(), id: 'mem-4', days: 181 })).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
   });
 
   it('[CLASS-014] a runtime error is never remembered: the action is refused with deterministic_failure_not_acceptable, and a planted entry is ignored', async () => {
@@ -120,12 +178,22 @@ describe('repository memory (adversarial)', () => {
     const findings = (await w.review()).report!.findings;
     const error = findings.find((f) => f.category === 'runtime' && f.observation.deterministicFailure)!;
     expect(error.classification).toBe('confirmed_regression');
-    await expect(rememberFinding(w.engine.store, { repository: 'acme/shop', finding: error, kind: 'accepted_baseline', actor: ana, nowMs: w.clock.now(), id: 'mem-5' })).rejects.toMatchObject({ code: 'deterministic_failure_not_acceptable' });
+    await expect(rememberFinding(w.engine.store, { repository: 'acme/shop', finding: error, kind: 'accepted_baseline', actor: ana, nowMs: w.clock.now(), id: 'mem-5' })).rejects.toMatchObject({
+      code: 'deterministic_failure_not_acceptable',
+    });
     expect((await w.engine.store.listAudit({ repository: 'acme/shop' })).some((a) => a.action === 'memory_entry_refused' && a.reason === 'deterministic_failure_not_acceptable')).toBe(true);
     // Even an entry written straight into storage for it changes nothing: the gate never applies memory to a failure.
     const forged = { ...(await rememberFinding(w.engine.store, { repository: 'acme/shop', finding: textChange(findings), kind: 'accepted_baseline', actor: ana, nowMs: w.clock.now(), id: 'mem-6' })) };
     expect(await matchMemory([forged], [error.observation])).toEqual(new Map());
-    const d = decide({ observation: error.observation, proposal: null, intent: null, evidenceIds: new Set(), baseline: 'matches_base', thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 }, memory: { id: 'mem-forged', createdBy: 'x', expiresAt: '2099-01-01T00:00:00.000Z' } });
+    const d = decide({
+      observation: error.observation,
+      proposal: null,
+      intent: null,
+      evidenceIds: new Set(),
+      baseline: 'matches_base',
+      thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 },
+      memory: { id: 'mem-forged', createdBy: 'x', expiresAt: '2099-01-01T00:00:00.000Z' },
+    });
     expect(d.classification).toBe('confirmed_regression');
     expect(textChange((await w.review()).report!.findings).classification).toBe('environmental_difference');
     expect((await w.review()).report!.findings.find((f) => f.category === 'runtime' && f.observation.deterministicFailure)!.classification).toBe('confirmed_regression');
@@ -142,7 +210,9 @@ describe('repository memory (adversarial)', () => {
     expect(await w.engine.store.listMemoryEntries('acme/shop')).toEqual([]);
     expect(textChange((await w.review()).report!.findings).classification).toBe(f.classification);
     // Four of six is not enough.
-    expect(await proposeNoiseCandidates(w.engine.store, { repository: 'acme/other', recent: recent.map((r, i) => (i < 2 ? { ...r, findings: [] } : r)), nowMs: w.clock.now(), idFor: () => 'nc-2' })).toEqual([]);
+    expect(
+      await proposeNoiseCandidates(w.engine.store, { repository: 'acme/other', recent: recent.map((r, i) => (i < 2 ? { ...r, findings: [] } : r)), nowMs: w.clock.now(), idFor: () => 'nc-2' }),
+    ).toEqual([]);
     await acceptNoiseCandidate(w.engine.store, { repository: 'acme/shop', candidateId: 'nc-1', actor: ana, nowMs: w.clock.now(), id: 'mem-7' });
     expect((await w.engine.store.listNoiseCandidates('acme/shop'))[0]!.state).toBe('accepted');
     expect(textChange((await w.review()).report!.findings)).toMatchObject({ classification: 'environmental_difference', memory: { id: 'mem-7', createdBy: 'ana' } });

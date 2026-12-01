@@ -63,7 +63,13 @@ function useImage(url: string | null): { w: number; h: number; img: HTMLImageEle
  * two captures differ there by at least `tolerance` (0–1, largest channel
  * difference). At 0 the stored mask is shown exactly as the analysis made it.
  */
-function useThresholdedMask(mask: HTMLImageElement | null, a: HTMLImageElement | null, b: HTMLImageElement | null, tolerance: number, colour: string): { url: string | null; shown: number; total: number } {
+function useThresholdedMask(
+  mask: HTMLImageElement | null,
+  a: HTMLImageElement | null,
+  b: HTMLImageElement | null,
+  tolerance: number,
+  colour: string,
+): { url: string | null; shown: number; total: number } {
   const [data, setData] = useState<{ m: ImageData; a: ImageData | null; b: ImageData | null } | null>(null);
   const [out, setOut] = useState<{ url: string | null; shown: number; total: number }>({ url: null, shown: 0, total: 0 });
   useEffect(() => {
@@ -394,7 +400,11 @@ export function Stage({
                 <span className="pane-label right">{second.label}</span>
               </>
             )}
-            {mode === 'onion' && <span className="pane-label">{first.label} at {Math.round((1 - opacity) * 100)}% over {second.label}</span>}
+            {mode === 'onion' && (
+              <span className="pane-label">
+                {first.label} at {Math.round((1 - opacity) * 100)}% over {second.label}
+              </span>
+            )}
             {mode === 'diff' && <span className="pane-label">Diff mask over {preview.label}</span>}
           </div>
         )}
@@ -403,7 +413,15 @@ export function Stage({
         {mode === 'swipe' && (
           <label className="range-field">
             <span className="label">Divider</span>
-            <input type="range" min={0} max={100} value={Math.round(swipe * 100)} onChange={(e) => setSwipe(Number(e.target.value) / 100)} aria-valuetext={Math.round(swipe * 100) + '% of the width shows ' + first.label} data-testid="swipe-range" />
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round(swipe * 100)}
+              onChange={(e) => setSwipe(Number(e.target.value) / 100)}
+              aria-valuetext={Math.round(swipe * 100) + '% of the width shows ' + first.label}
+              data-testid="swipe-range"
+            />
             <span className="mono small">{Math.round(swipe * 100)}%</span>
           </label>
         )}
@@ -417,7 +435,16 @@ export function Stage({
         {mode === 'diff' && (
           <label className="range-field">
             <span className="label">Tolerance</span>
-            <input type="range" min={0} max={100} value={Math.round(tolerance * 100)} onChange={(e) => setTolerance(Number(e.target.value) / 100)} aria-valuetext={Math.round(tolerance * 100) + ' percent colour difference'} data-testid="tolerance-range" disabled={!mask} />
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round(tolerance * 100)}
+              onChange={(e) => setTolerance(Number(e.target.value) / 100)}
+              aria-valuetext={Math.round(tolerance * 100) + ' percent colour difference'}
+              data-testid="tolerance-range"
+              disabled={!mask}
+            />
             <span className="mono small" data-testid="diff-count">
               {mask ? diff.shown.toLocaleString('en-US') + ' of ' + diff.total.toLocaleString('en-US') + ' flagged px' : 'no diff mask stored'}
             </span>

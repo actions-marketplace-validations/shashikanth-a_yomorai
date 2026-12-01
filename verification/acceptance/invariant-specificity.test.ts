@@ -9,17 +9,80 @@ const PR: PullRequestText = {
   body: 'The footer felt cramped next to the page content. This gives it a little more room.\n\nOnly the footer padding changes; nothing else on any page should move.',
   files: [{ path: 'src/styles/base.css', patch: '@@ -1,3 +1,6 @@\n .promo-banner {\n+  position: absolute;\n+  bottom: 0;\n+  left: 80px;\n   display: flex;' }],
 };
-const footer = sampleObservation({ id: 'O-001', category: 'visual', kind: 'layout_shift', route: '/checkout', selector: 'body/div[1]/footer[1]', productionEvidence: ['ev-p'], previewEvidence: ['ev-v'] });
-const overlay = sampleObservation({ id: 'O-002', category: 'visual', kind: 'overlay', route: '/checkout', selector: 'body/div[1]/main[1]/form[1]/p[1]', severityHint: 'medium', productionEvidence: ['ev-p'], previewEvidence: ['ev-v'] });
-
-const ITEM = { id: 'I-1', kind: 'expected_visual_change', statement: 'More room for the footer', basis: 'description', source: 'model', quote: 'This gives it a little more room.', routes: ['/', '/products', '/checkout'], components: ['site-footer'], categories: ['visual'] };
-const BROAD = { id: 'I-2', kind: 'must_remain_unchanged', statement: 'Nothing else moves', basis: 'description', source: 'model', quote: 'Only the footer padding changes; nothing else on any page should move.', routes: [] as string[], components: [], categories: ['visual'] };
-const intent = (items: unknown[]) => IntentRecord.parse({
-  summary: '', items, affectedRoutes: ['/', '/products', '/checkout'].map((path) => ({ path, impact: 'direct', justification: [], source: 'filesystem' })),
-  affectedComponents: [], dataDependencies: [], navigation: [], uncertainty: { level: 'low', reasons: [], openQuestions: [] }, suspiciousContent: [], inferredBy: { model: 'm', promptVersion: 'intent-v3' },
+const footer = sampleObservation({
+  id: 'O-001',
+  category: 'visual',
+  kind: 'layout_shift',
+  route: '/checkout',
+  selector: 'body/div[1]/footer[1]',
+  productionEvidence: ['ev-p'],
+  previewEvidence: ['ev-v'],
 });
-const intended = (o: Observation, intentRef: string): ClassificationProposal => ({ observationId: o.id, classification: 'intended_change', severity: 'info', confidence: 0.9, intentRef, explanation: 'Stated.', recommendedAction: '', evidenceRefs: o.previewEvidence });
-const gate = (o: Observation, ref: string, items: unknown[]) => decide({ observation: o, proposal: intended(o, ref), intent: intent(items), evidenceIds: new Set(['ev-p', 'ev-v']), baseline: 'matches_base', thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 }, pullRequest: PR });
+const overlay = sampleObservation({
+  id: 'O-002',
+  category: 'visual',
+  kind: 'overlay',
+  route: '/checkout',
+  selector: 'body/div[1]/main[1]/form[1]/p[1]',
+  severityHint: 'medium',
+  productionEvidence: ['ev-p'],
+  previewEvidence: ['ev-v'],
+});
+
+const ITEM = {
+  id: 'I-1',
+  kind: 'expected_visual_change',
+  statement: 'More room for the footer',
+  basis: 'description',
+  source: 'model',
+  quote: 'This gives it a little more room.',
+  routes: ['/', '/products', '/checkout'],
+  components: ['site-footer'],
+  categories: ['visual'],
+};
+const BROAD = {
+  id: 'I-2',
+  kind: 'must_remain_unchanged',
+  statement: 'Nothing else moves',
+  basis: 'description',
+  source: 'model',
+  quote: 'Only the footer padding changes; nothing else on any page should move.',
+  routes: [] as string[],
+  components: [],
+  categories: ['visual'],
+};
+const intent = (items: unknown[]) =>
+  IntentRecord.parse({
+    summary: '',
+    items,
+    affectedRoutes: ['/', '/products', '/checkout'].map((path) => ({ path, impact: 'direct', justification: [], source: 'filesystem' })),
+    affectedComponents: [],
+    dataDependencies: [],
+    navigation: [],
+    uncertainty: { level: 'low', reasons: [], openQuestions: [] },
+    suspiciousContent: [],
+    inferredBy: { model: 'm', promptVersion: 'intent-v3' },
+  });
+const intended = (o: Observation, intentRef: string): ClassificationProposal => ({
+  observationId: o.id,
+  classification: 'intended_change',
+  severity: 'info',
+  confidence: 0.9,
+  intentRef,
+  explanation: 'Stated.',
+  recommendedAction: '',
+  evidenceRefs: o.previewEvidence,
+});
+const gate = (o: Observation, ref: string, items: unknown[]) =>
+  decide({
+    observation: o,
+    proposal: intended(o, ref),
+    intent: intent(items),
+    evidenceIds: new Set(['ev-p', 'ev-v']),
+    baseline: 'matches_base',
+    thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 },
+    pullRequest: PR,
+  });
 
 describe('invariant specificity', () => {
   it('[CLASS-016] broad invariant and a scoped description item: the footer shift is intended', () => {

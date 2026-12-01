@@ -39,12 +39,13 @@ export function decodeScreenshotPng(bytes: Uint8Array): Raster | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const idat: Uint8Array[] = [];
   let colorType = -1;
-  for (let at = 8; at + 8 <= bytes.byteLength; ) {
+  for (let at = 8; at + 8 <= bytes.byteLength;) {
     const length = view.getUint32(at);
     const type = String.fromCharCode(bytes[at + 4]!, bytes[at + 5]!, bytes[at + 6]!, bytes[at + 7]!);
     const body = bytes.subarray(at + 8, at + 8 + length);
     if (type === 'IHDR') {
-      const bitDepth = body[8], interlace = body[12];
+      const bitDepth = body[8],
+        interlace = body[12];
       colorType = body[9]!;
       if (bitDepth !== 8 || interlace !== 0 || (colorType !== 2 && colorType !== 6)) return null;
     } else if (type === 'IDAT') idat.push(body);
@@ -84,8 +85,12 @@ export function decodeScreenshotPng(bytes: Uint8Array): Raster | null {
       } else {
         for (let i = at, end = at + channels; i < end; i++) raw[i] = (raw[i]! + raw[i - row]!) & 255;
         for (let i = at + channels, end = at + stride; i < end; i++) {
-          const a = raw[i - channels]!, b = raw[i - row]!, c = raw[i - row - channels]!;
-          let pa = b - c, pb = a - c, pc = a + b - c - c;
+          const a = raw[i - channels]!,
+            b = raw[i - row]!,
+            c = raw[i - row - channels]!;
+          let pa = b - c,
+            pb = a - c,
+            pc = a + b - c - c;
           if (pa < 0) pa = -pa;
           if (pb < 0) pb = -pb;
           if (pc < 0) pc = -pc;

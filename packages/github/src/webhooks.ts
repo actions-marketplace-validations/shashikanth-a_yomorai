@@ -82,9 +82,7 @@ const ignored = (reason: string): WebhookEvent => ({ kind: 'ignored', reason });
 
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const PR_ACTIONS: readonly PullRequestEvent['action'][] = [
-  'opened', 'reopened', 'ready_for_review', 'synchronize', 'closed', 'edited', 'labeled', 'unlabeled', 'converted_to_draft',
-];
+const PR_ACTIONS: readonly PullRequestEvent['action'][] = ['opened', 'reopened', 'ready_for_review', 'synchronize', 'closed', 'edited', 'labeled', 'unlabeled', 'converted_to_draft'];
 /** The whole first line must be the command; trailing text makes it not a command. */
 const COMMAND = /^\/yomorai[ \t]+(approve|review|cancel|revoke)(?:[ \t]+([0-9a-fA-F]{7,40}))?$/;
 
@@ -95,7 +93,10 @@ const isBot = (user: unknown): boolean => str(obj(user).type) === 'Bot' || str(o
  * counts: `/yomorai approve <sha>`, `/yomorai review`, `/yomorai cancel`, `/yomorai revoke`.
  */
 export function parseCommand(body: string): { command: CommandName; sha: string | null } | null {
-  const line = body.split(/\r?\n/, 50).find((l) => l.trim() !== '')?.trim();
+  const line = body
+    .split(/\r?\n/, 50)
+    .find((l) => l.trim() !== '')
+    ?.trim();
   if (!line || line.length > 100) return null;
   const m = COMMAND.exec(line);
   if (!m) return null;
@@ -120,8 +121,7 @@ function parsePullRequest(deliveryId: string, p: Json, repository: string, insta
   const headRepo = isObject(head.repo) ? head.repo : null;
   const baseRepo = obj(base.repo);
   // A missing head repository (deleted fork) is treated as a fork: the stricter path.
-  const isFork = headRepo === null ||
-    (int(headRepo.id) !== null && int(baseRepo.id) !== null ? headRepo.id !== baseRepo.id : str(headRepo.full_name) !== str(baseRepo.full_name));
+  const isFork = headRepo === null || (int(headRepo.id) !== null && int(baseRepo.id) !== null ? headRepo.id !== baseRepo.id : str(headRepo.full_name) !== str(baseRepo.full_name));
   return {
     kind: 'pull_request',
     repository,
@@ -246,9 +246,7 @@ export interface ReceiveWebhookInput {
   headers: Headers | Record<string, string | null | undefined>;
 }
 
-export type ReceivedWebhook =
-  | { ok: true; status: 200; eventName: string; deliveryId: string; event: WebhookEvent }
-  | { ok: false; status: 401 | 400; reason: string };
+export type ReceivedWebhook = { ok: true; status: 200; eventName: string; deliveryId: string; event: WebhookEvent } | { ok: false; status: 401 | 400; reason: string };
 
 function header(headers: ReceiveWebhookInput['headers'], name: string): string | null {
   if (typeof (headers as Headers).get === 'function') return (headers as Headers).get(name);

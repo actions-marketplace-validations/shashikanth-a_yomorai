@@ -36,7 +36,20 @@ describe('production-baseline cache, end to end', () => {
     const engine = await createLocalEngine({ repository: 'larkspur/shop', config, configVersion: 'test', browser: counting, actor: 'local:reviewer' });
     const review = async (headSha: string) => {
       executed.length = 0;
-      const pr: PullRequestInfo = { repository: 'larkspur/shop', number: 12, title: 'Products page', body: 'Refactors the product list.', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: SHA_BASE, headSha, isFork: false, isDraft: false, files: [] };
+      const pr: PullRequestInfo = {
+        repository: 'larkspur/shop',
+        number: 12,
+        title: 'Products page',
+        body: 'Refactors the product list.',
+        labels: [],
+        author: 'dev-ada',
+        baseRef: 'main',
+        baseSha: SHA_BASE,
+        headSha,
+        isFork: false,
+        isDraft: false,
+        files: [],
+      };
       const outcome = await engine.review({
         pr,
         deployments: {
@@ -57,7 +70,11 @@ describe('production-baseline cache, end to end', () => {
     expect(reused.length).toBeGreaterThan(0);
     // The conclusions are the same. Dynamic page content that changed in the time between the two captures
     // can only add environmental differences (masked dynamic regions), never a regression.
-    const kinds = (r: typeof first) => r.outcome.report!.findings.filter((f) => f.classification !== 'environmental_difference').map((f) => f.category + ':' + f.observation.kind + ':' + f.classification).sort();
+    const kinds = (r: typeof first) =>
+      r.outcome
+        .report!.findings.filter((f) => f.classification !== 'environmental_difference')
+        .map((f) => f.category + ':' + f.observation.kind + ':' + f.classification)
+        .sort();
     expect(kinds(second)).toEqual(kinds(first));
     expect(second.outcome.report!.conclusion).toBe(first.outcome.report!.conclusion);
     await engine.close();

@@ -46,24 +46,21 @@ const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 
  * observations with ids `<idPrefix>-<n>`. The order depends only on the drafts,
  * so the same evidence always yields the same ids.
  */
-export function finalizeObservations(
-  drafts: ObservationDraft[],
-  context: AnalysisContext,
-  evidence: EvidenceRefs,
-  idPrefix: string,
-): Observation[] {
+export function finalizeObservations(drafts: ObservationDraft[], context: AnalysisContext, evidence: EvidenceRefs, idPrefix: string): Observation[] {
   const keyed = drafts.map((draft, index) => ({
     draft,
     index,
     y: draft.position?.y ?? draft.region?.y ?? Number.POSITIVE_INFINITY,
     x: draft.position?.x ?? draft.region?.x ?? Number.POSITIVE_INFINITY,
   }));
-  keyed.sort((a, b) =>
-    (a.y === b.y ? 0 : a.y < b.y ? -1 : 1)
-    || (a.x === b.x ? 0 : a.x < b.x ? -1 : 1)
-    || compareText(a.draft.selector ?? '', b.draft.selector ?? '')
-    || compareText(a.draft.kind, b.draft.kind)
-    || a.index - b.index);
+  keyed.sort(
+    (a, b) =>
+      (a.y === b.y ? 0 : a.y < b.y ? -1 : 1) ||
+      (a.x === b.x ? 0 : a.x < b.x ? -1 : 1) ||
+      compareText(a.draft.selector ?? '', b.draft.selector ?? '') ||
+      compareText(a.draft.kind, b.draft.kind) ||
+      a.index - b.index,
+  );
   return keyed.map(({ draft }, n) => {
     const previewOnly = draft.previewOnly ?? false;
     return {

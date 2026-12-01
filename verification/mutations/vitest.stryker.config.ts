@@ -9,9 +9,7 @@ import { defineConfig } from 'vitest/config';
  * 45 s per run), are left out: Stryker runs the selection once per mutant.
  */
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const alias = Object.fromEntries(
-  readdirSync(`${root}packages`).map((name) => [`@yomorai/${name}`, `${root}packages/${name}/src/index.ts`]),
-);
+const alias = Object.fromEntries(readdirSync(`${root}packages`).map((name) => [`@yomorai/${name}`, `${root}packages/${name}/src/index.ts`]));
 
 export default defineConfig({
   root,

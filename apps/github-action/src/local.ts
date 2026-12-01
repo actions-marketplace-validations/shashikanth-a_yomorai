@@ -74,7 +74,14 @@ export function interpret(run: CliRun, inputs: Pick<Inputs, 'failOn'>): ActionRe
       return {
         exitCode: 0,
         outputs: { 'review-id': reviewId, conclusion: word(json.conclusion, 'success') },
-        message: id + ' completed with no regression or unintended change at or above `' + word(json.failOn, 'high') + '` (' + counts(json.findings) + ')' + (json.partial === true ? '; it is partial, so this is not a clean bill of health.' : '.'),
+        message:
+          id +
+          ' completed with no regression or unintended change at or above `' +
+          word(json.failOn, 'high') +
+          '` (' +
+          counts(json.findings) +
+          ')' +
+          (json.partial === true ? '; it is partial, so this is not a clean bill of health.' : '.'),
       };
     case 1: {
       const failing = Array.isArray(json.failingFindingIds) ? json.failingFindingIds.length : 0;
@@ -88,7 +95,13 @@ export function interpret(run: CliRun, inputs: Pick<Inputs, 'failOn'>): ActionRe
       return {
         exitCode: inputs.failOn === 'incomplete' ? 1 : 0,
         outputs: { 'review-id': reviewId, conclusion: 'incomplete' },
-        message: id + ' did not finish (' + word(json.status, 'incomplete') + (json.failedStage ? ' at stage ' + word(json.failedStage, 'unknown') : '') + (json.errorCode ? ', ' + word(json.errorCode, 'error') : '') + '). No conclusion can be drawn from it.',
+        message:
+          id +
+          ' did not finish (' +
+          word(json.status, 'incomplete') +
+          (json.failedStage ? ' at stage ' + word(json.failedStage, 'unknown') : '') +
+          (json.errorCode ? ', ' + word(json.errorCode, 'error') : '') +
+          '). No conclusion can be drawn from it.',
       };
     default:
       // 2 is a configuration or input error; anything else is unexpected. Neither is a review result, so `fail-on` does not apply.

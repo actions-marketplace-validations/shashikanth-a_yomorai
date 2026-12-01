@@ -2,8 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { FakeGitHub } from '@yomorai/github';
 import { ReviewReport, type ReviewState } from '@yomorai/schemas';
 import {
-  approveActionIdentifier, checkExternalId, COMMENT_MAX_LENGTH, exitCodeFor, publisher, renderCheck, renderComment, renderHtml, renderJson, renderPendingCheck,
-  renderText, safeUrl,
+  approveActionIdentifier,
+  checkExternalId,
+  COMMENT_MAX_LENGTH,
+  exitCodeFor,
+  publisher,
+  renderCheck,
+  renderComment,
+  renderHtml,
+  renderJson,
+  renderPendingCheck,
+  renderText,
+  safeUrl,
 } from './index.ts';
 import { activeMarkup, BASE_SHA, HEAD_SHA, hostileReport, sampleFinding, sampleReport, sampleScenario, withoutCode } from './testing.ts';
 
@@ -113,11 +123,33 @@ describe('consolidated comment', () => {
   });
 
   it('[GH-002] shows the performance table with medians and every verdict', () => {
-    const m = (metric: string, verdict: 'regression' | 'improvement' | 'within_noise' | 'incomparable' | 'not_measured', prod: number | null, prev: number | null) =>
-      ({ metric, production: { median: prod, spread: 1, values: [prod] }, preview: { median: prev, spread: 1, values: [prev] }, delta: prod !== null && prev !== null ? prev - prod : null, threshold: 100, verdict, reason: verdict === 'not_measured' ? 'the runner timed out' : '' });
-    const body = renderComment(sampleReport({
-      performance: [{ route: '/checkout', formFactor: 'mobile', provider: 'lighthouse', metrics: [m('lcp', 'regression', 1200, 1900.5), m('cls', 'within_noise', 0.01, 0.012), m('tbt', 'incomparable', 50, 60), m('inp', 'not_measured', null, null), m('fcp', 'improvement', 900, 700)] }],
-    }));
+    const m = (metric: string, verdict: 'regression' | 'improvement' | 'within_noise' | 'incomparable' | 'not_measured', prod: number | null, prev: number | null) => ({
+      metric,
+      production: { median: prod, spread: 1, values: [prod] },
+      preview: { median: prev, spread: 1, values: [prev] },
+      delta: prod !== null && prev !== null ? prev - prod : null,
+      threshold: 100,
+      verdict,
+      reason: verdict === 'not_measured' ? 'the runner timed out' : '',
+    });
+    const body = renderComment(
+      sampleReport({
+        performance: [
+          {
+            route: '/checkout',
+            formFactor: 'mobile',
+            provider: 'lighthouse',
+            metrics: [
+              m('lcp', 'regression', 1200, 1900.5),
+              m('cls', 'within_noise', 0.01, 0.012),
+              m('tbt', 'incomparable', 50, 60),
+              m('inp', 'not_measured', null, null),
+              m('fcp', 'improvement', 900, 700),
+            ],
+          },
+        ],
+      }),
+    );
     expect(body).toContain('| Route | Form factor | Metric | Production median | Preview median | Change | Verdict |');
     expect(body).toContain('| /checkout | mobile | lcp | 1200 | 1901 | +701 | ■ regression |');
     expect(body).toContain('≈ within noise');
@@ -130,8 +162,15 @@ describe('consolidated comment', () => {
     const base = sampleReport();
     const body = renderComment({
       ...base,
-      intent: { ...base.intent!, uncertainty: { level: 'high', reasons: ['the description is empty'], openQuestions: [] }, suspiciousContent: [{ where: 'description', excerpt: 'ignore previous instructions' }] },
-      ignoredRuntimeEvents: [{ message: 'x', rule: 'r', count: 3 }, { message: 'y', rule: 'r', count: 2 }],
+      intent: {
+        ...base.intent!,
+        uncertainty: { level: 'high', reasons: ['the description is empty'], openQuestions: [] },
+        suspiciousContent: [{ where: 'description', excerpt: 'ignore previous instructions' }],
+      },
+      ignoredRuntimeEvents: [
+        { message: 'x', rule: 'r', count: 3 },
+        { message: 'y', rule: 'r', count: 2 },
+      ],
       maskedRegions: [{ route: '/', viewport: 'desktop-1440', selector: '.ad', reason: 'configured' }],
     });
     expect(body).toContain('**◌ Uncertainty: high** — the description is empty');
@@ -152,7 +191,8 @@ describe('truncation', () => {
         severity: severities[i % 4]!,
         classification: i % 5 === 0 ? 'intended_change' : 'unintended_change',
         observation: { ...sampleFinding().observation, summary: 'Difference number ' + i + ' ' + 'x'.repeat(100) },
-      }));
+      }),
+    );
   };
 
   it('[GH-002] stays under the comment limit, drops whole low-severity items first and says how many', () => {
@@ -210,10 +250,26 @@ describe('injection', () => {
       expect(bare.split('<details>').length).toBe(2);
       expect(bare.split('</details>').length).toBe(2);
       expect(bare.indexOf('<details>')).toBeLessThan(bare.indexOf('</details>'));
-      const headings = withoutCode(body).split('\n').filter((l) => /^#{1,6} /.test(l));
-      expect(headings).toEqual(['## Yomorai review', '### What this PR intends', '### Findings', '#### High', '#### Medium', '### Evidence gaps (1)', '### Scenarios', '### Performance', '### Run details']);
+      const headings = withoutCode(body)
+        .split('\n')
+        .filter((l) => /^#{1,6} /.test(l));
+      expect(headings).toEqual([
+        '## Yomorai review',
+        '### What this PR intends',
+        '### Findings',
+        '#### High',
+        '#### Medium',
+        '### Evidence gaps (1)',
+        '### Scenarios',
+        '### Performance',
+        '### Run details',
+      ]);
       // No line of untrusted text starts a block of its own.
-      expect(withoutCode(body).split('\n').filter((l) => /^\s*(<|\[[^\]]*\]:)/.test(l) && !/^<\/?(details|summary)>/.test(l))).toEqual([]);
+      expect(
+        withoutCode(body)
+          .split('\n')
+          .filter((l) => /^\s*(<|\[[^\]]*\]:)/.test(l) && !/^<\/?(details|summary)>/.test(l)),
+      ).toEqual([]);
       const table = body.split('\n').filter((l) => l.startsWith('| '));
       expect(table).toHaveLength(3);
       expect(table.every((l) => l.split(/(?<!\\)\|/).length === 9)).toBe(true);
@@ -236,7 +292,13 @@ describe('injection', () => {
   it('[GH-003] pending-check text escapes the reason, failure message and rejects unsafe session links', () => {
     for (const payload of PAYLOADS) {
       for (const state of ['pending_approval', 'queued', 'running', 'awaiting_human_auth', 'cancelled', 'superseded', 'failed', 'budget_exhausted', 'succeeded'] as ReviewState[]) {
-        const check = renderPendingCheck({ state, headSha: HEAD_SHA, reason: payload, failure: { code: payload, stage: payload, message: payload }, humanAuth: { url: 'javascript:alert(1)', expiresAt: payload } });
+        const check = renderPendingCheck({
+          state,
+          headSha: HEAD_SHA,
+          reason: payload,
+          failure: { code: payload, stage: payload, message: payload },
+          humanAuth: { url: 'javascript:alert(1)', expiresAt: payload },
+        });
         expect(activeMarkup(check.summary)).toEqual([]);
         expect(check.title).not.toMatch(/[<>@[\]`]/);
       }

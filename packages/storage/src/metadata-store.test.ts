@@ -7,7 +7,11 @@ import { SqlMetadataStore } from './metadata-store.ts';
 import type { SqlDriver } from './sql.ts';
 import { sampleCandidate, sampleEvidence, sampleReview, T0, T0_MS } from './testing.ts';
 
-const codeOf = async (p: Promise<unknown>): Promise<string> => p.then(() => 'no error', (e: unknown) => (e instanceof YomoraiError ? e.code : String(e)));
+const codeOf = async (p: Promise<unknown>): Promise<string> =>
+  p.then(
+    () => 'no error',
+    (e: unknown) => (e instanceof YomoraiError ? e.code : String(e)),
+  );
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 describe('SqlMetadataStore', () => {
@@ -17,7 +21,12 @@ describe('SqlMetadataStore', () => {
 
   beforeEach(async () => {
     driver = nodeSqliteDriver(':memory:');
-    clock = { t: T0_MS, now() { return this.t; } };
+    clock = {
+      t: T0_MS,
+      now() {
+        return this.t;
+      },
+    };
     store = new SqlMetadataStore(driver, { clock });
     await store.migrate();
   });
@@ -97,7 +106,13 @@ describe('SqlMetadataStore', () => {
   });
 
   it('[AUDIT-003] the hash is sha256(prevHash + canonical JSON of the record without its hash)', async () => {
-    const input = { actor: { type: 'github_app' as const, id: 'yomorai' }, action: 'result_published' as const, target: { repository: 'acme/shop', prNumber: 7 }, outcome: 'success' as const, reason: 'check_run_updated' };
+    const input = {
+      actor: { type: 'github_app' as const, id: 'yomorai' },
+      action: 'result_published' as const,
+      target: { repository: 'acme/shop', prNumber: 7 },
+      outcome: 'success' as const,
+      reason: 'check_run_updated',
+    };
     const first = await store.appendAudit(input);
     const second = await store.appendAudit(input);
     const { hash: h1, ...body1 } = first;
@@ -108,7 +123,8 @@ describe('SqlMetadataStore', () => {
   });
 
   it('[AUDIT-003] a long log verifies across pages and a late break is still found', async () => {
-    for (let i = 0; i < 1010; i++) await store.appendAudit({ actor: { type: 'system', id: 'orchestrator' }, action: 'execution_started', target: { reviewId: `rev-${i}` }, outcome: 'success', reason: 'started' });
+    for (let i = 0; i < 1010; i++)
+      await store.appendAudit({ actor: { type: 'system', id: 'orchestrator' }, action: 'execution_started', target: { reviewId: `rev-${i}` }, outcome: 'success', reason: 'started' });
     expect(await store.verifyAudit()).toEqual({ ok: true, records: 1010 });
     await driver.run('DROP TRIGGER audit_no_delete');
     await driver.run('DELETE FROM audit_log WHERE seq = 1005');

@@ -4,8 +4,7 @@ import { dirname, join } from 'node:path';
 import type { BlobStore } from '@yomorai/core';
 import { assertBlobContent, assertBlobKey } from '@yomorai/storage';
 
-const isCode = (error: unknown, code: string): boolean =>
-  typeof error === 'object' && error !== null && (error as { code?: unknown }).code === code;
+const isCode = (error: unknown, code: string): boolean => typeof error === 'object' && error !== null && (error as { code?: unknown }).code === code;
 
 /**
  * Content-addressed evidence on the local filesystem (STORE-001):

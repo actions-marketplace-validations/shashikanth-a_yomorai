@@ -1,7 +1,5 @@
 import type { CoordinatorFacade } from '@yomorai/api';
-import {
-  iso, type Clock, type DeliveryResult, type GitHubPort, type MetadataStore, type OpResult, type PullRequestEvent, type PullRequestSnapshot,
-} from '@yomorai/core';
+import { iso, type Clock, type DeliveryResult, type GitHubPort, type MetadataStore, type OpResult, type PullRequestEvent, type PullRequestSnapshot } from '@yomorai/core';
 import { receiveWebhook, type WebhookEvent } from '@yomorai/github';
 import { YomoraiError, permissionAtLeast, type AuditInput, type Review } from '@yomorai/schemas';
 import { escapeMarkdown } from '@yomorai/security';
@@ -62,7 +60,10 @@ export interface PrecaptureRequest {
  * branch, only with the repository's setting on (off by default), and never for anything a pull request
  * deployed. The pre-capture itself checks again that production reports the commit.
  */
-export function precaptureDecision(event: { state: string; ref?: string; defaultBranch?: string; environmentUrl: string | null; installationId: number | null }, enabled: boolean): 'start' | 'disabled' | 'not_success' | 'not_default_branch' | 'unknown' {
+export function precaptureDecision(
+  event: { state: string; ref?: string; defaultBranch?: string; environmentUrl: string | null; installationId: number | null },
+  enabled: boolean,
+): 'start' | 'disabled' | 'not_success' | 'not_default_branch' | 'unknown' {
   if (!enabled) return 'disabled';
   if (event.state !== 'success') return 'not_success';
   if (!event.ref || !event.defaultBranch || !event.environmentUrl || event.installationId === null) return 'unknown';
@@ -79,7 +80,15 @@ const COMMAND_MARKER = 'command';
 const ok = (outcome: string, extra: Partial<WebhookResponse['body']> = {}): WebhookResponse => ({ status: 200, body: { ok: true, outcome, ...extra } });
 
 const snapshotOf = (pr: Awaited<ReturnType<GitHubPort['getPullRequest']>>): PullRequestSnapshot => ({
-  number: pr.number, headSha: pr.headSha, baseSha: pr.baseSha, baseRef: pr.baseRef, author: pr.author, isFork: pr.isFork, isDraft: pr.isDraft, labels: pr.labels, seq: pr.updatedAtMs,
+  number: pr.number,
+  headSha: pr.headSha,
+  baseSha: pr.baseSha,
+  baseRef: pr.baseRef,
+  author: pr.author,
+  isFork: pr.isFork,
+  isDraft: pr.isDraft,
+  labels: pr.labels,
+  seq: pr.updatedAtMs,
 });
 
 export async function handleWebhook(ctx: WebhookContext, rawBody: Uint8Array, headers: Headers): Promise<WebhookResponse> {
@@ -98,7 +107,7 @@ export async function handleWebhook(ctx: WebhookContext, rawBody: Uint8Array, he
       };
       await ctx.store.appendAudit(record);
       ctx.logger.warn('webhook_rejected', { delivery, reason: received.reason });
-      return { status: 401, body: { ok: false, code: 'not_authorized', message: 'The delivery is not signed with this deployment\'s webhook secret.', retryable: false, reason: received.reason } };
+      return { status: 401, body: { ok: false, code: 'not_authorized', message: "The delivery is not signed with this deployment's webhook secret.", retryable: false, reason: received.reason } };
     }
     return { status: received.status, body: { ok: false, code: 'invalid_input', message: 'The delivery could not be read.', retryable: false, reason: received.reason } };
   }
@@ -122,7 +131,14 @@ export async function handleWebhook(ctx: WebhookContext, rawBody: Uint8Array, he
         const settings = await ctx.store.getRepoSettings(event.repository);
         const decision = precaptureDecision(event, settings.precapture.enabled);
         if (decision !== 'start' || !ctx.startPrecapture) return ok('noted', decision === 'start' ? {} : { reason: 'precapture_' + decision });
-        await ctx.startPrecapture({ repository: event.repository, installationId: String(event.installationId), sha: event.sha, url: event.environmentUrl!, ref: event.ref!, defaultBranch: event.defaultBranch! });
+        await ctx.startPrecapture({
+          repository: event.repository,
+          installationId: String(event.installationId),
+          sha: event.sha,
+          url: event.environmentUrl!,
+          ref: event.ref!,
+          defaultBranch: event.defaultBranch!,
+        });
         return ok('precapture_started');
       }
       case 'pull_request':
@@ -184,7 +200,15 @@ async function onPullRequest(ctx: WebhookContext, event: Extract<WebhookEvent, {
     delivery = { ...delivery, changedPaths: files.flatMap((f) => (f.previousPath ? [f.path, f.previousPath] : [f.path])) };
   }
   const result = await p.agent.handlePullRequestEvent(delivery);
-  log.info('pull_request_event', { repository: event.repository, prNumber: delivery.pr.number, action: delivery.action, outcome: result.outcome, reviewId: result.reviewId, superseded: result.superseded.length, cancelled: result.cancelled.length });
+  log.info('pull_request_event', {
+    repository: event.repository,
+    prNumber: delivery.pr.number,
+    action: delivery.action,
+    outcome: result.outcome,
+    reviewId: result.reviewId,
+    superseded: result.superseded.length,
+    cancelled: result.cancelled.length,
+  });
   // AUTHZ-001: a new review waits; the check says how a maintainer approves exactly this commit.
   if (result.outcome === 'created') await publish(ctx, p, result.reviewId, log);
   for (const id of [...result.superseded, ...result.cancelled]) await publish(ctx, p, id, log);
@@ -220,7 +244,14 @@ async function onCommand(ctx: WebhookContext, event: Extract<WebhookEvent, { kin
     case 'review': {
       const requested = await refresh();
       if (!requested.ok) {
-        await reply(p, repository, prNumber, actor, requested.reason === 'insufficient_permission' ? 'Requesting a review needs write permission on this repository.' : 'A review could not be requested (' + requested.reason + ').', log);
+        await reply(
+          p,
+          repository,
+          prNumber,
+          actor,
+          requested.reason === 'insufficient_permission' ? 'Requesting a review needs write permission on this repository.' : 'A review could not be requested (' + requested.reason + ').',
+          log,
+        );
         return ok('denied', { reason: requested.reason });
       }
       const review = await publish(ctx, p, requested.reviewId, log);
@@ -253,7 +284,14 @@ async function onCommand(ctx: WebhookContext, event: Extract<WebhookEvent, { kin
       if (!review) return ok('nothing_to_revoke');
       const result = await p.agent.revoke({ reviewId: review.id, actor, permission });
       if (!result.ok) {
-        await reply(p, repository, prNumber, actor, result.reason === 'insufficient_permission' ? 'Revoking an approval needs the permission that approving needs.' : 'There is no approval to revoke (' + result.reason + ').', log);
+        await reply(
+          p,
+          repository,
+          prNumber,
+          actor,
+          result.reason === 'insufficient_permission' ? 'Revoking an approval needs the permission that approving needs.' : 'There is no approval to revoke (' + result.reason + ').',
+          log,
+        );
         return ok('denied', { reviewId: review.id, reason: result.reason });
       }
       await publish(ctx, p, review.id, log);

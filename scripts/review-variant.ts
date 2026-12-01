@@ -36,7 +36,11 @@ if (rep) {
     groups.set(k, (groups.get(k) ?? 0) + 1);
   }
   for (const [k, n] of [...groups].sort()) console.log('  ' + n + 'x ' + k);
-  console.log('gaps', rep.evidenceGaps.length, rep.evidenceGaps.slice(0, 5).map((g) => g.kind + '/' + g.environment + '/' + g.reason.slice(0, 60)));
+  console.log(
+    'gaps',
+    rep.evidenceGaps.length,
+    rep.evidenceGaps.slice(0, 5).map((g) => g.kind + '/' + g.environment + '/' + g.reason.slice(0, 60)),
+  );
   console.log('expected', JSON.stringify(r.expected.findings));
   console.log('prod mutating', r.production.requests().filter((x) => x.method !== 'GET').length);
 }

@@ -6,17 +6,7 @@ import { IntentRecord } from './intent.ts';
 import { Scenario } from './scenario.ts';
 
 /** LIFE-002 */
-export const ReviewState = z.enum([
-  'pending_approval',
-  'queued',
-  'running',
-  'awaiting_human_auth',
-  'succeeded',
-  'failed',
-  'cancelled',
-  'superseded',
-  'budget_exhausted',
-]);
+export const ReviewState = z.enum(['pending_approval', 'queued', 'running', 'awaiting_human_auth', 'succeeded', 'failed', 'cancelled', 'superseded', 'budget_exhausted']);
 export type ReviewState = z.infer<typeof ReviewState>;
 export const TERMINAL_STATES: ReviewState[] = ['succeeded', 'failed', 'cancelled', 'superseded', 'budget_exhausted'];
 
@@ -112,15 +102,17 @@ export const PerfComparison = z.strictObject({
   route: z.string(),
   formFactor: z.enum(['desktop', 'mobile']),
   provider: z.string(),
-  metrics: z.array(z.strictObject({
-    metric: z.string(),
-    production: z.strictObject({ median: z.number().nullable(), spread: z.number().nullable(), values: z.array(z.number().nullable()) }),
-    preview: z.strictObject({ median: z.number().nullable(), spread: z.number().nullable(), values: z.array(z.number().nullable()) }),
-    delta: z.number().nullable(),
-    threshold: z.number().nullable(),
-    verdict: PerfComparisonVerdict,
-    reason: z.string(),
-  })),
+  metrics: z.array(
+    z.strictObject({
+      metric: z.string(),
+      production: z.strictObject({ median: z.number().nullable(), spread: z.number().nullable(), values: z.array(z.number().nullable()) }),
+      preview: z.strictObject({ median: z.number().nullable(), spread: z.number().nullable(), values: z.array(z.number().nullable()) }),
+      delta: z.number().nullable(),
+      threshold: z.number().nullable(),
+      verdict: PerfComparisonVerdict,
+      reason: z.string(),
+    }),
+  ),
 });
 export type PerfComparison = z.infer<typeof PerfComparison>;
 

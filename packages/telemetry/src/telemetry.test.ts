@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  createLogger, createTracer, exporterFromEnv, langfuseExporter, memoryExporter, memorySink, Metrics, newTraceId,
-  stableSpanId, toOtlpPayload,
-} from './index.ts';
+import { createLogger, createTracer, exporterFromEnv, langfuseExporter, memoryExporter, memorySink, Metrics, newTraceId, stableSpanId, toOtlpPayload } from './index.ts';
 
 const redact = (t: string) => t.split('s3cret-value').join('[REDACTED]');
 
@@ -13,8 +10,16 @@ describe('structured logging', () => {
     log.info('stage_finished', { stage: 'compare', attempt: 2, outcome: 'succeeded', durationMs: 41, detail: { url: '/x?k=s3cret-value' } });
     expect(events).toEqual([
       {
-        time: '2026-11-30T00:00:00.000Z', level: 'info', event: 'stage_finished', traceId: 't1', reviewId: 'rev-1',
-        stage: 'compare', attempt: 2, outcome: 'succeeded', durationMs: 41, detail: { url: '/x?k=[REDACTED]' },
+        time: '2026-11-30T00:00:00.000Z',
+        level: 'info',
+        event: 'stage_finished',
+        traceId: 't1',
+        reviewId: 'rev-1',
+        stage: 'compare',
+        attempt: 2,
+        outcome: 'succeeded',
+        durationMs: 41,
+        detail: { url: '/x?k=[REDACTED]' },
       },
     ]);
   });
@@ -70,7 +75,11 @@ describe('tracing', () => {
   it('[LIFE-012] marks a failed step as ERROR and rethrows', async () => {
     const { exporter, tracer } = setup();
     const root = tracer.startTrace({ traceId: newTraceId(), name: 'r' });
-    await expect(root.run('boom', {}, async () => { throw new Error('nope'); })).rejects.toThrow('nope');
+    await expect(
+      root.run('boom', {}, async () => {
+        throw new Error('nope');
+      }),
+    ).rejects.toThrow('nope');
     await tracer.flush();
     expect(exporter.spans[0]).toMatchObject({ name: 'boom', level: 'ERROR', statusMessage: 'nope' });
   });
@@ -99,7 +108,14 @@ describe('tracing', () => {
 
   it('[LIFE-012] an export failure does not throw into the review', async () => {
     const errors: unknown[] = [];
-    const tracer = createTracer({ exporter: { export: async () => { throw new Error('down'); } }, onError: (e) => errors.push(e) });
+    const tracer = createTracer({
+      exporter: {
+        export: async () => {
+          throw new Error('down');
+        },
+      },
+      onError: (e) => errors.push(e),
+    });
     tracer.startTrace({ traceId: newTraceId(), name: 'r' }).end();
     await expect(tracer.flush()).resolves.toBeUndefined();
     expect(errors).toHaveLength(1);

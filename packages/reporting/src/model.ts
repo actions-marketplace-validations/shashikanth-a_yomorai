@@ -44,8 +44,7 @@ export const SCENARIO_STATUS_LABELS: Record<ScenarioStatus, string> = {
   invalid: 'Not run (invalid scenario)',
 };
 
-export const classificationLabel = (c: string): { glyph: string; label: string } =>
-  CLASSIFICATION_LABELS[c as Classification] ?? { glyph: '◌', label: 'Unclassified' };
+export const classificationLabel = (c: string): { glyph: string; label: string } => CLASSIFICATION_LABELS[c as Classification] ?? { glyph: '◌', label: 'Unclassified' };
 export const severityLabel = (s: string): string => SEVERITY_LABELS[s as Severity] ?? 'Unknown';
 export const scenarioStatusLabel = (s: string): string => SCENARIO_STATUS_LABELS[s as ScenarioStatus] ?? 'Not run';
 export const perfVerdictLabel = (v: string): string => PERF_VERDICT_LABELS[v as PerfComparisonVerdict] ?? '◌ unknown';
@@ -66,8 +65,7 @@ export function sortFindings(findings: readonly Finding[]): Finding[] {
 }
 
 /** Intended, environmental and informational items are listed collapsed. */
-export const isSecondary = (f: Finding): boolean =>
-  f.classification === 'intended_change' || f.classification === 'environmental_difference' || f.severity === 'info';
+export const isSecondary = (f: Finding): boolean => f.classification === 'intended_change' || f.classification === 'environmental_difference' || f.severity === 'info';
 
 export interface ReportView {
   /** Findings shown in full, most severe first. */
@@ -105,8 +103,7 @@ export function formatNumber(v: number | null | undefined): string {
   return abs >= 100 ? v.toFixed(0) : abs >= 1 ? v.toFixed(1) : v.toFixed(3);
 }
 
-export const formatDelta = (v: number | null | undefined): string =>
-  v === null || v === undefined || !Number.isFinite(v) ? '—' : (v > 0 ? '+' : '') + formatNumber(v);
+export const formatDelta = (v: number | null | undefined): string => (v === null || v === undefined || !Number.isFinite(v) ? '—' : (v > 0 ? '+' : '') + formatNumber(v));
 
 export function formatCost(usd: number | null | undefined): string {
   if (usd === null || usd === undefined || !Number.isFinite(usd)) return 'not available';

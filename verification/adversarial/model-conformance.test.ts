@@ -40,7 +40,10 @@ function features(actions: ExecutionAction[]): Set<Feature> {
 const sequences = fc.array(action, { maxLength: 90, size: 'max' });
 
 function counterexample(plant: (h: Harness) => void): ExecutionAction[] {
-  const out = fc.check(fc.property(sequences, (actions) => run(actions, plant)), { numRuns: 3000, seed: 424242 });
+  const out = fc.check(
+    fc.property(sequences, (actions) => run(actions, plant)),
+    { numRuns: 3000, seed: 424242 },
+  );
   expect(out.failed, 'the planted defect went unnoticed').toBe(true);
   const shrunk = out.counterexample![0] as ExecutionAction[];
   expect(() => run(shrunk)).not.toThrow();
@@ -82,8 +85,7 @@ describe('conformance suite under attack', () => {
       const c = h.c as Mutable;
       const real = c.stageStarted.bind(c);
       // Defect: a stage already attempted (status running) cannot be started again, so retries never run.
-      c.stageStarted = (id, stage) =>
-        c.getReview(id)?.stages.find((s) => s.stage === stage)?.status === 'running' ? { run: false, reason: 'already_running' } : real(id, stage);
+      c.stageStarted = (id, stage) => (c.getReview(id)?.stages.find((s) => s.stage === stage)?.status === 'running' ? { run: false, reason: 'already_running' } : real(id, stage));
     });
     expect([...features(shrunk)]).toContain('retry');
   });

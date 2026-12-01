@@ -64,7 +64,15 @@ describe('Lighthouse measurement', () => {
     expect(Object.values(run.requestsByType).reduce((a, b) => a + b, 0)).toBe(run.metrics.requestCount);
     // PERF-002: a navigation cannot observe an interaction, so nothing is reported for INP.
     expect(run.metrics.inp).toBeNull();
-    const compared = comparePerformance({ production: m, preview: m, route: '/pricing', thresholds: THRESHOLDS, context: { route: '/pricing', viewport: 'desktop-1440', scenarioId: 'perf-pricing', checkpoint: 'final' }, evidence: { productionEvidence: ['lh-1'], previewEvidence: ['lh-2'] }, idPrefix: 'obs-perf' });
+    const compared = comparePerformance({
+      production: m,
+      preview: m,
+      route: '/pricing',
+      thresholds: THRESHOLDS,
+      context: { route: '/pricing', viewport: 'desktop-1440', scenarioId: 'perf-pricing', checkpoint: 'final' },
+      evidence: { productionEvidence: ['lh-1'], previewEvidence: ['lh-2'] },
+      idPrefix: 'obs-perf',
+    });
     expect(compared.comparison.metrics.find((r) => r.metric === 'inp')!.verdict).toBe('not_measured');
   });
 
@@ -73,7 +81,10 @@ describe('Lighthouse measurement', () => {
       url: baseline.url + '/products',
       formFactor: 'desktop',
       runs: 1,
-      interaction: [{ action: 'click', target: { role: 'button', name: 'Open filters' } }, { action: 'press', key: 'Escape' }],
+      interaction: [
+        { action: 'click', target: { role: 'button', name: 'Open filters' } },
+        { action: 'press', key: 'Escape' },
+      ],
     });
     expect(m.settingsKey).toBe(settingsKey('desktop', 'navigation+timespan'));
     const run = m.runs[0]!;
@@ -113,14 +124,25 @@ describe('Lighthouse measurement', () => {
     const failed = await provider.measure({ url: dead, formFactor: 'desktop', runs: 2 });
     expect(() => PerfMeasurement.parse(failed)).not.toThrow();
     // Both runs are recorded; neither is dropped or replaced by a retry.
-    expect(failed.runs.map((r) => [r.index, r.ok])).toEqual([[0, false], [1, false]]);
+    expect(failed.runs.map((r) => [r.index, r.ok])).toEqual([
+      [0, false],
+      [1, false],
+    ]);
     for (const run of failed.runs) {
       expect(run.error).toBeTruthy();
       expect(Object.values(run.metrics).every((v) => v === null)).toBe(true);
       expect(run.requestsByType).toEqual({});
     }
     const good = await provider.measure({ url: baseline.url + '/pricing', formFactor: 'desktop', runs: 1 });
-    const compared = comparePerformance({ production: good, preview: failed, route: '/pricing', thresholds: THRESHOLDS, context: { route: '/pricing', viewport: 'desktop-1440', scenarioId: 'perf-pricing', checkpoint: 'final' }, evidence: { productionEvidence: ['lh-1'], previewEvidence: ['lh-2'] }, idPrefix: 'obs-perf' });
+    const compared = comparePerformance({
+      production: good,
+      preview: failed,
+      route: '/pricing',
+      thresholds: THRESHOLDS,
+      context: { route: '/pricing', viewport: 'desktop-1440', scenarioId: 'perf-pricing', checkpoint: 'final' },
+      evidence: { productionEvidence: ['lh-1'], previewEvidence: ['lh-2'] },
+      idPrefix: 'obs-perf',
+    });
     expect(compared.observations).toEqual([]);
     expect(compared.comparison.metrics.every((r) => r.verdict === 'incomparable')).toBe(true);
   });
@@ -134,7 +156,23 @@ describe('Lighthouse measurement', () => {
     expect(m.runs[0]!.ok).toBe(false);
     expect(m.runs[0]!.error).toBeTruthy();
     // Conformance against a candidate that cannot measure does not pass.
-    const fixed: PerformanceProvider = { name: 'fixed', measure: async (i) => ({ provider: 'fixed', lighthouseVersion: lighthouseVersion(), settingsKey: settingsKey(i.formFactor), formFactor: i.formFactor, runs: [{ index: 0, ok: true, metrics: { lcp: 900, cls: 0, inp: null, fcp: 500, tbt: 10, speedIndex: 700, transferBytes: 300_000, requestCount: 12, jsBytes: 200_000, imageBytes: 50_000 }, requestsByType: {} }] }) };
+    const fixed: PerformanceProvider = {
+      name: 'fixed',
+      measure: async (i) => ({
+        provider: 'fixed',
+        lighthouseVersion: lighthouseVersion(),
+        settingsKey: settingsKey(i.formFactor),
+        formFactor: i.formFactor,
+        runs: [
+          {
+            index: 0,
+            ok: true,
+            metrics: { lcp: 900, cls: 0, inp: null, fcp: 500, tbt: 10, speedIndex: 700, transferBytes: 300_000, requestCount: 12, jsBytes: 200_000, imageBytes: 50_000 },
+            requestsByType: {},
+          },
+        ],
+      }),
+    };
     const verdict = await conformance(fixed, cdp, baseline.url + '/pricing', { runs: 1 });
     expect(verdict.ok).toBe(false);
     expect(verdict.candidate.okRuns).toBe(0);
@@ -165,7 +203,12 @@ describe('runner HTTP service', () => {
     const outside = await post({ ...body(), url: regressed.url + '/pricing' }, auth);
     expect(outside.status).toBe(403);
     expect(await outside.json()).toMatchObject({ code: 'origin_not_allowed' });
-    for (const url of ['http://169.254.169.254/latest/meta-data/', 'http://localhost:' + new URL(baseline.url).port + '/pricing', 'file:///etc/passwd', baseline.url.replace('http://', 'http://user:pw@') + '/pricing']) {
+    for (const url of [
+      'http://169.254.169.254/latest/meta-data/',
+      'http://localhost:' + new URL(baseline.url).port + '/pricing',
+      'file:///etc/passwd',
+      baseline.url.replace('http://', 'http://user:pw@') + '/pricing',
+    ]) {
       expect([403, 422], url).toContain((await post({ ...body(), url }, auth)).status);
     }
     expect((await post({ ...body(), runs: 500 }, auth)).status).toBe(422);
@@ -174,7 +217,9 @@ describe('runner HTTP service', () => {
     // The client reports the refusal with a stable code.
     const remote = remotePerformanceProvider({ baseUrl: serviceUrl, token: TOKEN, fetch });
     await expect(remote.measure({ url: regressed.url + '/pricing', formFactor: 'desktop', runs: 1 })).rejects.toMatchObject({ code: 'origin_not_allowed' });
-    await expect(remotePerformanceProvider({ baseUrl: serviceUrl, token: 'wrong-token-wrong-token', fetch }).measure({ url: baseline.url + '/pricing', formFactor: 'desktop', runs: 1 })).rejects.toMatchObject({ code: 'provider_unavailable', retryable: false });
+    await expect(
+      remotePerformanceProvider({ baseUrl: serviceUrl, token: 'wrong-token-wrong-token', fetch }).measure({ url: baseline.url + '/pricing', formFactor: 'desktop', runs: 1 }),
+    ).rejects.toMatchObject({ code: 'provider_unavailable', retryable: false });
   });
 
   it('[PERF-001, PERF-005] remotePerformanceProvider round-trips a measurement through the service', async () => {

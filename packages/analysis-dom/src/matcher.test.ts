@@ -21,7 +21,13 @@ describe('matchNodes', () => {
       { tag: 'span', path: 'body/span[1]' },
     ]);
     const m = matchNodes(production, preview);
-    expect(m.pairs).toEqual([[0, 0], [1, 3], [2, 2], [3, 1], [4, 4]]);
+    expect(m.pairs).toEqual([
+      [0, 0],
+      [1, 3],
+      [2, 2],
+      [3, 1],
+      [4, 4],
+    ]);
     expect(m.onlyProduction).toEqual([]);
     expect(m.onlyPreview).toEqual([5]);
   });
@@ -32,7 +38,11 @@ describe('matchNodes', () => {
     const preview = snapshot([{ tag: 'body' }, item('body/li[1]/button[1]'), item('body/li[3]/button[1]')]);
     const m = matchNodes(production, preview);
     // The like-named button that kept its path stays paired with itself.
-    expect(m.pairs).toEqual([[0, 0], [1, 1], [3, 2]]);
+    expect(m.pairs).toEqual([
+      [0, 0],
+      [1, 1],
+      [3, 2],
+    ]);
     expect(m.onlyProduction).toEqual([2]);
     expect(new Set(m.pairs.map((p) => p[1])).size).toBe(m.pairs.length);
     expect(matchNodes(production, preview)).toEqual(m);
@@ -45,7 +55,10 @@ describe('matchNodes', () => {
     expect(looksRandom('section-2024')).toBe(false);
     const production = snapshot([{ tag: 'body' }, { tag: 'div', attrs: { id: 'x-8f3a9c2d1e' }, path: 'body/div[1]' }]);
     const preview = snapshot([{ tag: 'body' }, { tag: 'div', attrs: { id: 'x-77aa01bc9d' }, path: 'body/div[1]' }]);
-    expect(matchNodes(production, preview).pairs).toEqual([[0, 0], [1, 1]]);
+    expect(matchNodes(production, preview).pairs).toEqual([
+      [0, 0],
+      [1, 1],
+    ]);
     expect(selectorFor(preview.nodes[1]!)).toBe('body/div[1]');
   });
 

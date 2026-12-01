@@ -24,10 +24,15 @@ import { PHASES } from '../src/scripts/timeline.ts';
 const PIN: Record<string, number> = { 'cap-start': 0, ...Object.fromEntries(PHASES.map((p) => ['cap-' + p.key, p.at])), 'cap-pinned': 1 };
 const s = await serve();
 // A real GPU where there is one (macOS: ANGLE on Metal), otherwise software GL.
-const browser = await chromium.launch({ args: process.platform === 'darwin' ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const browser = await chromium.launch({
+  args: process.platform === 'darwin' ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+});
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
 await page.goto(s.url + '/?studio', { waitUntil: 'load' });
-await page.evaluate(() => { const el = document.querySelector('[data-pin]') as HTMLElement; scrollTo(0, el.getBoundingClientRect().top + scrollY - 56); });
+await page.evaluate(() => {
+  const el = document.querySelector('[data-pin]') as HTMLElement;
+  scrollTo(0, el.getBoundingClientRect().top + scrollY - 56);
+});
 await page.waitForFunction(() => document.documentElement.dataset.gl === 'on', null, { timeout: 30_000 });
 await page.evaluate(() => document.fonts.ready);
 const manifest: Record<string, { src: string; width: number; height: number; avif: string | null }> = {};
@@ -41,13 +46,29 @@ async function shoot(name: string, selector: string) {
   await el.screenshot({ path: png });
   await el.screenshot({ path: jpg, type: 'jpeg', quality: 80 });
   let avif: string | null = null;
-  try { execFileSync('avifenc', ['-q', '56', '-s', '4', png, join(out, name + '.avif')], { stdio: 'ignore' }); avif = `stills/${name}.avif`; } catch { /* encoder not installed: the JPEG is used */ }
+  try {
+    execFileSync('avifenc', ['-q', '56', '-s', '4', png, join(out, name + '.avif')], { stdio: 'ignore' });
+    avif = `stills/${name}.avif`;
+  } catch {
+    /* encoder not installed: the JPEG is used */
+  }
   manifest[name] = { src: `stills/${name}.jpg`, width: Math.round(box.width), height: Math.round(box.height), avif };
-  console.warn(name, Math.round(box.width) + '×' + Math.round(box.height), 'jpeg', Math.round(statSync(jpg).size / 1024) + ' KB', avif ? 'avif ' + Math.round(statSync(join(out, name + '.avif')).size / 1024) + ' KB' : '');
+  console.warn(
+    name,
+    Math.round(box.width) + '×' + Math.round(box.height),
+    'jpeg',
+    Math.round(statSync(jpg).size / 1024) + ' KB',
+    avif ? 'avif ' + Math.round(statSync(join(out, name + '.avif')).size / 1024) + ' KB' : '',
+  );
 }
 
 for (const [name, p] of Object.entries(PIN)) {
-  await page.evaluate((p) => { const el = document.querySelector('[data-pin]') as HTMLElement; const hd = (document.querySelector('.site-head') as HTMLElement).offsetHeight; const top = el.getBoundingClientRect().top + scrollY - hd; scrollTo(0, top + p * (el.offsetHeight - (innerHeight - hd))); }, p);
+  await page.evaluate((p) => {
+    const el = document.querySelector('[data-pin]') as HTMLElement;
+    const hd = (document.querySelector('.site-head') as HTMLElement).offsetHeight;
+    const top = el.getBoundingClientRect().top + scrollY - hd;
+    scrollTo(0, top + p * (el.offsetHeight - (innerHeight - hd)));
+  }, p);
   await shoot(name, '[data-stage="capture"]');
 }
 await page.evaluate(() => document.querySelector('[data-stage="boundary"]')!.scrollIntoView({ block: 'center' }));

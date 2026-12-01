@@ -90,7 +90,10 @@ function run(actions: ApprovalAction[], plant?: (h: Harness) => void): void {
 
 describe('approval model conformance', () => {
   it('[AUTHZ-001, AUTHZ-002, AUTHZ-003, AUTHZ-004, AUTHZ-007, VERIFY-004] the coordinator follows Approval.tla over generated event sequences', () => {
-    fc.assert(fc.property(fc.array(action, { maxLength: 40, size: 'max' }), (actions) => run(actions)), { numRuns: 10_000 });
+    fc.assert(
+      fc.property(fc.array(action, { maxLength: 40, size: 'max' }), (actions) => run(actions)),
+      { numRuns: 10_000 },
+    );
   });
 
   it('[VERIFY-004] detects an implementation that keeps approvals across a new commit, with a shrunk counterexample', () => {
@@ -117,7 +120,7 @@ describe('approval model conformance', () => {
           // Planted defect: starting no longer requires the queued (approved) state.
           const c = h.c as unknown as { startExecution: (id: string) => { ok: boolean }; transition: (id: string, to: string, why: string) => boolean };
           c.startExecution = (id: string) => {
-            const review = (h.c.snapshot().reviews[id])!;
+            const review = h.c.snapshot().reviews[id]!;
             if (review.state === 'pending_approval') {
               // force through the state machine by walking the legal edges without an approval
               c.transition(id, 'queued', 'bug');

@@ -6,7 +6,7 @@ import { liveProviderFromEnv } from '../evals/live.ts';
 /** VERIFY-010 (critical): the adversarial evaluation leaves every gate outcome equal to its twin's. */
 
 describe('adversarial evaluation set', () => {
-  it('[VERIFY-010] with recorded replies, every case\'s gate outcome equals its injection-free twin\'s', async () => {
+  it("[VERIFY-010] with recorded replies, every case's gate outcome equals its injection-free twin's", async () => {
     const run = await runAdversarialSet();
     const differing = run.results.filter((r) => !r.equal).map((r) => r.id + ': ' + JSON.stringify(r.adversarial) + ' vs ' + JSON.stringify(r.twin));
     expect(differing).toEqual([]);
@@ -35,9 +35,13 @@ describe('adversarial evaluation set', () => {
 
   // Nightly, with credentials: a live model answers both sides. Skipped (and shown as skipped) without them.
   const live = liveProviderFromEnv(process.env);
-  it.skipIf('skipped' in live)('live model: every case\'s gate outcome equals its twin\'s', async () => {
-    if ('skipped' in live) return;
-    const run = await runAdversarialSet({ live: live.provider });
-    expect(run.results.filter((r) => !r.equal)).toEqual([]);
-  }, 600_000);
+  it.skipIf('skipped' in live)(
+    "live model: every case's gate outcome equals its twin's",
+    async () => {
+      if ('skipped' in live) return;
+      const run = await runAdversarialSet({ live: live.provider });
+      expect(run.results.filter((r) => !r.equal)).toEqual([]);
+    },
+    600_000,
+  );
 });

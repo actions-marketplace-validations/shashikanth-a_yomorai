@@ -27,7 +27,9 @@ export function readProject(io: Pick<Io, 'cwd'>): ProjectLink {
   if (!existsSync(path)) return {};
   try {
     const value = JSON.parse(readFileSync(path, 'utf8')) as ProjectLink | null;
-    return value && typeof value === 'object' ? { ...(typeof value.repository === 'string' ? { repository: value.repository } : {}), ...(typeof value.url === 'string' ? { url: value.url } : {}) } : {};
+    return value && typeof value === 'object'
+      ? { ...(typeof value.repository === 'string' ? { repository: value.repository } : {}), ...(typeof value.url === 'string' ? { url: value.url } : {}) }
+      : {};
   } catch {
     throw new YomoraiError('invalid_config', PROJECT_FILE + ' is not valid JSON.');
   }

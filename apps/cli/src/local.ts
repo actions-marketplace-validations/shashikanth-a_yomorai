@@ -2,12 +2,34 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createLocalEngine, FileBlobStore, nodeSqliteDriver, type LocalEngine } from '@yomorai/adapters-node';
 import { providerForRole } from '@yomorai/ai';
-import { priceBook, readSpendView, targetKey, validateConfig, type BlobStore, type BrowserProvider, type LoadedConfig, type ModelProvider, type PerformanceProvider, type SecretStore } from '@yomorai/core';
+import {
+  priceBook,
+  readSpendView,
+  targetKey,
+  validateConfig,
+  type BlobStore,
+  type BrowserProvider,
+  type LoadedConfig,
+  type ModelProvider,
+  type PerformanceProvider,
+  type SecretStore,
+} from '@yomorai/core';
 import type { EngineDeps } from '@yomorai/engine';
 import { createGitHubClient } from '@yomorai/github';
 import {
-  BUILTIN_VIEWPORTS, Category, Origin, Sha, YomoraiError, type Deployment, type Environment, type Finding, type PullRequestInfo, type RepoConfig,
-  type Review, type ReviewReport, type StageName,
+  BUILTIN_VIEWPORTS,
+  Category,
+  Origin,
+  Sha,
+  YomoraiError,
+  type Deployment,
+  type Environment,
+  type Finding,
+  type PullRequestInfo,
+  type RepoConfig,
+  type Review,
+  type ReviewReport,
+  type StageName,
 } from '@yomorai/schemas';
 import type { SpendView } from '@yomorai/schemas';
 import { sha256Hex } from '@yomorai/security';
@@ -56,7 +78,10 @@ export interface ReviewScope {
 }
 
 export const list = (value: string | undefined): string[] | undefined => {
-  const items = value?.split(',').map((s) => s.trim()).filter(Boolean);
+  const items = value
+    ?.split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
   return items && items.length ? [...new Set(items)] : undefined;
 };
 
@@ -101,13 +126,21 @@ export function httpUrl(value: string, what: string): URL {
  * with the origins of the two given URLs added to the allowlists and any
  * requested route that is not configured added to the route list.
  */
-export async function configForRun(input: { loaded: LoadedConfig | null; production: URL; preview: URL; scope: ReviewScope }): Promise<{ loaded: LoadedConfig; allowlisted: { environment: Environment; origin: string }[]; addedRoutes: string[]; builtIn: boolean }> {
+export async function configForRun(input: {
+  loaded: LoadedConfig | null;
+  production: URL;
+  preview: URL;
+  scope: ReviewScope;
+}): Promise<{ loaded: LoadedConfig; allowlisted: { environment: Environment; origin: string }[]; addedRoutes: string[]; builtIn: boolean }> {
   const allowlisted: { environment: Environment; origin: string }[] = [];
   const addedRoutes: string[] = [];
   let raw: Record<string, unknown>;
   if (input.loaded) {
     const config = structuredClone(input.loaded.config);
-    for (const [environment, url] of [['production', input.production], ['preview', input.preview]] as const) {
+    for (const [environment, url] of [
+      ['production', input.production],
+      ['preview', input.preview],
+    ] as const) {
       if (!config.environments[environment].origins.includes(url.origin)) {
         config.environments[environment].origins.push(url.origin);
         allowlisted.push({ environment, origin: url.origin });
@@ -167,7 +200,11 @@ export async function describeDeployment(input: { environment: Environment; url:
       status = 0;
     }
     if (status === 0 || status >= 400) {
-      throw new YomoraiError('deployment_not_ready', 'The ' + environment + ' deployment at ' + url.origin + ' did not answer on ' + path + (status ? ' (HTTP ' + status + ')' : ' (no response)') + '.', { retryable: true, details: { stage: 'discover_deployments', environment } });
+      throw new YomoraiError(
+        'deployment_not_ready',
+        'The ' + environment + ' deployment at ' + url.origin + ' did not answer on ' + path + (status ? ' (HTTP ' + status + ')' : ' (no response)') + '.',
+        { retryable: true, details: { stage: 'discover_deployments', environment } },
+      );
     }
   }
   let sha: string | null = null;
@@ -184,7 +221,15 @@ export async function describeDeployment(input: { environment: Environment; url:
       sha = null;
     }
   }
-  return { environment, url: base(url), provider: 'static', deploymentId: 'local-' + environment + '-' + (sha ? sha.slice(0, 12) : url.host.replace(/[^A-Za-z0-9.-]/g, '-')), sha, source: 'command line', readyAt: null };
+  return {
+    environment,
+    url: base(url),
+    provider: 'static',
+    deploymentId: 'local-' + environment + '-' + (sha ? sha.slice(0, 12) : url.host.replace(/[^A-Za-z0-9.-]/g, '-')),
+    sha,
+    source: 'command line',
+    readyAt: null,
+  };
 }
 
 /* -------------------------------------------------------------- the review */
@@ -245,7 +290,13 @@ const SOURCE_FILE = /\.(tsx?|jsx?|mjs|cjs|css|scss|vue|svelte|astro|mdx?|html|js
 const SKIPPED_DIR = /(^|\/)(node_modules|dist|build|\.next|coverage|vendor)\//;
 const MAX_SOURCE_FILES = 300;
 
-async function loadPullRequest(input: { repository: string; prNumber: number; token: string; io: Pick<Io, 'env' | 'fetch'>; notes: string[] }): Promise<{ pr: PullRequestInfo; files: Record<string, string> }> {
+async function loadPullRequest(input: {
+  repository: string;
+  prNumber: number;
+  token: string;
+  io: Pick<Io, 'env' | 'fetch'>;
+  notes: string[];
+}): Promise<{ pr: PullRequestInfo; files: Record<string, string> }> {
   const github = createGitHubClient({ auth: { getToken: async () => input.token }, fetch: input.io.fetch, ...(input.io.env.GITHUB_API_URL ? { apiBaseUrl: input.io.env.GITHUB_API_URL } : {}) });
   const { updatedAtMs: _updated, open: _open, ...pr } = await github.getPullRequest(input.repository, input.prNumber);
   const files: Record<string, string> = {};
@@ -254,12 +305,15 @@ async function loadPullRequest(input: { repository: string; prNumber: number; to
     const changed = new Set(pr.files.map((f) => f.path));
     // Changed files first, so a large repository still has what the diff touches.
     const wanted = [...paths.filter((p) => changed.has(p)), ...paths.filter((p) => !changed.has(p))].slice(0, MAX_SOURCE_FILES);
-    if (paths.length > wanted.length) input.notes.push('Read ' + wanted.length + ' of ' + paths.length + ' source files from GitHub for impact analysis; routes reached only through the rest may be missed.');
+    if (paths.length > wanted.length)
+      input.notes.push('Read ' + wanted.length + ' of ' + paths.length + ' source files from GitHub for impact analysis; routes reached only through the rest may be missed.');
     for (let i = 0; i < wanted.length; i += 8) {
-      await Promise.all(wanted.slice(i, i + 8).map(async (path) => {
-        const content = await github.getFile(input.repository, path, pr.headSha);
-        if (content !== null) files[path] = content;
-      }));
+      await Promise.all(
+        wanted.slice(i, i + 8).map(async (path) => {
+          const content = await github.getFile(input.repository, path, pr.headSha);
+          if (content !== null) files[path] = content;
+        }),
+      );
     }
   } catch (error) {
     input.notes.push('Source files could not be read from GitHub (' + (error instanceof YomoraiError ? error.code : 'error') + '); impact analysis uses the diff only.');
@@ -273,7 +327,11 @@ const MODEL_KEY = (role: { provider: string; apiKeySecret?: string | undefined }
 export const envSecrets = (env: Record<string, string | undefined>): SecretStore => ({ get: async (name) => env[name] ?? null });
 
 /** The model providers the configuration asks for, built only when their secrets are present. Nothing is substituted. */
-export async function modelsFromConfig(config: RepoConfig, io: Pick<Io, 'env' | 'fetch'>, notes: string[]): Promise<{ models: { visual: ModelProvider | null; reasoning: ModelProvider | null }; secretValues: string[] }> {
+export async function modelsFromConfig(
+  config: RepoConfig,
+  io: Pick<Io, 'env' | 'fetch'>,
+  notes: string[],
+): Promise<{ models: { visual: ModelProvider | null; reasoning: ModelProvider | null }; secretValues: string[] }> {
   const models: { visual: ModelProvider | null; reasoning: ModelProvider | null } = { visual: null, reasoning: null };
   const secretValues: string[] = [];
   for (const name of ['visual', 'reasoning'] as const) {
@@ -313,8 +371,20 @@ export async function runLocalReview(p: LocalReviewParams): Promise<LocalReviewR
   for (const a of run.allowlisted) notes.push('Added ' + a.origin + ' to the ' + a.environment + ' origin allowlist for this run.');
 
   const result: LocalReviewResult = {
-    reviewId: null, repository: p.repository ?? LOCAL_REPOSITORY, status: 'failed', reason: null, failedStage: null, errorCode: null, review: null, report: null,
-    findings: [], allowlisted: run.allowlisted, intentSource: 'none', notes, configVersion: version, spend: null,
+    reviewId: null,
+    repository: p.repository ?? LOCAL_REPOSITORY,
+    status: 'failed',
+    reason: null,
+    failedStage: null,
+    errorCode: null,
+    review: null,
+    report: null,
+    findings: [],
+    allowlisted: run.allowlisted,
+    intentSource: 'none',
+    notes,
+    configVersion: version,
+    spend: null,
   };
 
   // Discovery: both deployments must answer before anything is created.
@@ -340,9 +410,11 @@ export async function runLocalReview(p: LocalReviewParams): Promise<LocalReviewR
     pr = loaded.pr;
     files = loaded.files;
     result.intentSource = 'github';
-    if (deployments.preview.sha && deployments.preview.sha !== pr.headSha) notes.push('The preview reports commit ' + deployments.preview.sha.slice(0, 12) + ', which is not the pull request head ' + pr.headSha.slice(0, 12) + '.');
+    if (deployments.preview.sha && deployments.preview.sha !== pr.headSha)
+      notes.push('The preview reports commit ' + deployments.preview.sha.slice(0, 12) + ', which is not the pull request head ' + pr.headSha.slice(0, 12) + '.');
   } else {
-    if (p.prNumber !== undefined) notes.push(!token ? 'GITHUB_TOKEN is not set, so pull request #' + p.prNumber + ' was not read.' : 'No repository is known (pass --repo), so pull request #' + p.prNumber + ' was not read.');
+    if (p.prNumber !== undefined)
+      notes.push(!token ? 'GITHUB_TOKEN is not set, so pull request #' + p.prNumber + ' was not read.' : 'No repository is known (pass --repo), so pull request #' + p.prNumber + ' was not read.');
     notes.push('The intent of this change is unknown: no pull request was read. Differences cannot be matched to an intended change.');
     const nonce = String(Date.now()) + ':' + Math.random();
     pr = {
@@ -362,7 +434,11 @@ export async function runLocalReview(p: LocalReviewParams): Promise<LocalReviewR
     };
   }
 
-  const picked = p.models ? { models: { visual: p.models.visual ?? null, reasoning: p.models.reasoning ?? null }, secretValues: [] as string[] } : p.noModels ? null : await modelsFromConfig(config, p.io, notes);
+  const picked = p.models
+    ? { models: { visual: p.models.visual ?? null, reasoning: p.models.reasoning ?? null }, secretValues: [] as string[] }
+    : p.noModels
+      ? null
+      : await modelsFromConfig(config, p.io, notes);
   if (p.noModels && !p.models) notes.push('Models were not used (--no-models): findings rest on deterministic analysis only.');
   let performance: PerformanceProvider | null = p.performance ?? null;
   if (p.performance === undefined && (!scope.categories || scope.categories.includes('performance'))) {

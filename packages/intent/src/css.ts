@@ -19,8 +19,7 @@ export interface CssFacts {
   uses: CssTokenUse[];
 }
 
-const isNameChar = (c: number): boolean =>
-  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 95 || c > 127;
+const isNameChar = (c: number): boolean => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 95 || c > 127;
 
 /** Names of the custom properties referenced through `var(--name …)` in `text`. */
 export function cssVarNames(text: string): string[] {
@@ -65,7 +64,11 @@ function classesIn(compound: string): string[] {
   return out;
 }
 
-interface Frame { classes: string[]; global: boolean; transparent: boolean }
+interface Frame {
+  classes: string[];
+  global: boolean;
+  transparent: boolean;
+}
 
 /** Classes of the element a selector list styles, resolving SCSS `&` against the parent rule. */
 function selectorTarget(prelude: string, parent: Frame | undefined): Frame {
@@ -78,7 +81,10 @@ function selectorTarget(prelude: string, parent: Frame | undefined): Frame {
     const ch = prelude[i];
     if (ch === '(' || ch === '[') depth++;
     else if (ch === ')' || ch === ']') depth--;
-    else if (ch === ',' && depth === 0) { parts.push(prelude.slice(start, i)); start = i + 1; }
+    else if (ch === ',' && depth === 0) {
+      parts.push(prelude.slice(start, i));
+      start = i + 1;
+    }
   }
   parts.push(prelude.slice(start));
   for (const part of parts) {
@@ -196,15 +202,26 @@ export function scanCss(src: string, scss: boolean): CssFacts {
       i++;
       while (i < n) {
         const d = src.charCodeAt(i);
-        if (d === 92) { i += 2; continue; }
+        if (d === 92) {
+          i += 2;
+          continue;
+        }
         if (d === c || d === 10) break;
         i++;
       }
       i++;
       continue;
     }
-    if (c === 40) { paren++; i++; continue; }
-    if (c === 41) { paren = Math.max(0, paren - 1); i++; continue; }
+    if (c === 40) {
+      paren++;
+      i++;
+      continue;
+    }
+    if (c === 41) {
+      paren = Math.max(0, paren - 1);
+      i++;
+      continue;
+    }
     if (c === 35 && src.charCodeAt(i + 1) === 123) {
       const end = src.indexOf('}', i);
       i = end === -1 ? n : end + 1;

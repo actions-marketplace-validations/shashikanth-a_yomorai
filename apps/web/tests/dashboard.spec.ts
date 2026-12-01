@@ -1,7 +1,23 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test as base, expect, type Page } from '@playwright/test';
-import type { AuditRecord, CreateTokenResponse, Finding, FindingDetail, MeResponse, MemoryEntry, NoiseCandidate, Page as ApiPage, RepoSettings, ReviewDetail, ReviewSummary, SpendView, StartReviewResponse, TestCandidate, UsageResponse } from '@yomorai/schemas';
+import type {
+  AuditRecord,
+  CreateTokenResponse,
+  Finding,
+  FindingDetail,
+  MeResponse,
+  MemoryEntry,
+  NoiseCandidate,
+  Page as ApiPage,
+  RepoSettings,
+  ReviewDetail,
+  ReviewSummary,
+  SpendView,
+  StartReviewResponse,
+  TestCandidate,
+  UsageResponse,
+} from '@yomorai/schemas';
 import type { BackendInfo, BackendManifest } from './backend.ts';
 import { manifestPath } from './global-setup.ts';
 
@@ -18,7 +34,10 @@ const axeSource = readFileSync(createRequire(import.meta.url).resolve('axe-core/
 
 async function api<T>(name: Name, path: string, init: RequestInit = {}, token?: string): Promise<{ status: number; body: T }> {
   const b = be(name);
-  const res = await fetch(b.url + path, { ...init, headers: { authorization: 'Bearer ' + (token ?? b.token), 'content-type': 'application/json', ...(init.headers as Record<string, string> | undefined) } });
+  const res = await fetch(b.url + path, {
+    ...init,
+    headers: { authorization: 'Bearer ' + (token ?? b.token), 'content-type': 'application/json', ...(init.headers as Record<string, string> | undefined) },
+  });
   const text = await res.text();
   return { status: res.status, body: (text ? JSON.parse(text) : null) as T };
 }
@@ -49,15 +68,21 @@ async function findingWhere(name: Name, what: string, pred: (f: Finding) => bool
 }
 const orderSummaryShift = () => findingWhere('visual', 'a layout-shift finding for the order summary', (x) => x.observation.kind === 'layout_shift' && x.observation.summary.includes('Order summary'));
 const assessedFinding = () =>
-  findingWhere('visual', 'a finding with an AI assessment whose proposal the gate changed', (x) => x.assessment !== null && x.gate.proposed !== null && (x.gate.proposed !== x.gate.decided || x.gate.proposedSeverity !== x.gate.decidedSeverity));
-const buttonNameViolation = () => findingWhere('a11y', 'a new button-name axe violation', (x) => x.observation.kind === 'axe_violation' && x.observation.summary.startsWith('New accessibility violation button-name'));
+  findingWhere(
+    'visual',
+    'a finding with an AI assessment whose proposal the gate changed',
+    (x) => x.assessment !== null && x.gate.proposed !== null && (x.gate.proposed !== x.gate.decided || x.gate.proposedSeverity !== x.gate.decidedSeverity),
+  );
+const buttonNameViolation = () =>
+  findingWhere('a11y', 'a new button-name axe violation', (x) => x.observation.kind === 'axe_violation' && x.observation.summary.startsWith('New accessibility violation button-name'));
 /** Integer micro-dollars as the dashboard shows them. */
 const usdMicros = (micros: number) => (micros === 0 ? '$0.00' : usd(micros / 1_000_000));
 /** The signed-in caller of a backend, as the API names it (the local server's actor). */
 const actorOf = async (name: Name): Promise<string> => (await api<MeResponse>(name, '/api/me')).body.user.login;
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 type MemoryView = { entries: (MemoryEntry & { active: boolean })[]; candidates: NoiseCandidate[] };
-const brokenDialog = () => findingWhere('functional', 'a broken-dialog finding', (x) => x.observation.kind === 'broken_modal' && x.observation.summary.includes('leaves a dialog open in production and no dialog in preview'));
+const brokenDialog = () =>
+  findingWhere('functional', 'a broken-dialog finding', (x) => x.observation.kind === 'broken_modal' && x.observation.summary.includes('leaves a dialog open in production and no dialog in preview'));
 
 /** Every test also checks that no request left the dashboard's origin. */
 const test = base.extend<{ offOrigin: string[] }>({
@@ -107,7 +132,11 @@ test.describe('repositories and reviews', () => {
     await expect(row.first()).toContainText('Completed');
     await expect(row.first()).toContainText(s.headSha.slice(0, 7));
     await expect(row.first()).toContainText('#' + s.prNumber);
-    for (const [cls, label] of [['unintended_change', 'Unintended'], ['intended_change', 'Intended'], ['environmental_difference', 'Environmental']] as const) {
+    for (const [cls, label] of [
+      ['unintended_change', 'Unintended'],
+      ['intended_change', 'Intended'],
+      ['environmental_difference', 'Environmental'],
+    ] as const) {
       await expect(row.first().getByTitle(label + ': ' + s.findings![cls], { exact: true })).toBeVisible();
     }
     await expect(row.first()).toContainText(usd(s.costUsd));
@@ -185,7 +214,12 @@ test.describe('evidence viewer', () => {
     }
     // Keyboard: 1–4.
     await page.locator('body').click({ position: { x: 5, y: 300 } });
-    for (const [key, m] of [['2', 'swipe'], ['3', 'onion'], ['4', 'diff'], ['1', 'side']]) {
+    for (const [key, m] of [
+      ['2', 'swipe'],
+      ['3', 'onion'],
+      ['4', 'diff'],
+      ['1', 'side'],
+    ]) {
       await page.keyboard.press(key!);
       await expect(stage).toHaveAttribute('data-mode', m!);
     }
@@ -365,7 +399,17 @@ test.describe('permissions and settings', () => {
     await expect(page.getByRole('alert')).toContainText('API tokens cannot manage repository settings.');
     await expect(page.getByTestId('save-config')).toHaveCount(0);
     // The server enforces it regardless of the interface.
-    const forced = await page.evaluate(async ({ id, token }) => (await fetch('/api/tests/' + id + '/decision', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify({ decision: 'approve' }) })).status, { id: candidates[0]!.id, token: readToken });
+    const forced = await page.evaluate(
+      async ({ id, token }) =>
+        (
+          await fetch('/api/tests/' + id + '/decision', {
+            method: 'POST',
+            headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+            body: JSON.stringify({ decision: 'approve' }),
+          })
+        ).status,
+      { id: candidates[0]!.id, token: readToken },
+    );
     expect(forced).toBe(403);
     const forcedConfig = await api('tests', '/api/repos/larkspur/shop/config', { method: 'PUT', body: JSON.stringify({ config: {} }) }, readToken);
     expect(forcedConfig.status).toBe(403);
@@ -455,7 +499,12 @@ test.describe('spend', () => {
     await expect(page.getByTestId('price-table-date')).toHaveText(v.priceTable.date);
     await expect(page.getByTestId('spend-unverified')).toHaveCount(0);
     await expect(page.getByTestId('spend-total-amount')).toHaveText(usdMicros(v.totals.totalMicros));
-    for (const [category, label] of [['model', 'Models'], ['browser', 'Browsers'], ['performance_runner', 'Performance runner'], ['storage', 'Storage']] as const) {
+    for (const [category, label] of [
+      ['model', 'Models'],
+      ['browser', 'Browsers'],
+      ['performance_runner', 'Performance runner'],
+      ['storage', 'Storage'],
+    ] as const) {
       const row = page.getByTestId('by-category').locator('tr[data-key="' + category + '"]');
       await expect(row).toContainText(label);
       await expect(row.locator('td').last()).toHaveText(usdMicros(v.totals.byCategory[category] ?? 0));
@@ -467,8 +516,20 @@ test.describe('spend', () => {
       await expect(row.locator('td').last()).toHaveText(usdMicros(micros));
     }
     await expect(page.getByTestId('by-stage').locator('tbody tr')).toHaveCount(Object.keys(v.totals.byStage).length);
-    for (const [day, micros] of Object.entries(v.byDay)) await expect(page.getByTestId('by-day').locator('tr[data-key="' + day + '"] td').last()).toHaveText(usdMicros(micros));
-    for (const [month, micros] of Object.entries(v.byMonth)) await expect(page.getByTestId('by-month').locator('tr[data-key="' + month + '"] td').last()).toHaveText(usdMicros(micros));
+    for (const [day, micros] of Object.entries(v.byDay))
+      await expect(
+        page
+          .getByTestId('by-day')
+          .locator('tr[data-key="' + day + '"] td')
+          .last(),
+      ).toHaveText(usdMicros(micros));
+    for (const [month, micros] of Object.entries(v.byMonth))
+      await expect(
+        page
+          .getByTestId('by-month')
+          .locator('tr[data-key="' + month + '"] td')
+          .last(),
+      ).toHaveText(usdMicros(micros));
   });
 
   test('[BUDGET-008] the Spend page switches between the repository and its installation, and between a month and a day', async ({ page }) => {
@@ -533,7 +594,13 @@ test.describe('spend', () => {
       await expect(cells.nth(7)).toHaveText(c.cached ? 'cached' : 'no');
       await expect(cells.nth(8)).toHaveText(usdMicros(c.costMicros));
     }
-    for (const [model, micros] of Object.entries(v.totals.byModel)) await expect(panel.getByTestId('review-by-model').locator('tr[data-key="' + model + '"] td').last()).toHaveText(usdMicros(micros));
+    for (const [model, micros] of Object.entries(v.totals.byModel))
+      await expect(
+        panel
+          .getByTestId('review-by-model')
+          .locator('tr[data-key="' + model + '"] td')
+          .last(),
+      ).toHaveText(usdMicros(micros));
   });
 
   test('[BUDGET-008] when the ledger fails its hash-chain check, the Spend page and the review cost panel say the totals cannot be verified', async ({ page }) => {
@@ -607,7 +674,10 @@ test.describe('memory', () => {
     const me = await actorOf('visual');
     await open(page, 'visual', R + '/memory');
     await page.getByLabel('Expires after (days)').fill('45');
-    await page.locator('[data-candidate="' + accept + '"]').getByRole('button', { name: 'Accept' }).click();
+    await page
+      .locator('[data-candidate="' + accept + '"]')
+      .getByRole('button', { name: 'Accept' })
+      .click();
     await expect(page.getByTestId('memory-done')).toContainText('Accepted as noise mask');
     await expect(page.locator('[data-candidate="' + accept + '"]')).toHaveCount(0);
     const { body: m } = await api<MemoryView>('visual', '/api/repos/larkspur/shop/memory');
@@ -617,7 +687,10 @@ test.describe('memory', () => {
     expect(Date.parse(created.expiresAt) - Date.parse(created.createdAt)).toBe(45 * 86_400_000);
     await expect(rowOf(page, created.id)).toHaveAttribute('data-state', 'active');
     await expect(rowOf(page, created.id)).toContainText('from proposal ' + accept);
-    await page.locator('[data-candidate="' + dismiss + '"]').getByRole('button', { name: 'Dismiss' }).click();
+    await page
+      .locator('[data-candidate="' + dismiss + '"]')
+      .getByRole('button', { name: 'Dismiss' })
+      .click();
     await expect(page.locator('[data-candidate="' + dismiss + '"]')).toHaveCount(0);
     expect((await api<MemoryView>('visual', '/api/repos/larkspur/shop/memory')).body.candidates.map((c) => c.id)).not.toContain(dismiss);
     await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Audit' }).click();
@@ -688,7 +761,11 @@ test.describe('memory', () => {
     // The server refuses it whatever the interface offers.
     const forced = await page.evaluate(
       async ({ reviewId, findingId, token }) => {
-        const res = await fetch('/api/repos/larkspur/shop/memory', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify({ reviewId, findingId, kind: 'accepted_baseline' }) });
+        const res = await fetch('/api/repos/larkspur/shop/memory', {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+          body: JSON.stringify({ reviewId, findingId, kind: 'accepted_baseline' }),
+        });
         return { status: res.status, body: (await res.json()) as { code: string } };
       },
       { reviewId: b.reviewId!, findingId: fid, token: b.token },
@@ -721,7 +798,9 @@ test.describe('memory', () => {
     const started = await api<StartReviewResponse>('live', '/api/repos/larkspur/shop/reviews', { method: 'POST', body: JSON.stringify({ prNumber: be('live').prNumber }) });
     expect(started.status).toBe(200);
     const id = started.body.reviewId;
-    await expect.poll(async () => (await api<ReviewDetail>('live', '/api/reviews/' + id)).body.review.state, { timeout: 240_000, intervals: [1_000] }).toMatch(/^(succeeded|failed|cancelled|budget_exhausted)$/);
+    await expect
+      .poll(async () => (await api<ReviewDetail>('live', '/api/reviews/' + id)).body.review.state, { timeout: 240_000, intervals: [1_000] })
+      .toMatch(/^(succeeded|failed|cancelled|budget_exhausted)$/);
     const { body: findings } = await api<Finding[]>('live', '/api/reviews/' + id + '/findings');
     const f = findings.find((x) => x.observation.kind === match.findingKind && x.observation.summary.includes(match.summaryIncludes));
     expect(f, 'the live review observed the order-summary shift again').toBeDefined();
@@ -746,7 +825,9 @@ test.describe('memory', () => {
 });
 
 test.describe('pre-capture', () => {
-  test('[AUTHZ-008] pre-capture is off by default; a maintainer turns it on and off after a statement that it executes against production before and independently of pull-request approval, and each change is audited', async ({ page }) => {
+  test('[AUTHZ-008] pre-capture is off by default; a maintainer turns it on and off after a statement that it executes against production before and independently of pull-request approval, and each change is audited', async ({
+    page,
+  }) => {
     const statement = 'Pre-capture executes against production before and independently of pull-request approval.';
     const me = await actorOf('empty');
     expect((await api<RepoSettings>('empty', '/api/repos/larkspur/shop/settings')).body.precapture).toEqual({ enabled: false, changedBy: null, changedAt: null });
@@ -847,7 +928,12 @@ test.describe('design specification (docs/design/dashboard.md)', () => {
     await expect(modes).toHaveText([/^Side by side\s*1$/, /^Swipe\s*2$/, /^Onion skin\s*3$/, /^Diff overlay\s*4$/]);
     await expect(page.getByTestId('stage')).toHaveAttribute('data-mode', 'side');
     await page.locator('.stage-focus').focus();
-    for (const [key, mode] of [['2', 'swipe'], ['3', 'onion'], ['4', 'diff'], ['1', 'side']] as const) {
+    for (const [key, mode] of [
+      ['2', 'swipe'],
+      ['3', 'onion'],
+      ['4', 'diff'],
+      ['1', 'side'],
+    ] as const) {
       await page.keyboard.press(key);
       await expect(page.getByTestId('stage')).toHaveAttribute('data-mode', mode);
     }
@@ -880,7 +966,13 @@ test.describe('shell', () => {
   test('[DASH-008] the command palette reaches every screen by keyboard', async ({ page }) => {
     await open(page, 'visual', R + '/reviews');
     await expect(page.getByTestId('review-row').first()).toBeVisible();
-    for (const [query, path] of [['usage', '/usage'], ['audit', '/audit'], ['tests', '/tests'], ['settings models', '/settings/models'], ['repositories', '/']]) {
+    for (const [query, path] of [
+      ['usage', '/usage'],
+      ['audit', '/audit'],
+      ['tests', '/tests'],
+      ['settings models', '/settings/models'],
+      ['repositories', '/'],
+    ]) {
       await page.keyboard.press('ControlOrMeta+k');
       await page.getByRole('combobox', { name: /Search screens/ }).fill(query!);
       await expect(page.locator('.palette-item').first()).toContainText(new RegExp(query!.split(' ').pop()!, 'i'));
@@ -897,7 +989,12 @@ test.describe('shell', () => {
     ['review detail', 'functional', () => R + '/reviews/' + be('functional').reviewId],
     ['evidence viewer', 'visual', async () => R + '/reviews/' + be('visual').reviewId + '/findings/' + (await orderSummaryShift())],
     ['evidence viewer, AI', 'visual', async () => R + '/reviews/' + be('visual').reviewId + '/findings/' + (await assessedFinding()), (p) => p.getByRole('tab', { name: 'AI assessment' }).click()],
-    ['evidence viewer, accessibility', 'a11y', async () => R + '/reviews/' + be('a11y').reviewId + '/findings/' + (await buttonNameViolation()), (p) => p.getByRole('tab', { name: 'Accessibility' }).click()],
+    [
+      'evidence viewer, accessibility',
+      'a11y',
+      async () => R + '/reviews/' + be('a11y').reviewId + '/findings/' + (await buttonNameViolation()),
+      (p) => p.getByRole('tab', { name: 'Accessibility' }).click(),
+    ],
     ['evidence viewer, diff', 'visual', async () => R + '/reviews/' + be('visual').reviewId + '/findings/' + (await orderSummaryShift()), (p) => p.getByTestId('mode-diff').click()],
     ['tests', 'tests', () => R + '/tests'],
     ['usage', 'a11y', () => R + '/usage'],
@@ -927,7 +1024,17 @@ test.describe('shell', () => {
           const result = await page.evaluate(async () => {
             const axe = (window as unknown as { axe: { run: (ctx: Document, o: object) => Promise<{ violations: { id: string; impact: string | null; nodes: { target: string[] }[] }[] }> } }).axe;
             const r = await axe.run(document, { resultTypes: ['violations'] });
-            return r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id + ' ' + v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(' | '));
+            return r.violations
+              .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+              .map(
+                (v) =>
+                  v.id +
+                  ' ' +
+                  v.nodes
+                    .slice(0, 3)
+                    .map((n) => n.target.join(' '))
+                    .join(' | '),
+              );
           });
           for (const v of result) failures.push(name + ': ' + v);
           // Nothing overflows the page horizontally at this width.

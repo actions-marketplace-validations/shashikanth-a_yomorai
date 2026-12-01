@@ -19,7 +19,30 @@ const AT = Date.parse('2026-11-30T10:00:00.000Z');
 const PROD_A = 'a'.repeat(40);
 const PROD_C = 'c'.repeat(40);
 const png = encodePng({ width: 8, height: 8, data: new Uint8Array(8 * 8 * 4).fill(180) });
-const dom: DomSnapshot = { url: 'http://x/', title: 'Shop', viewport: { width: 1440, height: 900 }, document: { width: 1440, height: 900 }, nodes: [{ id: 0, parent: null, depth: 0, tag: 'body', attrs: {}, text: 'Shop', box: { x: 0, y: 0, width: 100, height: 100 }, visible: true, interactive: false, role: null, name: null, styles: {}, path: 'html>body' }], truncated: false };
+const dom: DomSnapshot = {
+  url: 'http://x/',
+  title: 'Shop',
+  viewport: { width: 1440, height: 900 },
+  document: { width: 1440, height: 900 },
+  nodes: [
+    {
+      id: 0,
+      parent: null,
+      depth: 0,
+      tag: 'body',
+      attrs: {},
+      text: 'Shop',
+      box: { x: 0, y: 0, width: 100, height: 100 },
+      visible: true,
+      interactive: false,
+      role: null,
+      name: null,
+      styles: {},
+      path: 'html>body',
+    },
+  ],
+  truncated: false,
+};
 
 interface World {
   engine: Awaited<ReturnType<typeof createLocalEngine>>;
@@ -44,31 +67,69 @@ function scriptedBrowser(w: Pick<World, 'executed' | 'browserVersion' | 'partial
       const partial = req.environment === 'production' && w.partial.next;
       if (partial) w.partial.next = false;
       return {
-        executionId: req.executionId, environment: req.environment, scenarioId: req.scenario.id, browserProvider: 'scripted', browserVersion: w.browserVersion.v, startedAt: '2026-11-30T10:00:00.000Z', endedAt: '2026-11-30T10:00:01.000Z',
-        steps: { steps: req.scenario.steps.map((s, index) => ({ index, action: s.action, outcome: 'succeeded' as const, url: req.baseUrl + '/', dialogOpen: false, durationMs: 1 })), completed: true, stoppedBefore: null },
-        checkpoints: [{ name: 'final', afterStep: req.scenario.steps.length - 1, screenshot: partial ? null : req.environment === 'preview' ? png : shot(100 + w.generation.n), ...(partial ? { screenshotNote: 'capture failed' } : {}), dom, axTree: { nodes: [] }, focusOrder: null, axe: null, missing: partial ? [{ kind: 'screenshot', reason: 'capture failed' }] : [] }],
-        runtime: [], resources: { entries: [] }, blocked: [], firstGuardedStep: null, authChallenge: null, browserSeconds: 1, capture: req.capture ?? 'full',
+        executionId: req.executionId,
+        environment: req.environment,
+        scenarioId: req.scenario.id,
+        browserProvider: 'scripted',
+        browserVersion: w.browserVersion.v,
+        startedAt: '2026-11-30T10:00:00.000Z',
+        endedAt: '2026-11-30T10:00:01.000Z',
+        steps: {
+          steps: req.scenario.steps.map((s, index) => ({ index, action: s.action, outcome: 'succeeded' as const, url: req.baseUrl + '/', dialogOpen: false, durationMs: 1 })),
+          completed: true,
+          stoppedBefore: null,
+        },
+        checkpoints: [
+          {
+            name: 'final',
+            afterStep: req.scenario.steps.length - 1,
+            screenshot: partial ? null : req.environment === 'preview' ? png : shot(100 + w.generation.n),
+            ...(partial ? { screenshotNote: 'capture failed' } : {}),
+            dom,
+            axTree: { nodes: [] },
+            focusOrder: null,
+            axe: null,
+            missing: partial ? [{ kind: 'screenshot', reason: 'capture failed' }] : [],
+          },
+        ],
+        runtime: [],
+        resources: { entries: [] },
+        blocked: [],
+        firstGuardedStep: null,
+        authChallenge: null,
+        browserSeconds: 1,
+        capture: req.capture ?? 'full',
       };
     },
     async close() {},
   };
 }
 
-const configOf = (over: Partial<RepoConfigInput> = {}) => RepoConfig.parse({
-  version: 1,
-  environments: {
-    production: { origins: ['https://app.example.com'], discovery: [{ type: 'static', url: 'https://app.example.com' }], readiness: { buildIdPath: '/build-id' } },
-    preview: { origins: ['https://preview.example.com'], discovery: [{ type: 'static', url: 'https://preview.example.com' }], readiness: { buildIdPath: '/build-id' } },
-  },
-  routes: { framework: 'none', discover: [], include: [{ path: '/', critical: true }] },
-  defaultViewports: ['desktop-1440'],
-  ...over,
-});
+const configOf = (over: Partial<RepoConfigInput> = {}) =>
+  RepoConfig.parse({
+    version: 1,
+    environments: {
+      production: { origins: ['https://app.example.com'], discovery: [{ type: 'static', url: 'https://app.example.com' }], readiness: { buildIdPath: '/build-id' } },
+      preview: { origins: ['https://preview.example.com'], discovery: [{ type: 'static', url: 'https://preview.example.com' }], readiness: { buildIdPath: '/build-id' } },
+    },
+    routes: { framework: 'none', discover: [], include: [{ path: '/', critical: true }] },
+    defaultViewports: ['desktop-1440'],
+    ...over,
+  });
 
 async function world(config = configOf(), dataDir?: string, configVersion = 'test'): Promise<World> {
   const clock = new ManualClock(AT);
   const w = { clock, executed: [], serving: { sha: PROD_A }, browserVersion: { v: '131.0' }, partial: { next: false }, generation: { n: 0 } } as unknown as World;
-  w.engine = await createLocalEngine({ repository: 'acme/shop', config, configVersion, browser: scriptedBrowser(w), clock, ids: dataDir ? randomIds : new SequentialIds(), actor: 'local:test', ...(dataDir ? { dataDir } : {}) });
+  w.engine = await createLocalEngine({
+    repository: 'acme/shop',
+    config,
+    configVersion,
+    browser: scriptedBrowser(w),
+    clock,
+    ids: dataDir ? randomIds : new SequentialIds(),
+    actor: 'local:test',
+    ...(dataDir ? { dataDir } : {}),
+  });
   // Production answers its build identifier with whatever it serves now.
   w.engine.deps.fetch = (async (input: Parameters<typeof fetch>[0]) => new Response(String(input).endsWith('/build-id') ? w.serving.sha : 'ok')) as typeof fetch;
   return w;
@@ -79,7 +140,20 @@ async function push(w: World, opts: { production?: string; repository?: string }
   head++;
   const headSha = head.toString(16).padStart(40, 'b');
   const repository = opts.repository ?? 'acme/shop';
-  const pr: PullRequestInfo = { repository, number: 5, title: 'Copy change', body: 'Tweaks the footer copy.', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: PROD_A, headSha, isFork: false, isDraft: false, files: [] };
+  const pr: PullRequestInfo = {
+    repository,
+    number: 5,
+    title: 'Copy change',
+    body: 'Tweaks the footer copy.',
+    labels: [],
+    author: 'dev-ada',
+    baseRef: 'main',
+    baseSha: PROD_A,
+    headSha,
+    isFork: false,
+    isDraft: false,
+    files: [],
+  };
   w.executed.length = 0;
   const outcome = await w.engine.review({
     pr,
@@ -205,7 +279,14 @@ describe('production-baseline cache: invalidation (adversarial)', () => {
     const w = await world();
     await push(w);
     const [row] = await (w.engine.store as unknown as { db: { all<T>(sql: string): Promise<T[]> } }).db.all<{ key: string }>('SELECT key FROM baseline_cache WHERE invalidated_at IS NULL LIMIT 1');
-    const ctx = { store: w.engine.store, blobs: w.engine.deps.blobs, fetch: w.engine.deps.fetch, nowMs: w.clock.now(), production: { url: 'https://app.example.com', sha: PROD_A }, buildIdPath: '/build-id' };
+    const ctx = {
+      store: w.engine.store,
+      blobs: w.engine.deps.blobs,
+      fetch: w.engine.deps.fetch,
+      nowMs: w.clock.now(),
+      production: { url: 'https://app.example.com', sha: PROD_A },
+      buildIdPath: '/build-id',
+    };
     expect(await reuseBaseline({ ...ctx, repository: 'other/shop' }, row!.key)).toEqual({ miss: 'other_repository' });
     expect('hit' in (await reuseBaseline({ ...ctx, repository: 'acme/shop' }, row!.key))).toBe(true);
   });

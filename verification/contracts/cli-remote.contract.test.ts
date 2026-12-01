@@ -17,7 +17,14 @@ let api: FakeDeployment;
 async function cli(args: string[], env: Record<string, string | undefined> = {}, over: Partial<Io> = {}) {
   const out: string[] = [];
   const err: string[] = [];
-  const code = await runCli(args, { stdout: { write: (s) => out.push(s) }, stderr: { write: (s) => err.push(s) }, env: { HOME: join(root, 'home'), YOMORAI_URL: api.url, YOMORAI_TOKEN: TOKEN, ...env }, cwd: root, fetch, ...over });
+  const code = await runCli(args, {
+    stdout: { write: (s) => out.push(s) },
+    stderr: { write: (s) => err.push(s) },
+    env: { HOME: join(root, 'home'), YOMORAI_URL: api.url, YOMORAI_TOKEN: TOKEN, ...env },
+    cwd: root,
+    fetch,
+    ...over,
+  });
   return { code, stdout: out.join(''), stderr: err.join(''), all: out.join('') + err.join('') };
 }
 
@@ -42,7 +49,10 @@ describe('remote mode', () => {
     expect(request.authorization).toBe('Bearer ' + TOKEN);
     expect(request.client).toBe('cli');
 
-    api.reviews.set('rev_a', { review: fakeReview('rev_a', 'failed', { failure: { code: 'deployment_not_ready', message: 'preview never became ready', stage: 'discover_deployments' } }), findings: [] });
+    api.reviews.set('rev_a', {
+      review: fakeReview('rev_a', 'failed', { failure: { code: 'deployment_not_ready', message: 'preview never became ready', stage: 'discover_deployments' } }),
+      findings: [],
+    });
     expect((await cli(['status', 'rev_a', '--remote'])).stdout).toMatch(/State: failed[\s\S]*discover_deployments/);
   });
 
@@ -88,7 +98,11 @@ describe('remote mode', () => {
     const client = new RemoteClient({ baseUrl: api.url, token: TOKEN, fetch });
     await expect(client.getReview('nope')).rejects.toMatchObject({ name: 'YomoraiError', code: 'not_found', retryable: false });
     await expect(client.startReview('other/repo', { prNumber: 1 })).rejects.toBeInstanceOf(YomoraiError);
-    const busy = new RemoteClient({ baseUrl: 'https://deployment.test', token: TOKEN, fetch: (async () => new Response(JSON.stringify({ code: 'schema_out_of_date', message: 'apply migrations', retryable: true }), { status: 503 })) as typeof fetch });
+    const busy = new RemoteClient({
+      baseUrl: 'https://deployment.test',
+      token: TOKEN,
+      fetch: (async () => new Response(JSON.stringify({ code: 'schema_out_of_date', message: 'apply migrations', retryable: true }), { status: 503 })) as typeof fetch,
+    });
     await expect(busy.me()).rejects.toMatchObject({ code: 'schema_out_of_date', retryable: true });
     const html = new RemoteClient({ baseUrl: 'https://deployment.test', token: TOKEN, fetch: (async () => new Response('<html>bad gateway</html>', { status: 502 })) as typeof fetch });
     await expect(html.me()).rejects.toMatchObject({ code: 'provider_unavailable', retryable: true });
@@ -107,13 +121,24 @@ describe('remote mode', () => {
 
   it('[CLI-003, STORE-005] evidence export --remote downloads the archive and verifies it', async () => {
     const doc = new TextEncoder().encode('{"id":"rev_a"}\n');
-    const manifest = { formatVersion: 1, reviewId: 'rev_a', generatedAt: '2026-11-30T10:00:00.000Z', files: [{ path: 'review.json', sha256: await sha256Hex(doc), bytes: doc.byteLength, kind: 'review', evidenceId: null }] };
-    api.exportBytes = writeTar([{ path: 'manifest.json', bytes: new TextEncoder().encode(JSON.stringify(manifest)) }, { path: 'review.json', bytes: doc }]);
+    const manifest = {
+      formatVersion: 1,
+      reviewId: 'rev_a',
+      generatedAt: '2026-11-30T10:00:00.000Z',
+      files: [{ path: 'review.json', sha256: await sha256Hex(doc), bytes: doc.byteLength, kind: 'review', evidenceId: null }],
+    };
+    api.exportBytes = writeTar([
+      { path: 'manifest.json', bytes: new TextEncoder().encode(JSON.stringify(manifest)) },
+      { path: 'review.json', bytes: doc },
+    ]);
     const file = join(root, 'remote.tar');
     const r = await cli(['evidence', 'export', 'rev_a', '--out', file, '--remote']);
     expect(r.code).toBe(0);
     expect((await verifyExport(new Uint8Array(readFileSync(file)))).ok).toBe(true);
-    api.exportBytes = writeTar([{ path: 'manifest.json', bytes: new TextEncoder().encode(JSON.stringify(manifest)) }, { path: 'review.json', bytes: new TextEncoder().encode('{"id":"rev_b"}\n') }]);
+    api.exportBytes = writeTar([
+      { path: 'manifest.json', bytes: new TextEncoder().encode(JSON.stringify(manifest)) },
+      { path: 'review.json', bytes: new TextEncoder().encode('{"id":"rev_b"}\n') },
+    ]);
     const bad = await cli(['evidence', 'export', 'rev_a', '--out', file, '--remote']);
     expect(bad.code).toBe(1);
     expect(bad.stdout).toContain('hash_mismatch');
@@ -159,7 +184,10 @@ describe('remote mode', () => {
     const doctor = JSON.parse(runs[4]!.stdout) as { checks: { name: string; status: string; reason: string }[] };
     expect(doctor.checks.find((c) => c.name === 'deployment')).toMatchObject({ status: 'pass' });
     api.schemaUpToDate = false;
-    const behind = JSON.parse((await cli(['doctor', '--json'], {}, { run: async () => ({ code: 1, stdout: '', stderr: '' }) })).stdout) as { ok: boolean; checks: { name: string; status: string; reason: string }[] };
+    const behind = JSON.parse((await cli(['doctor', '--json'], {}, { run: async () => ({ code: 1, stdout: '', stderr: '' }) })).stdout) as {
+      ok: boolean;
+      checks: { name: string; status: string; reason: string }[];
+    };
     expect(behind.ok).toBe(false);
     expect(behind.checks.find((c) => c.name === 'deployment')).toMatchObject({ status: 'fail' });
     api.schemaUpToDate = true;

@@ -136,7 +136,10 @@ describe('stage runner', () => {
       return 1;
     });
     const finished = events.filter((e) => e.event === 'stage_finished');
-    expect(finished.map((e) => [e.attempt, e.outcome, e.errorCode])).toEqual([[1, 'retrying', 'provider_unavailable'], [2, 'succeeded', undefined]]);
+    expect(finished.map((e) => [e.attempt, e.outcome, e.errorCode])).toEqual([
+      [1, 'retrying', 'provider_unavailable'],
+      [2, 'succeeded', undefined],
+    ]);
     for (const e of events) {
       expect(e.traceId).toBe('a'.repeat(32));
       expect(e.reviewId).toBe(id);
@@ -156,7 +159,10 @@ describe('stage runner', () => {
     root.end();
     await tracer.flush();
     const stages = exporter.spans.filter((s) => s.name === 'stage:execute_preview');
-    expect(stages.map((s) => [s.level, s.parentSpanId])).toEqual([['WARNING', root.spanId], ['DEFAULT', root.spanId]]);
+    expect(stages.map((s) => [s.level, s.parentSpanId])).toEqual([
+      ['WARNING', root.spanId],
+      ['DEFAULT', root.spanId],
+    ]);
     const tool = exporter.spans.find((s) => s.name === 'browser execution')!;
     expect(tool).toMatchObject({ type: 'tool', parentSpanId: stages[1]!.spanId });
   });

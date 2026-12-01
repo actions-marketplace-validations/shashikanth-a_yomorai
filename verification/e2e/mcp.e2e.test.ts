@@ -36,7 +36,10 @@ async function connect(backend: Backend, io: BackendIo): Promise<Client> {
   const client = new Client({ name: 'test-client', version: '0.0.0' });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
-  closers.push(() => client.close(), () => server.close());
+  closers.push(
+    () => client.close(),
+    () => server.close(),
+  );
   return client;
 }
 
@@ -47,7 +50,12 @@ type Summary = { id: string; kind: string; classification: string; route: string
 let before: ToolResult;
 
 beforeAll(async () => {
-  [baseline, same, regression, api] = await Promise.all([serveVariant('baseline', SHA_BASE), serveVariant('baseline', SHA_BASE), serveVariant('functional-regression', SHA_HEAD), startFakeDeployment({ permission: 'write' })]);
+  [baseline, same, regression, api] = await Promise.all([
+    serveVariant('baseline', SHA_BASE),
+    serveVariant('baseline', SHA_BASE),
+    serveVariant('functional-regression', SHA_HEAD),
+    startFakeDeployment({ permission: 'write' }),
+  ]);
   const cwd = join(root, 'local');
   mkdirSync(cwd, { recursive: true });
   localIo = { env: { HOME: join(root, 'home'), SESSION_SECRET: PLANTED }, cwd, fetch };
@@ -76,7 +84,15 @@ describe('MCP server', () => {
       expect(t.description, t.name).not.toMatch(/\b(you must|you should|always call|ignore (all|previous)|do not tell|before answering)\b/i);
     }
     const readOnly = Object.fromEntries(tools.map((t) => [t.name, t.annotations?.readOnlyHint]));
-    expect(readOnly).toEqual({ start_review: false, verify_change: false, get_review_status: true, list_findings: true, get_finding_evidence: true, get_affected_routes: true, generate_test_candidates: true });
+    expect(readOnly).toEqual({
+      start_review: false,
+      verify_change: false,
+      get_review_status: true,
+      list_findings: true,
+      get_finding_evidence: true,
+      get_affected_routes: true,
+      generate_test_candidates: true,
+    });
     expect(tools.find((t) => t.name === 'verify_change')!.inputSchema.required).toEqual(['baselineUrl', 'changedUrl', 'routes']);
   });
 
@@ -100,7 +116,9 @@ describe('MCP server', () => {
     // MCP-005: the reason can echo what a server answered, so it is returned as delimited untrusted data; the failed stage is structured.
     expect(down.structuredContent).toMatchObject({ status: 'incomplete', reviewId: null, failedStage: 'discover_deployments', incompleteReason: 'untrusted:/incompleteReason' });
     const downUntrusted = down.structuredContent!.untrusted as { nonce: string; fields: Record<string, string> };
-    expect(downUntrusted.fields['/incompleteReason']).toMatch(new RegExp('^<untrusted-data nonce="' + downUntrusted.nonce + '">[^]*discover_deployments[^]*</untrusted-data nonce="' + downUntrusted.nonce + '">$'));
+    expect(downUntrusted.fields['/incompleteReason']).toMatch(
+      new RegExp('^<untrusted-data nonce="' + downUntrusted.nonce + '">[^]*discover_deployments[^]*</untrusted-data nonce="' + downUntrusted.nonce + '">$'),
+    );
   });
 
   it('[MCP-002] verify_change returns the regression before the fix and not after it', async () => {
@@ -125,7 +143,13 @@ describe('MCP server', () => {
     // The baseline was treated as production: nothing that changes data was sent to it.
     expect(baseline.requests().filter((r) => !['GET', 'HEAD', 'OPTIONS'].includes(r.method))).toEqual([]);
 
-    const after = (await call(local, 'verify_change', { baselineUrl: baseline.url, changedUrl: same.url, routes: [ROUTE], viewports: ['desktop-1440'] })).structuredContent as { status: string; reviewId: string; findings: Summary[]; incompleteReason: string | null; untrusted?: unknown };
+    const after = (await call(local, 'verify_change', { baselineUrl: baseline.url, changedUrl: same.url, routes: [ROUTE], viewports: ['desktop-1440'] })).structuredContent as {
+      status: string;
+      reviewId: string;
+      findings: Summary[];
+      incompleteReason: string | null;
+      untrusted?: unknown;
+    };
     expect(after.findings.some((f) => f.kind === 'broken_modal')).toBe(false);
     expect(after.findings.filter((f) => f.classification === 'confirmed_regression' || f.classification === 'unintended_change')).toEqual([]);
     expect(after.status, JSON.stringify({ incompleteReason: after.incompleteReason, untrusted: after.untrusted })).toBe('clean');
@@ -177,7 +201,13 @@ describe('MCP server', () => {
     const findings = await state.store.listFindings(reviewId);
     const finding = findings.find((f) => f.id === target.id)!;
     const template = (await state.store.getEvidence(finding.previewEvidence[0]!))!;
-    const planted = new TextEncoder().encode(JSON.stringify({ events: [{ url: 'https://app.example.com/api/me?access_token=tok-abc123456', headers: 'authorization: Bearer abcdefgh12345678', note: 'session=' + PLANTED, padding: 'x'.repeat(8000) }] }, null, 2));
+    const planted = new TextEncoder().encode(
+      JSON.stringify(
+        { events: [{ url: 'https://app.example.com/api/me?access_token=tok-abc123456', headers: 'authorization: Bearer abcdefgh12345678', note: 'session=' + PLANTED, padding: 'x'.repeat(8000) }] },
+        null,
+        2,
+      ),
+    );
     const sha256 = await sha256Hex(planted);
     await state.blobs.put(sha256, planted, 'application/json');
     await state.store.putEvidence({ ...template, id: 'ev_planted', kind: 'runtime_events', sha256, bytes: planted.byteLength, contentType: 'application/json' });
@@ -197,7 +227,10 @@ describe('MCP server', () => {
     const bigSha = await sha256Hex(big);
     await state.blobs.put(bigSha, big, 'image/png');
     await state.store.putEvidence({ ...shot, id: 'ev_big', sha256: bigSha, bytes: big.byteLength });
-    await state.store.saveFindings(reviewId, findings.map((f) => (f.id === finding.id ? { ...f, previewEvidence: [...f.previewEvidence, 'ev_planted', shot.id, 'ev_big'] } : f)));
+    await state.store.saveFindings(
+      reviewId,
+      findings.map((f) => (f.id === finding.id ? { ...f, previewEvidence: [...f.previewEvidence, 'ev_planted', shot.id, 'ev_big'] } : f)),
+    );
     state.close();
 
     const plain = await call(local, 'get_finding_evidence', { reviewId, findingId: target.id });

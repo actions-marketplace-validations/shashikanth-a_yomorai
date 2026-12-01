@@ -91,12 +91,14 @@ export const Finding = z.strictObject({
   /** Deterministic part (CLASS-006). */
   observation: Observation,
   /** AI part, kept separate; null when no model ran or its output was rejected. */
-  assessment: z.strictObject({
-    explanation: z.string(),
-    model: z.string(),
-    promptVersion: z.string(),
-    visualDescription: z.string().nullable().default(null),
-  }).nullable(),
+  assessment: z
+    .strictObject({
+      explanation: z.string(),
+      model: z.string(),
+      promptVersion: z.string(),
+      visualDescription: z.string().nullable().default(null),
+    })
+    .nullable(),
   explanation: z.string(),
   recommendedAction: z.string(),
   evidenceCompleteness: z.number().min(0).max(1),

@@ -142,7 +142,11 @@ export async function exportReview(opts: ExportReviewOptions): Promise<Uint8Arra
   const entries: TarEntry[] = [];
   const files: ExportManifestEntry[] = [];
   const documents: [ExportFileKind, unknown][] = [
-    ['review', review], ['report', report], ['findings', findings], ['intent', intent], ['scenarios', scenarios],
+    ['review', review],
+    ['report', report],
+    ['findings', findings],
+    ['intent', intent],
+    ['scenarios', scenarios],
   ];
   for (const [kind, value] of documents) {
     const bytes = encoder.encode(JSON.stringify(value, null, 2) + '\n');

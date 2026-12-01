@@ -94,22 +94,28 @@ export function createTestGenerator(opts: TestGeneratorOptions): NonNullable<Eng
           auth = null;
         }
         if (!auth) {
-          created.push({ ...candidate, state: 'invalid', selfCheck: { status: 'not_run', message: `the scenario needs auth profile ${run.scenario.authProfile}, which was not available for the self-check` } });
+          created.push({
+            ...candidate,
+            state: 'invalid',
+            selfCheck: { status: 'not_run', message: `the scenario needs auth profile ${run.scenario.authProfile}, which was not available for the self-check` },
+          });
           continue;
         }
       }
-      created.push(await validateCandidate({
-        candidate,
-        browser: opts.browser,
-        baseUrl: deployments.preview.url,
-        viewport,
-        allowedOrigins: env.origins,
-        safeRequests: env.safeRequests,
-        analysis: config.analysis,
-        executionId,
-        auth,
-        ...(opts.typecheck ? { typecheck: opts.typecheck } : {}),
-      }));
+      created.push(
+        await validateCandidate({
+          candidate,
+          browser: opts.browser,
+          baseUrl: deployments.preview.url,
+          viewport,
+          allowedOrigins: env.origins,
+          safeRequests: env.safeRequests,
+          analysis: config.analysis,
+          executionId,
+          auth,
+          ...(opts.typecheck ? { typecheck: opts.typecheck } : {}),
+        }),
+      );
     }
 
     if (created.length > 0) await opts.store.saveTestCandidates(created);

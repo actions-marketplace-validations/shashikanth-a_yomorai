@@ -17,7 +17,9 @@ export function Repositories() {
           <ol className="steps">
             <li>
               <strong>Deploy Yomorai into your own account.</strong>
-              <p className="muted">Follow the self-hosting guide in the repository (<code>docs/self-hosting.md</code>), then run <code>yomorai doctor</code>.</p>
+              <p className="muted">
+                Follow the self-hosting guide in the repository (<code>docs/self-hosting.md</code>), then run <code>yomorai doctor</code>.
+              </p>
             </li>
             <li>
               <strong>Install the GitHub App on a repository.</strong>
@@ -49,7 +51,9 @@ export function Repositories() {
                   {last ? (
                     <>
                       <Link to={'/' + r.repository + '/reviews/' + last.id} className="pr-title" style={{ textDecoration: 'none' }}>
-                        <span className="mono muted" style={{ fontFamily: 'var(--mono)', fontSize: 12.5, marginRight: 8 }}>#{last.prNumber}</span>
+                        <span className="mono muted" style={{ fontFamily: 'var(--mono)', fontSize: 12.5, marginRight: 8 }}>
+                          #{last.prNumber}
+                        </span>
                         {last.prTitle || 'Pull request #' + last.prNumber}
                       </Link>
                       <div className="line">

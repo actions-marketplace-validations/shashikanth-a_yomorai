@@ -95,7 +95,13 @@ export interface ExportResult {
   audit: AuditInput | null;
 }
 
-const slug = (s: string, max = 48): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, max).replace(/-+$/, '') || 'test';
+const slug = (s: string, max = 48): string =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, max)
+    .replace(/-+$/, '') || 'test';
 
 function cleanDirectory(directory: string): string {
   const d = directory.trim().replace(/^\.\//, '').replace(/\/+$/, '');
@@ -124,15 +130,17 @@ export function patchFor(files: readonly ExportFile[]): string {
     .map((f) => {
       const endsWithNewline = f.content.endsWith('\n');
       const lines = (endsWithNewline ? f.content.slice(0, -1) : f.content).split('\n');
-      return [
-        `diff --git a/${f.path} b/${f.path}`,
-        'new file mode 100644',
-        '--- /dev/null',
-        `+++ b/${f.path}`,
-        `@@ -0,0 +1,${lines.length} @@`,
-        ...lines.map((l) => '+' + l),
-        ...(endsWithNewline ? [] : ['\\ No newline at end of file']),
-      ].join('\n') + '\n';
+      return (
+        [
+          `diff --git a/${f.path} b/${f.path}`,
+          'new file mode 100644',
+          '--- /dev/null',
+          `+++ b/${f.path}`,
+          `@@ -0,0 +1,${lines.length} @@`,
+          ...lines.map((l) => '+' + l),
+          ...(endsWithNewline ? [] : ['\\ No newline at end of file']),
+        ].join('\n') + '\n'
+      );
     })
     .join('');
 }
@@ -148,7 +156,15 @@ export async function exportCandidates(input: ExportInput): Promise<ExportResult
   const audit = (reason: string, sha?: string): AuditInput => ({
     actor: input.actor ? { type: 'user', id: input.actor } : { type: 'system', id: 'yomorai' },
     action: 'test_candidate_exported',
-    target: { ...(input.repository ? { repository: input.repository } : {}), ...(approved[0] ? { reviewId: approved[0].reviewId } : {}), subject: approved.map((c) => c.id).join(',').slice(0, 500), ...(sha ? { sha } : {}) },
+    target: {
+      ...(input.repository ? { repository: input.repository } : {}),
+      ...(approved[0] ? { reviewId: approved[0].reviewId } : {}),
+      subject: approved
+        .map((c) => c.id)
+        .join(',')
+        .slice(0, 500),
+      ...(sha ? { sha } : {}),
+    },
     outcome: 'success',
     reason,
   });
@@ -165,7 +181,10 @@ export async function exportCandidates(input: ExportInput): Promise<ExportResult
   if (branch === baseBranch || branch === defaultBranch) {
     throw new YomoraiError('invalid_input', 'tests are exported only on a new branch, never on the base or default branch', { details: { branch } });
   }
-  const list = approved.map((c, i) => `- ${escapeMarkdown(c.name, 200)}: ${escapeMarkdown(files[i]!.path, 300)} (self-check ${c.selfCheck.status === 'passed' ? 'passed against the preview' : c.selfCheck.status.replace('_', ' ')})`);
+  const list = approved.map(
+    (c, i) =>
+      `- ${escapeMarkdown(c.name, 200)}: ${escapeMarkdown(files[i]!.path, 300)} (self-check ${c.selfCheck.status === 'passed' ? 'passed against the preview' : c.selfCheck.status.replace('_', ' ')})`,
+  );
   const opened = await input.github.openPullRequestWithFiles({
     repository: input.repository,
     baseBranch,

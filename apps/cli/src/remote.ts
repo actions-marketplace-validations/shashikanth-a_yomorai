@@ -1,7 +1,28 @@
 import {
-  ApiError, TERMINAL_STATES, YomoraiError, type ApproveResponse, type AuditVerifyResponse, type ErrorCode, type EvidenceView, type Finding,
-  type FindingDetail, type MeResponse, type Page, type Review, type ReviewDetail, type ReviewEvent, type ReviewSummary, type StartReviewRequest,
-  type StartReviewResponse, type TestCandidate, type TestExportRequest, type TestExportResponse, type MemoryEntry, type NoiseCandidate, type SpendView } from '@yomorai/schemas';
+  ApiError,
+  TERMINAL_STATES,
+  YomoraiError,
+  type ApproveResponse,
+  type AuditVerifyResponse,
+  type ErrorCode,
+  type EvidenceView,
+  type Finding,
+  type FindingDetail,
+  type MeResponse,
+  type Page,
+  type Review,
+  type ReviewDetail,
+  type ReviewEvent,
+  type ReviewSummary,
+  type StartReviewRequest,
+  type StartReviewResponse,
+  type TestCandidate,
+  type TestExportRequest,
+  type TestExportResponse,
+  type MemoryEntry,
+  type NoiseCandidate,
+  type SpendView,
+} from '@yomorai/schemas';
 import type { Io } from './io.ts';
 import { readProject, storedToken } from './project.ts';
 
@@ -44,7 +65,8 @@ export async function errorFromResponse(res: Response): Promise<YomoraiError> {
   }
   const parsed = ApiError.safeParse(body);
   if (parsed.success) return new YomoraiError(parsed.data.code, parsed.data.message, { retryable: parsed.data.retryable, ...(parsed.data.details ? { details: parsed.data.details } : {}) });
-  const message = body && typeof body === 'object' && typeof (body as { message?: unknown }).message === 'string' ? (body as { message: string }).message : 'The deployment answered HTTP ' + res.status + '.';
+  const message =
+    body && typeof body === 'object' && typeof (body as { message?: unknown }).message === 'string' ? (body as { message: string }).message : 'The deployment answered HTTP ' + res.status + '.';
   if (res.status === 401) return new YomoraiError('not_authorized', 'The deployment did not accept the API token (HTTP 401). ' + message);
   const code = STATUS_CODES[res.status] ?? (res.status >= 500 ? 'provider_unavailable' : 'internal');
   return new YomoraiError(code, message, { retryable: res.status >= 500 || res.status === 429 });
@@ -190,7 +212,11 @@ export class RemoteClient {
         const blocks = buffer.replace(/\r\n/g, '\n').split('\n\n');
         buffer = done ? '' : (blocks.pop() ?? '');
         for (const block of blocks) {
-          const data = block.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).replace(/^ /, '')).join('\n');
+          const data = block
+            .split('\n')
+            .filter((l) => l.startsWith('data:'))
+            .map((l) => l.slice(5).replace(/^ /, ''))
+            .join('\n');
           if (!data) continue;
           try {
             const event = JSON.parse(data) as ReviewEvent;

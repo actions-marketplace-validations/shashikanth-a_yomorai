@@ -65,5 +65,10 @@ export function langfuseScoreExporter(o: { publicKey: string; secretKey: string;
 /** A score exporter from environment-style settings; null when Langfuse is not configured. */
 export function scoreExporterFromEnv(env: Record<string, string | undefined>, f?: typeof fetch): ScoreExporter | null {
   if (!env.LANGFUSE_PUBLIC_KEY || !env.LANGFUSE_SECRET_KEY) return null;
-  return langfuseScoreExporter({ publicKey: env.LANGFUSE_PUBLIC_KEY, secretKey: env.LANGFUSE_SECRET_KEY, baseUrl: env.LANGFUSE_BASE_URL ?? env.LANGFUSE_HOST ?? 'https://cloud.langfuse.com', ...(f ? { fetch: f } : {}) });
+  return langfuseScoreExporter({
+    publicKey: env.LANGFUSE_PUBLIC_KEY,
+    secretKey: env.LANGFUSE_SECRET_KEY,
+    baseUrl: env.LANGFUSE_BASE_URL ?? env.LANGFUSE_HOST ?? 'https://cloud.langfuse.com',
+    ...(f ? { fetch: f } : {}),
+  });
 }

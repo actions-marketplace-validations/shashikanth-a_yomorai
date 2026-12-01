@@ -34,7 +34,11 @@ export interface JUnitFile {
 }
 
 export function readJUnitFiles(dir: string): JUnitFile[] {
-  const names = existsSync(dir) ? readdirSync(dir).filter((f) => /^junit.*\.xml$/.test(f)).sort() : [];
+  const names = existsSync(dir)
+    ? readdirSync(dir)
+        .filter((f) => /^junit.*\.xml$/.test(f))
+        .sort()
+    : [];
   return names.map((name) => ({ name, tests: parseJUnit(readFileSync(join(dir, name), 'utf8'), root) }));
 }
 
@@ -146,7 +150,10 @@ export function releaseBlockers(report: Report, evidence: Evidence, shards: stri
   for (const b of report.blockers) {
     const id = /^([A-Z]+-\d{3}) /.exec(b)?.[1];
     const req = id ? report.requirements.find((r) => r.id === id) : undefined;
-    const missing = req?.methods.filter((m) => !m.satisfied).map((m) => `${m.method}: ${m.reason}`).join('; ');
+    const missing = req?.methods
+      .filter((m) => !m.satisfied)
+      .map((m) => `${m.method}: ${m.reason}`)
+      .join('; ');
     blockers.push(missing ? `${b} — ${missing}` : b);
   }
   for (const t of report.unknownTags) blockers.push(`test tagged with unknown requirement ${t}`);

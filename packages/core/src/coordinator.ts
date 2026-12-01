@@ -1,7 +1,4 @@
-import {
-  permissionAtLeast, type Approval, type ErrorCode, type Permission, type RepoConfig, type Review, type ReviewState,
-  type StageName,
-} from '@yomorai/schemas';
+import { permissionAtLeast, type Approval, type ErrorCode, type Permission, type RepoConfig, type Review, type ReviewState, type StageName } from '@yomorai/schemas';
 import { canTransition, initialStages, isTerminal, LIVE_STATES } from './lifecycle.ts';
 import { iso, newTraceId, type AuditSink, type Clock, type IdGenerator } from './ports.ts';
 import { evaluateTrigger } from './triggers.ts';
@@ -65,14 +62,7 @@ export interface CoordinatorState {
 
 export type Policy = Pick<RepoConfig, 'triggers' | 'trust'>;
 
-export type DeliveryOutcome =
-  | 'duplicate'
-  | 'stale'
-  | 'created'
-  | 'existing'
-  | 'not_triggered'
-  | 'closed'
-  | 'ignored';
+export type DeliveryOutcome = 'duplicate' | 'stale' | 'created' | 'existing' | 'not_triggered' | 'closed' | 'ignored';
 
 export interface DeliveryResult {
   outcome: DeliveryOutcome;
@@ -93,9 +83,7 @@ export type ApprovalDenial =
   | 'already_approved'
   | 'review_finished';
 
-export type ApproveResult =
-  | { ok: true; reviewId: string; approval: Approval }
-  | { ok: false; reason: ApprovalDenial; message: string };
+export type ApproveResult = { ok: true; reviewId: string; approval: Approval } | { ok: false; reason: ApprovalDenial; message: string };
 
 export type Checkpoint = { action: 'continue' } | { action: 'stop'; reason: string; state: ReviewState };
 
@@ -263,7 +251,12 @@ export class Coordinator {
    * LIFE-010: a maintainer asks for a review explicitly (`/yomorai review`, CLI, MCP, API).
    * Creates the review for the current head if there is none. It still needs approval.
    */
-  requestReview(input: { pr: PullRequestSnapshot; actor: string; permission: Permission; trigger: Review['trigger'] }): { ok: true; reviewId: string; created: boolean } | { ok: false; reason: string } {
+  requestReview(input: {
+    pr: PullRequestSnapshot;
+    actor: string;
+    permission: Permission;
+    trigger: Review['trigger'];
+  }): { ok: true; reviewId: string; created: boolean } | { ok: false; reason: string } {
     if (!permissionAtLeast(input.permission, 'write')) return { ok: false, reason: 'insufficient_permission' };
     const key = String(input.pr.number);
     const known = this.state.prs[key];
@@ -397,9 +390,7 @@ export class Coordinator {
   /** True when the review holds an unrevoked approval for its own head, and that head is still the PR head. */
   private authorized(review: Review): boolean {
     const pr = this.state.prs[String(review.target.prNumber)];
-    return Boolean(
-      pr && pr.open && pr.headSha === review.target.headSha && review.approval && !review.approval.revokedAt && review.approval.headSha === review.target.headSha,
-    );
+    return Boolean(pr && pr.open && pr.headSha === review.target.headSha && review.approval && !review.approval.revokedAt && review.approval.headSha === review.target.headSha);
   }
 
   /* ------------------------------------------------------------ execution */
@@ -618,8 +609,13 @@ export class Coordinator {
     if (opts.enrichment && !verdict) return refuse('no_verdict');
     if (verdict && !opts.interim && (verdict.conclusion !== undefined || opts.enrichment) && verdict.conclusion !== opts.conclusion) return refuse('verdict_changed');
     this.state.publications.push({
-      reviewId, sha: review.target.headSha, headAtPublication: pr.headSha, at: iso(this.clock.now()),
-      ...(opts.interim ? { interim: true } : {}), ...(opts.enrichment ? { enrichment: true } : {}), ...(opts.conclusion && !opts.interim ? { conclusion: opts.conclusion } : {}),
+      reviewId,
+      sha: review.target.headSha,
+      headAtPublication: pr.headSha,
+      at: iso(this.clock.now()),
+      ...(opts.interim ? { interim: true } : {}),
+      ...(opts.enrichment ? { enrichment: true } : {}),
+      ...(opts.conclusion && !opts.interim ? { conclusion: opts.conclusion } : {}),
     });
     this.audit({
       actor: { type: 'system', id: 'orchestrator' },

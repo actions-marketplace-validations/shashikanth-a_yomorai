@@ -23,8 +23,7 @@ export interface D1DatabaseLike {
 
 /** `SqlDriver` on a D1 database (STORE-001). */
 export function d1Driver(db: D1DatabaseLike): SqlDriver {
-  const prepare = (sql: string, params: readonly SqlValue[] = []): D1PreparedStatementLike =>
-    params.length > 0 ? db.prepare(sql).bind(...params) : db.prepare(sql);
+  const prepare = (sql: string, params: readonly SqlValue[] = []): D1PreparedStatementLike => (params.length > 0 ? db.prepare(sql).bind(...params) : db.prepare(sql));
   const changes = (result: D1ResultLike | undefined): { changes: number } => ({ changes: Number(result?.meta?.changes ?? 0) });
 
   return {

@@ -39,12 +39,7 @@ const WORKERS_AI_PRICING = 'https://developers.cloudflare.com/workers-ai/platfor
 export const PRICE_TABLE: PriceBook = {
   version: '2026-12-01.1',
   date: '2026-12-01',
-  sources: [
-    WORKERS_AI_PRICING,
-    'https://developers.cloudflare.com/browser-run/pricing/',
-    'https://developers.cloudflare.com/r2/pricing/',
-    'https://api-docs.deepseek.com/quick_start/pricing',
-  ],
+  sources: [WORKERS_AI_PRICING, 'https://developers.cloudflare.com/browser-run/pricing/', 'https://developers.cloudflare.com/r2/pricing/', 'https://api-docs.deepseek.com/quick_start/pricing'],
   freeAllocation: 'Workers AI includes 10,000 neurons per day at no charge (Free and Paid plans); Browser Run includes 10 browser hours per month on the Paid plan. Neither is subtracted here.',
   browserHourMicros: 90_000,
   perfRunnerHourMicros: 250_000,
@@ -96,7 +91,9 @@ export function modelPrice(book: PriceBook, provider: string, model: string): Mo
 export function assertPriced(book: PriceBook, provider: string, model: string): ModelPrice {
   const price = modelPrice(book, provider, model);
   if (!price) {
-    throw new YomoraiError('unpriced_operation', 'No price for model "' + model + '" in price table ' + book.version + '; add it to budgets.prices before using it.', { details: { model, priceTableVersion: book.version } });
+    throw new YomoraiError('unpriced_operation', 'No price for model "' + model + '" in price table ' + book.version + '; add it to budgets.prices before using it.', {
+      details: { model, priceTableVersion: book.version },
+    });
   }
   return price;
 }

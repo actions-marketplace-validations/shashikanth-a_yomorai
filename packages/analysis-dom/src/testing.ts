@@ -25,15 +25,26 @@ export function snapshot(nodes: NodeSpec[], over: Partial<DomSnapshot> = {}): Do
     path: n.path ?? (i === 0 ? n.tag : `${nodes[0]?.tag ?? 'body'}>${n.tag}:nth-child(${i})`),
   }));
   return {
-    url: 'https://app.example.com/checkout', title: 'Checkout',
-    viewport: { width: 400, height: 300 }, document: { width: 400, height: 300 },
-    nodes: built, truncated: false, ...over,
+    url: 'https://app.example.com/checkout',
+    title: 'Checkout',
+    viewport: { width: 400, height: 300 },
+    document: { width: 400, height: 300 },
+    nodes: built,
+    truncated: false,
+    ...over,
   };
 }
 
 export const axTree = (nodes: (Partial<AxNode> & { id: string; role: string })[]): AxTree => ({
   nodes: nodes.map((n, i) => ({
-    parent: i === 0 ? null : (nodes[0]?.id ?? null), name: '', description: '', value: '', focusable: false, states: [], domId: null, ...n,
+    parent: i === 0 ? null : (nodes[0]?.id ?? null),
+    name: '',
+    description: '',
+    value: '',
+    focusable: false,
+    states: [],
+    domId: null,
+    ...n,
   })),
 });
 

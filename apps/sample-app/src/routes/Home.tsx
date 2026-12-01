@@ -16,10 +16,7 @@ export function Home() {
           <h1 id="hero-title">
             Homeware made to be <em>used every day</em>
           </h1>
-          <p className="lead">
-            Larkspur Goods is a small shop for well-made things: mugs that fit the hand, linen that softens with
-            age, and lamps that make a room feel calm.
-          </p>
+          <p className="lead">Larkspur Goods is a small shop for well-made things: mugs that fit the hand, linen that softens with age, and lamps that make a room feel calm.</p>
           <div className="hero__actions">
             <Link className="button button--primary" to="/products">
               Shop all products

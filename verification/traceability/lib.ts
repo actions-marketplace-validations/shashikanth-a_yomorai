@@ -39,8 +39,7 @@ function* walk(dir: string, skip: (name: string) => boolean): Generator<string> 
   }
 }
 
-const skipDir = (name: string) =>
-  name === 'node_modules' || name === 'dist' || name === 'fixtures' || name.startsWith('.');
+const skipDir = (name: string) => name === 'node_modules' || name === 'dist' || name === 'fixtures' || name.startsWith('.');
 
 /** Spec files: main specs plus the specs of every in-flight change. */
 export function specFiles(root: string): string[] {
@@ -126,9 +125,7 @@ const byTaskNumber = (a: string, b: string) => {
 export function planFor(req: SpecRequirement): Pick<RegistryEntry, 'methods' | 'artifacts'> {
   const tag = `[${req.id}]`;
   const methods: Method[] = ['acceptance'];
-  const artifacts: RegistryEntry['artifacts'] = [
-    { kind: 'acceptance', where: 'packages/**, apps/**, verification/acceptance/**', ref: tag },
-  ];
+  const artifacts: RegistryEntry['artifacts'] = [{ kind: 'acceptance', where: 'packages/**, apps/**, verification/acceptance/**', ref: tag }];
   if (INTEGRATION.has(req.capability)) {
     methods.push('integration');
     artifacts.push({ kind: 'integration', where: METHOD_LOCATIONS.integration.join(', '), ref: tag });
@@ -157,7 +154,10 @@ export function planFor(req: SpecRequirement): Pick<RegistryEntry, 'methods' | '
 
 export function buildRegistry(root: string): Registry {
   const reqs = parseSpecs(root);
-  const refs = taskReferences(root, reqs.map((r) => r.id));
+  const refs = taskReferences(
+    root,
+    reqs.map((r) => r.id),
+  );
   const requirements = reqs.map((r) => ({
     ...r,
     ...planFor(r),
@@ -223,13 +223,7 @@ export interface TraceabilityProblem {
 }
 
 /** VERIFY-001: specs, registry and test tags must agree. */
-export function checkTraceability(input: {
-  specIds: string[];
-  registryIds: string[];
-  testTags: TestTag[];
-  registryUpToDate?: boolean;
-  untasked?: string[];
-}): TraceabilityProblem[] {
+export function checkTraceability(input: { specIds: string[]; registryIds: string[]; testTags: TestTag[]; registryUpToDate?: boolean; untasked?: string[] }): TraceabilityProblem[] {
   const problems: TraceabilityProblem[] = [];
   const spec = new Set(input.specIds);
   const reg = new Set(input.registryIds);

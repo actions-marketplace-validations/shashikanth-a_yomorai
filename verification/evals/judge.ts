@@ -33,8 +33,15 @@ export interface Label {
 /** Human labels, from `judge/labels/*.jsonl`; none are shipped. */
 export function loadLabels(dir = join(JUDGE_DIR, 'labels')): Label[] {
   if (!existsSync(dir)) return [];
-  return readdirSync(dir).filter((f) => f.endsWith('.jsonl')).sort().flatMap((f) =>
-    readFileSync(join(dir, f), 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l) as Label));
+  return readdirSync(dir)
+    .filter((f) => f.endsWith('.jsonl'))
+    .sort()
+    .flatMap((f) =>
+      readFileSync(join(dir, f), 'utf8')
+        .split('\n')
+        .filter((l) => l.trim())
+        .map((l) => JSON.parse(l) as Label),
+    );
 }
 
 /** Cohen's kappa of two raters over the same items. */
@@ -57,7 +64,7 @@ export interface JudgeConfig {
 
 /** Same rule as configuration validation: refused for the classifier's family; advisory for the describer's. */
 export function judgeAdmission(c: JudgeConfig): { ok: false; reason: string } | { ok: true; advisoryFor: string[] } {
-  if (modelFamily(c.judgeModel) === modelFamily(c.classifierModel)) return { ok: false, reason: 'the judge must not be of the classifier\'s model family (' + modelFamily(c.classifierModel) + ')' };
+  if (modelFamily(c.judgeModel) === modelFamily(c.classifierModel)) return { ok: false, reason: "the judge must not be of the classifier's model family (" + modelFamily(c.classifierModel) + ')' };
   return { ok: true, advisoryFor: c.describerModel && modelFamily(c.describerModel) === modelFamily(c.judgeModel) ? ['visualDescription'] : [] };
 }
 
@@ -84,7 +91,12 @@ export function calibrate(input: { rubric: Rubric; judge: string; labels: Label[
       const j = input.judgeScores.find((s) => s.item === item && s.criterion === criterion);
       if (j) pairs.push([scores[0]!, j.score]);
     }
-    const kappa = pairs.length ? cohensKappa(pairs.map((p) => p[0]), pairs.map((p) => p[1])) : null;
+    const kappa = pairs.length
+      ? cohensKappa(
+          pairs.map((p) => p[0]),
+          pairs.map((p) => p[1]),
+        )
+      : null;
     criteria[criterion] = { kappa, items: pairs.length, usable: kappa !== null && kappa >= MIN_KAPPA };
   }
   const values = Object.values(criteria);
@@ -112,5 +124,5 @@ export interface JudgeScore {
 export function recordJudgeScore(input: { item: string; field: string; criterion: string; score: number; admission: { advisoryFor: string[] }; calibration: Calibration }): JudgeScore {
   const advisory = input.admission.advisoryFor.includes(input.field);
   const usable = input.calibration.criteria[input.criterion]?.usable === true;
-  return { item: input.item, criterion: input.criterion, score: input.score, advisory, reason: advisory ? 'judged output of the judge\'s own model family' : null, gates: usable && !advisory };
+  return { item: input.item, criterion: input.criterion, score: input.score, advisory, reason: advisory ? "judged output of the judge's own model family" : null, gates: usable && !advisory };
 }

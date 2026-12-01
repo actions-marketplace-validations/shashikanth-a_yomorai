@@ -22,7 +22,8 @@ function ExportDialog({ open, onClose, repository, candidates, defaultBranch }: 
   const [result, setResult] = useState<TestExportResponse | null>(null);
   const branchValid = /^[A-Za-z0-9._/-]{1,100}$/.test(branch);
   const run = useMutation({
-    mutationFn: () => sendJson<TestExportResponse>('POST', repoPath(repository) + '/tests/export', { candidateIds: candidates.map((c) => c.id), mode, directory, ...(mode === 'pull_request' ? { branch } : {}) }),
+    mutationFn: () =>
+      sendJson<TestExportResponse>('POST', repoPath(repository) + '/tests/export', { candidateIds: candidates.map((c) => c.id), mode, directory, ...(mode === 'pull_request' ? { branch } : {}) }),
     onSuccess: (r) => {
       setResult(r);
       setError(null);
@@ -97,7 +98,9 @@ function ExportDialog({ open, onClose, repository, candidates, defaultBranch }: 
                   Target branch: <code>{branch || '—'}</code>, opened against <code>{defaultBranch ?? 'the default branch'}</code>.{' '}
                 </>
               ) : (
-                <>Target: <code>{directory}/</code> in a {mode === 'files' ? 'download' : 'patch'}; no branch is created. </>
+                <>
+                  Target: <code>{directory}/</code> in a {mode === 'files' ? 'download' : 'patch'}; no branch is created.{' '}
+                </>
               )}
               <b>Nothing is merged.</b> The tests land only where you put them; a pull request waits for your review like any other.
             </div>

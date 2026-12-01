@@ -26,7 +26,9 @@
     "mutation": "stryker run",
     "mutation:critical": "tsx verification/mutations/run.ts",
     "release:check": "tsx scripts/release-check.ts",
-    "verify": "tsx scripts/verify.ts"
+    "verify": "tsx scripts/verify.ts",
+    "fmt": "oxfmt .",
+    "fmt:check": "oxfmt --check ."
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261129.1",

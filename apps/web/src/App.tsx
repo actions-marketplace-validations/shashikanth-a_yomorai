@@ -24,14 +24,55 @@ const icon = (d: ReactNode) => (
   </svg>
 );
 const ICONS = {
-  repos: icon(<><rect x="3" y="3.5" width="14" height="5" rx="1" /><rect x="3" y="11.5" width="14" height="5" rx="1" /></>),
-  reviews: icon(<><rect x="2.5" y="4" width="9" height="12" rx="1" /><rect x="8.5" y="4" width="9" height="12" rx="1" /></>),
-  tests: icon(<><path d="M7 3h6M8 3v5l-4 7.5a1 1 0 0 0 .9 1.5h10.2a1 1 0 0 0 .9-1.5L12 8V3" /><path d="M6.5 12.5h7" /></>),
-  usage: icon(<><path d="M3 16.5h14" /><path d="M5.5 13V9M10 13V4.5M14.5 13V7" /></>),
-  spend: icon(<><circle cx="10" cy="10" r="6.5" /><path d="M12.2 7.6c-.4-.7-1.2-1.1-2.2-1.1-1.3 0-2.2.7-2.2 1.6 0 2.2 4.6 1.2 4.6 3.6 0 1-1 1.7-2.4 1.7-1.1 0-2-.5-2.4-1.3M10 5v1.5M10 13.4V15" /></>),
-  memory: icon(<><path d="M6 3.5h8v13l-4-3-4 3z" /><path d="M8.5 8h3" /></>),
-  audit: icon(<><path d="M5 3.5h10v13H5z" /><path d="M7.5 7h5M7.5 10h5M7.5 13h3" /></>),
-  settings: icon(<><path d="M3 6h9M15 6h2M3 14h2M8 14h9" /><circle cx="13.5" cy="6" r="1.6" /><circle cx="6.5" cy="14" r="1.6" /></>),
+  repos: icon(
+    <>
+      <rect x="3" y="3.5" width="14" height="5" rx="1" />
+      <rect x="3" y="11.5" width="14" height="5" rx="1" />
+    </>,
+  ),
+  reviews: icon(
+    <>
+      <rect x="2.5" y="4" width="9" height="12" rx="1" />
+      <rect x="8.5" y="4" width="9" height="12" rx="1" />
+    </>,
+  ),
+  tests: icon(
+    <>
+      <path d="M7 3h6M8 3v5l-4 7.5a1 1 0 0 0 .9 1.5h10.2a1 1 0 0 0 .9-1.5L12 8V3" />
+      <path d="M6.5 12.5h7" />
+    </>,
+  ),
+  usage: icon(
+    <>
+      <path d="M3 16.5h14" />
+      <path d="M5.5 13V9M10 13V4.5M14.5 13V7" />
+    </>,
+  ),
+  spend: icon(
+    <>
+      <circle cx="10" cy="10" r="6.5" />
+      <path d="M12.2 7.6c-.4-.7-1.2-1.1-2.2-1.1-1.3 0-2.2.7-2.2 1.6 0 2.2 4.6 1.2 4.6 3.6 0 1-1 1.7-2.4 1.7-1.1 0-2-.5-2.4-1.3M10 5v1.5M10 13.4V15" />
+    </>,
+  ),
+  memory: icon(
+    <>
+      <path d="M6 3.5h8v13l-4-3-4 3z" />
+      <path d="M8.5 8h3" />
+    </>,
+  ),
+  audit: icon(
+    <>
+      <path d="M5 3.5h10v13H5z" />
+      <path d="M7.5 7h5M7.5 10h5M7.5 13h3" />
+    </>,
+  ),
+  settings: icon(
+    <>
+      <path d="M3 6h9M15 6h2M3 14h2M8 14h9" />
+      <circle cx="13.5" cy="6" r="1.6" />
+      <circle cx="6.5" cy="14" r="1.6" />
+    </>,
+  ),
 };
 
 function Logo() {
@@ -49,9 +90,7 @@ function SignIn({ failure }: { failure: ApiFailure | null }) {
     <div className="gate">
       <Logo />
       <h1 className="serif">Sign in to see your reviews.</h1>
-      <p className="muted">
-        Yomorai uses your GitHub account, through the GitHub App installed in your organisation, to decide which repositories you can see and what you may approve.
-      </p>
+      <p className="muted">Yomorai uses your GitHub account, through the GitHub App installed in your organisation, to decide which repositories you can see and what you may approve.</p>
       <div className="btn-row">
         <a className="btn primary" href="/auth/github/login">
           Sign in with GitHub
@@ -61,7 +100,11 @@ function SignIn({ failure }: { failure: ApiFailure | null }) {
         Running a local server? Open the link it printed, which carries its access token.
         {hasToken() ? ' The token this tab holds was not accepted.' : ''}
       </p>
-      {failure && <p className="code mono muted">HTTP {failure.status} · {failure.code}</p>}
+      {failure && (
+        <p className="code mono muted">
+          HTTP {failure.status} · {failure.code}
+        </p>
+      )}
     </div>
   );
 }

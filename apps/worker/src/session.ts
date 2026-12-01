@@ -37,7 +37,11 @@ export interface SessionConfig {
   apiUrl?: string;
 }
 
-const b64u = (bytes: Uint8Array): string => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64u = (bytes: Uint8Array): string =>
+  btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
 const unb64u = (text: string): Uint8Array => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
 async function keyOf(secret: string): Promise<CryptoKey> {
@@ -134,7 +138,12 @@ export function createSessions(config: SessionConfig) {
         const user = (await me.json().catch(() => null)) as { login?: unknown; avatar_url?: unknown } | null;
         if (!me.ok || typeof user?.login !== 'string' || !user.login) return refused('GitHub did not say who signed in.');
         const lifetime = typeof grant.expires_in === 'number' ? Math.min(ttl, grant.expires_in * 1000) : ttl;
-        const sealed = await sealSession(config.sessionSecret, { login: user.login, avatarUrl: typeof user.avatar_url === 'string' ? user.avatar_url : null, token: grant.access_token, exp: config.now() + lifetime });
+        const sealed = await sealSession(config.sessionSecret, {
+          login: user.login,
+          avatarUrl: typeof user.avatar_url === 'string' ? user.avatar_url : null,
+          token: grant.access_token,
+          exp: config.now() + lifetime,
+        });
         return redirect('/', [setCookie(request, sessionCookieName(request), sealed, Math.floor(lifetime / 1000)), setCookie(request, stateCookieName(request), '', 0)]);
       } catch (error) {
         // Never the response bodies: they carry the code and the token.
@@ -158,7 +167,9 @@ export function createSessions(config: SessionConfig) {
     const session = await read(request);
     if (!session) return [];
     const get = async (path: string): Promise<Record<string, unknown> | null> => {
-      const res = await config.fetch(api + path, { headers: { accept: 'application/vnd.github+json', authorization: 'Bearer ' + session.token, 'x-github-api-version': '2022-11-28', 'user-agent': 'yomorai' } });
+      const res = await config.fetch(api + path, {
+        headers: { accept: 'application/vnd.github+json', authorization: 'Bearer ' + session.token, 'x-github-api-version': '2022-11-28', 'user-agent': 'yomorai' },
+      });
       return res.ok ? ((await res.json().catch(() => null)) as Record<string, unknown> | null) : null;
     };
     const out: { repository: string; installationId: string }[] = [];

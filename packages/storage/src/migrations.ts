@@ -15,8 +15,7 @@ export interface Migration {
   statements: readonly string[];
 }
 
-const listTable = (name: string): string =>
-  `CREATE TABLE ${name} (review_id TEXT NOT NULL, position INTEGER NOT NULL, item_id TEXT NOT NULL, doc TEXT NOT NULL, PRIMARY KEY (review_id, position))`;
+const listTable = (name: string): string => `CREATE TABLE ${name} (review_id TEXT NOT NULL, position INTEGER NOT NULL, item_id TEXT NOT NULL, doc TEXT NOT NULL, PRIMARY KEY (review_id, position))`;
 
 const refuse = (name: string, event: string, table: string, message: string, when = ''): string =>
   `CREATE TRIGGER ${name} BEFORE ${event} ON ${table}${when ? ` WHEN ${when}` : ''} BEGIN SELECT RAISE(ABORT, '${message}'); END`;
@@ -172,10 +171,7 @@ export async function schemaStatus(driver: SqlDriver, migrations: readonly Migra
 }
 
 /** Apply every pending migration in order and return the version reached. Safe to call repeatedly. */
-export async function applyMigrations(
-  driver: SqlDriver,
-  opts: { now: () => string; migrations?: readonly Migration[] },
-): Promise<number> {
+export async function applyMigrations(driver: SqlDriver, opts: { now: () => string; migrations?: readonly Migration[] }): Promise<number> {
   const migrations = opts.migrations ?? MIGRATIONS;
   assertOrdered(migrations);
   await driver.run('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
@@ -183,10 +179,7 @@ export async function applyMigrations(
   for (const m of migrations) {
     if (m.version <= current) continue;
     try {
-      await driver.batch([
-        ...m.statements.map((sql) => ({ sql })),
-        { sql: 'INSERT INTO schema_version (version, applied_at) VALUES (?, ?)', params: [m.version, opts.now()] },
-      ]);
+      await driver.batch([...m.statements.map((sql) => ({ sql })), { sql: 'INSERT INTO schema_version (version, applied_at) VALUES (?, ?)', params: [m.version, opts.now()] }]);
     } catch (error) {
       // Another process may have applied the same migration in the meantime.
       if ((await currentSchemaVersion(driver)) < m.version) {
@@ -205,10 +198,8 @@ export async function applyMigrations(
 export async function assertSchemaCurrent(store: { schemaStatus(): Promise<SchemaStatus> }): Promise<void> {
   const status = await store.schemaStatus();
   if (!status.upToDate) {
-    throw new YomoraiError(
-      'schema_out_of_date',
-      `database schema is at version ${status.current} but version ${status.expected} is required; apply migrations with the deploy command`,
-      { details: { current: status.current, expected: status.expected } },
-    );
+    throw new YomoraiError('schema_out_of_date', `database schema is at version ${status.current} but version ${status.expected} is required; apply migrations with the deploy command`, {
+      details: { current: status.current, expected: status.expected },
+    });
   }
 }

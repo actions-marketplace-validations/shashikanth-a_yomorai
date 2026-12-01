@@ -43,7 +43,10 @@ const stripHashes = (url: string): string => url.replace(/[0-9a-f]{8,}/gi, '#').
 
 const px = (n: number): number => Math.round(n * 100) / 100;
 const paintable = (n: DomNode): n is DomNode & { box: Box } => n.visible && n.box !== null && n.box.width > 0 && n.box.height > 0;
-const overlaps = (a: Box, b: Box): Box | null => { const i = intersection(a, b); return i && i.width > 1 && i.height > 1 ? i : null; };
+const overlaps = (a: Box, b: Box): Box | null => {
+  const i = intersection(a, b);
+  return i && i.width > 1 && i.height > 1 ? i : null;
+};
 
 /**
  * VISUAL-003: differences in geometry, presence, stacking and computed style
@@ -97,9 +100,16 @@ export function structuralSignals(production: DomSnapshot, preview: DomSnapshot,
   for (const { a, b } of visiblePairs) {
     const m = moved.get(a.id);
     if (!m || m.root !== a.id) continue;
-    const direction = [m.dy !== 0 ? `${px(Math.abs(m.dy))}px ${m.dy > 0 ? 'down' : 'up'}` : '', m.dx !== 0 ? `${px(Math.abs(m.dx))}px ${m.dx > 0 ? 'right' : 'left'}` : ''].filter(Boolean).join(' and ');
+    const direction = [m.dy !== 0 ? `${px(Math.abs(m.dy))}px ${m.dy > 0 ? 'down' : 'up'}` : '', m.dx !== 0 ? `${px(Math.abs(m.dx))}px ${m.dx > 0 ? 'right' : 'left'}` : '']
+      .filter(Boolean)
+      .join(' and ');
     drafts.push({
-      category: 'visual', kind: 'layout_shift', severityHint: b.interactive ? 'medium' : 'low', selector: selectorFor(b), region: b.box, boxes: [a.box, b.box],
+      category: 'visual',
+      kind: 'layout_shift',
+      severityHint: b.interactive ? 'medium' : 'low',
+      selector: selectorFor(b),
+      region: b.box,
+      boxes: [a.box, b.box],
       summary: `${describeNode(b)} moved ${direction}`,
       facts: { productionBox: a.box, previewBox: b.box, dx: m.dx, dy: m.dy, selector: selectorFor(b), affectedDescendants: carried.get(a.id) ?? 0 },
     });
@@ -107,7 +117,12 @@ export function structuralSignals(production: DomSnapshot, preview: DomSnapshot,
 
   // --- presence: top-most visible elements that exist on one side only.
   const presence = (ids: number[], byId: Map<number, DomNode>, masked: Set<number>, kind: 'missing_element' | 'added_element') => {
-    const set = new Set(ids.filter((id) => { const n = byId.get(id); return n !== undefined && paintable(n) && !masked.has(id); }));
+    const set = new Set(
+      ids.filter((id) => {
+        const n = byId.get(id);
+        return n !== undefined && paintable(n) && !masked.has(id);
+      }),
+    );
     const descendants = new Map<number, number>();
     const tops: number[] = [];
     for (const id of set) {
@@ -120,14 +135,20 @@ export function structuralSignals(production: DomSnapshot, preview: DomSnapshot,
         if (set.has(current)) top = current;
         current = byId.get(current)?.parent ?? null;
       }
-      if (top === null) tops.push(id); else descendants.set(top, (descendants.get(top) ?? 0) + 1);
+      if (top === null) tops.push(id);
+      else descendants.set(top, (descendants.get(top) ?? 0) + 1);
     }
     for (const id of tops) {
       const n = byId.get(id);
       if (!n || !n.box) continue;
       const missing = kind === 'missing_element';
       drafts.push({
-        category: 'visual', kind, severityHint: missing ? 'medium' : 'low', selector: selectorFor(n), region: n.box, boxes: [n.box],
+        category: 'visual',
+        kind,
+        severityHint: missing ? 'medium' : 'low',
+        selector: selectorFor(n),
+        region: n.box,
+        boxes: [n.box],
         summary: `${describeNode(n)} is visible in ${missing ? 'production' : 'preview'} and absent in ${missing ? 'preview' : 'production'}`,
         facts: { [missing ? 'productionBox' : 'previewBox']: n.box, tag: n.tag, role: n.role, name: n.name, text: n.text, descendants: descendants.get(id) ?? 0 },
       });
@@ -145,14 +166,29 @@ export function structuralSignals(production: DomSnapshot, preview: DomSnapshot,
     if ((dw !== 0 || dh !== 0) && Math.max(Math.abs(dw), Math.abs(dh)) >= options.shiftPx) resized.set(a.id, { dw, dh });
   }
   const derived = new Set<number>();
-  for (const id of resized.keys()) { const p = prodById.get(id)?.parent; if (p !== null && p !== undefined) derived.add(p); }
-  for (const id of missingIds) { const p = prodById.get(id)?.parent; if (p !== null && p !== undefined) derived.add(p); }
-  for (const id of addedIds) { const p = prevById.get(id)?.parent; const q = p === null || p === undefined ? undefined : prodFor.get(p); if (q !== undefined) derived.add(q); }
+  for (const id of resized.keys()) {
+    const p = prodById.get(id)?.parent;
+    if (p !== null && p !== undefined) derived.add(p);
+  }
+  for (const id of missingIds) {
+    const p = prodById.get(id)?.parent;
+    if (p !== null && p !== undefined) derived.add(p);
+  }
+  for (const id of addedIds) {
+    const p = prevById.get(id)?.parent;
+    const q = p === null || p === undefined ? undefined : prodFor.get(p);
+    if (q !== undefined) derived.add(q);
+  }
   for (const { a, b } of visiblePairs) {
     const r = resized.get(a.id);
     if (!r || derived.has(a.id) || a.tag === 'html' || a.tag === 'body') continue;
     drafts.push({
-      category: 'visual', kind: 'size_change', severityHint: 'low', selector: selectorFor(b), region: b.box, boxes: [a.box, b.box],
+      category: 'visual',
+      kind: 'size_change',
+      severityHint: 'low',
+      selector: selectorFor(b),
+      region: b.box,
+      boxes: [a.box, b.box],
       summary: `${describeNode(b)} changed size from ${px(a.box.width)}×${px(a.box.height)} to ${px(b.box.width)}×${px(b.box.height)}`,
       facts: { productionBox: a.box, previewBox: b.box, dw: r.dw, dh: r.dh },
     });
@@ -173,15 +209,26 @@ export function structuralSignals(production: DomSnapshot, preview: DomSnapshot,
       const diff = styleDiff(a, b, wanted);
       if (!diff) continue;
       const signature = JSON.stringify(diff);
-      const parent = nearest(a, (id) => { const c = changed.get(id); return c && c.signature === signature ? c : undefined; });
+      const parent = nearest(a, (id) => {
+        const c = changed.get(id);
+        return c && c.signature === signature ? c : undefined;
+      });
       const root = parent ? parent.root : a.id;
       changed.set(a.id, { signature, root });
-      if (parent) inherited.set(root, (inherited.get(root) ?? 0) + 1); else own.push({ a, b, diff });
+      if (parent) inherited.set(root, (inherited.get(root) ?? 0) + 1);
+      else own.push({ a, b, diff });
     }
     for (const { a, b, diff } of own) {
-      const what = Object.entries(diff).map(([k, v]) => `${k} ${v.production} → ${v.preview}`).join('; ');
+      const what = Object.entries(diff)
+        .map(([k, v]) => `${k} ${v.production} → ${v.preview}`)
+        .join('; ');
       drafts.push({
-        category: 'visual', kind, severityHint: 'low', selector: selectorFor(b), region: b.box, boxes: [b.box],
+        category: 'visual',
+        kind,
+        severityHint: 'low',
+        selector: selectorFor(b),
+        region: b.box,
+        boxes: [b.box],
         summary: `${label} of ${describeNode(b)} changed: ${clip(what, 120)}`,
         facts: { changed: diff, productionBox: a.box, previewBox: b.box, affectedDescendants: inherited.get(a.id) ?? 0 },
       });
@@ -202,7 +249,12 @@ export function structuralSignals(production: DomSnapshot, preview: DomSnapshot,
       }
       if (Object.keys(changed).length > 0) {
         drafts.push({
-          category: 'visual', kind: 'image_change', severityHint: 'low', selector: selectorFor(b), region: b.box, boxes: [a.box, b.box],
+          category: 'visual',
+          kind: 'image_change',
+          severityHint: 'low',
+          selector: selectorFor(b),
+          region: b.box,
+          boxes: [a.box, b.box],
           // A build hash in the file name changes on every build; that alone is a difference only if the pixels differ too.
           needsPixelSupport: hashOnly,
           summary: `Image source of ${describeNode(b)} changed`,
@@ -213,8 +265,14 @@ export function structuralSignals(production: DomSnapshot, preview: DomSnapshot,
     if (a.text.trim() !== b.text.trim()) {
       const dataOnly = isDataOnlyTextChange(a, b);
       drafts.push({
-        category: 'visual', kind: 'text_change', severityHint: dataOnly ? 'info' : 'low', environmentalCause: dataOnly ? 'data_only' : null,
-        selector: selectorFor(b), region: b.box, boxes: [a.box, b.box], needsPixelSupport: true,
+        category: 'visual',
+        kind: 'text_change',
+        severityHint: dataOnly ? 'info' : 'low',
+        environmentalCause: dataOnly ? 'data_only' : null,
+        selector: selectorFor(b),
+        region: b.box,
+        boxes: [a.box, b.box],
+        needsPixelSupport: true,
         summary: `Text of ${selectorFor(b)} renders differently: "${clip(a.text.trim(), 40)}" became "${clip(b.text.trim(), 40)}"`,
         facts: { text: { production: a.text, preview: b.text }, structureIdentical: dataOnly, productionBox: a.box, previewBox: b.box },
       });
@@ -232,15 +290,19 @@ export function structuralSignals(production: DomSnapshot, preview: DomSnapshot,
       const hit = overlaps(e.box, c.box);
       if (!hit) continue;
       const prodC = prodById.get(prodFor.get(c.id) ?? -1);
-      const existed = prodE !== undefined && prodC !== undefined && paintable(prodE) && paintable(prodC)
-        && POSITIONED.has(prodE.styles['position'] ?? '') && overlaps(prodE.box, prodC.box) !== null;
+      const existed = prodE !== undefined && prodC !== undefined && paintable(prodE) && paintable(prodC) && POSITIONED.has(prodE.styles['position'] ?? '') && overlaps(prodE.box, prodC.box) !== null;
       if (existed) continue;
       covered.push({ selector: selectorFor(c), box: c.box, intersection: hit, coveredRatio: coveredRatio(c.box, e.box) });
     }
     if (covered.length === 0) continue;
     const worst = Math.max(...covered.map((c) => c.coveredRatio));
     drafts.push({
-      category: 'visual', kind: 'overlay', severityHint: worst >= 0.5 ? 'high' : 'medium', selector: selectorFor(e), region: e.box, boxes: [e.box],
+      category: 'visual',
+      kind: 'overlay',
+      severityHint: worst >= 0.5 ? 'high' : 'medium',
+      selector: selectorFor(e),
+      region: e.box,
+      boxes: [e.box],
       summary: `${describeNode(e)} (position ${e.styles['position']}) overlaps ${covered.length} control(s) in preview that it does not overlap in production`,
       facts: { overlayBox: e.box, position: e.styles['position'], controls: covered, newElement: prodE === undefined },
     });

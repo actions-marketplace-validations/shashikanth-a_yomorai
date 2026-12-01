@@ -18,8 +18,20 @@ describe('normalizeEvent', () => {
   });
 
   it('[RUNTIME-002] gives the same key to the same event in production and preview', () => {
-    const production = event({ type: 'http_error', status: 500, url: 'https://app.example.com/api/cart/881?t=1764496800', message: 'GET https://app.example.com/api/cart/881?t=1764496800 500', timestamp: '2026-11-30T10:00:00.000Z' });
-    const preview = event({ type: 'http_error', status: 500, url: 'https://pr-7.preview.example.com:8443/api/cart/902?t=1764500400', message: 'GET https://pr-7.preview.example.com:8443/api/cart/902?t=1764500400 500', timestamp: '2026-11-30T11:00:00.000Z' });
+    const production = event({
+      type: 'http_error',
+      status: 500,
+      url: 'https://app.example.com/api/cart/881?t=1764496800',
+      message: 'GET https://app.example.com/api/cart/881?t=1764496800 500',
+      timestamp: '2026-11-30T10:00:00.000Z',
+    });
+    const preview = event({
+      type: 'http_error',
+      status: 500,
+      url: 'https://pr-7.preview.example.com:8443/api/cart/902?t=1764500400',
+      message: 'GET https://pr-7.preview.example.com:8443/api/cart/902?t=1764500400 500',
+      timestamp: '2026-11-30T11:00:00.000Z',
+    });
     expect(normalizeEvent(preview)).toBe(normalizeEvent(production));
     expect(normalizeEvent(production)).toBe('http_error | GET /api/cart/<n>?t=<n> 500 | /api/cart/<n>?t=<n> | 500');
   });
@@ -63,8 +75,12 @@ describe('compareRuntime', () => {
     ];
     const r = compareRuntime({ production: [], preview, ignore: [], ...common });
     expect(Object.fromEntries(r.observations.map((o) => [o.kind, [o.severityHint, o.deterministicFailure]]))).toEqual({
-      introduced_unhandled_rejection: ['high', true], introduced_console_error: ['medium', true], introduced_console_warning: ['low', false],
-      introduced_http_error: ['medium', true], introduced_request_failed: ['medium', true], introduced_csp_violation: ['medium', true],
+      introduced_unhandled_rejection: ['high', true],
+      introduced_console_error: ['medium', true],
+      introduced_console_warning: ['low', false],
+      introduced_http_error: ['medium', true],
+      introduced_request_failed: ['medium', true],
+      introduced_csp_violation: ['medium', true],
     });
   });
 

@@ -63,4 +63,3 @@ export function settingsOf(env: object): Record<string, string | undefined> {
   for (const [key, value] of Object.entries(env)) if (typeof value === 'string' && value !== '') out[key] = value;
   return out;
 }
-

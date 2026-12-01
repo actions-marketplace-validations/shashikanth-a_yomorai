@@ -1,9 +1,16 @@
 import {
-  severityAtLeast, type Classification, type ClassificationProposal, type Finding, type IntentRecord, type Observation,
-  type RepoConfig, type ReviewReport, type Severity, type VisualDescription,
+  severityAtLeast,
+  type Classification,
+  type ClassificationProposal,
+  type Finding,
+  type IntentRecord,
+  type Observation,
+  type RepoConfig,
+  type ReviewReport,
+  type Severity,
+  type VisualDescription,
 } from '@yomorai/schemas';
 import { MIN_MODEL_QUOTE_CHARS, quoteLength, quoteOrigin, type PullRequestText, type QuoteOrigin } from './quote.ts';
-
 
 /**
  * The classification gate (CLASS-002..011). Modelled in
@@ -117,21 +124,13 @@ const OBSERVATION_ID_IN_TEXT = /\bOP?-\d{3,}\b/g;
  * only the structured `evidenceRefs`. Otherwise a proposal with no refs could
  * still cite "console error ev_9" or "the same as O-007" that never existed.
  */
-export function unresolvedCitations(
-  text: string,
-  scope: { evidenceIds: ReadonlySet<string>; observationIds: ReadonlySet<string> },
-): string[] {
+export function unresolvedCitations(text: string, scope: { evidenceIds: ReadonlySet<string>; observationIds: ReadonlySet<string> }): string[] {
   const evidence = (text.match(EVIDENCE_ID_IN_TEXT) ?? []).filter((id) => !scope.evidenceIds.has(id));
   const observations = (text.match(OBSERVATION_ID_IN_TEXT) ?? []).filter((id) => !scope.observationIds.has(id));
   return [...new Set([...evidence, ...observations])];
 }
 
-function acceptedIntentRef(
-  proposal: ClassificationProposal,
-  o: Observation,
-  intent: IntentRecord | null,
-  pr: PullRequestText | null,
-): { ok: true; id: string } | { ok: false; rule: string } {
+function acceptedIntentRef(proposal: ClassificationProposal, o: Observation, intent: IntentRecord | null, pr: PullRequestText | null): { ok: true; id: string } | { ok: false; rule: string } {
   if (!proposal.intentRef) return { ok: false, rule: 'intended_without_intent_ref' };
   const item = intent?.items.find((i) => i.id === proposal.intentRef);
   if (!item) return { ok: false, rule: 'intent_ref_not_found' };
@@ -152,8 +151,12 @@ function acceptedIntentRef(
   // invariant naming this category (and this route, or every route) blocks the item unless the item is
   // strictly more specific than it (see `overridesInvariant`).
   const contradicted = (intent?.items ?? []).some(
-    (i) => UNCHANGED_KINDS.has(i.kind) && i.categories.includes(o.category) && (i.routes.length === 0 || i.routes.includes(o.route))
-      && invariantEffective(i, pr) && !overridesInvariant(item, origin, i, o, intent),
+    (i) =>
+      UNCHANGED_KINDS.has(i.kind) &&
+      i.categories.includes(o.category) &&
+      (i.routes.length === 0 || i.routes.includes(o.route)) &&
+      invariantEffective(i, pr) &&
+      !overridesInvariant(item, origin, i, o, intent),
   );
   if (contradicted) return { ok: false, rule: 'intent_ref_contradicted_by_invariant' };
   return { ok: true, id: item.id };
@@ -177,7 +180,11 @@ function invariantEffective(inv: IntentRecord['items'][number], pr: PullRequestT
 
 /** Element tags too common to identify a component by. */
 const GENERIC_TAGS = new Set(['div', 'span', 'section', 'main', 'body', 'html', 'article', 'aside', 'svg', 'img', 'path', 'li', 'ul', 'ol']);
-const words = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+const words = (text: string): string[] =>
+  text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3);
 
 /**
  * Words that identify the element an observation is about: its recorded component, and from its selector
@@ -189,7 +196,11 @@ export function elementWords(o: Pick<Observation, 'selector' | 'component'>): Se
   const testId = /\[data-testid="([^"]*)"\]/.exec(sel);
   if (testId) for (const w of words(testId[1]!)) out.add(w);
   else {
-    const last = sel.split(/[/>\s]+/).filter(Boolean).at(-1) ?? '';
+    const last =
+      sel
+        .split(/[/>\s]+/)
+        .filter(Boolean)
+        .at(-1) ?? '';
     const [tag = '', id = ''] = last.replace(/\[\d+\]$/, '').split('#');
     for (const w of words(id)) out.add(w);
     if (tag && !GENERIC_TAGS.has(tag.toLowerCase())) out.add(tag.toLowerCase());
@@ -308,10 +319,7 @@ export function decide(input: GateInput): GateDecision {
   let severity: Severity = o.severityHint;
   if (classification === 'intended_change' || classification === 'environmental_difference') {
     severity = 'info';
-  } else if (
-    severityAtLeast(severity, 'high') &&
-    (o.completeness < input.thresholds.minCompletenessForHigh || (!deterministicOutcome && confidence < input.thresholds.minConfidenceForHigh))
-  ) {
+  } else if (severityAtLeast(severity, 'high') && (o.completeness < input.thresholds.minCompletenessForHigh || (!deterministicOutcome && confidence < input.thresholds.minConfidenceForHigh))) {
     // CLASS-005: critical and high findings need stronger evidence. For a deterministic outcome only the
     // evidence completeness counts; confidence there is not a judgement a model can weaken (CLASS-012).
     severity = 'medium';
@@ -331,10 +339,8 @@ export function validVisualDescriptions(
   const rejected: { description: VisualDescription; reason: string }[] = [];
   for (const d of descriptions) {
     if (!observationIds.has(d.observationId)) rejected.push({ description: d, reason: 'unknown_observation' });
-    else if (
-      unresolvedReferences(d.evidenceRefs, evidenceIds).length ||
-      unresolvedCitations(d.description + '\n' + d.location + '\n' + (d.component ?? ''), { evidenceIds, observationIds }).length
-    ) rejected.push({ description: d, reason: 'unresolved_evidence_reference' });
+    else if (unresolvedReferences(d.evidenceRefs, evidenceIds).length || unresolvedCitations(d.description + '\n' + d.location + '\n' + (d.component ?? ''), { evidenceIds, observationIds }).length)
+      rejected.push({ description: d, reason: 'unresolved_evidence_reference' });
     else valid.push(d);
   }
   return { valid, rejected };

@@ -102,7 +102,8 @@ export function parseSelfTestRequest(body: unknown): Parsed<SelfTestReviewReques
   const preview = httpsOrigin(body.preview);
   if (!production || !preview) return bad('production and preview must be https origins.');
   if (production === preview) return bad('production and preview must be different origins.');
-  for (const k of ['productionSha', 'previewSha'] as const) if (body[k] !== undefined && (typeof body[k] !== 'string' || !SHA.test(body[k] as string))) return bad(k + ' must be a 40-character lower-case hex commit id.');
+  for (const k of ['productionSha', 'previewSha'] as const)
+    if (body[k] !== undefined && (typeof body[k] !== 'string' || !SHA.test(body[k] as string))) return bad(k + ' must be a 40-character lower-case hex commit id.');
   const pr = body.pr;
   if (!isObject(pr) || typeof pr.title !== 'string' || typeof pr.body !== 'string') return bad('pr.title and pr.body are required strings.');
   if (pr.number !== undefined && !(Number.isInteger(pr.number) && (pr.number as number) >= 1)) return bad('pr.number must be a positive integer.');
@@ -113,9 +114,11 @@ export function parseSelfTestRequest(body: unknown): Parsed<SelfTestReviewReques
   const routes = body.routes;
   if (routes !== undefined && !(strings(routes) && routes.length >= 1 && routes.length <= 20 && routes.every((r) => r.startsWith('/')))) return bad('routes must be 1 to 20 paths starting with "/".');
   const viewports = body.viewports;
-  if (viewports !== undefined && !(strings(viewports) && viewports.length >= 1 && viewports.every((v) => v in BUILTIN_VIEWPORTS))) return bad('viewports must name built-in viewports: ' + Object.keys(BUILTIN_VIEWPORTS).join(', ') + '.');
+  if (viewports !== undefined && !(strings(viewports) && viewports.length >= 1 && viewports.every((v) => v in BUILTIN_VIEWPORTS)))
+    return bad('viewports must name built-in viewports: ' + Object.keys(BUILTIN_VIEWPORTS).join(', ') + '.');
   if (body.name !== undefined && !(typeof body.name === 'string' && NAME.test(body.name))) return bad('name must be 1 to 40 lower-case letters, digits or hyphens.');
-  if (body.visualModel !== undefined && !(typeof body.visualModel === 'string' && documentedFacts(body.visualModel).imageInput === true)) return bad('visualModel must be a documented Workers AI model with image input.');
+  if (body.visualModel !== undefined && !(typeof body.visualModel === 'string' && documentedFacts(body.visualModel).imageInput === true))
+    return bad('visualModel must be a documented Workers AI model with image input.');
   if (body.buildIdPath !== undefined && !(typeof body.buildIdPath === 'string' && body.buildIdPath.startsWith('/'))) return bad('buildIdPath must start with "/".');
   if (body.deriveOn !== undefined && body.deriveOn !== 'all_routes' && body.deriveOn !== 'changed_routes') return bad('deriveOn must be all_routes or changed_routes.');
   const source = body.source;
@@ -150,7 +153,12 @@ export function parseSelfTestRequest(body: unknown): Parsed<SelfTestReviewReques
 /** The repository agent as the self-test uses it. */
 export interface SelfTestAgent {
   configure(setup: RepoSetup): Promise<void>;
-  requestReview(input: { pr: PullRequestEvent['pr']; actor: string; permission: Permission; trigger: Review['trigger'] }): Promise<{ ok: true; reviewId: string; created: boolean } | { ok: false; reason: string }>;
+  requestReview(input: {
+    pr: PullRequestEvent['pr'];
+    actor: string;
+    permission: Permission;
+    trigger: Review['trigger'];
+  }): Promise<{ ok: true; reviewId: string; created: boolean } | { ok: false; reason: string }>;
   approve(input: { prNumber: number; sha: string; actor: string; permission: Permission; channel: 'cli' }): Promise<{ ok: true } | { ok: false; message?: string; reason?: string }>;
   getReview(reviewId: string): Promise<Review | null>;
   startExecution(reviewId: string, options: StartOptions): Promise<OpResult>;
@@ -165,7 +173,10 @@ export interface SelfTestDeps {
 }
 
 export class SelfTestError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
     super(message);
   }
 }
@@ -234,7 +245,15 @@ export async function startSelfTestReview(deps: SelfTestDeps, r: SelfTestReviewR
   }
   const review = await agent.getReview(created.reviewId);
   if (!review) throw new SelfTestError(500, 'The review disappeared.');
-  const deployment = (environment: 'production' | 'preview', url: string, sha: string): Deployment => ({ environment, url, provider: 'static', deploymentId: 'selftest-' + environment + '-' + sha.slice(0, 12), sha, source: 'selftest', readyAt: null });
+  const deployment = (environment: 'production' | 'preview', url: string, sha: string): Deployment => ({
+    environment,
+    url,
+    provider: 'static',
+    deploymentId: 'selftest-' + environment + '-' + sha.slice(0, 12),
+    sha,
+    source: 'selftest',
+    readyAt: null,
+  });
   const input: ReviewInput = {
     reviewId: review.id,
     traceId: review.traceId,
@@ -294,15 +313,46 @@ export async function selfTestReviewStatus(
       costUsd: report.costUsd,
       scenarios: report.scenarios.map((s) => ({ id: s.id, route: s.route, viewport: s.viewport, status: s.status, sources: s.sources })),
       findings: report.findings.map((f) => ({
-        category: f.category, kind: f.observation.kind, route: f.route, viewport: f.viewport, selector: f.observation.selector, classification: f.classification, severity: f.severity,
-        intentRef: f.intentRef, proposed: f.gate.proposed, proposedSeverity: f.gate.proposedSeverity, summary: f.observation.summary, rules: f.gate.rules,
+        category: f.category,
+        kind: f.observation.kind,
+        route: f.route,
+        viewport: f.viewport,
+        selector: f.observation.selector,
+        classification: f.classification,
+        severity: f.severity,
+        intentRef: f.intentRef,
+        proposed: f.gate.proposed,
+        proposedSeverity: f.gate.proposedSeverity,
+        summary: f.observation.summary,
+        rules: f.gate.rules,
       })),
-      intent: report.intent ? report.intent.items.map((i) => ({ id: i.id, kind: i.kind, source: i.source, statement: i.statement, quote: i.quote, routes: i.routes, components: i.components, categories: i.categories })) : null,
+      intent: report.intent
+        ? report.intent.items.map((i) => ({ id: i.id, kind: i.kind, source: i.source, statement: i.statement, quote: i.quote, routes: i.routes, components: i.components, categories: i.categories }))
+        : null,
     },
-    spend: { totalMicros: spend.totals.totalMicros, byCategory: spend.totals.byCategory, byStage: spend.totals.byStage, byModel: spend.totals.byModel, verified: spend.verified, priceTable: spend.priceTable, notice: spend.notice },
+    spend: {
+      totalMicros: spend.totals.totalMicros,
+      byCategory: spend.totals.byCategory,
+      byStage: spend.totals.byStage,
+      byModel: spend.totals.byModel,
+      verified: spend.verified,
+      priceTable: spend.priceTable,
+      notice: spend.notice,
+    },
     operations: entries.map((e) => ({
-      at: e.at, category: e.category, stage: e.stage, purpose: e.purpose, model: e.model, effort: e.effort, tokens: e.tokens, quantity: e.quantity,
-      latencyMs: e.latencyMs, status: e.status, cached: e.cached, costMicros: e.costMicros, maxOutputTokens: e.profile?.maxOutputTokens ?? null,
+      at: e.at,
+      category: e.category,
+      stage: e.stage,
+      purpose: e.purpose,
+      model: e.model,
+      effort: e.effort,
+      tokens: e.tokens,
+      quantity: e.quantity,
+      latencyMs: e.latencyMs,
+      status: e.status,
+      cached: e.cached,
+      costMicros: e.costMicros,
+      maxOutputTokens: e.profile?.maxOutputTokens ?? null,
     })),
   };
 }

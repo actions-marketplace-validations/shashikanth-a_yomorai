@@ -3,10 +3,39 @@
  * implementations; nothing in the engine imports a platform (DEPLOYOPS-003).
  */
 import type {
-  BaselineCacheEntry, MemoryEntry, NoiseCandidate, RepoSettings, SpendEntry, SpendEntryInput,
-  AuditInput, AuditRecord, AxeResult, AxTree, ChangedFile, Deployment, DomSnapshot, Environment, EvidenceGap, EvidenceItem, EvidenceKind,
-  Finding, FocusOrder, IntentRecord, PerfMeasurement, Permission, PullRequestInfo, RepoConfig, ResourceTiming, Review, ReviewReport,
-  RuntimeEvent, Scenario, StepOutcomes, TestCandidate, UsageEvent, ViewportProfile,
+  BaselineCacheEntry,
+  MemoryEntry,
+  NoiseCandidate,
+  RepoSettings,
+  SpendEntry,
+  SpendEntryInput,
+  AuditInput,
+  AuditRecord,
+  AxeResult,
+  AxTree,
+  ChangedFile,
+  Deployment,
+  DomSnapshot,
+  Environment,
+  EvidenceGap,
+  EvidenceItem,
+  EvidenceKind,
+  Finding,
+  FocusOrder,
+  IntentRecord,
+  PerfMeasurement,
+  Permission,
+  PullRequestInfo,
+  RepoConfig,
+  ResourceTiming,
+  Review,
+  ReviewReport,
+  RuntimeEvent,
+  Scenario,
+  StepOutcomes,
+  TestCandidate,
+  UsageEvent,
+  ViewportProfile,
 } from '@yomorai/schemas';
 import type { Span } from '@yomorai/telemetry';
 import type { StageResultStore } from './stage-runner.ts';
@@ -213,7 +242,14 @@ export interface GitHubPort {
   /** Create or edit the single comment carrying this hidden marker (GH-002). Returns its id. */
   upsertComment(repository: string, prNumber: number, marker: string, body: string): Promise<number>;
   /** Open a pull request that adds files on a new branch. Never touches an existing branch (TESTGEN-004). */
-  openPullRequestWithFiles(input: { repository: string; baseBranch: string; newBranch: string; title: string; body: string; files: { path: string; content: string }[] }): Promise<{ number: number; url: string }>;
+  openPullRequestWithFiles(input: {
+    repository: string;
+    baseBranch: string;
+    newBranch: string;
+    title: string;
+    body: string;
+    files: { path: string; content: string }[];
+  }): Promise<{ number: number; url: string }>;
 }
 
 /* -------------------------------------------------------------- deployments */

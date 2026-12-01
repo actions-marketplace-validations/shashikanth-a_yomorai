@@ -27,9 +27,7 @@ export function Products() {
   const visible = sortProducts(filtered, order);
 
   function toggleCategory(category: Category) {
-    setSelected((current) =>
-      current.includes(category) ? current.filter((item) => item !== category) : [...current, category],
-    );
+    setSelected((current) => (current.includes(category) ? current.filter((item) => item !== category) : [...current, category]));
   }
 
   return (
@@ -48,12 +46,7 @@ export function Products() {
             <label className="field__label" htmlFor="sort">
               Sort by
             </label>
-            <select
-              id="sort"
-              className="field__input"
-              value={order}
-              onChange={(event) => setOrder(event.target.value as SortOrder)}
-            >
+            <select id="sort" className="field__input" value={order} onChange={(event) => setOrder(event.target.value as SortOrder)}>
               <option value="name">Name</option>
               <option value="price-asc">Price low to high</option>
               <option value="price-desc">Price high to low</option>
@@ -72,9 +65,7 @@ export function Products() {
           </li>
         ))}
       </ul>
-      {filtersOpen ? (
-        <FiltersDialog selected={selected} onToggle={toggleCategory} onClose={() => setFiltersOpen(false)} />
-      ) : null}
+      {filtersOpen ? <FiltersDialog selected={selected} onToggle={toggleCategory} onClose={() => setFiltersOpen(false)} /> : null}
     </>
   );
 }

@@ -61,7 +61,10 @@ describe('compareVisual: pixels', () => {
       { box: { x: 300, y: 200, width: 20, height: 20 }, colour: RED },
     ]);
     const r = run({ production: { png: png(W, H), dom: dom() }, preview: { png: preview, dom: dom() } });
-    expect(r.regions).toEqual([{ x: 10, y: 10, width: 50, height: 20 }, { x: 300, y: 200, width: 20, height: 20 }]);
+    expect(r.regions).toEqual([
+      { x: 10, y: 10, width: 50, height: 20 },
+      { x: 300, y: 200, width: 20, height: 20 },
+    ]);
   });
 
   it('[VISUAL-001] pads differently sized screenshots and reports the size change', () => {
@@ -111,7 +114,11 @@ describe('compareVisual: pixels', () => {
     const broken = run({ production: { png: new Uint8Array([1, 2, 3]), dom: dom() }, preview: { png: png(W, H), dom: dom() } });
     expect(broken.comparable).toBe(false);
     expect(broken.gaps[0]).toMatchObject({ kind: 'screenshot', environment: 'production' });
-    expect(run({ production: null, preview: null }).gaps.map((g) => g.kind).sort()).toEqual(['dom_snapshot', 'dom_snapshot', 'screenshot', 'screenshot']);
+    expect(
+      run({ production: null, preview: null })
+        .gaps.map((g) => g.kind)
+        .sort(),
+    ).toEqual(['dom_snapshot', 'dom_snapshot', 'screenshot', 'screenshot']);
   });
 });
 
@@ -145,8 +152,19 @@ describe('compareVisual: masking', () => {
     const nodes: NodeSpec[] = [{ tag: 'div', attrs: { class: 'ticker' }, box: ticker, path: 'body/div[1]' }];
     const r = run({
       production: { png: png(W, H, [{ box: ticker, colour: BLUE }]), dom: dom(nodes) },
-      preview: { png: png(W, H, [{ box: ticker, colour: RED }, { box: other, colour: RED }]), dom: dom(nodes) },
-      config: visualConfig({ masks: [{ selector: 'div.ticker', reason: 'live prices' }, { selector: 'ul > li', reason: 'unsupported' }] }),
+      preview: {
+        png: png(W, H, [
+          { box: ticker, colour: RED },
+          { box: other, colour: RED },
+        ]),
+        dom: dom(nodes),
+      },
+      config: visualConfig({
+        masks: [
+          { selector: 'div.ticker', reason: 'live prices' },
+          { selector: 'ul > li', reason: 'unsupported' },
+        ],
+      }),
     });
     expect(r.masked).toEqual([{ selector: 'div.ticker', reason: 'live prices', box: ticker }]);
     expect(r.regions).toEqual([other]);
@@ -156,8 +174,20 @@ describe('compareVisual: masking', () => {
 
   it('[VISUAL-002] emits no structural observation for elements inside a masked region', () => {
     const r = run({
-      production: { png: png(W, H), dom: dom([{ tag: 'div', attrs: { 'aria-live': 'polite' }, box: { x: 0, y: 100, width: 200, height: 40 }, path: 'body/div[1]' }, { tag: 'span', parent: 1, text: 'Saved', box: { x: 0, y: 100, width: 60, height: 20 }, path: 'body/div[1]/span[1]' }]) },
-      preview: { png: png(W, H), dom: dom([{ tag: 'div', attrs: { 'aria-live': 'polite' }, box: { x: 0, y: 160, width: 200, height: 40 }, path: 'body/div[1]' }, { tag: 'span', parent: 1, text: 'Saving', box: { x: 0, y: 160, width: 60, height: 20 }, path: 'body/div[1]/span[1]' }]) },
+      production: {
+        png: png(W, H),
+        dom: dom([
+          { tag: 'div', attrs: { 'aria-live': 'polite' }, box: { x: 0, y: 100, width: 200, height: 40 }, path: 'body/div[1]' },
+          { tag: 'span', parent: 1, text: 'Saved', box: { x: 0, y: 100, width: 60, height: 20 }, path: 'body/div[1]/span[1]' },
+        ]),
+      },
+      preview: {
+        png: png(W, H),
+        dom: dom([
+          { tag: 'div', attrs: { 'aria-live': 'polite' }, box: { x: 0, y: 160, width: 200, height: 40 }, path: 'body/div[1]' },
+          { tag: 'span', parent: 1, text: 'Saving', box: { x: 0, y: 160, width: 60, height: 20 }, path: 'body/div[1]/span[1]' },
+        ]),
+      },
     });
     expect(r.observations).toEqual([]);
     expect(r.masked).toHaveLength(2);
@@ -165,7 +195,16 @@ describe('compareVisual: masking', () => {
 });
 
 describe('compareVisual: structure and causes', () => {
-  const button = (y: number): NodeSpec => ({ tag: 'button', role: 'button', name: 'Pay now', text: 'Pay now', interactive: true, attrs: { id: 'pay' }, box: { x: 40, y, width: 120, height: 40 }, path: 'body/button[1]' });
+  const button = (y: number): NodeSpec => ({
+    tag: 'button',
+    role: 'button',
+    name: 'Pay now',
+    text: 'Pay now',
+    interactive: true,
+    attrs: { id: 'pay' },
+    box: { x: 40, y, width: 120, height: 40 },
+    path: 'body/button[1]',
+  });
 
   it('[VISUAL-003] reports a moved button as a layout shift with both boxes and its selector, not as unexplained pixels', () => {
     const before = button(100).box as Box;
@@ -187,7 +226,13 @@ describe('compareVisual: structure and causes', () => {
     const stray: Box = { x: 300, y: 20, width: 40, height: 40 };
     const r = run({
       production: { png: png(W, H, [{ box: button(100).box as Box, colour: BLUE }]), dom: dom([button(100)]) },
-      preview: { png: png(W, H, [{ box: button(124).box as Box, colour: BLUE }, { box: stray, colour: RED }]), dom: dom([button(124)]) },
+      preview: {
+        png: png(W, H, [
+          { box: button(124).box as Box, colour: BLUE },
+          { box: stray, colour: RED },
+        ]),
+        dom: dom([button(124)]),
+      },
     });
     expect(kinds(r)).toEqual(['pixel_change', 'layout_shift']);
     expect(r.observations[0]!.region).toEqual(stray);
@@ -210,7 +255,13 @@ describe('compareVisual: structure and causes', () => {
     const r = run({
       production: { png: png(W, H, [{ box: banner, colour: BLUE }]), dom: dom() },
       productionSecondPass: { png: png(W, H, [{ box: banner, colour: RED }]), dom: dom() },
-      preview: { png: png(W, H, [{ box: banner, colour: [20, 160, 60] }, { box: change, colour: RED }]), dom: dom() },
+      preview: {
+        png: png(W, H, [
+          { box: banner, colour: [20, 160, 60] },
+          { box: change, colour: RED },
+        ]),
+        dom: dom(),
+      },
     });
     expect(r.observations.map((o) => [o.kind, o.environmentalCause, o.severityHint, o.region])).toEqual([
       ['pixel_change', 'self_variance', 'info', banner],

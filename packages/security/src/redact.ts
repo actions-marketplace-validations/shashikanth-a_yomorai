@@ -5,8 +5,7 @@
 
 export const REDACTED = '[REDACTED]';
 
-const SENSITIVE_PARAM =
-  /^(access_?token|id_?token|refresh_?token|token|api_?key|apikey|key|secret|client_?secret|password|passwd|pwd|auth|authorization|session|sid|sig|signature|code|jwt|otp)$/i;
+const SENSITIVE_PARAM = /^(access_?token|id_?token|refresh_?token|token|api_?key|apikey|key|secret|client_?secret|password|passwd|pwd|auth|authorization|session|sid|sig|signature|code|jwt|otp)$/i;
 
 type Replacer = (match: string, a?: string, b?: string) => string;
 
@@ -30,9 +29,7 @@ const PATTERNS: { re: RegExp; replace: Replacer }[] = [
 ];
 
 function redactUrlParams(text: string): string {
-  return text.replace(/([?&#;])([A-Za-z0-9_.\-[\]]+)=([^&#\s"'<>]*)/g, (all, sep: string, name: string) =>
-    SENSITIVE_PARAM.test(name) ? sep + name + '=' + REDACTED : all,
-  );
+  return text.replace(/([?&#;])([A-Za-z0-9_.\-[\]]+)=([^&#\s"'<>]*)/g, (all, sep: string, name: string) => (SENSITIVE_PARAM.test(name) ? sep + name + '=' + REDACTED : all));
 }
 
 function base64(s: string): string {
@@ -55,9 +52,7 @@ export interface Redactor {
 export function createRedactor(secretValues: Iterable<string> = []): Redactor {
   const secrets = [...new Set([...secretValues].filter((s) => typeof s === 'string' && s.length >= 4))];
   // Longest first, so a secret that contains another is replaced whole.
-  const all = [...new Set(secrets.flatMap((s) => [s, encodeURIComponent(s), base64(s)]))]
-    .filter((v) => v.length >= 4)
-    .sort((a, b) => b.length - a.length);
+  const all = [...new Set(secrets.flatMap((s) => [s, encodeURIComponent(s), base64(s)]))].filter((v) => v.length >= 4).sort((a, b) => b.length - a.length);
 
   const containsSecret = (text: string) => all.some((s) => text.includes(s));
 
@@ -73,12 +68,7 @@ export function createRedactor(secretValues: Iterable<string> = []): Redactor {
     if (typeof value === 'string') return redact(value) as T;
     if (Array.isArray(value)) return value.map(redactValue) as T;
     if (value && typeof value === 'object') {
-      return Object.fromEntries(
-        Object.entries(value as Record<string, unknown>).map(([k, v]) => [
-          k,
-          SENSITIVE_PARAM.test(k) && typeof v === 'string' ? REDACTED : redactValue(v),
-        ]),
-      ) as T;
+      return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, SENSITIVE_PARAM.test(k) && typeof v === 'string' ? REDACTED : redactValue(v)])) as T;
     }
     return value;
   };

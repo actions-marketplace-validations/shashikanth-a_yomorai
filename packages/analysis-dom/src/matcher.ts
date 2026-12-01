@@ -52,7 +52,10 @@ export interface NodeMatch {
 type KeyFn = (n: DomNode) => string | null;
 
 const KEYS: KeyFn[] = [
-  (n) => { const t = testIdOf(n); return t !== null && t !== '' ? t : null; },
+  (n) => {
+    const t = testIdOf(n);
+    return t !== null && t !== '' ? t : null;
+  },
   stableIdOf,
   (n) => (n.role !== null && n.name !== null && n.name.trim() !== '' ? `${n.role}\u0000${n.name.trim()}\u0000${n.tag}` : null),
   // Same role and name under another tag, e.g. an h1 that became an h2.
@@ -78,7 +81,8 @@ export function matchNodes(production: DomSnapshot, preview: DomSnapshot): NodeM
       const key = keyOf(node);
       if (key === null) continue;
       const list = candidates.get(key);
-      if (list) list.push(node); else candidates.set(key, [node]);
+      if (list) list.push(node);
+      else candidates.set(key, [node]);
     }
     const waiting = new Map<string, DomNode[]>();
     for (const node of production.nodes) {
@@ -86,11 +90,15 @@ export function matchNodes(production: DomSnapshot, preview: DomSnapshot): NodeM
       const key = keyOf(node);
       if (key === null || !candidates.has(key)) continue;
       const list = waiting.get(key);
-      if (list) list.push(node); else waiting.set(key, [node]);
+      if (list) list.push(node);
+      else waiting.set(key, [node]);
     }
     for (const [key, prodNodes] of waiting) {
       const prevNodes = candidates.get(key) ?? [];
-      const pair = (p: DomNode, q: DomNode) => { matchedProd.set(p.id, q.id); matchedPrev.add(q.id); };
+      const pair = (p: DomNode, q: DomNode) => {
+        matchedProd.set(p.id, q.id);
+        matchedPrev.add(q.id);
+      };
       // Same path first, so removing one of several like-named elements does not shift the others.
       for (const p of prodNodes) {
         const q = prevNodes.find((c) => !matchedPrev.has(c.id) && c.path === p.path);
@@ -112,7 +120,8 @@ export function matchNodes(production: DomSnapshot, preview: DomSnapshot): NodeM
   const onlyProduction: number[] = [];
   for (const node of production.nodes) {
     const other = matchedProd.get(node.id);
-    if (other === undefined) onlyProduction.push(node.id); else pairs.push([node.id, other]);
+    if (other === undefined) onlyProduction.push(node.id);
+    else pairs.push([node.id, other]);
   }
   const onlyPreview = preview.nodes.filter((n) => !matchedPrev.has(n.id)).map((n) => n.id);
   return { pairs, onlyProduction, onlyPreview };

@@ -2,8 +2,20 @@ import { mkdirSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import {
-  BudgetLedger, Coordinator, emptyLedger, emptyState, randomIds, systemClock, type BrowserProvider, type Clock, type CoordinatorState,
-  type IdGenerator, type LedgerState, type ModelProvider, type PerformanceProvider, type SecretStore,
+  BudgetLedger,
+  Coordinator,
+  emptyLedger,
+  emptyState,
+  randomIds,
+  systemClock,
+  type BrowserProvider,
+  type Clock,
+  type CoordinatorState,
+  type IdGenerator,
+  type LedgerState,
+  type ModelProvider,
+  type PerformanceProvider,
+  type SecretStore,
 } from '@yomorai/core';
 import { runReview, type AuthResolver, type EngineCoordinator, type EngineDeps, type LedgerPort, type Publisher, type ReviewInput, type ReviewOutcome } from '@yomorai/engine';
 import type { Deployment, PullRequestInfo, RepoConfig, Category } from '@yomorai/schemas';
@@ -89,16 +101,24 @@ export async function createLocalEngine(o: LocalEngineOptions): Promise<LocalEng
   let writes: Promise<void> = Promise.resolve();
   const persist = (key: string, value: unknown) => void (writes = writes.then(() => store.putState(key, JSON.stringify(value))).catch(() => {}));
   const saved = await store.getState(COORDINATOR_KEY(o.repository));
-  const coordinator = new Coordinator(saved ? (JSON.parse(saved) as CoordinatorState) : emptyState(o.repository, false), { triggers: o.config.triggers, trust: o.config.trust }, {
-    clock,
-    ids,
-    configVersion: o.configVersion,
-    audit: (record) => void (writes = writes.then(() => store.appendAudit(record)).then(() => {}).catch(() => {})),
-    onChange: (state) => {
-      persist(COORDINATOR_KEY(o.repository), state);
-      for (const review of Object.values(state.reviews)) void (writes = writes.then(() => store.saveReview(review)).catch(() => {}));
+  const coordinator = new Coordinator(
+    saved ? (JSON.parse(saved) as CoordinatorState) : emptyState(o.repository, false),
+    { triggers: o.config.triggers, trust: o.config.trust },
+    {
+      clock,
+      ids,
+      configVersion: o.configVersion,
+      audit: (record) =>
+        void (writes = writes
+          .then(() => store.appendAudit(record))
+          .then(() => {})
+          .catch(() => {})),
+      onChange: (state) => {
+        persist(COORDINATOR_KEY(o.repository), state);
+        for (const review of Object.values(state.reviews)) void (writes = writes.then(() => store.saveReview(review)).catch(() => {}));
+      },
     },
-  });
+  );
   const savedLedger = await store.getState(LEDGER_KEY);
   const ledger = new BudgetLedger(savedLedger ? (JSON.parse(savedLedger) as LedgerState) : emptyLedger(), (state) => persist(LEDGER_KEY, state));
 
@@ -144,14 +164,28 @@ export async function createLocalEngine(o: LocalEngineOptions): Promise<LocalEng
     installationId: 'local',
     secretValues: o.secretValues ?? [],
     concurrency: { executions: o.executionPool ?? defaultExecutionPool() },
-    ...(o.generateTests ? { generateTests: o.generateTests } : o.tests ? { generateTests: createTestGenerator({ store, blobs, browser, ids, clock, typecheck: (code) => typecheckCandidate(code) }) } : {}),
+    ...(o.generateTests
+      ? { generateTests: o.generateTests }
+      : o.tests
+        ? { generateTests: createTestGenerator({ store, blobs, browser, ids, clock, typecheck: (code) => typecheckCandidate(code) }) }
+        : {}),
   };
 
   let seq = 0;
   async function review(request: LocalReviewRequest): Promise<ReviewOutcome & { reviewId: string }> {
     const actor = o.actor ?? 'local:' + (userInfo().username || 'user');
     const { pr } = request;
-    const snapshot = { number: pr.number, headSha: pr.headSha, baseSha: pr.baseSha, baseRef: pr.baseRef, author: pr.author, isFork: pr.isFork, isDraft: pr.isDraft, labels: pr.labels, seq: clock.now() + ++seq };
+    const snapshot = {
+      number: pr.number,
+      headSha: pr.headSha,
+      baseSha: pr.baseSha,
+      baseRef: pr.baseRef,
+      author: pr.author,
+      isFork: pr.isFork,
+      isDraft: pr.isDraft,
+      labels: pr.labels,
+      seq: clock.now() + ++seq,
+    };
     const created = coordinator.requestReview({ pr: snapshot, actor, permission: 'admin', trigger: 'cli' });
     if (!created.ok) throw new Error('Could not create the review: ' + created.reason);
     // Running a review from your own machine is the approval: it is recorded like any other,

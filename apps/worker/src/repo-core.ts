@@ -1,7 +1,19 @@
 import { reviewEvents, type CoordinatorFacade } from '@yomorai/api';
 import {
-  Coordinator, emptyState, iso, type ApproveResult, type Checkpoint, type Clock, type CoordinatorState, type DeliveryResult, type IdGenerator,
-  type MetadataStore, type OpResult, type Policy, type PrState, type PullRequestEvent,
+  Coordinator,
+  emptyState,
+  iso,
+  type ApproveResult,
+  type Checkpoint,
+  type Clock,
+  type CoordinatorState,
+  type DeliveryResult,
+  type IdGenerator,
+  type MetadataStore,
+  type OpResult,
+  type Policy,
+  type PrState,
+  type PullRequestEvent,
 } from '@yomorai/core';
 import type { EngineCoordinator } from '@yomorai/engine';
 import type { AuditInput, ErrorCode, Permission, Review, ReviewEvent, StageName } from '@yomorai/schemas';
@@ -312,7 +324,10 @@ export class RepoCore implements CoordinatorFacade, EngineCoordinator {
     return this.coordinator ? this.done(this.coordinator.fail(reviewId, failure)) : this.gone;
   }
 
-  async authorizePublication(reviewId: string, opts?: { interim?: boolean; enrichment?: boolean; conclusion?: 'success' | 'failure' | 'neutral' }): Promise<{ ok: true; sha: string } | { ok: false; reason: string }> {
+  async authorizePublication(
+    reviewId: string,
+    opts?: { interim?: boolean; enrichment?: boolean; conclusion?: 'success' | 'failure' | 'neutral' },
+  ): Promise<{ ok: true; sha: string } | { ok: false; reason: string }> {
     return this.coordinator ? this.done(this.coordinator.authorizePublication(reviewId, opts)) : this.gone;
   }
 

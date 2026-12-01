@@ -35,26 +35,8 @@ export function Login() {
       <h1>Sign in</h1>
       <p className="muted">Track orders, manage your membership and check out faster.</p>
       <form className="form" onSubmit={onSubmit}>
-        <Field
-          id="login-email"
-          label="Email"
-          name="email"
-          type="email"
-          value={email}
-          onChange={setEmail}
-          required
-          autoComplete="username"
-        />
-        <Field
-          id="login-password"
-          label="Password"
-          name="password"
-          type="password"
-          value={password}
-          onChange={setPassword}
-          required
-          autoComplete="current-password"
-        />
+        <Field id="login-email" label="Email" name="email" type="email" value={email} onChange={setEmail} required autoComplete="username" />
+        <Field id="login-password" label="Password" name="password" type="password" value={password} onChange={setPassword} required autoComplete="current-password" />
         {failed ? (
           <p className="alert" role="alert">
             Invalid email or password

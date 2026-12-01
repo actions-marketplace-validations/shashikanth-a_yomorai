@@ -73,7 +73,10 @@ export function stages(slots: number): Stage[] {
       name: 'typecheck',
       what: 'tsc over the repository, then every package (turbo)',
       slots: share(2),
-      run: [[bin('tsc'), '--noEmit', '-p', 'tsconfig.json'], [bin('turbo'), 'run', 'typecheck', '--concurrency=2', '--output-logs=errors-only']],
+      run: [
+        [bin('tsc'), '--noEmit', '-p', 'tsconfig.json'],
+        [bin('turbo'), 'run', 'typecheck', '--concurrency=2', '--output-logs=errors-only'],
+      ],
       typical: 60,
     },
     { name: 'lint', what: 'oxlint', slots: 1, run: [[bin('oxlint'), '.']], typical: 1 },
@@ -82,7 +85,10 @@ export function stages(slots: number): Stage[] {
       name: 'traceability',
       what: 'requirement registry, test tags and the mutation catalogue',
       slots: 1,
-      run: [[tsx, 'verification/traceability/check.ts'], [tsx, 'verification/mutations/run.ts', '--check']],
+      run: [
+        [tsx, 'verification/traceability/check.ts'],
+        [tsx, 'verification/mutations/run.ts', '--check'],
+      ],
       typical: 3,
     },
     {
@@ -165,7 +171,11 @@ const value = (name: string): string | undefined => {
   const i = argv.indexOf(name);
   return i >= 0 ? argv[i + 1] : undefined;
 };
-const list = (name: string): string[] => (value(name) ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+const list = (name: string): string[] =>
+  (value(name) ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 
 const slots = Math.max(1, Number(value('--slots') ?? availableParallelism()) || availableParallelism());
 const all = stages(slots);
@@ -178,7 +188,7 @@ function selection(): Stage[] {
   const wanted = new Set(only.length ? only : all.map((s) => s.name));
   for (const n of skip) wanted.delete(n);
   // What a wanted stage needs comes along.
-  for (let grew = true; grew; ) {
+  for (let grew = true; grew;) {
     grew = false;
     for (const s of all) {
       if (!wanted.has(s.name)) continue;
@@ -211,7 +221,12 @@ const say = (line: string) => process.stdout.write(`[${clock(Date.now() - t0).pa
 
 function tail(path: string, lines: number): string {
   try {
-    return readFileSync(path, 'utf8').trimEnd().split('\n').slice(-lines).map((l) => '    ' + l).join('\n');
+    return readFileSync(path, 'utf8')
+      .trimEnd()
+      .split('\n')
+      .slice(-lines)
+      .map((l) => '    ' + l)
+      .join('\n');
   } catch {
     return '';
   }
@@ -278,11 +293,18 @@ async function runStage(stage: Stage): Promise<Outcome> {
     delete env.YOMORAI_VARIANT_CACHE;
     for (const cmd of stage.run) {
       const code = await runCommand(cmd, env, out);
-      if (code !== 0) return done('failed', `${cmd.slice(0, 3).map((c) => c.replace(root, '')).join(' ')} exited with ${code}`);
+      if (code !== 0)
+        return done(
+          'failed',
+          `${cmd
+            .slice(0, 3)
+            .map((c) => c.replace(root, ''))
+            .join(' ')} exited with ${code}`,
+        );
     }
     return done('passed');
   } catch (error) {
-    out.write(String(error instanceof Error ? error.stack ?? error.message : error) + '\n');
+    out.write(String(error instanceof Error ? (error.stack ?? error.message) : error) + '\n');
     return done('failed', error instanceof Error ? error.message : String(error));
   } finally {
     await new Promise<void>((r) => out.end(r));
@@ -335,7 +357,7 @@ async function main(): Promise<number> {
 
   await new Promise<void>((resolve) => {
     const pump = (): void => {
-      for (let i = 0; i < waiting.length; ) {
+      for (let i = 0; i < waiting.length;) {
         const stage = waiting[i]!;
         const needs = stage.after ?? [];
         const blocked = needs.find((n) => outcomes.has(n) && outcomes.get(n)!.status !== 'passed');
@@ -376,12 +398,27 @@ async function main(): Promise<number> {
   const browsersAt = Date.now();
   const leaks = scope.close();
   const browsersStage: Stage = { name: 'browsers', what: 'no browser outlives the run', slots: 0, typical: 0, run: [] };
-  outcomes.set('browsers', { stage: browsersStage, status: leaks.length ? 'failed' : 'passed', startedAt: browsersAt, ms: Date.now() - browsersAt, detail: leaks.length ? `${leaks.length} browser process(es) left running` : '' });
+  outcomes.set('browsers', {
+    stage: browsersStage,
+    status: leaks.length ? 'failed' : 'passed',
+    startedAt: browsersAt,
+    ms: Date.now() - browsersAt,
+    detail: leaks.length ? `${leaks.length} browser process(es) left running` : '',
+  });
   if (leaks.length) say(`FAIL  browsers: ${describeLeaks(leaks)}`);
   else say('pass  browsers: none left running');
 
   // The release report and gate read whatever evidence the stages wrote.
-  const report: Stage = { name: 'release', what: 'verification report and release gate', slots: 1, typical: 5, run: [[tsx, 'verification/traceability/report.ts'], [tsx, 'scripts/release-check.ts']] };
+  const report: Stage = {
+    name: 'release',
+    what: 'verification report and release gate',
+    slots: 1,
+    typical: 5,
+    run: [
+      [tsx, 'verification/traceability/report.ts'],
+      [tsx, 'scripts/release-check.ts'],
+    ],
+  };
   say('start release (report and gate)');
   const gate = await runStage(report);
   outcomes.set('release', gate);

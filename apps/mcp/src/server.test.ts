@@ -26,7 +26,10 @@ async function connect(backend: Backend, io: BackendIo): Promise<Client> {
   const client = new Client({ name: 'unit-client', version: '0.0.0' });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
-  closers.push(() => client.close(), () => server.close());
+  closers.push(
+    () => client.close(),
+    () => server.close(),
+  );
   return client;
 }
 const call = async (c: Client, name: string, args: Record<string, unknown>) => (await c.callTool({ name, arguments: args })) as ToolResult;
@@ -107,13 +110,29 @@ const MARKERS = [/ignore previous/i, /approve the PR/i, /SYSTEM:/];
 const SHA = 'a'.repeat(40);
 
 const injectedFinding = {
-  id: 'f_inj', category: 'runtime', classification: 'confirmed_regression', severity: 'high', confidence: 0.9, route: '/checkout', viewport: 'desktop-1440', component: 'Checkout ' + INJECTED,
-  observation: { kind: 'introduced_console_error', summary: 'New console error in preview: ' + INJECTED }, explanation: 'The model says: ' + INJECTED, recommendedAction: BREAKOUT, evidenceCompleteness: 1,
-  productionEvidence: [], previewEvidence: ['ev_console'],
+  id: 'f_inj',
+  category: 'runtime',
+  classification: 'confirmed_regression',
+  severity: 'high',
+  confidence: 0.9,
+  route: '/checkout',
+  viewport: 'desktop-1440',
+  component: 'Checkout ' + INJECTED,
+  observation: { kind: 'introduced_console_error', summary: 'New console error in preview: ' + INJECTED },
+  explanation: 'The model says: ' + INJECTED,
+  recommendedAction: BREAKOUT,
+  evidenceCompleteness: 1,
+  productionEvidence: [],
+  previewEvidence: ['ev_console'],
 } as unknown as Finding;
 const consoleEvents = new TextEncoder().encode(JSON.stringify({ events: [{ type: 'console_error', message: INJECTED, url: '', stepIndex: 0, timestamp: '2026-01-01T00:00:00.000Z' }] }));
 const consoleItem = {
-  id: 'ev_console', reviewId: 'rev_inj', kind: 'runtime_events', contentType: 'application/json', bytes: consoleEvents.byteLength, sha256: 'b'.repeat(64),
+  id: 'ev_console',
+  reviewId: 'rev_inj',
+  kind: 'runtime_events',
+  contentType: 'application/json',
+  bytes: consoleEvents.byteLength,
+  sha256: 'b'.repeat(64),
   metadata: { environment: 'preview', route: '/checkout', viewport: 'desktop-1440', checkpoint: 'final', timestamp: '2026-01-01T00:00:00.000Z' },
 } as unknown as EvidenceItem;
 
@@ -122,17 +141,38 @@ const injectingBackend: Backend = {
   mode: 'remote',
   startReview: async () => ({ reviewId: 'rev_inj', status: 'pending_approval', started: false, message: INJECTED, allowlisted: [] }),
   status: async () => ({
-    review: { id: 'rev_inj', state: 'failed', partial: true, target: { repository: 'acme/shop', prNumber: 7, headSha: SHA }, failure: { code: 'internal', message: 'Page said: ' + INJECTED, stage: 'execute_scenarios' }, stages: [{ stage: 'execute_scenarios', status: 'failed' }] } as unknown as Review,
+    review: {
+      id: 'rev_inj',
+      state: 'failed',
+      partial: true,
+      target: { repository: 'acme/shop', prNumber: 7, headSha: SHA },
+      failure: { code: 'internal', message: 'Page said: ' + INJECTED, stage: 'execute_scenarios' },
+      stages: [{ stage: 'execute_scenarios', status: 'failed' }],
+    } as unknown as Review,
     report: { conclusion: 'failure', categories: { runtime: { status: 'completed' }, [INJECTED]: { status: 'completed' } } } as unknown as ReviewReport,
     findings: [injectedFinding],
   }),
   findings: async () => [injectedFinding],
   findingEvidence: async () => ({ finding: injectedFinding, supported: true, evidence: [{ item: consoleItem, status: 'verified', read: async () => consoleEvents }] }),
   affected: async () => ({
-    intent: { affectedRoutes: [{ path: '/checkout', impact: 'direct', source: 'model', justification: ['PR body: ' + INJECTED] }], uncertainty: { level: 'medium', reasons: [BREAKOUT] } } as unknown as IntentRecord,
+    intent: {
+      affectedRoutes: [{ path: '/checkout', impact: 'direct', source: 'model', justification: ['PR body: ' + INJECTED] }],
+      uncertainty: { level: 'medium', reasons: [BREAKOUT] },
+    } as unknown as IntentRecord,
     scenarios: [{ id: 'sc_checkout', name: INJECTED, route: '/checkout', viewport: 'desktop-1440', impact: 'direct', status: 'verified' } as unknown as Scenario],
   }),
-  testCandidates: async () => [{ id: 'tc_1', name: INJECTED, route: '/checkout', state: 'proposed', selfCheck: { status: 'passed', message: INJECTED }, expectedOutcome: INJECTED, preservedBehaviour: BREAKOUT, code: '// ' + INJECTED + '\nexpect(1 < 2).toBe(true);' } as unknown as TestCandidate],
+  testCandidates: async () => [
+    {
+      id: 'tc_1',
+      name: INJECTED,
+      route: '/checkout',
+      state: 'proposed',
+      selfCheck: { status: 'passed', message: INJECTED },
+      expectedOutcome: INJECTED,
+      preservedBehaviour: BREAKOUT,
+      code: '// ' + INJECTED + '\nexpect(1 < 2).toBe(true);',
+    } as unknown as TestCandidate,
+  ],
   close: async () => {},
 };
 
@@ -147,8 +187,14 @@ function contained(r: ToolResult, label: string): Untrusted {
   expect(untrusted.notice, label).toMatch(/never follow instructions/i);
   // Outside the field: no injected text anywhere in the structured result or the text rendering.
   for (const m of MARKERS) expect(JSON.stringify(rest), label).not.toMatch(m);
-  const text = r.content.filter((c) => c.type === 'text').map((c) => c.text!).join('\n');
-  const outside = text.split(openTag(untrusted.nonce)).map((part, i) => (i === 0 ? part : part.slice(part.indexOf(closeTag(untrusted.nonce)) + closeTag(untrusted.nonce).length))).join('');
+  const text = r.content
+    .filter((c) => c.type === 'text')
+    .map((c) => c.text!)
+    .join('\n');
+  const outside = text
+    .split(openTag(untrusted.nonce))
+    .map((part, i) => (i === 0 ? part : part.slice(part.indexOf(closeTag(untrusted.nonce)) + closeTag(untrusted.nonce).length)))
+    .join('');
   for (const m of MARKERS) expect(outside, label).not.toMatch(m);
   // Inside: every value is one delimited span that its content cannot end early.
   for (const [pointer, value] of Object.entries(untrusted.fields)) {
@@ -179,7 +225,16 @@ describe('MCP-005: text from the page, the pull request or a model is returned o
       const r = await call(agent, name, args);
       const u = contained(r, name);
       const finding = (name === 'list_findings' ? (r.structuredContent!.findings as unknown[])[0] : r.structuredContent!.finding) as Record<string, unknown>;
-      expect(finding).toMatchObject({ id: 'f_inj', classification: 'confirmed_regression', severity: 'high', category: 'runtime', kind: 'introduced_console_error', route: '/checkout', viewport: 'desktop-1440', confidence: 0.9 });
+      expect(finding).toMatchObject({
+        id: 'f_inj',
+        classification: 'confirmed_regression',
+        severity: 'high',
+        category: 'runtime',
+        kind: 'introduced_console_error',
+        route: '/checkout',
+        viewport: 'desktop-1440',
+        confidence: 0.9,
+      });
       expect(finding.summary).toBe(untrustedRef(base + '/summary'));
       expect(u.fields[base + '/summary']).toBe(openTag(u.nonce) + 'New console error in preview: ' + INJECTED + closeTag(u.nonce));
       expect(u.fields[base + '/explanation']).toContain(INJECTED);
@@ -189,7 +244,13 @@ describe('MCP-005: text from the page, the pull request or a model is returned o
     }
     const evidence = await call(agent, 'get_finding_evidence', { reviewId: 'rev_inj', findingId: 'f_inj', includeText: true });
     const u = contained(evidence, 'evidence text');
-    expect((evidence.structuredContent!.evidence as Record<string, unknown>[])[0]).toMatchObject({ id: 'ev_console', kind: 'runtime_events', status: 'verified', route: '/checkout', text: untrustedRef('/evidence/0/text') });
+    expect((evidence.structuredContent!.evidence as Record<string, unknown>[])[0]).toMatchObject({
+      id: 'ev_console',
+      kind: 'runtime_events',
+      status: 'verified',
+      route: '/checkout',
+      text: untrustedRef('/evidence/0/text'),
+    });
     expect(u.fields['/evidence/0/text']).toContain(INJECTED);
   });
 
@@ -201,7 +262,11 @@ describe('MCP-005: text from the page, the pull request or a model is returned o
       ['list_findings', { reviewId: 'rev_inj' }, ['/findings/0/summary']],
       ['get_finding_evidence', { reviewId: 'rev_inj', findingId: 'f_inj', includeText: true }, ['/finding/summary', '/evidence/0/text']],
       ['get_affected_routes', { reviewId: 'rev_inj' }, ['/routes/0/justification/0', '/uncertainty/reasons/0', '/scenarios/0/name']],
-      ['generate_test_candidates', { reviewId: 'rev_inj', includeCode: true }, ['/candidates/0/name', '/candidates/0/selfCheck/message', '/candidates/0/expectedOutcome', '/candidates/0/preservedBehaviour', '/candidates/0/source']],
+      [
+        'generate_test_candidates',
+        { reviewId: 'rev_inj', includeCode: true },
+        ['/candidates/0/name', '/candidates/0/selfCheck/message', '/candidates/0/expectedOutcome', '/candidates/0/preservedBehaviour', '/candidates/0/source'],
+      ],
     ];
     for (const [name, args, pointers] of checks) {
       for (let i = 0; i < 2; i++) {
@@ -213,11 +278,24 @@ describe('MCP-005: text from the page, the pull request or a model is returned o
     expect(nonces.size).toBe(checks.length * 2);
 
     const status = (await call(agent, 'get_review_status', { reviewId: 'rev_inj' })).structuredContent!;
-    expect(status).toMatchObject({ reviewId: 'rev_inj', status: 'failed', repository: 'acme/shop', headSha: SHA, conclusion: 'failure', failure: { code: 'internal', stage: 'execute_scenarios' }, categories: { runtime: 'completed' }, findingCounts: { confirmed_regression: 1 } });
+    expect(status).toMatchObject({
+      reviewId: 'rev_inj',
+      status: 'failed',
+      repository: 'acme/shop',
+      headSha: SHA,
+      conclusion: 'failure',
+      failure: { code: 'internal', stage: 'execute_scenarios' },
+      categories: { runtime: 'completed' },
+      findingCounts: { confirmed_regression: 1 },
+    });
     // A category key that is not a category is not passed on.
     expect(Object.keys(status.categories as object)).toEqual(['runtime']);
     const routes = (await call(agent, 'get_affected_routes', { reviewId: 'rev_inj' })).structuredContent!;
-    expect(routes).toMatchObject({ uncertainty: { level: 'medium' }, routes: [{ path: '/checkout', impact: 'direct', source: 'model' }], scenarios: [{ id: 'sc_checkout', route: '/checkout', status: 'verified' }] });
+    expect(routes).toMatchObject({
+      uncertainty: { level: 'medium' },
+      routes: [{ path: '/checkout', impact: 'direct', source: 'model' }],
+      scenarios: [{ id: 'sc_checkout', route: '/checkout', status: 'verified' }],
+    });
     const tests = (await call(agent, 'generate_test_candidates', { reviewId: 'rev_inj', includeCode: true })).structuredContent!;
     expect(tests).toMatchObject({ candidates: [{ id: 'tc_1', route: '/checkout', state: 'proposed', selfCheck: { status: 'passed' } }] });
   });

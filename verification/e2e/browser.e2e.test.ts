@@ -38,13 +38,19 @@ const checkout = () =>
 
 describe('evidence capture', () => {
   it('[BROWSER-001, BROWSER-004] captures screenshot, DOM, accessibility tree, audit, focus order, runtime events and timings', async () => {
-    const r = await provider.execute(request(prev, 'preview', scenario('filters', '/products', [
-      { action: 'click', target: { role: 'button', name: 'Open filters' } },
-      { action: 'assert', expect: { kind: 'dialog', open: true } },
-      { action: 'checkpoint', name: 'dialog-open' },
-      { action: 'press', key: 'Escape' },
-      { action: 'assert', expect: { kind: 'dialog', open: false } },
-    ])));
+    const r = await provider.execute(
+      request(
+        prev,
+        'preview',
+        scenario('filters', '/products', [
+          { action: 'click', target: { role: 'button', name: 'Open filters' } },
+          { action: 'assert', expect: { kind: 'dialog', open: true } },
+          { action: 'checkpoint', name: 'dialog-open' },
+          { action: 'press', key: 'Escape' },
+          { action: 'assert', expect: { kind: 'dialog', open: false } },
+        ]),
+      ),
+    );
     expect(r.browserProvider).toBe('local-chromium');
     expect(r.browserVersion).toMatch(/^\d+\./);
     expect(r.steps.completed).toBe(true);
@@ -88,7 +94,12 @@ describe('evidence capture', () => {
     const blobs = new Map<string, Uint8Array>();
     const stored: EvidenceItem[] = [];
     const stores = {
-      blobs: { put: async (h: string, d: Uint8Array) => ({ created: !blobs.has(h) && Boolean(blobs.set(h, d)) }), get: async (h: string) => blobs.get(h) ?? null, has: async (h: string) => blobs.has(h), delete: async () => {} },
+      blobs: {
+        put: async (h: string, d: Uint8Array) => ({ created: !blobs.has(h) && Boolean(blobs.set(h, d)) }),
+        get: async (h: string) => blobs.get(h) ?? null,
+        has: async (h: string) => blobs.has(h),
+        delete: async () => {},
+      },
       store: { putEvidence: async (i: EvidenceItem) => void stored.push(i) },
     };
     const provenance = { reviewId: 'rev_1', repository: 'acme/shop', prNumber: 7, commitSha: SHA_PREV, deploymentId: 'dep-42', route: '/', viewport: 'desktop-1440', pass: 1, attempt: 1 };
@@ -96,7 +107,18 @@ describe('evidence capture', () => {
     expect(out.gaps).toEqual([]);
     expect(new Set(out.items.map((i) => i.kind))).toEqual(new Set(['screenshot', 'dom_snapshot', 'ax_tree', 'axe', 'focus_order', 'runtime_events', 'resource_timing', 'step_outcomes']));
     for (const item of stored) {
-      expect(item.metadata).toMatchObject({ repository: 'acme/shop', prNumber: 7, commitSha: SHA_PREV, deploymentId: 'dep-42', environment: 'preview', route: '/', viewport: 'desktop-1440', browserProvider: 'local-chromium', scenarioId: 'home', executionId: r.executionId });
+      expect(item.metadata).toMatchObject({
+        repository: 'acme/shop',
+        prNumber: 7,
+        commitSha: SHA_PREV,
+        deploymentId: 'dep-42',
+        environment: 'preview',
+        route: '/',
+        viewport: 'desktop-1440',
+        browserProvider: 'local-chromium',
+        scenarioId: 'home',
+        executionId: r.executionId,
+      });
       expect(item.metadata.browserVersion).toBe(r.browserVersion);
       expect(item.metadata.timestamp).toMatch(/Z$/);
       const digest = Buffer.from(await crypto.subtle.digest('SHA-256', Buffer.from(blobs.get(item.sha256)!))).toString('hex');
@@ -104,7 +126,9 @@ describe('evidence capture', () => {
     }
     // An item without a deployment id fails validation and is not stored.
     const before = stored.length;
-    await expect(persistExecution({ result: r, provenance: { ...provenance, deploymentId: '' }, ...stores, ids: new SequentialIds(), redactor: createRedactor(), expiresAt: () => null })).rejects.toThrow();
+    await expect(
+      persistExecution({ result: r, provenance: { ...provenance, deploymentId: '' }, ...stores, ids: new SequentialIds(), redactor: createRedactor(), expiresAt: () => null }),
+    ).rejects.toThrow();
     expect(stored.length).toBe(before);
   }, 60_000);
 
@@ -242,7 +266,11 @@ describe('hostile pages', () => {
   setTimeout(() => document.getElementById('f').submit(), 300);
 </script>`);
       }
-      res.end('<h1>' + path + '</h1><p id="bindings"></p><script>document.getElementById("bindings").textContent = JSON.stringify(Object.keys(window).filter((k) => /yomorai|playwright|puppeteer|__pw/i.test(k)));</script>');
+      res.end(
+        '<h1>' +
+          path +
+          '</h1><p id="bindings"></p><script>document.getElementById("bindings").textContent = JSON.stringify(Object.keys(window).filter((k) => /yomorai|playwright|puppeteer|__pw/i.test(k)));</script>',
+      );
     });
     hostile.on('upgrade', (req, socket) => {
       record('hostile-ws')(req);
@@ -285,7 +313,10 @@ describe('hostile pages', () => {
 
   it('[BROWSER-007, AUTH-006] sub-resource requests to other origins carry no stored credentials', async () => {
     seen.length = 0;
-    const auth = { origins: [new URL(hostileUrl).origin], storageState: { cookies: [{ name: 'session', value: 'test-identity-cookie', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'Lax' }], origins: [] } };
+    const auth = {
+      origins: [new URL(hostileUrl).origin],
+      storageState: { cookies: [{ name: 'session', value: 'test-identity-cookie', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'Lax' }], origins: [] },
+    };
     await provider.execute(request(hostileServer(), 'preview', scenario('attack-auth', '/attack', []), { auth }));
     await new Promise((res) => setTimeout(res, 500));
     const toOutside = seen.filter((s) => s.server === 'outside');
@@ -348,7 +379,10 @@ describe('authentication signals', () => {
         { name: 'b', value: '2', domain: '.example.com', path: '/' },
         { name: 'c', value: '3', domain: 'evil.example.net', path: '/' },
       ],
-      origins: [{ origin: 'https://app.example.com', localStorage: [] }, { origin: 'https://evil.example.net', localStorage: [] }],
+      origins: [
+        { origin: 'https://app.example.com', localStorage: [] },
+        { origin: 'https://evil.example.net', localStorage: [] },
+      ],
     };
     const out = restrictStorageState(state, ['https://app.example.com']);
     expect(out.cookies.map((c) => c.name)).toEqual(['a']);

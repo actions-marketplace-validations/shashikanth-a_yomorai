@@ -17,7 +17,13 @@ afterAll(async () => {
   await browser.close();
 });
 
-const routes = { framework: 'react-router' as const, include: [{ path: '/products', critical: true }, { path: '/checkout', critical: true }] };
+const routes = {
+  framework: 'react-router' as const,
+  include: [
+    { path: '/products', critical: true },
+    { path: '/checkout', critical: true },
+  ],
+};
 
 describe.concurrent('interaction scenarios scoped to changed routes', () => {
   it('[SCEN-011] a change of one page: its route keeps its interaction scenarios and its finding; another route gets only its load scenario, listed with the reason', async () => {

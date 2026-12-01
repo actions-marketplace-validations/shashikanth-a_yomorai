@@ -283,11 +283,7 @@ test.describe('baseline', () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(290);
     expect((await request.get(`${baseline.url}/api/account`)).status()).toBe(401);
     expect((await request.get(`${baseline.url}/api/unknown`)).status()).toBe(404);
-    expect(baseline.requests().map((entry) => `${entry.method} ${entry.path}`)).toEqual([
-      'GET /api/slow',
-      'GET /api/account',
-      'GET /api/unknown',
-    ]);
+    expect(baseline.requests().map((entry) => `${entry.method} ${entry.path}`)).toEqual(['GET /api/slow', 'GET /api/account', 'GET /api/unknown']);
     expect((await request.post(`${baseline.url}/__reset`)).status()).toBe(200);
     expect(baseline.requests()).toEqual([]);
   });
@@ -315,8 +311,7 @@ test.describe('variants', () => {
     await expect(close).toHaveCount(1);
     await expect(close).toHaveAccessibleName('');
 
-    const mutedColor = (target: Page) =>
-      target.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--color-muted').trim());
+    const mutedColor = (target: Page) => target.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--color-muted').trim());
     const previewMuted = await mutedColor(page);
     await gotoReady(page, `${baseline.url}/products`);
     expect(previewMuted).not.toBe(await mutedColor(page));
@@ -351,10 +346,7 @@ test.describe('variants', () => {
     baseline.reset();
     await gotoReady(page, `${preview.url}/checkout`);
     await fillCheckout(page);
-    const [response] = await Promise.all([
-      page.waitForResponse((candidate) => new URL(candidate.url()).pathname === '/api/orders'),
-      page.getByRole('button', { name: 'Place order' }).click(),
-    ]);
+    const [response] = await Promise.all([page.waitForResponse((candidate) => new URL(candidate.url()).pathname === '/api/orders'), page.getByRole('button', { name: 'Place order' }).click()]);
     expect(response.status()).toBe(400);
     await expect(page.getByRole('alert')).toHaveText('Something went wrong');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Checkout');

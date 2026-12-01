@@ -22,7 +22,12 @@ afterAll(async () => {
 
 describe('mobile capture at DPR 2, streamed to the evidence store', () => {
   it('[BROWSER-014, BROWSER-015, VISUAL-003] the visual-regression variant at mobile-390: 780-pixel-wide screenshots, the overlay and layout shift found, evidence stored as captured', async () => {
-    const r = await reviewVariant('visual-regression', { browser, models: { reasoning: fixtureModel('visual-regression') }, config: { defaultViewports: ['mobile-390'] }, only: { routes: ['/checkout'] } });
+    const r = await reviewVariant('visual-regression', {
+      browser,
+      models: { reasoning: fixtureModel('visual-regression') },
+      config: { defaultViewports: ['mobile-390'] },
+      only: { routes: ['/checkout'] },
+    });
     open.push(r);
     expect(r.outcome.status, r.outcome.reason).toBe('succeeded');
     const report = r.outcome.report!;

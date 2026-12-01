@@ -58,7 +58,23 @@ afterAll(async () => {
 
 describe('the CLI process', () => {
   it('[CLI-002] review --categories visual in its own process runs only visual analysis and reports the rest as not_requested', async () => {
-    const r = await cliProcess(['review', '--production', baseline.url, '--preview', regression.url, '--routes', '/products', '--viewports', 'desktop-1440', '--categories', 'visual', '--no-models', '--json', '--data-dir', join(tmp, 'data')]);
+    const r = await cliProcess([
+      'review',
+      '--production',
+      baseline.url,
+      '--preview',
+      regression.url,
+      '--routes',
+      '/products',
+      '--viewports',
+      'desktop-1440',
+      '--categories',
+      'visual',
+      '--no-models',
+      '--json',
+      '--data-dir',
+      join(tmp, 'data'),
+    ]);
     const json = JSON.parse(r.stdout) as { status: string; categories: Record<string, { status: string }>; findings: unknown[] };
     expect(json.status, r.stderr).toBe('succeeded');
     expect(json.categories.visual!.status).not.toBe('not_requested');
@@ -72,7 +88,22 @@ describe('the CLI process', () => {
 
   it('[BUDGET-008] when yomorai review finishes it prints the total, per category and per model, with the price table date and the estimate notice; spend reads it back', async () => {
     const dataDir = join(tmp, 'data-spend');
-    const r = await cliProcess(['review', '--production', baseline.url, '--preview', regression.url, '--routes', '/products', '--viewports', 'desktop-1440', '--categories', 'visual', '--no-models', '--data-dir', dataDir]);
+    const r = await cliProcess([
+      'review',
+      '--production',
+      baseline.url,
+      '--preview',
+      regression.url,
+      '--routes',
+      '/products',
+      '--viewports',
+      'desktop-1440',
+      '--categories',
+      'visual',
+      '--no-models',
+      '--data-dir',
+      dataDir,
+    ]);
     expect([0, 1], r.stderr).toContain(r.code);
     expect(r.stdout).toMatch(/Cost \(review rev_[^)]*\): \$\d/);
     expect(r.stdout).toMatch(/by category: .*browser \$/);
@@ -109,10 +140,41 @@ describe('remote mode against the deployment API', () => {
       routes: { discover: [], include: [{ path: '/products', critical: true }] },
       defaultViewports: ['desktop-1440'],
     });
-    const pr: PullRequestInfo = { repository: 'acme/shop', number: 12, title: 'Filters', body: '', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: SHA_BASE, headSha: SHA_HEAD, isFork: false, isDraft: false, files: [] };
-    const dep = (environment: 'production' | 'preview', url: string, sha: string): Deployment => ({ environment, url, provider: 'static', deploymentId: environment, sha, source: 'configured', readyAt: null });
-    d = await startDeployment({ repository: 'acme/shop', config, browser, pulls: [pr], deployments: () => ({ production: dep('production', baseline.url, SHA_BASE), preview: dep('preview', regression.url, SHA_HEAD) }), permissions: { 'maint-mia': 'admin' } });
-    closers.push(() => d.close(), () => browser.close());
+    const pr: PullRequestInfo = {
+      repository: 'acme/shop',
+      number: 12,
+      title: 'Filters',
+      body: '',
+      labels: [],
+      author: 'dev-ada',
+      baseRef: 'main',
+      baseSha: SHA_BASE,
+      headSha: SHA_HEAD,
+      isFork: false,
+      isDraft: false,
+      files: [],
+    };
+    const dep = (environment: 'production' | 'preview', url: string, sha: string): Deployment => ({
+      environment,
+      url,
+      provider: 'static',
+      deploymentId: environment,
+      sha,
+      source: 'configured',
+      readyAt: null,
+    });
+    d = await startDeployment({
+      repository: 'acme/shop',
+      config,
+      browser,
+      pulls: [pr],
+      deployments: () => ({ production: dep('production', baseline.url, SHA_BASE), preview: dep('preview', regression.url, SHA_HEAD) }),
+      permissions: { 'maint-mia': 'admin' },
+    });
+    closers.push(
+      () => d.close(),
+      () => browser.close(),
+    );
     token = await d.token('maint-mia', ['read', 'review']);
     const started = await cliInProcess(['review', '--remote', '--repo', 'acme/shop', '--pr', '12', '--json'], { YOMORAI_URL: d.url, YOMORAI_TOKEN: token });
     reviewId = (JSON.parse(started.stdout) as { reviewId: string }).reviewId;
@@ -131,7 +193,7 @@ describe('remote mode against the deployment API', () => {
     expect(JSON.parse(status.stdout)).toMatchObject({ mode: 'remote', reviewId, state: 'succeeded' });
   }, 60_000);
 
-  it('[BUDGET-008] spend <id> --remote and spend --remote show the API\'s view, with the price table date and the estimate notice', async () => {
+  it("[BUDGET-008] spend <id> --remote and spend --remote show the API's view, with the price table date and the estimate notice", async () => {
     const r = await cliProcess(['spend', reviewId, '--remote', '--json'], { YOMORAI_URL: d.url, YOMORAI_TOKEN: token });
     expect(r.code, r.stderr).toBe(0);
     const view = SpendView.parse(JSON.parse(r.stdout));
@@ -155,7 +217,14 @@ describe('one engine on the Cloudflare storage adapters', () => {
     let config!: RepoConfig;
     let deployments!: { production: Deployment; preview: Deployment };
     const cli: LocalReviewResult = await runLocalReview({
-      io: { env: {}, fetch }, productionUrl: baseline.url, previewUrl: regression.url, loaded: null, scope: { routes: ['/products'], viewports: ['desktop-1440'] }, noModels: true, performance: null, browser: recorder,
+      io: { env: {}, fetch },
+      productionUrl: baseline.url,
+      previewUrl: regression.url,
+      loaded: null,
+      scope: { routes: ['/products'], viewports: ['desktop-1440'] },
+      noModels: true,
+      performance: null,
+      browser: recorder,
       withEngine: async (engine, id) => {
         config = (await engine.store.getConfig(engine.coordinator.snapshot().repository))!.config;
         const all = await engine.store.listDeployments(id);
@@ -164,8 +233,28 @@ describe('one engine on the Cloudflare storage adapters', () => {
     });
     expect(cli.status, cli.reason ?? '').toBe('succeeded');
     const t = cli.review!.target;
-    const pr: PullRequestInfo = { repository: t.repository, number: t.prNumber, title: '', body: '', labels: [], author: 'unknown', baseRef: 'unknown', baseSha: t.baseSha, headSha: t.headSha, isFork: false, isDraft: false, files: [] };
-    const run = await reviewThroughOrchestrator({ config, pr, deployments, browser: replayingProvider(recorder.name, recorder.recorded), only: { routes: ['/products'], viewports: ['desktop-1440'] }, storage: 'cloudflare' });
+    const pr: PullRequestInfo = {
+      repository: t.repository,
+      number: t.prNumber,
+      title: '',
+      body: '',
+      labels: [],
+      author: 'unknown',
+      baseRef: 'unknown',
+      baseSha: t.baseSha,
+      headSha: t.headSha,
+      isFork: false,
+      isDraft: false,
+      files: [],
+    };
+    const run = await reviewThroughOrchestrator({
+      config,
+      pr,
+      deployments,
+      browser: replayingProvider(recorder.name, recorder.recorded),
+      only: { routes: ['/products'], viewports: ['desktop-1440'] },
+      storage: 'cloudflare',
+    });
     expect(run.outcome.status, run.outcome.reason).toBe('succeeded');
     const a = normalizeFindings(cli.findings);
     expect(a.length).toBeGreaterThan(0);

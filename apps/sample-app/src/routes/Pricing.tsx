@@ -45,12 +45,7 @@ export function Pricing() {
       </div>
       <div className="plan-grid">
         {plans.map((plan) => (
-          <section
-            className={plan.id === 'plus' ? 'plan-card plan-card--featured' : 'plan-card'}
-            key={plan.id}
-            aria-labelledby={`plan-${plan.id}`}
-            data-plan={plan.id}
-          >
+          <section className={plan.id === 'plus' ? 'plan-card plan-card--featured' : 'plan-card'} key={plan.id} aria-labelledby={`plan-${plan.id}`} data-plan={plan.id}>
             {plan.id === 'plus' ? <p className="plan-card__badge">Most popular</p> : null}
             <h2 id={`plan-${plan.id}`}>{plan.name}</h2>
             <p className="plan-card__price">{plan.price}</p>

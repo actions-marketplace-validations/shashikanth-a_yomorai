@@ -92,10 +92,32 @@ function scriptedBrowser(): BrowserProvider & { executions: ExecutionRequest[] }
       const at = '2026-11-30T10:00:00.000Z';
       const steps = request.scenario.steps.map((step, index) => ({ index, action: step.action, outcome: 'succeeded' as const, url: request.baseUrl, dialogOpen: false, durationMs: 5 }));
       return {
-        executionId: request.executionId, environment: request.environment, scenarioId: request.scenario.id, browserProvider: 'scripted', browserVersion: '1.0', startedAt: at, endedAt: at,
+        executionId: request.executionId,
+        environment: request.environment,
+        scenarioId: request.scenario.id,
+        browserProvider: 'scripted',
+        browserVersion: '1.0',
+        startedAt: at,
+        endedAt: at,
         steps: { steps, completed: true, stoppedBefore: null },
-        checkpoints: [{ name: 'final', afterStep: steps.length - 1, screenshot: null, dom: { url: request.baseUrl, title: 'Shop', viewport: { width: 1440, height: 900 }, document: { width: 1440, height: 900 }, nodes: [], truncated: false }, axTree: { nodes: [] }, focusOrder: null, axe: null, missing: [{ kind: 'screenshot' as const, reason: 'the scripted browser takes no screenshots' }] }],
-        runtime: [], resources: { entries: [] }, blocked: [], firstGuardedStep: null, authChallenge: null, browserSeconds: 2,
+        checkpoints: [
+          {
+            name: 'final',
+            afterStep: steps.length - 1,
+            screenshot: null,
+            dom: { url: request.baseUrl, title: 'Shop', viewport: { width: 1440, height: 900 }, document: { width: 1440, height: 900 }, nodes: [], truncated: false },
+            axTree: { nodes: [] },
+            focusOrder: null,
+            axe: null,
+            missing: [{ kind: 'screenshot' as const, reason: 'the scripted browser takes no screenshots' }],
+          },
+        ],
+        runtime: [],
+        resources: { entries: [] },
+        blocked: [],
+        firstGuardedStep: null,
+        authChallenge: null,
+        browserSeconds: 2,
       };
     },
     async close() {},
@@ -118,7 +140,9 @@ function localWrangler() {
       const db = state.databases.get(args[3]!);
       if (!db) return { code: 1, stdout: '', stderr: 'no such database' };
       const dir = join(root, 'apps', 'worker', migrationsDir);
-      for (const file of readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) {
+      for (const file of readdirSync(dir)
+        .filter((f) => f.endsWith('.sql'))
+        .sort()) {
         db.exec(readFileSync(join(dir, file), 'utf8'));
         state.applied.push(file);
       }
@@ -138,7 +162,11 @@ describe('fresh installation', () => {
     const wrangler = localWrangler();
     const out: string[] = [];
     const code = await runCli(['init', '--cloudflare', '--yes', '--dir', dir, '--worker-url', WORKER_URL], {
-      stdout: { write: (s) => out.push(s) }, stderr: { write: (s) => out.push(s) }, env: { HOME: dir }, cwd: dir, fetch,
+      stdout: { write: (s) => out.push(s) },
+      stderr: { write: (s) => out.push(s) },
+      env: { HOME: dir },
+      cwd: dir,
+      fetch,
       run: (command, args) => wrangler.runner(command, args),
     });
     expect(code, out.join('')).toBe(0);
@@ -150,7 +178,11 @@ describe('fresh installation', () => {
     expect(state.applied.length).toBeGreaterThan(0);
     expect(state.deployed).toBe(true);
     expect(state.commands.at(-1)).toBe('yomorai doctor --url ' + WORKER_URL);
-    const manifest = JSON.parse(readFileSync(join(dir, '.yomorai', 'github-app-manifest.json'), 'utf8')) as { hook_attributes: { url: string }; default_events: string[]; default_permissions: Record<string, string> };
+    const manifest = JSON.parse(readFileSync(join(dir, '.yomorai', 'github-app-manifest.json'), 'utf8')) as {
+      hook_attributes: { url: string };
+      default_events: string[];
+      default_permissions: Record<string, string>;
+    };
     expect(manifest.hook_attributes.url).toBe(WORKER_URL + '/webhooks/github');
     expect(manifest.default_events).toEqual(expect.arrayContaining(['pull_request', 'issue_comment', 'check_run']));
     expect(manifest.default_permissions).toMatchObject({ checks: 'write', pull_requests: 'write' });
@@ -175,7 +207,22 @@ describe('fresh installation', () => {
     };
 
     // A delivery signed with anything but the installed secret is refused.
-    const prPayload = { action: 'opened', installation: { id: 42 }, repository: { full_name: REPO, id: 1 }, sender: { login: 'dev-ada' }, pull_request: { number: 7, state: 'open', draft: false, updated_at: '2026-11-30T10:00:01.000Z', user: { login: 'dev-ada' }, labels: [], head: { sha: sha(1), repo: { id: 1, full_name: REPO } }, base: { sha: sha(0), ref: 'main', repo: { id: 1, full_name: REPO } } } };
+    const prPayload = {
+      action: 'opened',
+      installation: { id: 42 },
+      repository: { full_name: REPO, id: 1 },
+      sender: { login: 'dev-ada' },
+      pull_request: {
+        number: 7,
+        state: 'open',
+        draft: false,
+        updated_at: '2026-11-30T10:00:01.000Z',
+        user: { login: 'dev-ada' },
+        labels: [],
+        head: { sha: sha(1), repo: { id: 1, full_name: REPO } },
+        base: { sha: sha(0), ref: 'main', repo: { id: 1, full_name: REPO } },
+      },
+    };
     github.setPullRequest({ repository: REPO, number: 7, headSha: sha(1), baseSha: sha(0), title: 'Round the primary button', author: 'dev-ada', updatedAtMs: Date.UTC(2026, 10, 30, 10, 0, 1) });
     expect((await deliver('pull_request', prPayload, 'some-other-secret')).status).toBe(401);
 
@@ -185,7 +232,14 @@ describe('fresh installation', () => {
     expect((await agent.getReview(reviewId))!.state).toBe('pending_approval');
     expect(github.checkRuns.filter((c) => c.headSha === sha(1) && c.name === CHECK_NAME).at(-1)).toMatchObject({ conclusion: 'action_required' });
 
-    const approve = await deliver('issue_comment', { action: 'created', installation: { id: 42 }, repository: { full_name: REPO, id: 1 }, sender: { login: 'maint-mia', type: 'User' }, issue: { number: 7, pull_request: {} }, comment: { id: 99, body: '/yomorai approve ' + sha(1), user: { login: 'maint-mia', type: 'User' } } });
+    const approve = await deliver('issue_comment', {
+      action: 'created',
+      installation: { id: 42 },
+      repository: { full_name: REPO, id: 1 },
+      sender: { login: 'maint-mia', type: 'User' },
+      issue: { number: 7, pull_request: {} },
+      comment: { id: 99, body: '/yomorai approve ' + sha(1), user: { login: 'maint-mia', type: 'User' } },
+    });
     expect(approve.body).toMatchObject({ outcome: 'approved_and_started', reviewId });
     expect(workflows).toEqual([reviewId]);
 
@@ -200,23 +254,46 @@ describe('fresh installation', () => {
     if (!prepared.ok) throw new Error(prepared.message);
     const ledger = new LedgerCore(memoryKv(new Map()));
     const browser = scriptedBrowser();
-    const outcome = await runPrepared({
-      store, blobs: new R2BlobStore(bucket), secrets: { get: async (name) => state.secrets.get(name) ?? null }, github, browser, performance: null,
-      coordinator: {
-        checkpoint: (id) => agent.checkpoint(id), stageStarted: (id, s) => agent.stageStarted(id, s), stageFinished: (id, s, o) => agent.stageFinished(id, s, o), fail: (id, f) => agent.fail(id, f),
-        cancel: (i) => agent.cancel(i), authorizePublication: (id) => agent.authorizePublication(id), complete: (id, o) => agent.complete(id, o), setPartial: (id) => agent.setPartial(id),
-        awaitHumanAuth: (id) => agent.awaitHumanAuth(id), resumeFromHumanAuth: (id, a) => agent.resumeFromHumanAuth(id, a),
+    const outcome = await runPrepared(
+      {
+        store,
+        blobs: new R2BlobStore(bucket),
+        secrets: { get: async (name) => state.secrets.get(name) ?? null },
+        github,
+        browser,
+        performance: null,
+        coordinator: {
+          checkpoint: (id) => agent.checkpoint(id),
+          stageStarted: (id, s) => agent.stageStarted(id, s),
+          stageFinished: (id, s, o) => agent.stageFinished(id, s, o),
+          fail: (id, f) => agent.fail(id, f),
+          cancel: (i) => agent.cancel(i),
+          authorizePublication: (id) => agent.authorizePublication(id),
+          complete: (id, o) => agent.complete(id, o),
+          setPartial: (id) => agent.setPartial(id),
+          awaitHumanAuth: (id) => agent.awaitHumanAuth(id),
+          resumeFromHumanAuth: (id, a) => agent.resumeFromHumanAuth(id, a),
+        },
+        ledger: { reserve: async (i) => ledger.reserve(i), settle: async (op, usd) => ledger.settle(op, usd), releaseAll: async (id) => void ledger.releaseAll(id) },
+        clock,
+        ids,
+        logger: noopLogger,
+        fetch: (async (input: RequestInfo | URL) => {
+          const url = new URL(String(input));
+          if (url.pathname === '/build-id') return new Response(url.hostname.startsWith('preview') ? sha(1) : sha(0));
+          return new Response('<html><title>Shop</title></html>', { headers: { 'content-type': 'text/html' } });
+        }) as typeof fetch,
+        installationId: '42',
+        secretValues: [...state.secrets.values()],
+        settings: {},
+        dashboardUrl: WORKER_URL,
+        models: { visual: null, reasoning: null },
+        sleep: async () => {},
       },
-      ledger: { reserve: async (i) => ledger.reserve(i), settle: async (op, usd) => ledger.settle(op, usd), releaseAll: async (id) => void ledger.releaseAll(id) },
-      clock, ids, logger: noopLogger,
-      fetch: (async (input: RequestInfo | URL) => {
-        const url = new URL(String(input));
-        if (url.pathname === '/build-id') return new Response(url.hostname.startsWith('preview') ? sha(1) : sha(0));
-        return new Response('<html><title>Shop</title></html>', { headers: { 'content-type': 'text/html' } });
-      }) as typeof fetch,
-      installationId: '42', secretValues: [...state.secrets.values()], settings: {}, dashboardUrl: WORKER_URL, models: { visual: null, reasoning: null }, sleep: async () => {},
-    }, inputs, prepared.inputKey);
-    expect(outcome, JSON.stringify(outcome)).toMatchObject({ status: "succeeded" });
+      inputs,
+      prepared.inputKey,
+    );
+    expect(outcome, JSON.stringify(outcome)).toMatchObject({ status: 'succeeded' });
     expect(browser.executions.length).toBeGreaterThan(0);
     const check = github.checkRuns.filter((c) => c.headSha === sha(1) && c.name === CHECK_NAME).at(-1)!;
     expect(check.status).toBe('completed');

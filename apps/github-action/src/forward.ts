@@ -35,7 +35,7 @@ function explain(status: number, body: ApiErrorBody): string {
   if (status === 401) return 'The deployment rejected the token (HTTP 401). Check that the secret holds a current API token of this repository.';
   if (status === 403) return 'The deployment refused the request (HTTP 403' + (code ? ' ' + code : '') + '). The token needs the "review" scope for this repository.' + detail;
   if (status === 404) return 'The deployment does not know this repository or pull request (HTTP 404). Check that the GitHub App is installed on the repository.' + detail;
-  if (status === 503 && code === 'schema_out_of_date') return 'The deployment\'s database schema is behind its code (HTTP 503 schema_out_of_date). Apply the migrations.' + detail;
+  if (status === 503 && code === 'schema_out_of_date') return "The deployment's database schema is behind its code (HTTP 503 schema_out_of_date). Apply the migrations." + detail;
   return 'The deployment answered HTTP ' + status + (code ? ' ' + code : '') + '.' + detail;
 }
 
@@ -95,7 +95,16 @@ export async function forward(io: ActionIo, inputs: Inputs): Promise<ActionResul
   if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(reviewId) || !/^[a-z_]{1,40}$/.test(state)) return failed('The deployment answered HTTP ' + response.status + ' without a review id and state.');
 
   const message =
-    'Review ' + reviewId + (record.created === true ? ' was created' : ' already exists') + ' for ' + repository + '#' + inputs.prNumber + '; its state is `' + state + '`.' +
+    'Review ' +
+    reviewId +
+    (record.created === true ? ' was created' : ' already exists') +
+    ' for ' +
+    repository +
+    '#' +
+    inputs.prNumber +
+    '; its state is `' +
+    state +
+    '`.' +
     (state === 'pending_approval' ? ' Nothing runs until a maintainer approves the head commit, for example with `/yomorai approve <sha>` on the pull request.' : '') +
     ' The result is published by the deployment as a check run on the pull request.';
   notice(io, message);

@@ -5,9 +5,7 @@ import type { ReviewInput, RunRef, ScenarioRuns } from '@yomorai/engine';
 import { FakeGitHub } from '@yomorai/github';
 import { RepoConfig, TestCandidate, type Deployment, type Scenario, type ScenarioStep, type Target } from '@yomorai/schemas';
 import { sampleConfig, sampleTarget } from '../../schemas/src/testing.ts';
-import {
-  candidateFiles, candidateFrom, createTestGenerator, decide, exportCandidates, generatePlaywrightCode, lit, locatorCode, patchFor, scenarioOf, selfCheck, validateCandidate,
-} from './index.ts';
+import { candidateFiles, candidateFrom, createTestGenerator, decide, exportCandidates, generatePlaywrightCode, lit, locatorCode, patchFor, scenarioOf, selfCheck, validateCandidate } from './index.ts';
 import { typecheckCandidate } from './node.ts';
 import { checkoutScenario, EVIDENCE_INDEX, FakeBrowser, FakeEvidence, PREVIEW_URL, successfulOutcomes } from './testing.ts';
 
@@ -224,7 +222,12 @@ describe('generatePlaywrightCode', () => {
       expect(s.body).toHaveLength(steps.length + 1);
       expect(s.body.every((line) => line.startsWith('await '))).toBe(true);
       // Every comment line is one physical line that starts as a comment; nothing spills out of it.
-      expect(code.split(/\r\n|[\n\r\u2028\u2029]/).filter((l) => l.trim() !== '').every((l) => /^(\/\/ |import |const BASE_URL = |test\.use\(|test\(| {2}await |\}\);$)/.test(l))).toBe(true);
+      expect(
+        code
+          .split(/\r\n|[\n\r\u2028\u2029]/)
+          .filter((l) => l.trim() !== '')
+          .every((l) => /^(\/\/ |import |const BASE_URL = |test\.use\(|test\(| {2}await |\}\);$)/.test(l)),
+      ).toBe(true);
       expect(typecheckCandidate(code)).toEqual({ ok: true, errors: [] });
       // The text round-trips as data.
       expect(JSON.parse(lit(text))).toBe(text);
@@ -280,7 +283,13 @@ describe('lifecycle', () => {
     const approved = decide(passed(), { decision: 'approve', actor: 'maint-grace', permission: 'maintain', now: NOW, repository: 'acme/shop' });
     expect(approved.ok).toBe(true);
     expect(approved.candidate).toMatchObject({ state: 'approved', decidedBy: 'maint-grace', decidedAt: NOW });
-    expect(approved.audit).toMatchObject({ action: 'test_candidate_approved', outcome: 'success', actor: { type: 'user', id: 'maint-grace' }, target: { repository: 'acme/shop', reviewId: REVIEW, subject: 'tc_1' }, timestamp: NOW });
+    expect(approved.audit).toMatchObject({
+      action: 'test_candidate_approved',
+      outcome: 'success',
+      actor: { type: 'user', id: 'maint-grace' },
+      target: { repository: 'acme/shop', reviewId: REVIEW, subject: 'tc_1' },
+      timestamp: NOW,
+    });
 
     const rejected = decide(passed(), { decision: 'reject', actor: 'admin-lin', permission: 'admin', minPermission: 'maintain', now: NOW });
     expect(rejected.candidate.state).toBe('rejected');
@@ -314,7 +323,10 @@ describe('lifecycle', () => {
   const approvedPair = (): TestCandidate[] => {
     const ids = new SequentialIds();
     const scenario = checkoutScenario();
-    const make = (name: string) => ({ ...candidateFrom({ scenario: { ...scenario, name }, previewSteps: successfulOutcomes(scenario.steps), evidenceIndex: EVIDENCE_INDEX, reviewId: REVIEW, ids })!, selfCheck: { status: 'passed' as const, message: '' } });
+    const make = (name: string) => ({
+      ...candidateFrom({ scenario: { ...scenario, name }, previewSteps: successfulOutcomes(scenario.steps), evidenceIndex: EVIDENCE_INDEX, reviewId: REVIEW, ids })!,
+      selfCheck: { status: 'passed' as const, message: '' },
+    });
     return [
       { ...make('Checkout works'), state: 'approved' },
       { ...make('Checkout works'), state: 'approved' },
@@ -334,12 +346,21 @@ describe('lifecycle', () => {
 
     const patch = await exportCandidates({ candidates, mode: 'patch', directory: 'e2e' });
     const lines = candidates[0]!.code.trimEnd().split('\n');
-    expect(patch.patch).toContain(['diff --git a/e2e/checkout-works-tc-1.spec.ts b/e2e/checkout-works-tc-1.spec.ts', 'new file mode 100644', '--- /dev/null', '+++ b/e2e/checkout-works-tc-1.spec.ts', `@@ -0,0 +1,${lines.length} @@`, '+' + lines[0]].join('\n'));
+    expect(patch.patch).toContain(
+      [
+        'diff --git a/e2e/checkout-works-tc-1.spec.ts b/e2e/checkout-works-tc-1.spec.ts',
+        'new file mode 100644',
+        '--- /dev/null',
+        '+++ b/e2e/checkout-works-tc-1.spec.ts',
+        `@@ -0,0 +1,${lines.length} @@`,
+        '+' + lines[0],
+      ].join('\n'),
+    );
     expect(patch.patch!.match(/^diff --git /gm)).toHaveLength(2);
     expect(patch.patch).not.toContain('Proposed only');
     expect(patchFor([{ path: 'a.ts', content: 'x' }])).toBe('diff --git a/a.ts b/a.ts\nnew file mode 100644\n--- /dev/null\n+++ b/a.ts\n@@ -0,0 +1,1 @@\n+x\n\\ No newline at end of file\n');
 
-    expect((await exportCandidates({ candidates: candidates.slice(2), mode: 'files', directory: 'e2e' }))).toMatchObject({ files: [], audit: null });
+    expect(await exportCandidates({ candidates: candidates.slice(2), mode: 'files', directory: 'e2e' })).toMatchObject({ files: [], audit: null });
     for (const directory of ['', '/abs', '../up', 'a/../b', 'a\\b', '.git/hooks', 'a b']) expect(() => candidateFiles(candidates, directory)).toThrow(/relative path/);
   });
 
@@ -358,7 +379,10 @@ describe('lifecycle', () => {
     expect(await github.listFiles('acme/shop', 'main')).toEqual(['README.md']);
     expect(await github.listFiles('acme/shop', 'yomorai/tests-rev-1')).toHaveLength(3);
     expect(result.pullRequest).toEqual({ number: pr.number, url: pr.url, branch: 'yomorai/tests-rev-1', baseBranch: 'main' });
-    expect(result.candidates.map((c) => [c.id, c.state])).toEqual([['tc_1', 'exported'], ['tc_2', 'exported']]);
+    expect(result.candidates.map((c) => [c.id, c.state])).toEqual([
+      ['tc_1', 'exported'],
+      ['tc_2', 'exported'],
+    ]);
     expect(result.audit).toMatchObject({ action: 'test_candidate_exported', outcome: 'success', actor: { type: 'user', id: 'maint-grace' }, target: { repository: 'acme/shop', reviewId: REVIEW } });
     expect(pr.body).toContain('Nothing is merged automatically');
   });
@@ -392,14 +416,36 @@ describe('createTestGenerator', () => {
     reviewId: REVIEW,
     traceId: 't-1',
     target: sampleTarget(),
-    pr: { repository: 'acme/shop', number: 7, title: '', body: '', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: 'a'.repeat(40), headSha: 'b'.repeat(40), isFork: false, isDraft: false, files: [] },
+    pr: {
+      repository: 'acme/shop',
+      number: 7,
+      title: '',
+      body: '',
+      labels: [],
+      author: 'dev-ada',
+      baseRef: 'main',
+      baseSha: 'a'.repeat(40),
+      headSha: 'b'.repeat(40),
+      isFork: false,
+      isDraft: false,
+      files: [],
+    },
     config,
     isFork: false,
     files: {},
   };
   const ref = (stepsId: string, over: Partial<RunRef> = {}): RunRef => ({
-    executionId: 'ex-0', index: { ...EVIDENCE_INDEX, 'final:step_outcomes': stepsId }, checkpoints: ['paid', 'final'], firstGuardedStep: null, browserVersion: '140', authenticated: false,
-    completed: true, stoppedBefore: null, authChallenge: null, navigationFailed: false, ...over,
+    executionId: 'ex-0',
+    index: { ...EVIDENCE_INDEX, 'final:step_outcomes': stepsId },
+    checkpoints: ['paid', 'final'],
+    firstGuardedStep: null,
+    browserVersion: '140',
+    authenticated: false,
+    completed: true,
+    stoppedBefore: null,
+    authChallenge: null,
+    navigationFailed: false,
+    ...over,
   });
   const run = (scenario: Scenario, previewRef: RunRef | null): ScenarioRuns => ({ scenario, preview: previewRef, production: null, productionSecond: null, skipped: {} });
 
@@ -410,7 +456,14 @@ describe('createTestGenerator', () => {
     const incomplete = checkoutScenario({ id: 'sc-incomplete' });
     const noEvidence = checkoutScenario({ id: 'sc-no-evidence' });
     const foreign = checkoutScenario({ id: 'sc-foreign' });
-    const flaky = checkoutScenario({ id: 'sc-flaky', name: 'Flaky flow', steps: [{ action: 'navigate', path: '/flaky' }, { action: 'click', target: { role: 'button', name: 'Go' } }] });
+    const flaky = checkoutScenario({
+      id: 'sc-flaky',
+      name: 'Flaky flow',
+      steps: [
+        { action: 'navigate', path: '/flaky' },
+        { action: 'click', target: { role: 'button', name: 'Go' } },
+      ],
+    });
     await evidence.putStepOutcomes('ev-good', REVIEW, good.id, successfulOutcomes(good.steps));
     const bad = successfulOutcomes(failed.steps);
     bad.steps[2] = { ...bad.steps[2]!, outcome: 'assertion_failed' };
@@ -438,10 +491,16 @@ describe('createTestGenerator', () => {
     const count = await generate({ input, runs, deployments: { production, preview } });
 
     expect(count).toBe(2);
-    expect(evidence.saved.map((c) => [c.scenarioId, c.state, c.selfCheck.status])).toEqual([['sc-good', 'proposed', 'passed'], ['sc-flaky', 'invalid', 'failed']]);
+    expect(evidence.saved.map((c) => [c.scenarioId, c.state, c.selfCheck.status])).toEqual([
+      ['sc-good', 'proposed', 'passed'],
+      ['sc-flaky', 'invalid', 'failed'],
+    ]);
     expect(evidence.saved.every((c) => TestCandidate.safeParse(c).success)).toBe(true);
     expect(evidence.saved[1]!.selfCheck.message).toContain('step 2 (click) ended as timed_out');
-    expect(browser.requests.map((r) => [r.scenario.id, r.baseUrl, r.environment])).toEqual([['sc-good', PREVIEW_URL, 'preview'], ['sc-flaky', PREVIEW_URL, 'preview']]);
+    expect(browser.requests.map((r) => [r.scenario.id, r.baseUrl, r.environment])).toEqual([
+      ['sc-good', PREVIEW_URL, 'preview'],
+      ['sc-flaky', PREVIEW_URL, 'preview'],
+    ]);
     expect(browser.requests[0]!.allowedOrigins).toEqual(['https://preview.example.com']);
 
     // A retried stage does not store a second candidate for the same scenario.

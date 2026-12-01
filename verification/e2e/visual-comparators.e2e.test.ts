@@ -23,7 +23,13 @@ afterAll(async () => {
 
 /** Per-step CPU the Workers platform allows by default; comparison steps must fit well inside it. */
 const DEFAULT_STEP_CPU_MS = 30_000;
-const visual = RepoConfig.parse({ version: 1, environments: { production: { origins: ['https://a.example.com'], discovery: [{ type: 'static', url: 'https://a.example.com' }] }, preview: { origins: ['https://b.example.com'], discovery: [{ type: 'static', url: 'https://b.example.com' }] } } }).analysis.visual;
+const visual = RepoConfig.parse({
+  version: 1,
+  environments: {
+    production: { origins: ['https://a.example.com'], discovery: [{ type: 'static', url: 'https://a.example.com' }] },
+    preview: { origins: ['https://b.example.com'], discovery: [{ type: 'static', url: 'https://b.example.com' }] },
+  },
+}).analysis.visual;
 
 async function inputsOf(r: VariantReview): Promise<CompareVisualInput[]> {
   const items = await r.engine.store.listEvidence(r.outcome.reviewId);

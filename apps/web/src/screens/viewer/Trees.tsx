@@ -81,7 +81,21 @@ function domLabel(n: DomNode): string {
   return '<' + n.tag + id + testid + '>' + (n.role ? ' ' + n.role : '') + (n.name ? ' “' + n.name + '”' : '') + (n.text ? ' ' + JSON.stringify(n.text.slice(0, 60)) : '');
 }
 
-function TreeTable<T>({ rows, label, render, selected, onSelect, focusKey }: { rows: Row<T>[]; label: string; render: (n: T) => string; selected: string | null; onSelect: (r: Row<T>) => void; focusKey: string | null }) {
+function TreeTable<T>({
+  rows,
+  label,
+  render,
+  selected,
+  onSelect,
+  focusKey,
+}: {
+  rows: Row<T>[];
+  label: string;
+  render: (n: T) => string;
+  selected: string | null;
+  onSelect: (r: Row<T>) => void;
+  focusKey: string | null;
+}) {
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!focusKey) return;
@@ -138,13 +152,30 @@ function Legend({ rows }: { rows: Row<unknown>[] }) {
   );
 }
 
-export function DomTab({ prod, prev, selector, onHighlight }: { prod: DomSnapshot | undefined; prev: DomSnapshot | undefined; selector: string | null; onHighlight: (h: { box: Box; env: 'production' | 'preview' } | null) => void }) {
+export function DomTab({
+  prod,
+  prev,
+  selector,
+  onHighlight,
+}: {
+  prod: DomSnapshot | undefined;
+  prev: DomSnapshot | undefined;
+  selector: string | null;
+  onHighlight: (h: { box: Box; env: 'production' | 'preview' } | null) => void;
+}) {
   const [changesOnly, setChangesOnly] = useState(true);
   const [selected, setSelected] = useState<string | null>(selector);
   const rows = useMemo(() => {
     if (!prod || !prev) return [];
     const parent = (k: string) => (k.includes('/') ? k.slice(0, k.lastIndexOf('/')) : null);
-    return align(prod.nodes, prev.nodes, (n) => n.path, parent, (n) => n.depth, domDiff);
+    return align(
+      prod.nodes,
+      prev.nodes,
+      (n) => n.path,
+      parent,
+      (n) => n.depth,
+      domDiff,
+    );
   }, [prod, prev]);
   if (!prod || !prev) return <p className="muted">DOM snapshots for this checkpoint are not available.</p>;
   const shown = changesOnly ? onlyChanged(rows, selector) : rows;
@@ -187,7 +218,15 @@ export function DomTab({ prod, prev, selector, onHighlight }: { prod: DomSnapsho
               <tbody>
                 {sel.changes.map((c) => {
                   const get = (n: DomNode | null) =>
-                    !n ? '—' : c === 'box' ? round(n.box) : c.startsWith('@') ? (n.attrs[c.slice(1)] ?? '—') : c in n.styles ? n.styles[c] : String((n as unknown as Record<string, unknown>)[c === 'visibility' ? 'visible' : c] ?? '—');
+                    !n
+                      ? '—'
+                      : c === 'box'
+                        ? round(n.box)
+                        : c.startsWith('@')
+                          ? (n.attrs[c.slice(1)] ?? '—')
+                          : c in n.styles
+                            ? n.styles[c]
+                            : String((n as unknown as Record<string, unknown>)[c === 'visibility' ? 'visible' : c] ?? '—');
                   return (
                     <tr key={c}>
                       <td className="mono">{c}</td>
@@ -241,13 +280,38 @@ function axRows(tree: AxTree): AxRowNode[] {
   return out;
 }
 
-export function AccessibilityTab({ prodAx, prevAx, prodAxe, prevAxe, prodFocus, prevFocus, domPrev, onHighlight }: { prodAx: AxTree | undefined; prevAx: AxTree | undefined; prodAxe: AxeResult | undefined; prevAxe: AxeResult | undefined; prodFocus: FocusOrder | undefined; prevFocus: FocusOrder | undefined; domPrev: DomSnapshot | undefined; onHighlight: (h: { box: Box; env: 'production' | 'preview' } | null) => void }) {
+export function AccessibilityTab({
+  prodAx,
+  prevAx,
+  prodAxe,
+  prevAxe,
+  prodFocus,
+  prevFocus,
+  domPrev,
+  onHighlight,
+}: {
+  prodAx: AxTree | undefined;
+  prevAx: AxTree | undefined;
+  prodAxe: AxeResult | undefined;
+  prevAxe: AxeResult | undefined;
+  prodFocus: FocusOrder | undefined;
+  prevFocus: FocusOrder | undefined;
+  domPrev: DomSnapshot | undefined;
+  onHighlight: (h: { box: Box; env: 'production' | 'preview' } | null) => void;
+}) {
   const [changesOnly, setChangesOnly] = useState(true);
   const [selected, setSelected] = useState<string | null>(null);
   const rows = useMemo(() => {
     if (!prodAx || !prevAx) return [];
     const parent = (k: string) => (k.lastIndexOf('/') > 0 ? k.slice(0, k.lastIndexOf('/')) : null);
-    return align(axRows(prodAx), axRows(prevAx), (n) => n.key, parent, (n) => n.depth, (a, b) => [...(a.states.join() !== b.states.join() ? ['states'] : []), ...(a.focusable !== b.focusable ? ['focusable'] : [])]);
+    return align(
+      axRows(prodAx),
+      axRows(prevAx),
+      (n) => n.key,
+      parent,
+      (n) => n.depth,
+      (a, b) => [...(a.states.join() !== b.states.join() ? ['states'] : []), ...(a.focusable !== b.focusable ? ['focusable'] : [])],
+    );
   }, [prodAx, prevAx]);
   const violations = useMemo(() => {
     const key = (id: string, target: string) => id + ' ' + target;
@@ -278,7 +342,9 @@ export function AccessibilityTab({ prodAx, prevAx, prodAxe, prevAxe, prodFocus, 
                   <span>
                     <code>{v.id}</code> <span className={'mono small ' + (v.impact === 'serious' || v.impact === 'critical' ? 'tone-signal' : 'muted')}>{v.impact ?? 'impact unknown'}</span>
                   </span>
-                  <span className={'tag' + (v.state === 'introduced' ? ' signal' : v.state === 'resolved' ? ' intended' : '')}>{v.state === 'introduced' ? 'new in preview' : v.state === 'resolved' ? 'resolved in preview' : 'in both'}</span>
+                  <span className={'tag' + (v.state === 'introduced' ? ' signal' : v.state === 'resolved' ? ' intended' : '')}>
+                    {v.state === 'introduced' ? 'new in preview' : v.state === 'resolved' ? 'resolved in preview' : 'in both'}
+                  </span>
                 </div>
                 <span className="mono small break">{v.target}</span>
                 <span className="muted small">{v.help}</span>

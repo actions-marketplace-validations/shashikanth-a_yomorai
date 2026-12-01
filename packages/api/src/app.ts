@@ -4,12 +4,47 @@ import { DEFAULT_PRICES, iso, monthKey, priceBook, readSpendView, unitPrice, val
 import { acceptNoiseCandidate, dismissNoiseCandidate, rememberFinding, removeMemoryEntry, renewMemoryEntry, setPrecapture } from '@yomorai/engine';
 import { z } from 'zod';
 import {
-  ApproveRequest, CancelRequest, CreateTokenRequest, PutAuthProfileRequest, PutConfigRequest, StartReviewRequest, TERMINAL_STATES,
-  TestDecisionRequest, TestExportRequest, YomoraiError, permissionAtLeast,
-  type ApiError, type ApiTokenView, type ApproveResponse, type AuditInput, type AuthProfileView, type ConfigResponse, type CreateTokenResponse,
-  type Environment, type ErrorCode, type EvidenceItem, type EvidenceStatus, type EvidenceView, type Finding, type FindingDetail, type IntentRecord,
-  type MeResponse, type Meter, type Page, type Permission, type PullRequestInfo, type RepositoryDetail, type RepositorySummary, type Review,
-  type ReviewDetail, type ReviewEvent, type ReviewReport, type ReviewSummary, type TestCandidate, type UsageResponse, type ValidateConfigResponse,
+  ApproveRequest,
+  CancelRequest,
+  CreateTokenRequest,
+  PutAuthProfileRequest,
+  PutConfigRequest,
+  StartReviewRequest,
+  TERMINAL_STATES,
+  TestDecisionRequest,
+  TestExportRequest,
+  YomoraiError,
+  permissionAtLeast,
+  type ApiError,
+  type ApiTokenView,
+  type ApproveResponse,
+  type AuditInput,
+  type AuthProfileView,
+  type ConfigResponse,
+  type CreateTokenResponse,
+  type Environment,
+  type ErrorCode,
+  type EvidenceItem,
+  type EvidenceStatus,
+  type EvidenceView,
+  type Finding,
+  type FindingDetail,
+  type IntentRecord,
+  type MeResponse,
+  type Meter,
+  type Page,
+  type Permission,
+  type PullRequestInfo,
+  type RepositoryDetail,
+  type RepositorySummary,
+  type Review,
+  type ReviewDetail,
+  type ReviewEvent,
+  type ReviewReport,
+  type ReviewSummary,
+  type TestCandidate,
+  type UsageResponse,
+  type ValidateConfigResponse,
 } from '@yomorai/schemas';
 import { encryptBlob, profileAad, sha256Hex, toHex } from '@yomorai/security';
 import { evidenceExpiredAt, exportReview, readVerified, type ReviewDocumentReader } from '@yomorai/storage';
@@ -337,7 +372,11 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
     return { review: live ?? stored, access: a };
   }
 
-  async function body<T>(c: Ctx, schema: { safeParse(v: unknown): { success: true; data: T } | { success: false; error: { issues: { path: PropertyKey[]; message: string }[] } } }, opts: { optional?: boolean } = {}): Promise<T> {
+  async function body<T>(
+    c: Ctx,
+    schema: { safeParse(v: unknown): { success: true; data: T } | { success: false; error: { issues: { path: PropertyKey[]; message: string }[] } } },
+    opts: { optional?: boolean } = {},
+  ): Promise<T> {
     const text = await c.req.text();
     if (text.length > maxBody) throw new HttpError(413, 'invalid_input', 'The request body is too large.');
     let raw: unknown;
@@ -356,8 +395,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
     return parsed.data;
   }
 
-  const channelOf = (c: Ctx, identity: Identity): 'dashboard' | 'cli' | 'api' =>
-    c.req.header('x-yomorai-client')?.toLowerCase() === 'cli' ? 'cli' : identity.via === 'token' ? 'api' : 'dashboard';
+  const channelOf = (c: Ctx, identity: Identity): 'dashboard' | 'cli' | 'api' => (c.req.header('x-yomorai-client')?.toLowerCase() === 'cli' ? 'cli' : identity.via === 'token' ? 'api' : 'dashboard');
 
   /* -------------------------------------------------------------- views */
 
@@ -501,7 +539,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
     const names = identity.via === 'token' ? [identity.tokenRepository!] : await host.repositories(identity);
     const repositories: MeResponse['repositories'] = [];
     for (const repository of names) {
-      const a = await access(c, repository, { level: 'read', scope: identity.via === 'token' ? ((identity.tokenScopes ?? [])[0] as Scope | undefined) ?? 'read' : 'read' }).catch((error) => {
+      const a = await access(c, repository, { level: 'read', scope: identity.via === 'token' ? (((identity.tokenScopes ?? [])[0] as Scope | undefined) ?? 'read') : 'read' }).catch((error) => {
         if (error instanceof HttpError && (error.status === 404 || error.status === 403)) return null;
         throw error;
       });
@@ -871,7 +909,8 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   app.post('/api/repos/:owner/:repo/tests/export', async (c) => {
     const a = await access(c, repoOf(c), MAINTAIN);
     const request = await body(c, TestExportRequest);
-    if (request.mode === 'pull_request' && !request.branch) throw invalid('Exporting as a pull request needs the name of the new branch.', { issues: [{ path: 'branch', message: 'required for mode pull_request' }] });
+    if (request.mode === 'pull_request' && !request.branch)
+      throw invalid('Exporting as a pull request needs the name of the new branch.', { issues: [{ path: 'branch', message: 'required for mode pull_request' }] });
     const owned = new Set((await store.listTestCandidates({ repository: a.repository })).map((t) => t.id));
     const foreign = request.candidateIds.filter((id) => !owned.has(id));
     if (foreign.length > 0) throw notFound('Unknown test candidate: ' + foreign[0] + '.');
@@ -981,7 +1020,15 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   app.put('/api/repos/:owner/:repo/settings/precapture', async (c) => {
     const a = await access(c, repoOf(c), SETTINGS_READ);
     const { enabled } = await body(c, z.strictObject({ enabled: z.boolean() }));
-    const r = await setPrecapture({ store, repository: a.repository, enabled, actor: a.identity.login, permission: a.permission, maintainer: permissionAtLeast(a.permission, a.min), nowIso: iso(clock.now()) });
+    const r = await setPrecapture({
+      store,
+      repository: a.repository,
+      enabled,
+      actor: a.identity.login,
+      permission: a.permission,
+      maintainer: permissionAtLeast(a.permission, a.min),
+      nowIso: iso(clock.now()),
+    });
     if (!r.ok) throw forbidden('Changing pre-capture needs ' + a.min + ' permission on ' + a.repository + '; you have ' + a.permission + '.', { required: a.min, permission: a.permission });
     return c.json(r.settings);
   });
@@ -1018,18 +1065,31 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
     const a = await access(c, repoOf(c), SETTINGS_READ);
     const req = await body(c, RememberRequest);
     const id = host.ids.next('mem');
-    if ('candidateId' in req) return c.json(await memoryErrors(() => acceptNoiseCandidate(store, { repository: a.repository, candidateId: req.candidateId, actor: memoryActor(a), ...(req.days ? { days: req.days } : {}), nowMs: clock.now(), id })), 201);
+    if ('candidateId' in req)
+      return c.json(
+        await memoryErrors(() =>
+          acceptNoiseCandidate(store, { repository: a.repository, candidateId: req.candidateId, actor: memoryActor(a), ...(req.days ? { days: req.days } : {}), nowMs: clock.now(), id }),
+        ),
+        201,
+      );
     const review = await store.getReview(req.reviewId);
     if (!review || review.target.repository !== a.repository) throw notFound();
     const finding = (await store.listFindings(review.id)).find((f) => f.id === req.findingId);
     if (!finding) throw notFound();
-    return c.json(await memoryErrors(() => rememberFinding(store, { repository: a.repository, finding, kind: req.kind, actor: memoryActor(a), ...(req.days ? { days: req.days } : {}), nowMs: clock.now(), id })), 201);
+    return c.json(
+      await memoryErrors(() => rememberFinding(store, { repository: a.repository, finding, kind: req.kind, actor: memoryActor(a), ...(req.days ? { days: req.days } : {}), nowMs: clock.now(), id })),
+      201,
+    );
   });
 
   app.post('/api/repos/:owner/:repo/memory/:entryId/renew', async (c) => {
     const a = await access(c, repoOf(c), SETTINGS_READ);
     const req = await body(c, z.strictObject({ days: z.number().int().optional() }), { optional: true });
-    return c.json(await memoryErrors(() => renewMemoryEntry(store, { repository: a.repository, id: c.req.param('entryId') ?? '', actor: memoryActor(a), ...(req.days ? { days: req.days } : {}), nowMs: clock.now() })));
+    return c.json(
+      await memoryErrors(() =>
+        renewMemoryEntry(store, { repository: a.repository, id: c.req.param('entryId') ?? '', actor: memoryActor(a), ...(req.days ? { days: req.days } : {}), nowMs: clock.now() }),
+      ),
+    );
   });
 
   app.delete('/api/repos/:owner/:repo/memory/:entryId', async (c) => {
@@ -1042,7 +1102,6 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
     await memoryErrors(() => dismissNoiseCandidate(store, { repository: a.repository, candidateId: c.req.param('candidateId') ?? '', actor: memoryActor(a) }));
     return c.json({ ok: true });
   });
-
 
   /* ------------------------------------------------------ auth profiles */
 

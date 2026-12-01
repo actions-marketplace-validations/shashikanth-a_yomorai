@@ -50,7 +50,11 @@ const HEAD_REF = [
   /github\.event\.pull_request\.merge_commit_sha/,
 ];
 /** Shell commands that fetch a pull request's head. */
-const HEAD_FETCH = [/\bgh\s+pr\s+checkout\b/, /\bgit\s+(fetch|pull)\b[^\n]*\bpull\/[^\n]*\/(head|merge)\b/, /\bgit\s+(fetch|pull|checkout)\b[^\n]*(pull_request\.head\.|github\.head_ref|refs\/pull\/)/];
+const HEAD_FETCH = [
+  /\bgh\s+pr\s+checkout\b/,
+  /\bgit\s+(fetch|pull)\b[^\n]*\bpull\/[^\n]*\/(head|merge)\b/,
+  /\bgit\s+(fetch|pull|checkout)\b[^\n]*(pull_request\.head\.|github\.head_ref|refs\/pull\/)/,
+];
 /** Commands that execute what is in the working tree: package scripts, builds, tests, interpreters, local scripts. */
 const EXECUTES = [
   /\b(npm|pnpm|yarn|bun)\s+(install|i|ci|add|run|exec|test|build|start|dlx)\b/,
@@ -132,7 +136,7 @@ export function lintWorkflowObject(workflow: unknown, options: LintOptions = {})
         rule: 'pull-request-target-head-checkout',
         job: name,
         step: headAt,
-        message: 'A pull_request_target workflow checks out the pull request\'s head in a job that holds secrets. Code from any fork then sits next to those secrets.',
+        message: "A pull_request_target workflow checks out the pull request's head in a job that holds secrets. Code from any fork then sits next to those secrets.",
       });
     }
     const executed = steps.findIndex((step, index) => index > headAt && executesWorkingTree(step));
@@ -141,7 +145,7 @@ export function lintWorkflowObject(workflow: unknown, options: LintOptions = {})
         rule: 'head-code-executed-with-secrets',
         job: name,
         step: executed,
-        message: 'The job checks out the pull request\'s head (step ' + (headAt + 1) + ') and then installs, builds or runs it (step ' + (executed + 1) + ') while holding secrets.',
+        message: "The job checks out the pull request's head (step " + (headAt + 1) + ') and then installs, builds or runs it (step ' + (executed + 1) + ') while holding secrets.',
       });
     }
   }

@@ -5,7 +5,11 @@ export type Sha = z.infer<typeof Sha>;
 
 export const Sha256 = z.string().regex(/^[0-9a-f]{64}$/, 'expected a SHA-256 hex digest');
 export const IsoTime = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/, 'expected an ISO-8601 UTC timestamp');
-export const Id = z.string().min(1).max(64).regex(/^[A-Za-z0-9_.:-]+$/);
+export const Id = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z0-9_.:-]+$/);
 
 /** An HTTPS origin (http only for localhost), with no path, query or fragment. */
 export const Origin = z.string().refine((v) => {
@@ -29,20 +33,13 @@ export type Severity = z.infer<typeof Severity>;
 export const SEVERITY_ORDER: Severity[] = ['info', 'low', 'medium', 'high', 'critical'];
 export const severityAtLeast = (a: Severity, b: Severity) => SEVERITY_ORDER.indexOf(a) >= SEVERITY_ORDER.indexOf(b);
 
-export const Classification = z.enum([
-  'intended_change',
-  'confirmed_regression',
-  'unintended_change',
-  'environmental_difference',
-  'inconclusive',
-]);
+export const Classification = z.enum(['intended_change', 'confirmed_regression', 'unintended_change', 'environmental_difference', 'inconclusive']);
 export type Classification = z.infer<typeof Classification>;
 
 export const Permission = z.enum(['none', 'read', 'triage', 'write', 'maintain', 'admin']);
 export type Permission = z.infer<typeof Permission>;
 export const PERMISSION_ORDER: Permission[] = ['none', 'read', 'triage', 'write', 'maintain', 'admin'];
-export const permissionAtLeast = (a: Permission, b: Permission) =>
-  PERMISSION_ORDER.indexOf(a) >= PERMISSION_ORDER.indexOf(b);
+export const permissionAtLeast = (a: Permission, b: Permission) => PERMISSION_ORDER.indexOf(a) >= PERMISSION_ORDER.indexOf(b);
 
 /** Stable error codes shared by the API, CLI and MCP (MCP-003). */
 export const ErrorCode = z.enum([

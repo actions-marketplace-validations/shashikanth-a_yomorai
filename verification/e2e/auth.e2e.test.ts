@@ -51,7 +51,17 @@ async function setup(authProfiles: RepoConfigInput['authProfiles'], over: Partia
   const store = new SqlMetadataStore(nodeSqliteDriver(':memory:'), { clock: systemClock, secretValues: [] });
   await store.migrate();
   for (const [profileId, p] of Object.entries(config.authProfiles)) {
-    if (p.mode === 'authenticated') await saveProfileSecret({ store, keyHex: KEY, keyVersion: 'k1', repository: REPO, environment: p.environment, profileId, payload: { credentials: { email: TEST_EMAIL, password: TEST_PASSWORD } }, clock: systemClock });
+    if (p.mode === 'authenticated')
+      await saveProfileSecret({
+        store,
+        keyHex: KEY,
+        keyVersion: 'k1',
+        repository: REPO,
+        environment: p.environment,
+        profileId,
+        payload: { credentials: { email: TEST_EMAIL, password: TEST_PASSWORD } },
+        clock: systemClock,
+      });
   }
   const resolver = createAuthResolver({
     config,
@@ -68,7 +78,15 @@ async function setup(authProfiles: RepoConfigInput['authProfiles'], over: Partia
   return { config, store, resolver, audits: (): Promise<AuditRecord[]> => store.listAudit({}) };
 }
 
-const ask = (over: Partial<Parameters<AuthResolver['stateFor']>[0]> = {}) => ({ reviewId: 'rev-1', repository: REPO, environment: 'preview' as const, profileId: 'tester', baseUrl: prev.url, executionId: 'ex-auth-1', ...over });
+const ask = (over: Partial<Parameters<AuthResolver['stateFor']>[0]> = {}) => ({
+  reviewId: 'rev-1',
+  repository: REPO,
+  environment: 'preview' as const,
+  profileId: 'tester',
+  baseUrl: prev.url,
+  executionId: 'ex-auth-1',
+  ...over,
+});
 const account = () => scenario('account', '/account', [{ action: 'assert', expect: { kind: 'visible', target: { css: '#account' } } }]);
 const logins = (s: SampleServer) => s.requests().filter((r) => r.method === 'POST' && r.path === '/api/login').length;
 const typedSteps = () => executed.filter((r) => r.stopBefore === null && r.scenario.steps.some((s) => s.action === 'type'));
@@ -146,7 +164,21 @@ describe('authenticated profiles against the sample application', () => {
   });
 
   it('[AUTH-003] a verification-code page in authenticated mode stops with auth_challenge_detected', async () => {
-    const s = await setup({ tester: { mode: 'authenticated', environment: 'preview', origins: [prev.url], login: { path: '/account/mfa', steps: [{ action: 'type', target: { label: 'Verification code' }, text: '{{credentials.password}}' }, { action: 'click', target: { role: 'button', name: 'Verify' } }], success: '#mfa-ok' } } });
+    const s = await setup({
+      tester: {
+        mode: 'authenticated',
+        environment: 'preview',
+        origins: [prev.url],
+        login: {
+          path: '/account/mfa',
+          steps: [
+            { action: 'type', target: { label: 'Verification code' }, text: '{{credentials.password}}' },
+            { action: 'click', target: { role: 'button', name: 'Verify' } },
+          ],
+          success: '#mfa-ok',
+        },
+      },
+    });
     await expect(s.resolver.stateFor(ask())).rejects.toMatchObject({ code: 'auth_challenge_detected', details: { challenge: 'mfa' } });
     expect(typedSteps()).toEqual([]);
     expect(prev.requests().filter((r) => r.path === '/api/mfa')).toEqual([]);
@@ -170,14 +202,21 @@ describe('authenticated profiles against the sample application', () => {
     const cookie = (state.storageState as { cookies: { value: string }[] }).cookies[0]!.value;
     const records = await s.audits();
     expect(records).toHaveLength(1);
-    expect(records[0]).toMatchObject({ action: 'credential_accessed', outcome: 'success', actor: { type: 'system' }, target: { repository: REPO, reviewId: 'rev-42', executionId: 'ex-42', subject: 'auth-profile:tester:preview' } });
+    expect(records[0]).toMatchObject({
+      action: 'credential_accessed',
+      outcome: 'success',
+      actor: { type: 'system' },
+      target: { repository: REPO, reviewId: 'rev-42', executionId: 'ex-42', subject: 'auth-profile:tester:preview' },
+    });
     for (const secret of [TEST_EMAIL, TEST_PASSWORD, cookie, KEY]) expect(JSON.stringify(records)).not.toContain(secret);
     expect(await s.store.verifyAudit()).toMatchObject({ ok: true });
   });
 });
 
 describe('human-assisted profiles', () => {
-  const profiles = (minutes = 5): RepoConfigInput['authProfiles'] => ({ sso: { mode: 'human_assisted', environment: 'preview', origins: [prev.url], login: loginFlow(), humanTimeoutMinutes: minutes } });
+  const profiles = (minutes = 5): RepoConfigInput['authProfiles'] => ({
+    sso: { mode: 'human_assisted', environment: 'preview', origins: [prev.url], login: loginFlow(), humanTimeoutMinutes: minutes },
+  });
 
   it('[AUTH-002] the review waits, a person signs in through the local browser, and the state is used for the following execution', async () => {
     // The window a person would see, opened without a display so the test can act as that person.
@@ -197,7 +236,10 @@ describe('human-assisted profiles', () => {
       expect(visible.isConnected()).toBe(false);
       const following = await browser.execute(request(prev, 'preview', account(), { auth: state }));
       expect(following.steps.completed).toBe(true);
-      expect((await s.audits()).map((a) => [a.action, a.outcome]).reverse()).toEqual([['human_auth_requested', 'success'], ['human_auth_completed', 'success']]);
+      expect((await s.audits()).map((a) => [a.action, a.outcome]).reverse()).toEqual([
+        ['human_auth_requested', 'success'],
+        ['human_auth_completed', 'success'],
+      ]);
       // Yomorai itself typed nothing: no scripted execution ran for the login.
       expect(typedSteps()).toEqual([]);
       expect(await s.store.listAuthProfiles(REPO)).toEqual([]);
@@ -222,7 +264,10 @@ describe('human-assisted profiles', () => {
       expire();
       expect(await pending).toMatchObject({ code: 'human_auth_timeout' });
       await expect.poll(() => visible.isConnected(), { timeout: 10_000 }).toBe(false);
-      expect((await s.audits()).map((a) => [a.action, a.outcome]).reverse()).toEqual([['human_auth_requested', 'success'], ['human_auth_completed', 'failure']]);
+      expect((await s.audits()).map((a) => [a.action, a.outcome]).reverse()).toEqual([
+        ['human_auth_requested', 'success'],
+        ['human_auth_completed', 'failure'],
+      ]);
       expect(logins(prev)).toBe(0);
     } finally {
       await visible.close().catch(() => {});
@@ -234,21 +279,73 @@ describe('in a review', () => {
   it('[AUTH-001] a public scenario loads no credentials; only the scenario that names a profile does', async () => {
     const config = configWith(
       { tester: { mode: 'authenticated', environment: 'preview', origins: [prev.url], login: loginFlow() } },
-      { routes: { framework: 'react-router', include: [{ path: '/pricing', critical: true }, { path: '/account', authProfile: 'tester', critical: true }] } },
+      {
+        routes: {
+          framework: 'react-router',
+          include: [
+            { path: '/pricing', critical: true },
+            { path: '/account', authProfile: 'tester', critical: true },
+          ],
+        },
+      },
     );
     const asked: Parameters<AuthResolver['stateFor']>[0][] = [];
     let resolver: AuthResolver | null = null;
     const engine = await createLocalEngine({
-      repository: REPO, config, configVersion: 'test', actor: 'local:reviewer', browser,
+      repository: REPO,
+      config,
+      configVersion: 'test',
+      actor: 'local:reviewer',
+      browser,
       secrets: { get: async (name) => (name === 'YOMORAI_PROFILE_KEY' ? KEY : null) },
       secretValues: [TEST_EMAIL, TEST_PASSWORD],
       auth: { stateFor: (i) => (asked.push(i), resolver!.stateFor(i)) },
     });
     try {
-      await saveProfileSecret({ store: engine.store, keyHex: KEY, keyVersion: 'k1', repository: REPO, environment: 'preview', profileId: 'tester', payload: { credentials: { email: TEST_EMAIL, password: TEST_PASSWORD } }, clock: systemClock });
-      resolver = createAuthResolver({ config, store: engine.store, secrets: engine.deps.secrets, browser, coordinator: engine.deps.coordinator, audit: async (r) => void (await engine.store.appendAudit(r)), clock: systemClock, sleep: engine.deps.sleep, analysis: config.analysis });
-      const pr: PullRequestInfo = { repository: REPO, number: 12, title: 'Tidy account page copy', body: 'No visible change intended.', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: SHA_PROD, headSha: SHA_PREV, isFork: false, isDraft: false, files: [] };
-      const deployment = (environment: 'production' | 'preview', s: SampleServer, sha: string) => ({ environment, url: s.url, provider: 'static', deploymentId: environment + '-1', sha, source: 'test', readyAt: null });
+      await saveProfileSecret({
+        store: engine.store,
+        keyHex: KEY,
+        keyVersion: 'k1',
+        repository: REPO,
+        environment: 'preview',
+        profileId: 'tester',
+        payload: { credentials: { email: TEST_EMAIL, password: TEST_PASSWORD } },
+        clock: systemClock,
+      });
+      resolver = createAuthResolver({
+        config,
+        store: engine.store,
+        secrets: engine.deps.secrets,
+        browser,
+        coordinator: engine.deps.coordinator,
+        audit: async (r) => void (await engine.store.appendAudit(r)),
+        clock: systemClock,
+        sleep: engine.deps.sleep,
+        analysis: config.analysis,
+      });
+      const pr: PullRequestInfo = {
+        repository: REPO,
+        number: 12,
+        title: 'Tidy account page copy',
+        body: 'No visible change intended.',
+        labels: [],
+        author: 'dev-ada',
+        baseRef: 'main',
+        baseSha: SHA_PROD,
+        headSha: SHA_PREV,
+        isFork: false,
+        isDraft: false,
+        files: [],
+      };
+      const deployment = (environment: 'production' | 'preview', s: SampleServer, sha: string) => ({
+        environment,
+        url: s.url,
+        provider: 'static',
+        deploymentId: environment + '-1',
+        sha,
+        source: 'test',
+        readyAt: null,
+      });
       const outcome = await engine.review({ pr, deployments: { production: deployment('production', prod, SHA_PROD), preview: deployment('preview', prev, SHA_PREV) }, only: { categories: ['dom'] } });
       expect(outcome.report).not.toBeNull();
       const scenarios = outcome.report!.scenarios;

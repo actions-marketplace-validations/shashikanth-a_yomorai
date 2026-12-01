@@ -49,8 +49,7 @@ export interface RequirementStatus {
   methods: MethodStatus[];
 }
 
-const idsInTitle = (title: string): string[] =>
-  [...title.matchAll(/\[([A-Z]+-\d{3}(?:\s*,\s*[A-Z]+-\d{3})*)\]/g)].flatMap((m) => m[1]!.split(/\s*,\s*/));
+const idsInTitle = (title: string): string[] => [...title.matchAll(/\[([A-Z]+-\d{3}(?:\s*,\s*[A-Z]+-\d{3})*)\]/g)].flatMap((m) => m[1]!.split(/\s*,\s*/));
 
 function testMethod(req: RegistryEntry, method: Method, tests: TestResult[] | null): MethodStatus {
   if (tests === null) return { method, satisfied: false, failing: false, evidence: [], reason: 'no test results available' };
@@ -172,7 +171,12 @@ export function buildReport(registry: Registry, evidence: Evidence, opts: { now:
 /** Minimal JUnit reader for Vitest and Playwright output. */
 export function parseJUnit(xml: string, rootPrefix = ''): TestResult[] {
   const unescape = (s: string) =>
-    s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+    s
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&amp;/g, '&');
   const attr = (tag: string, name: string) => {
     const m = new RegExp(`\\b${name}="([^"]*)"`).exec(tag);
     return m ? unescape(m[1]!) : '';
@@ -216,7 +220,10 @@ export function renderMarkdown(r: Report): string {
   L.push('- **Model correctness** (`model`): the protocol design keeps its invariants in every state TLC explored, within the bounds in `formal/README.md`. Says nothing about the code.');
   L.push('- **Implementation conformance** (`property`, `mutation`, `adversarial`, `acceptance`): tests drove the real code and it behaved as specified; planted defects were detected.');
   L.push('- **Integration evidence** (`integration`, `e2e`): the code worked against real adapters, recorded provider responses, or a real browser.');
-  L.push('- **Runtime assurance**: checks the running system performs on every review (approval re-validation, the production guard probe, evidence hash verification, the classification gate). These are requirements themselves and appear below like any other.', '');
+  L.push(
+    '- **Runtime assurance**: checks the running system performs on every review (approval re-validation, the production guard probe, evidence hash verification, the classification gate). These are requirements themselves and appear below like any other.',
+    '',
+  );
   L.push('| Evidence kind | Requirements satisfied / requiring it |', '|---|---|');
   for (const [m, v] of Object.entries(r.byMethod).sort()) L.push(`| ${m} | ${pct(v.satisfied, v.required)} |`);
   L.push('');
@@ -238,7 +245,10 @@ export function renderMarkdown(r: Report): string {
   else {
     L.push('| ID | Critical | Status | Missing |', '|---|---|---|---|');
     for (const x of insufficient) {
-      const missing = x.methods.filter((m) => !m.satisfied).map((m) => `${m.method}: ${m.reason}`).join('; ');
+      const missing = x.methods
+        .filter((m) => !m.satisfied)
+        .map((m) => `${m.method}: ${m.reason}`)
+        .join('; ');
       L.push(`| ${x.id} | ${x.critical ? 'yes' : ''} | ${x.status} | ${missing} |`);
     }
     L.push('');

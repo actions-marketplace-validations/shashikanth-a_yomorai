@@ -115,12 +115,24 @@ async function localReview({ io, out }: Ctx, flags: ReviewFlags): Promise<number
   }
   for (const note of result.notes) out.err('note: ' + note);
   if (result.status !== 'succeeded') {
-    out.out('Review ' + (result.reviewId ?? '(not created)') + ' is incomplete: ' + result.status + (result.failedStage ? ' at stage ' + result.failedStage : '') + (result.reason ? ' - ' + result.reason : ''));
+    out.out(
+      'Review ' +
+        (result.reviewId ?? '(not created)') +
+        ' is incomplete: ' +
+        result.status +
+        (result.failedStage ? ' at stage ' + result.failedStage : '') +
+        (result.reason ? ' - ' + result.reason : ''),
+    );
     return exitCode;
   }
   if (result.report) out.out(await reportText(result.report));
   out.out('');
-  out.out('Review ' + result.reviewId + ': ' + (failing.length ? failing.length + ' finding(s) at or above "' + failOn + '" are regressions or unintended changes.' : 'no regression or unintended change at or above "' + failOn + '".'));
+  out.out(
+    'Review ' +
+      result.reviewId +
+      ': ' +
+      (failing.length ? failing.length + ' finding(s) at or above "' + failOn + '" are regressions or unintended changes.' : 'no regression or unintended change at or above "' + failOn + '".'),
+  );
   if (result.report?.partial) out.out('The review is partial: ' + result.report.partialReasons.join('; '));
   // BUDGET-008: what the review cost, by category and model, as an estimate at the dated price table.
   if (result.spend) out.out(spendText(result.spend));
@@ -156,17 +168,48 @@ async function remoteReview({ io, out }: Ctx, flags: ReviewFlags): Promise<numbe
   if (flags.html && detail.report) writeFileSync(abs(io, flags.html), (await reportHtml(detail.report)).html);
   if (flags.json) {
     out.json({
-      mode: 'remote', deployment: client.baseUrl, reviewId: started.reviewId, repository, status: state === 'succeeded' ? 'succeeded' : TERMINAL_STATES.includes(state) ? 'failed' : 'waiting',
-      state, exitCode, failedStage, errorCode: detail.review.failure?.code ?? null, reason: detail.review.failure?.message ?? detail.review.cancelReason ?? null,
-      conclusion: detail.report?.conclusion ?? null, partial: detail.review.partial, categories: detail.report?.categories ?? {}, findings, evidenceGaps: detail.evidenceGaps,
+      mode: 'remote',
+      deployment: client.baseUrl,
+      reviewId: started.reviewId,
+      repository,
+      status: state === 'succeeded' ? 'succeeded' : TERMINAL_STATES.includes(state) ? 'failed' : 'waiting',
+      state,
+      exitCode,
+      failedStage,
+      errorCode: detail.review.failure?.code ?? null,
+      reason: detail.review.failure?.message ?? detail.review.cancelReason ?? null,
+      conclusion: detail.report?.conclusion ?? null,
+      partial: detail.review.partial,
+      categories: detail.report?.categories ?? {},
+      findings,
+      evidenceGaps: detail.evidenceGaps,
     });
     return exitCode;
   }
-  if (state === 'pending_approval') out.out('Review ' + started.reviewId + ' is waiting for approval; nothing has run. A maintainer can approve it with: yomorai approve ' + started.reviewId + ' --sha ' + detail.review.target.headSha + ' --remote');
-  else if (state !== 'succeeded') out.out('Review ' + started.reviewId + ' is incomplete: ' + state + (failedStage ? ' at stage ' + failedStage : '') + (detail.review.failure ? ' - ' + detail.review.failure.code + ': ' + detail.review.failure.message : ''));
+  if (state === 'pending_approval')
+    out.out(
+      'Review ' +
+        started.reviewId +
+        ' is waiting for approval; nothing has run. A maintainer can approve it with: yomorai approve ' +
+        started.reviewId +
+        ' --sha ' +
+        detail.review.target.headSha +
+        ' --remote',
+    );
+  else if (state !== 'succeeded')
+    out.out(
+      'Review ' +
+        started.reviewId +
+        ' is incomplete: ' +
+        state +
+        (failedStage ? ' at stage ' + failedStage : '') +
+        (detail.review.failure ? ' - ' + detail.review.failure.code + ': ' + detail.review.failure.message : ''),
+    );
   else {
     out.out(detail.report ? await reportText(detail.report) : findingsText(findings));
-    const counts = Object.entries(countByClassification(findings)).map(([k, n]) => n + ' ' + k).join(', ');
+    const counts = Object.entries(countByClassification(findings))
+      .map(([k, n]) => n + ' ' + k)
+      .join(', ');
     out.out('\nReview ' + started.reviewId + ': conclusion ' + (detail.report?.conclusion ?? 'unknown') + (counts ? ' (' + counts + ')' : ''));
     // BUDGET-008: the cost summary, from a deployment that serves it.
     const spend = await client.reviewSpend(started.reviewId).catch(() => null);

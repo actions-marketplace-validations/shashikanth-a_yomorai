@@ -20,9 +20,12 @@ import { evidenceOf, storeOf } from './platform.ts';
 
 /** The page the browser check opens: static, the same for every deployment, whatever its configuration. */
 export function selfTestPage(): Response {
-  return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Yomorai self-test</title></head><body><main><h1>Yomorai self-test</h1><p>This page exists so that the deep health check has something to open.</p></main></body></html>', {
-    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
-  });
+  return new Response(
+    '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Yomorai self-test</title></head><body><main><h1>Yomorai self-test</h1><p>This page exists so that the deep health check has something to open.</p></main></body></html>',
+    {
+      headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+    },
+  );
 }
 
 interface Check {
@@ -94,18 +97,57 @@ export async function handleSelfTest(request: Request, env: Env): Promise<Respon
         },
       }).analysis;
       const scenario: Scenario = {
-        id: 'selftest', name: 'self-test', route: path, viewport: 'desktop-1440', authProfile: null, sources: ['configured'], impact: 'configured',
-        priority: 0, requires: [], steps: [{ action: 'navigate', path }], removedInProduction: [], productionStopBefore: null, status: 'planned', notes: [],
+        id: 'selftest',
+        name: 'self-test',
+        route: path,
+        viewport: 'desktop-1440',
+        authProfile: null,
+        sources: ['configured'],
+        impact: 'configured',
+        priority: 0,
+        requires: [],
+        steps: [{ action: 'navigate', path }],
+        removedInProduction: [],
+        productionStopBefore: null,
+        status: 'planned',
+        notes: [],
       };
       try {
         // Production mode: the request guard must prove itself before the page is opened.
         const r = await browser.execute({
-          executionId: 'selftest', environment: 'production', baseUrl: origin, scenario, viewport: BUILTIN_VIEWPORTS['desktop-1440']!, viewportName: 'desktop-1440',
-          allowedOrigins: [origin], safeRequests: [], analysis, stopBefore: null, auth: null, audits: { axe: true, focusOrder: false },
+          executionId: 'selftest',
+          environment: 'production',
+          baseUrl: origin,
+          scenario,
+          viewport: BUILTIN_VIEWPORTS['desktop-1440']!,
+          viewportName: 'desktop-1440',
+          allowedOrigins: [origin],
+          safeRequests: [],
+          analysis,
+          stopBefore: null,
+          auth: null,
+          audits: { axe: true, focusOrder: false },
         });
         const cp = r.checkpoints.at(-1);
         if (!r.steps.completed) throw new Error('navigation did not complete: ' + JSON.stringify(r.steps.steps[0]));
-        return origin + path + ': ' + r.browserProvider + ' ' + r.browserVersion + '; screenshot ' + (cp?.screenshot?.byteLength ?? 0) + ' bytes; DOM ' + (cp?.dom?.nodes.length ?? 0) + ' nodes; accessibility tree ' + (cp?.axTree?.nodes.length ?? 0) + ' nodes; axe ' + (cp?.axe ? 'ran' : 'did not run') + '; missing: ' + (cp?.missing.map((m) => m.kind + ' (' + m.reason + ')').join(', ') || 'none');
+        return (
+          origin +
+          path +
+          ': ' +
+          r.browserProvider +
+          ' ' +
+          r.browserVersion +
+          '; screenshot ' +
+          (cp?.screenshot?.byteLength ?? 0) +
+          ' bytes; DOM ' +
+          (cp?.dom?.nodes.length ?? 0) +
+          ' nodes; accessibility tree ' +
+          (cp?.axTree?.nodes.length ?? 0) +
+          ' nodes; axe ' +
+          (cp?.axe ? 'ran' : 'did not run') +
+          '; missing: ' +
+          (cp?.missing.map((m) => m.kind + ' (' + m.reason + ')').join(', ') || 'none')
+        );
       } finally {
         await browser.close();
       }

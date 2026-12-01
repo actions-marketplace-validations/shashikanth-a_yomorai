@@ -12,10 +12,30 @@ export function highlight(code: string): ReactNode[] {
     const at = m.index ?? 0;
     if (at > last) out.push(code.slice(last, at));
     const [text, comment, str, number, word] = m;
-    if (comment) out.push(<span key={i++} className="c">{text}</span>);
-    else if (str) out.push(<span key={i++} className="s">{text}</span>);
-    else if (number) out.push(<span key={i++} className="n">{text}</span>);
-    else if (word && KEYWORDS.has(word)) out.push(<span key={i++} className="k">{text}</span>);
+    if (comment)
+      out.push(
+        <span key={i++} className="c">
+          {text}
+        </span>,
+      );
+    else if (str)
+      out.push(
+        <span key={i++} className="s">
+          {text}
+        </span>,
+      );
+    else if (number)
+      out.push(
+        <span key={i++} className="n">
+          {text}
+        </span>,
+      );
+    else if (word && KEYWORDS.has(word))
+      out.push(
+        <span key={i++} className="k">
+          {text}
+        </span>,
+      );
     else out.push(text);
     last = at + text.length;
   }

@@ -60,7 +60,15 @@ beforeAll(async () => {
   await shop.engine.store.saveReview(sampleReview({ id: 'rev-1', target: { repository: REPO, prNumber: 7, baseSha: 'a'.repeat(40), headSha: 'b'.repeat(40) }, author: 'dev-ada' }));
   await shop.engine.store.saveTestCandidates([
     sampleCandidate({ id: 'tc-1', reviewId: 'rev-1', name: 'filters open', preservedBehaviour: 'Filters can be opened from the product list' }),
-    sampleCandidate({ id: 'tc-2', reviewId: 'rev-1', name: 'sort by price', preservedBehaviour: 'Sorting by price reorders the grid', state: 'approved', decidedBy: 'local:maintainer', decidedAt: new Date().toISOString() }),
+    sampleCandidate({
+      id: 'tc-2',
+      reviewId: 'rev-1',
+      name: 'sort by price',
+      preservedBehaviour: 'Sorting by price reorders the grid',
+      state: 'approved',
+      decidedBy: 'local:maintainer',
+      decidedAt: new Date().toISOString(),
+    }),
   ]);
   await shop.engine.store.appendUsage([sampleUsage({ id: 'use-1', reviewId: 'rev-1', at: new Date().toISOString() })], REPO);
   useCaller(shop.server.url, shop.server.token);
@@ -85,7 +93,11 @@ async function render(repository: string, path: string, pattern: string, screen:
     ...load(qc),
   ]);
   return renderToStaticMarkup(
-    createElement(QueryClientProvider, { client: qc }, createElement(MemoryRouter, { initialEntries: [path] }, createElement(Routes, null, createElement(Route, { path: pattern, element: screen() })))),
+    createElement(
+      QueryClientProvider,
+      { client: qc },
+      createElement(MemoryRouter, { initialEntries: [path] }, createElement(Routes, null, createElement(Route, { path: pattern, element: screen() }))),
+    ),
   );
 }
 
@@ -105,7 +117,10 @@ const config = (repository: string) => (qc: QueryClient) => [qc.prefetchQuery({ 
 function controls(html: string): { tag: string; label: string; disabled: boolean }[] {
   return [...html.matchAll(/<(button|select|textarea)\b([^>]*)>([\s\S]*?)<\/\1>|<(input)\b([^>]*)>/g)].map((m) => ({
     tag: m[1] ?? m[4]!,
-    label: (m[3] ?? '').replace(/<[^>]+>/g, '').trim().slice(0, 40),
+    label: (m[3] ?? '')
+      .replace(/<[^>]+>/g, '')
+      .trim()
+      .slice(0, 40),
     disabled: /\sdisabled=""/.test(m[2] ?? m[5]!),
   }));
 }
@@ -287,8 +302,7 @@ describe('dashboard: settings and usage', () => {
 });
 
 /** Column headers of the first table in the markup, in order. */
-const headers = (html: string): string[] =>
-  [...(/<thead>([\s\S]*?)<\/thead>/.exec(html)?.[1] ?? '').matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, '').trim());
+const headers = (html: string): string[] => [...(/<thead>([\s\S]*?)<\/thead>/.exec(html)?.[1] ?? '').matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, '').trim());
 
 describe('dashboard: design specification', () => {
   it('[DASH-009] the review list has the columns of §3.2 in order, and names the SHA each Approve button approves', async () => {
@@ -310,8 +324,17 @@ describe('dashboard: design specification', () => {
     expect(headers(u).slice(0, 2)).toEqual(['Meter', 'Subject']);
     expect(u).toContain('Browser time');
     expect(SETTINGS_SECTIONS.map((x) => x.title)).toEqual([
-      'General and triggers', 'Trust and approval', 'Production pre-capture', 'Environments and allowlists', 'Routes and scenarios', 'Authentication profiles',
-      'Analysis thresholds and masks', 'Models', 'Retention', 'Budgets and limits', 'API tokens',
+      'General and triggers',
+      'Trust and approval',
+      'Production pre-capture',
+      'Environments and allowlists',
+      'Routes and scenarios',
+      'Authentication profiles',
+      'Analysis thresholds and masks',
+      'Models',
+      'Retention',
+      'Budgets and limits',
+      'API tokens',
     ]);
     const settings = await render(REPO, `/${REPO}/settings/general`, '/:owner/:repo/settings/:section', () => createElement(Settings), config(REPO));
     for (const section of SETTINGS_SECTIONS) expect(settings).toContain(section.title);
@@ -343,7 +366,7 @@ describe('dashboard: evidence viewer', () => {
       ...over,
     });
 
-  it('[DASH-004] the stage shows the production and preview captures of the finding\'s own checkpoint, never another one', () => {
+  it("[DASH-004] the stage shows the production and preview captures of the finding's own checkpoint, never another one", () => {
     const items = [view('p-start', 'production', 'start'), view('p-final', 'production', 'final'), view('v-start', 'preview', 'start'), view('v-final', 'preview', 'final')];
     const at = { scenarioId: 'sc-1', checkpoint: 'final' };
     expect(pick(items, 'screenshot', 'production', at)?.id).toBe('p-final');
@@ -410,7 +433,17 @@ describe('dashboard: accessibility of rendered screens', () => {
             const found = await page.evaluate(async () => {
               const axe = (window as unknown as { axe: { run: (ctx: Document, o: object) => Promise<{ violations: { id: string; impact: string | null; nodes: { target: string[] }[] }[] }> } }).axe;
               const r = await axe.run(document, { resultTypes: ['violations'] });
-              return r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id + ' ' + v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(' | '));
+              return r.violations
+                .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+                .map(
+                  (v) =>
+                    v.id +
+                    ' ' +
+                    v.nodes
+                      .slice(0, 3)
+                      .map((n) => n.target.join(' '))
+                      .join(' | '),
+                );
             });
             for (const v of found) failures.push(`${name} at ${width}px (${theme}): ${v}`);
           }

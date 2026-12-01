@@ -7,8 +7,17 @@
  */
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import {
-  BudgetLedger, Coordinator, emptyLedger, emptyState, SequentialIds, systemClock,
-  type BlobStore, type BrowserProvider, type ExecutionRequest, type ExecutionResult, type MetadataStore,
+  BudgetLedger,
+  Coordinator,
+  emptyLedger,
+  emptyState,
+  SequentialIds,
+  systemClock,
+  type BlobStore,
+  type BrowserProvider,
+  type ExecutionRequest,
+  type ExecutionResult,
+  type MetadataStore,
 } from '@yomorai/core';
 import { runReview, type EngineCoordinator, type LedgerPort, type ReviewOutcome } from '@yomorai/engine';
 import { FakeGitHub } from '@yomorai/github';
@@ -135,17 +144,31 @@ export async function reviewThroughOrchestrator(o: {
 
   let writes: Promise<unknown> = Promise.resolve();
   const queue = (fn: () => Promise<unknown>) => void (writes = writes.then(fn, fn));
-  const coordinator = new Coordinator(emptyState(o.pr.repository, true), { triggers: o.config.triggers, trust: o.config.trust }, {
-    clock,
-    ids,
-    configVersion: 'parity',
-    audit: (record) => queue(() => store.appendAudit(record)),
-    onChange: (state) => {
-      for (const review of Object.values(state.reviews)) queue(() => store.saveReview(structuredClone(review)));
+  const coordinator = new Coordinator(
+    emptyState(o.pr.repository, true),
+    { triggers: o.config.triggers, trust: o.config.trust },
+    {
+      clock,
+      ids,
+      configVersion: 'parity',
+      audit: (record) => queue(() => store.appendAudit(record)),
+      onChange: (state) => {
+        for (const review of Object.values(state.reviews)) queue(() => store.saveReview(structuredClone(review)));
+      },
     },
-  });
+  );
   const ledger = new BudgetLedger(emptyLedger());
-  const snapshot = { number: o.pr.number, headSha: o.pr.headSha, baseSha: o.pr.baseSha, baseRef: o.pr.baseRef, author: o.pr.author, isFork: o.pr.isFork, isDraft: o.pr.isDraft, labels: o.pr.labels, seq: 1 };
+  const snapshot = {
+    number: o.pr.number,
+    headSha: o.pr.headSha,
+    baseSha: o.pr.baseSha,
+    baseRef: o.pr.baseRef,
+    author: o.pr.author,
+    isFork: o.pr.isFork,
+    isDraft: o.pr.isDraft,
+    labels: o.pr.labels,
+    seq: 1,
+  };
   const requested = coordinator.requestReview({ pr: snapshot, actor: 'maint-mia', permission: 'maintain', trigger: 'api' });
   if (!requested.ok) throw new Error(requested.reason);
   const approved = coordinator.approve({ prNumber: o.pr.number, sha: o.pr.headSha, actor: 'maint-mia', permission: 'maintain', channel: 'dashboard' });
@@ -171,26 +194,39 @@ export async function reviewThroughOrchestrator(o: {
     settle: async (opId, usd) => void ledger.settle(opId, usd),
     releaseAll: async (id) => void ledger.releaseAll(id),
   };
-  const deps = await engineDeps({
-    store: store as MetadataStore,
-    blobs,
-    secrets: { get: async () => null },
-    github,
-    browser: o.browser,
-    performance: null,
-    coordinator: coordinatorPort,
-    ledger: ledgerPort,
-    clock,
-    ids,
-    logger: noopLogger,
-    fetch,
-    installationId: 'parity',
-    secretValues: [],
-    settings: {},
-    dashboardUrl: null,
-    models: { visual: null, reasoning: null },
-  }, o.config);
-  const outcome = await runReview(deps, { reviewId: review.id, traceId: review.traceId, target: review.target, pr: o.pr, config: o.config, isFork: o.pr.isFork, files: {}, deployments: o.deployments, ...(o.only ? { only: o.only } : {}) });
+  const deps = await engineDeps(
+    {
+      store: store as MetadataStore,
+      blobs,
+      secrets: { get: async () => null },
+      github,
+      browser: o.browser,
+      performance: null,
+      coordinator: coordinatorPort,
+      ledger: ledgerPort,
+      clock,
+      ids,
+      logger: noopLogger,
+      fetch,
+      installationId: 'parity',
+      secretValues: [],
+      settings: {},
+      dashboardUrl: null,
+      models: { visual: null, reasoning: null },
+    },
+    o.config,
+  );
+  const outcome = await runReview(deps, {
+    reviewId: review.id,
+    traceId: review.traceId,
+    target: review.target,
+    pr: o.pr,
+    config: o.config,
+    isFork: o.pr.isFork,
+    files: {},
+    deployments: o.deployments,
+    ...(o.only ? { only: o.only } : {}),
+  });
   await writes;
   return { outcome, store, github };
 }

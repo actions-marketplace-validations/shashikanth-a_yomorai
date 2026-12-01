@@ -31,7 +31,11 @@ export const products: readonly Product[] = [
     rating: 4.9,
     reviews: 214,
     badge: 'Bestseller',
-    facts: [['Material', 'Glazed stoneware'], ['Capacity', '350 ml'], ['Care', 'Dishwasher safe']],
+    facts: [
+      ['Material', 'Glazed stoneware'],
+      ['Capacity', '350 ml'],
+      ['Care', 'Dishwasher safe'],
+    ],
   },
   {
     id: 'oak-serving-board',
@@ -43,7 +47,11 @@ export const products: readonly Product[] = [
     featured: false,
     rating: 4.7,
     reviews: 88,
-    facts: [['Material', 'Solid European oak'], ['Size', '48 × 22 cm'], ['Care', 'Hand wash, oil monthly']],
+    facts: [
+      ['Material', 'Solid European oak'],
+      ['Size', '48 × 22 cm'],
+      ['Care', 'Hand wash, oil monthly'],
+    ],
   },
   {
     id: 'speckled-bowl',
@@ -55,7 +63,11 @@ export const products: readonly Product[] = [
     featured: true,
     rating: 4.8,
     reviews: 131,
-    facts: [['Material', 'Speckled stoneware'], ['Diameter', '16 cm'], ['Care', 'Oven and dishwasher safe']],
+    facts: [
+      ['Material', 'Speckled stoneware'],
+      ['Diameter', '16 cm'],
+      ['Care', 'Oven and dishwasher safe'],
+    ],
   },
   {
     id: 'linen-throw',
@@ -68,7 +80,11 @@ export const products: readonly Product[] = [
     rating: 4.9,
     reviews: 97,
     badge: 'New in',
-    facts: [['Material', '100% European linen'], ['Size', '130 × 170 cm'], ['Care', 'Machine wash at 40°C']],
+    facts: [
+      ['Material', '100% European linen'],
+      ['Size', '130 × 170 cm'],
+      ['Care', 'Machine wash at 40°C'],
+    ],
   },
   {
     id: 'wool-cushion',
@@ -80,7 +96,11 @@ export const products: readonly Product[] = [
     featured: false,
     rating: 4.6,
     reviews: 54,
-    facts: [['Material', 'Undyed British wool'], ['Size', '45 × 45 cm'], ['Filling', 'Feather and down']],
+    facts: [
+      ['Material', 'Undyed British wool'],
+      ['Size', '45 × 45 cm'],
+      ['Filling', 'Feather and down'],
+    ],
   },
   {
     id: 'brass-table-lamp',
@@ -93,7 +113,11 @@ export const products: readonly Product[] = [
     rating: 4.8,
     reviews: 63,
     badge: 'Limited run',
-    facts: [['Material', 'Brushed brass, linen'], ['Height', '42 cm'], ['Bulb', 'E14, dimmable']],
+    facts: [
+      ['Material', 'Brushed brass, linen'],
+      ['Height', '42 cm'],
+      ['Bulb', 'E14, dimmable'],
+    ],
   },
   {
     id: 'beeswax-candle',
@@ -105,7 +129,11 @@ export const products: readonly Product[] = [
     featured: false,
     rating: 4.7,
     reviews: 176,
-    facts: [['Material', 'Pure beeswax'], ['Burn time', '40 hours'], ['Size', '7 × 10 cm']],
+    facts: [
+      ['Material', 'Pure beeswax'],
+      ['Burn time', '40 hours'],
+      ['Size', '7 × 10 cm'],
+    ],
   },
   {
     id: 'paper-lantern',
@@ -117,7 +145,11 @@ export const products: readonly Product[] = [
     featured: false,
     rating: 4.5,
     reviews: 42,
-    facts: [['Material', 'Mulberry paper'], ['Diameter', '45 cm'], ['Fitting', 'Ceiling pendant']],
+    facts: [
+      ['Material', 'Mulberry paper'],
+      ['Diameter', '45 cm'],
+      ['Fitting', 'Ceiling pendant'],
+    ],
   },
 ];
 

@@ -20,7 +20,12 @@ export function ApproveButton({ review, onDone, size = 'small' }: { review: Pick
     },
     onError: (e) => setError(isApiFailure(e) ? e.message + ' (' + e.code + ')' : 'The approval failed.'),
   });
-  const reason = review.state !== 'pending_approval' ? 'This review is not awaiting approval.' : !review.canApprove ? 'You cannot approve this review: it needs the configured approver permission, and authors cannot approve their own pull requests.' : null;
+  const reason =
+    review.state !== 'pending_approval'
+      ? 'This review is not awaiting approval.'
+      : !review.canApprove
+        ? 'You cannot approve this review: it needs the configured approver permission, and authors cannot approve their own pull requests.'
+        : null;
   return (
     <span className="approve">
       <button
@@ -69,11 +74,7 @@ export function ReviewList() {
   const all = useMemo(() => reviews.data?.pages.flatMap((p) => p.items) ?? [], [reviews.data]);
   const authors = useMemo(() => [...new Set(all.map((r) => r.author).filter(Boolean))].sort(), [all]);
   const rows = all.filter(
-    (r) =>
-      (!status || r.state === status) &&
-      (!author || r.author === author) &&
-      (!regression || (r.findings?.confirmed_regression ?? 0) > 0) &&
-      (!awaiting || r.state === 'pending_approval'),
+    (r) => (!status || r.state === status) && (!author || r.author === author) && (!regression || (r.findings?.confirmed_regression ?? 0) > 0) && (!awaiting || r.state === 'pending_approval'),
   );
   const set = (k: string, v: string) => {
     const next = new URLSearchParams(params);

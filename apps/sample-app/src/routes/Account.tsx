@@ -59,8 +59,7 @@ export function Account() {
           <div id="account" className="panel">
             <p>Signed in as {account.email}</p>
             <p className="muted">
-              Two-step verification: {account.mfaVerified ? 'verified' : 'not verified'}.{' '}
-              <Link to="/account/mfa">Verify now</Link>
+              Two-step verification: {account.mfaVerified ? 'verified' : 'not verified'}. <Link to="/account/mfa">Verify now</Link>
             </p>
           </div>
           <section className="panel" aria-labelledby="orders-title">

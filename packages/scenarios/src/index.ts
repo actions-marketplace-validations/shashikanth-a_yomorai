@@ -1,6 +1,15 @@
 import {
-  BUILTIN_VIEWPORTS, Scenario, ScenarioStep, type DomNode, type DomSnapshot, type Environment, type IntentRecord, type RepoConfig,
-  type ScenarioSource, type Target, type ViewportProfile,
+  BUILTIN_VIEWPORTS,
+  Scenario,
+  ScenarioStep,
+  type DomNode,
+  type DomSnapshot,
+  type Environment,
+  type IntentRecord,
+  type RepoConfig,
+  type ScenarioSource,
+  type Target,
+  type ViewportProfile,
 } from '@yomorai/schemas';
 
 /**
@@ -40,8 +49,17 @@ export interface Plan {
 
 const PRIORITY = { direct: 300, configured: 200, speculative: 100 } as const;
 
-const slug = (s: string) => s.replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase().slice(0, 40) || 'root';
-const scenarioId = (kind: string, route: string, viewport: string, extra = '') => ['sc', slug(kind), slug(route), slug(extra), slug(viewport)].filter((x) => x && x !== 'root' || x === slug(route)).join('-').slice(0, 64);
+const slug = (s: string) =>
+  s
+    .replace(/[^a-z0-9]+/gi, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase()
+    .slice(0, 40) || 'root';
+const scenarioId = (kind: string, route: string, viewport: string, extra = '') =>
+  ['sc', slug(kind), slug(route), slug(extra), slug(viewport)]
+    .filter((x) => (x && x !== 'root') || x === slug(route))
+    .join('-')
+    .slice(0, 64);
 
 export function viewportProfiles(config: RepoConfig): Record<string, ViewportProfile> {
   return { ...BUILTIN_VIEWPORTS, ...config.viewports };
@@ -51,7 +69,19 @@ function viewportsFor(config: RepoConfig, specific?: string[]): string[] {
   return (specific?.length ? specific : config.defaultViewports).slice(0, config.budgets.limits.maxViewports);
 }
 
-function make(input: { kind: string; name: string; route: string; viewport: string; authProfile?: string | null; sources: ScenarioSource[]; impact: Scenario['impact']; requires?: string[]; steps: ScenarioStep[]; bonus?: number; extra?: string }): Scenario {
+function make(input: {
+  kind: string;
+  name: string;
+  route: string;
+  viewport: string;
+  authProfile?: string | null;
+  sources: ScenarioSource[];
+  impact: Scenario['impact'];
+  requires?: string[];
+  steps: ScenarioStep[];
+  bonus?: number;
+  extra?: string;
+}): Scenario {
   return Scenario.parse({
     id: scenarioId(input.kind, input.route, input.viewport, input.extra),
     name: input.name,
@@ -134,7 +164,19 @@ export function planScenarios(input: PlanInput): Plan {
     const path = route.visit ?? route.path;
     if (path.includes(':') || path.includes('*')) return; // a parameterised route with no concrete path cannot be visited
     for (const viewport of viewportsFor(config, route.viewports)) {
-      out.push(make({ kind: 'visit', name: 'Visit ' + path, route: path, viewport, authProfile: route.authProfile, sources: [source], impact, requires: route.requires, steps: [{ action: 'navigate', path }] }));
+      out.push(
+        make({
+          kind: 'visit',
+          name: 'Visit ' + path,
+          route: path,
+          viewport,
+          authProfile: route.authProfile,
+          sources: [source],
+          impact,
+          requires: route.requires,
+          steps: [{ action: 'navigate', path }],
+        }),
+      );
     }
   };
   for (const affected of intent?.affectedRoutes ?? []) {
@@ -146,7 +188,10 @@ export function planScenarios(input: PlanInput): Plan {
   const proposed = validateProposed(input.proposed ?? [], input.routes, config);
   out.push(...proposed.valid);
 
-  const { scenarios, omitted } = prioritise(dedupe(out).map((s) => applyDenylist(s, config.analysis.destructiveDenylist)), config.budgets.limits.maxScenarios);
+  const { scenarios, omitted } = prioritise(
+    dedupe(out).map((s) => applyDenylist(s, config.analysis.destructiveDenylist)),
+    config.budgets.limits.maxScenarios,
+  );
   // SCEN-010: a known route that is neither affected nor critical is listed as not planned, with the reason.
   const visited = new Set(out.map((s) => s.route));
   const notAffected: Scenario[] = [];
@@ -155,7 +200,17 @@ export function planScenarios(input: PlanInput): Plan {
     if (visited.has(path) || path.includes(':') || path.includes('*')) continue;
     for (const viewport of viewportsFor(config, route.viewports)) {
       const configured = config.routes.include.some((r) => r.path === route.path);
-      const s = make({ kind: 'visit', name: 'Visit ' + path, route: path, viewport, authProfile: route.authProfile, sources: [configured ? 'configured' : 'discovered_navigation'], impact: 'speculative', requires: route.requires, steps: [{ action: 'navigate', path }] });
+      const s = make({
+        kind: 'visit',
+        name: 'Visit ' + path,
+        route: path,
+        viewport,
+        authProfile: route.authProfile,
+        sources: [configured ? 'configured' : 'discovered_navigation'],
+        impact: 'speculative',
+        requires: route.requires,
+        steps: [{ action: 'navigate', path }],
+      });
       notAffected.push({ ...s, status: 'not_affected', notes: ['not planned: the pull request does not affect this route and it is not configured as critical'] });
     }
   }
@@ -182,7 +237,9 @@ export function limitDerived(derived: Scenario[], max: number): { kept: Scenario
     if (!any) break;
   }
   const keep = new Set(kept.map((s) => s.id));
-  const omitted = derived.filter((s) => !keep.has(s.id)).map((s) => ({ ...s, status: 'per_route_limit' as const, notes: [...s.notes, 'not run: at most ' + max + ' derived scenario(s) per route and viewport (budgets.limits.maxDerivedPerRoute)'] }));
+  const omitted = derived
+    .filter((s) => !keep.has(s.id))
+    .map((s) => ({ ...s, status: 'per_route_limit' as const, notes: [...s.notes, 'not run: at most ' + max + ' derived scenario(s) per route and viewport (budgets.limits.maxDerivedPerRoute)'] }));
   return { kept: derived.filter((s) => keep.has(s.id)), omitted };
 }
 
@@ -267,7 +324,8 @@ export function runnableIn(scenario: Scenario, environment: Environment, config:
   if (missing.length) return { run: false, status: 'precondition_unavailable', reason: environment + ' does not provide seed set ' + missing.join(', ') };
   if (scenario.authProfile) {
     if (review.isFork && !config.trust.forks.allowAuthenticatedProfiles) return { run: false, status: 'not_authorized', reason: 'authenticated profiles are not used for pull requests from forks' };
-    if (profileFor(scenario, environment, config) === null) return { run: false, status: 'precondition_unavailable', reason: 'authentication profile ' + scenario.authProfile + ' has no counterpart for ' + environment };
+    if (profileFor(scenario, environment, config) === null)
+      return { run: false, status: 'precondition_unavailable', reason: 'authentication profile ' + scenario.authProfile + ' has no counterpart for ' + environment };
   }
   return { run: true };
 }
@@ -329,7 +387,21 @@ export function deriveFromPage(input: { base: Scenario; dom: DomSnapshot; config
   const out: Scenario[] = [];
   const visit: ScenarioStep = { action: 'navigate', path: base.route };
   const mk = (kind: string, extra: string, name: string, source: ScenarioSource, steps: ScenarioStep[]) =>
-    out.push(make({ kind, extra, name, route: base.route, viewport: base.viewport, authProfile: base.authProfile, sources: [source], impact: base.impact, requires: base.requires, steps: [visit, ...steps], bonus: -10 }));
+    out.push(
+      make({
+        kind,
+        extra,
+        name,
+        route: base.route,
+        viewport: base.viewport,
+        authProfile: base.authProfile,
+        sources: [source],
+        impact: base.impact,
+        requires: base.requires,
+        steps: [visit, ...steps],
+        bonus: -10,
+      }),
+    );
 
   // Forms: fill every field with a harmless sample value, then submit.
   let forms = 0;
@@ -363,11 +435,18 @@ export function deriveFromPage(input: { base: Scenario; dom: DomSnapshot; config
   const inForm = new Set(nodes.filter((n) => n.tag === 'form').flatMap((f) => descendants(f.id).map((d) => d.id)));
   for (const b of nodes.filter((n) => usable(n) && (n.tag === 'button' || n.role === 'button') && !inForm.has(n.id))) {
     if (controls >= limit.controls) break;
-    const opens = b.attrs['aria-haspopup'] !== undefined || b.attrs['aria-expanded'] !== undefined || b.attrs['aria-controls'] !== undefined || /\b(open|show|menu|filter|filters|more|details|expand)\b/i.test(b.name ?? '');
+    const opens =
+      b.attrs['aria-haspopup'] !== undefined ||
+      b.attrs['aria-expanded'] !== undefined ||
+      b.attrs['aria-controls'] !== undefined ||
+      /\b(open|show|menu|filter|filters|more|details|expand)\b/i.test(b.name ?? '');
     const target = stableTarget(b);
     if (!opens || !target || !b.name) continue;
     controls++;
-    mk('control', b.name, 'Activate: ' + b.name, 'discovered_control', [{ action: 'click', target }, { action: 'checkpoint', name: 'activated' }]);
+    mk('control', b.name, 'Activate: ' + b.name, 'discovered_control', [
+      { action: 'click', target },
+      { action: 'checkpoint', name: 'activated' },
+    ]);
   }
   for (const s of nodes.filter((n) => usable(n) && n.tag === 'select' && !inForm.has(n.id))) {
     if (controls >= limit.controls) break;
@@ -376,7 +455,10 @@ export function deriveFromPage(input: { base: Scenario; dom: DomSnapshot; config
     const second = options[1];
     if (!target || !second) continue;
     controls++;
-    mk('select', s.name ?? 'select', 'Choose "' + (second.text || second.attrs.value) + '" in ' + (s.name ?? 'select'), 'discovered_control', [{ action: 'select', target, value: second.attrs.value ?? second.text }, { action: 'checkpoint', name: 'selected' }]);
+    mk('select', s.name ?? 'select', 'Choose "' + (second.text || second.attrs.value) + '" in ' + (s.name ?? 'select'), 'discovered_control', [
+      { action: 'select', target, value: second.attrs.value ?? second.text },
+      { action: 'checkpoint', name: 'selected' },
+    ]);
   }
 
   // Navigation: links from this page to other affected routes.

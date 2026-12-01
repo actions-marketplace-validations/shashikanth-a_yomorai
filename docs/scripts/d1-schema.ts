@@ -37,7 +37,7 @@ const SCHEMA_VERSION_TABLE = 'CREATE TABLE IF NOT EXISTS schema_version (version
 function migrationLines(m: StorageMigration, appliedAt: string): string[] {
   const lines = ['', '-- migration ' + m.version + ' (' + m.name + ')'];
   for (const statement of m.statements) lines.push(statement.trim() + ';');
-  lines.push("INSERT INTO schema_version (version, applied_at) VALUES (" + m.version + ", '" + appliedAt.replace(/'/g, "''") + "');");
+  lines.push('INSERT INTO schema_version (version, applied_at) VALUES (' + m.version + ", '" + appliedAt.replace(/'/g, "''") + "');");
   return lines;
 }
 

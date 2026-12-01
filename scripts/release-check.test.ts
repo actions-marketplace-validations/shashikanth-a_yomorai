@@ -18,11 +18,7 @@ const A: [string, string] = ['verification/e2e/a.e2e.test.ts', '[LIFE-003] a'];
 const B: [string, string] = ['verification/e2e/b.e2e.test.ts', '[LIFE-003] b'];
 const C: [string, string] = ['verification/e2e/c.e2e.test.ts', '[LIFE-003] c'];
 
-const complete = (): JUnitFile[] => [
-  file('junit-e2e-shard-1-of-3.xml', [A]),
-  file('junit-e2e-shard-2-of-3.xml', [B]),
-  file('junit-e2e-shard-3-of-3.xml', [C]),
-];
+const complete = (): JUnitFile[] => [file('junit-e2e-shard-1-of-3.xml', [A]), file('junit-e2e-shard-2-of-3.xml', [B]), file('junit-e2e-shard-3-of-3.xml', [C])];
 
 describe('sharded test results at the release gate', () => {
   const dirs: string[] = [];
@@ -55,9 +51,7 @@ describe('sharded test results at the release gate', () => {
   it('[VERIFY-014] a test case that appears in more than one shard file blocks the release gate', () => {
     const files = complete();
     files[2] = file('junit-e2e-shard-3-of-3.xml', [C, A]);
-    expect(shardBlockers(files, { e2e: 3 })).toEqual([
-      `test "${A[1]}" in ${A[0]} appears in more than one shard result file (junit-e2e-shard-1-of-3.xml, junit-e2e-shard-3-of-3.xml)`,
-    ]);
+    expect(shardBlockers(files, { e2e: 3 })).toEqual([`test "${A[1]}" in ${A[0]} appears in more than one shard result file (junit-e2e-shard-1-of-3.xml, junit-e2e-shard-3-of-3.xml)`]);
     // The same title in another file is a different test.
     files[2] = file('junit-e2e-shard-3-of-3.xml', [C, ['verification/e2e/other.e2e.test.ts', A[1]]]);
     expect(shardBlockers(files, { e2e: 3 })).toEqual([]);
@@ -91,7 +85,11 @@ describe('sharded test results at the release gate', () => {
     writeFileSync(join(dir, 'not-junit.xml'), junit([['ignored.test.ts', 'ignored']]));
 
     expect(readJUnitFiles(dir).map((f) => f.name)).toEqual(['junit-e2e-shard-1-of-3.xml', 'junit-e2e-shard-2-of-3.xml', 'junit-e2e-shard-3-of-3.xml', 'junit-tests.xml']);
-    expect(readEvidence(dir).tests!.map((t) => t.title).sort()).toEqual([A[1], B[1], C[1], '[VERIFY-007] x'].sort());
+    expect(
+      readEvidence(dir)
+        .tests!.map((t) => t.title)
+        .sort(),
+    ).toEqual([A[1], B[1], C[1], '[VERIFY-007] x'].sort());
     expect(shardBlockers(readJUnitFiles(dir), { e2e: 3 })).toEqual([]);
 
     rmSync(join(dir, 'junit-e2e-shard-3-of-3.xml'));

@@ -76,20 +76,26 @@ describe('Browser Run sessions', { timeout: 60_000 }, () => {
 
     const waits: number[] = [];
     let attempts = 0;
-    const recovered = await openWithRetry(async () => {
-      if (++attempts < 3) throw rateLimited('2');
-      return 'browser';
-    }, { attempts: 4, baseDelayMs: 100, maxDelayMs: 1000, random: () => 1, sleep: async (ms) => void waits.push(ms) });
+    const recovered = await openWithRetry(
+      async () => {
+        if (++attempts < 3) throw rateLimited('2');
+        return 'browser';
+      },
+      { attempts: 4, baseDelayMs: 100, maxDelayMs: 1000, random: () => 1, sleep: async (ms) => void waits.push(ms) },
+    );
     expect(recovered).toBe('browser');
     expect(waits).toHaveLength(2);
     for (const ms of waits) expect(ms).toBeGreaterThanOrEqual(2000);
 
     waits.length = 0;
     attempts = 0;
-    const failed = await openWithRetry(async () => {
-      attempts++;
-      throw rateLimited('2');
-    }, { attempts: 3, baseDelayMs: 100, maxDelayMs: 1000, random: () => 0.5, sleep: async (ms) => void waits.push(ms) }).catch((e: unknown) => e);
+    const failed = await openWithRetry(
+      async () => {
+        attempts++;
+        throw rateLimited('2');
+      },
+      { attempts: 3, baseDelayMs: 100, maxDelayMs: 1000, random: () => 0.5, sleep: async (ms) => void waits.push(ms) },
+    ).catch((e: unknown) => e);
     expect(attempts).toBe(3);
     expect(waits).toHaveLength(2);
     expect(failed).toMatchObject({ code: 'browser_unavailable', retryable: true });
@@ -108,16 +114,19 @@ describe('Browser Run sessions', { timeout: 60_000 }, () => {
       // A view of the session whose close() only disconnects, as Browser Run's does.
       return new Proxy(b, { get: (t, p) => (p === 'close' ? async () => {} : p === 'once' ? () => t : Reflect.get(t, p, t)) });
     };
-    const make = () => browserRunProvider({ fetch: async () => undefined } as never, {
-      launch: (async () => { throw new Error('launch is not used with sessions'); }) as never,
-      acquire: (async () => {
-        const id = 's' + ++acquired;
-        sessions.set(id, await chromium.launch({ headless: true }));
-        return { sessionId: id };
-      }) as never,
-      connect: connect as never,
-      sessions: { take: async () => warm.shift() ?? null, give: async (id) => void warm.push(id), drop: async (id) => void dropped.push(id), launchTurn: async () => (turns.push(Date.now()), 50) },
-    });
+    const make = () =>
+      browserRunProvider({ fetch: async () => undefined } as never, {
+        launch: (async () => {
+          throw new Error('launch is not used with sessions');
+        }) as never,
+        acquire: (async () => {
+          const id = 's' + ++acquired;
+          sessions.set(id, await chromium.launch({ headless: true }));
+          return { sessionId: id };
+        }) as never,
+        connect: connect as never,
+        sessions: { take: async () => warm.shift() ?? null, give: async (id) => void warm.push(id), drop: async (id) => void dropped.push(id), launchTurn: async () => (turns.push(Date.now()), 50) },
+      });
     const turns: number[] = [];
     try {
       const first = make();

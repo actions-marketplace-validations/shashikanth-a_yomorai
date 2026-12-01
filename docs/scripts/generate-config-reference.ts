@@ -68,7 +68,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'trust.forks.allowAuthenticatedProfiles': 'Let scenarios of a fork pull request use authentication profiles. `false` marks those scenarios `not_authorized`.',
 
   environments: 'The two environments a review compares. Both are required.',
-  'environments.<env>': 'One environment: `production` (the baseline, read-only) or `preview` (the pull request\'s deployment).',
+  'environments.<env>': "One environment: `production` (the baseline, read-only) or `preview` (the pull request's deployment).",
   'environments.<env>.origins': 'Origin allowlist: `https://host[:port]` with no path (`http` only for `localhost` and `127.0.0.1`). A deployment URL or top-level navigation outside it is refused.',
   'environments.<env>.discovery': 'How the deployment is found. Sources are tried in order.',
   'environments.<env>.discovery[].type': 'The discovery source.',
@@ -83,11 +83,13 @@ export const DESCRIPTIONS: Record<string, string> = {
   'environments.<env>.readiness.paths': 'Paths that must respond before the review starts.',
   'environments.<env>.readiness.timeoutSeconds': 'How long to wait for the deployment to become ready.',
   'environments.<env>.readiness.buildIdPath': 'Path returning the deployed commit SHA as text or as JSON `{"sha": "..."}`. Lets a review confirm that the preview is the pull request\'s head commit.',
-  'environments.<env>.safeRequests': 'State-changing requests that are known to change nothing and may be sent in production. Every other non-GET/HEAD/OPTIONS request to production is blocked. Has no effect in preview.',
+  'environments.<env>.safeRequests':
+    'State-changing requests that are known to change nothing and may be sent in production. Every other non-GET/HEAD/OPTIONS request to production is blocked. Has no effect in preview.',
   'environments.<env>.safeRequests[].method': 'HTTP method of the allowed request.',
   'environments.<env>.safeRequests[].url': 'Glob over the full URL, for example `https://app.example.com/api/search*`.',
   'environments.<env>.safeRequests[].reason': 'Why the request is safe. Required, so the allowlist documents itself.',
-  'environments.<env>.seedSets': 'Names of seed data sets and test identities this environment provides. A scenario that `requires` a name missing here is reported `precondition_unavailable` for that environment.',
+  'environments.<env>.seedSets':
+    'Names of seed data sets and test identities this environment provides. A scenario that `requires` a name missing here is reported `precondition_unavailable` for that environment.',
 
   routes: 'Which routes exist and which matter most.',
   'routes.discover': 'Automatic route discovery: from the source tree (`filesystem`) and/or the deployed `sitemap`.',
@@ -112,29 +114,31 @@ export const DESCRIPTIONS: Record<string, string> = {
   'scenarios[].viewports': 'Viewport profiles. Omitted: `defaultViewports`.',
   'scenarios[].authProfile': 'Authentication profile (a key of `authProfiles`).',
   'scenarios[].requires': 'Seed sets the scenario needs.',
-  'scenarios[].critical': 'Raise the scenario\'s priority when the scenario limit forces a selection.',
+  'scenarios[].critical': "Raise the scenario's priority when the scenario limit forces a selection.",
 
   viewports: 'Custom viewport profiles, by name. The built-in profiles are listed below.',
   'viewports.<name>': 'One viewport profile.',
   'viewports.<name>.width': 'Width in CSS pixels.',
   'viewports.<name>.height': 'Height in CSS pixels.',
-  'viewports.<name>.deviceScaleFactor': 'Device pixel ratio. A profile named like a built-in one replaces it, for example `mobile-390` at 3 (built in: 2). See [concepts](concepts.md#device-pixel-ratio).',
+  'viewports.<name>.deviceScaleFactor':
+    'Device pixel ratio. A profile named like a built-in one replaces it, for example `mobile-390` at 3 (built in: 2). See [concepts](concepts.md#device-pixel-ratio).',
   'viewports.<name>.isMobile': 'Emulate a mobile device (meta viewport, mobile layout).',
   'viewports.<name>.hasTouch': 'Emulate touch input.',
-  'viewports.<name>.userAgent': 'User-agent string. Omitted: the browser\'s own.',
+  'viewports.<name>.userAgent': "User-agent string. Omitted: the browser's own.",
   defaultViewports: 'Viewport profiles used when a route or scenario names none. Each must be built in or defined in `viewports`.',
 
   authProfiles: 'Authentication profiles, by name. The credentials themselves are never in this file; they are stored encrypted in the deployment.',
   'authProfiles.<name>': 'One profile.',
   'authProfiles.<name>.mode': '`authenticated`: a scripted login with stored credentials. `human_assisted`: the review pauses until a person signs in.',
   'authProfiles.<name>.environment': 'The environment the profile belongs to. It is never used in the other one.',
-  'authProfiles.<name>.origins': 'Origins the credentials and the resulting browser state may be used on. Each must be in that environment\'s `origins`.',
+  'authProfiles.<name>.origins': "Origins the credentials and the resulting browser state may be used on. Each must be in that environment's `origins`.",
   'authProfiles.<name>.readOnly': 'Declares that the identity cannot change data. A production profile must set `true`.',
   'authProfiles.<name>.login': 'The scripted login. Required when `mode` is `authenticated`.',
   'authProfiles.<name>.login.path': 'Path of the sign-in page.',
   'authProfiles.<name>.login.steps': 'Steps that sign in. `{{credentials.<key>}}` in the `text` of a `type` step is replaced by the stored credential of that name.',
   'authProfiles.<name>.login.success': 'Selector that exists only when signed in.',
-  'authProfiles.<name>.counterpart': 'The profile for the other environment that plays the same role. A scenario naming either profile then signs in on both sides and is compared; without one, a signed-in scenario runs in one environment only.',
+  'authProfiles.<name>.counterpart':
+    'The profile for the other environment that plays the same role. A scenario naming either profile then signs in on both sides and is compared; without one, a signed-in scenario runs in one environment only.',
   'authProfiles.<name>.humanTimeoutMinutes': 'How long a `human_assisted` login waits for a person before the review fails with `human_auth_timeout`.',
 
   analysis: 'Thresholds and exclusions of the deterministic analyses.',
@@ -147,8 +151,10 @@ export const DESCRIPTIONS: Record<string, string> = {
   'analysis.visual.masks[].reason': 'Why it is masked. Required.',
   'analysis.visual.dynamicDetectors': 'Detect dynamic content (dates and times, `<time>`, video, canvas, embedded frames, live regions, ad slots, carousels) and mask it automatically.',
   'analysis.visual.maxScreenshotHeight': 'Full-page screenshots are cut at this height in pixels; a cut is recorded with the evidence.',
-  'analysis.readiness': 'When a page counts as ready after a navigation and after each step, before anything is judged or captured. The signal that ended each wait is recorded with the step outcomes.',
-  'analysis.readiness.mode': '`events` waits for a configured application signal, otherwise for network idle observed from request events. `legacy` restores the fixed quiet windows of earlier versions (400 ms after a navigation, 250 ms after a step).',
+  'analysis.readiness':
+    'When a page counts as ready after a navigation and after each step, before anything is judged or captured. The signal that ended each wait is recorded with the step outcomes.',
+  'analysis.readiness.mode':
+    '`events` waits for a configured application signal, otherwise for network idle observed from request events. `legacy` restores the fixed quiet windows of earlier versions (400 ms after a navigation, 250 ms after a step).',
   'analysis.readiness.appSignal': 'Wait for `window.__APP_READY__ === true` instead of network idle.',
   'analysis.readiness.selector': 'Wait for this selector to be visible instead of network idle.',
   'analysis.readiness.quietMs': 'How long the network must stay idle, with no request in flight and none started, to count as idle.',
@@ -172,43 +178,50 @@ export const DESCRIPTIONS: Record<string, string> = {
   models: 'Optional models. Without any, findings rest on deterministic analysis only.',
   'models.<role>': 'One model role: `visual` describes visual differences from screenshots; `reasoning` infers intent and proposes classifications.',
   'models.<role>.provider': 'Which adapter talks to the model.',
-  'models.<role>.model': 'The provider\'s model identifier. There is no default: `yomorai doctor` checks that it exists.',
+  'models.<role>.model': "The provider's model identifier. There is no default: `yomorai doctor` checks that it exists.",
   'models.<role>.endpoint': 'Base URL of the API. Required for `openai-compatible`; optional for the others.',
-  'models.<role>.apiKeySecret': 'Name of the secret (or environment variable) that holds the API key. Never the key itself. Defaults by provider: `DEEPSEEK_API_KEY`, `CLOUDFLARE_API_TOKEN`, `MODEL_API_KEY`.',
-  'models.<role>.maxOutputTokens': 'Upper limit of generated tokens per call of this role; a call profile\'s limit (`models.profiles`) takes precedence.',
-  'models.<role>.fallback': 'A model used only after this role\'s model is unavailable through all its attempts. Every finding, intent record and model I/O record it produces names it.',
+  'models.<role>.apiKeySecret':
+    'Name of the secret (or environment variable) that holds the API key. Never the key itself. Defaults by provider: `DEEPSEEK_API_KEY`, `CLOUDFLARE_API_TOKEN`, `MODEL_API_KEY`.',
+  'models.<role>.maxOutputTokens': "Upper limit of generated tokens per call of this role; a call profile's limit (`models.profiles`) takes precedence.",
+  'models.<role>.fallback': "A model used only after this role's model is unavailable through all its attempts. Every finding, intent record and model I/O record it produces names it.",
   'models.<role>.fallback.provider': 'Which adapter talks to the fallback model.',
-  'models.<role>.fallback.model': 'The fallback model\'s identifier. It needs a price (`budgets.prices`) like any other.',
-  'models.<role>.fallback.endpoint': 'Base URL of the fallback model\'s API.',
-  'models.<role>.fallback.apiKeySecret': 'Name of the secret holding the fallback model\'s API key.',
-  'models.judge': 'The evaluation judge. Its model family must differ from the reasoning model\'s; when it shares the visual model\'s family its scores on visual descriptions are advisory.',
+  'models.<role>.fallback.model': "The fallback model's identifier. It needs a price (`budgets.prices`) like any other.",
+  'models.<role>.fallback.endpoint': "Base URL of the fallback model's API.",
+  'models.<role>.fallback.apiKeySecret': "Name of the secret holding the fallback model's API key.",
+  'models.judge': "The evaluation judge. Its model family must differ from the reasoning model's; when it shares the visual model's family its scores on visual descriptions are advisory.",
   'models.judge.provider': 'Which adapter talks to the judge.',
-  'models.judge.model': 'The judge\'s model identifier.',
-  'models.judge.endpoint': 'Base URL of the judge\'s API.',
-  'models.judge.apiKeySecret': 'Name of the secret holding the judge\'s API key.',
-  'models.profiles': 'How each call site calls its model: `intent`, `visual`, `classify`, `draft`, `judge`, `repair` (retries after invalid output) and `fallback`. Anything left out uses the defaults, which favour speed.',
+  'models.judge.model': "The judge's model identifier.",
+  'models.judge.endpoint': "Base URL of the judge's API.",
+  'models.judge.apiKeySecret': "Name of the secret holding the judge's API key.",
+  'models.profiles':
+    'How each call site calls its model: `intent`, `visual`, `classify`, `draft`, `judge`, `repair` (retries after invalid output) and `fallback`. Anything left out uses the defaults, which favour speed.',
   'models.profiles.<name>': 'The settings of one call site.',
-  'models.profiles.<name>.effort': 'Reasoning effort as the model documents it, e.g. `low` for `@cf/qwen/qwen3.8-27b` or `none` for `@cf/google/gemma-4-26b-a4b-it`; `none` for a model without reasoning control. A value the model does not document is a configuration error. Default: the lowest documented effort.',
-  'models.profiles.<name>.maxOutputTokens': 'Output limit of the call. Default: about 1.5 times the measured 95th percentile for the call site. A reply cut off by it is repaired once with double the limit.',
+  'models.profiles.<name>.effort':
+    'Reasoning effort as the model documents it, e.g. `low` for `@cf/qwen/qwen3.8-27b` or `none` for `@cf/google/gemma-4-26b-a4b-it`; `none` for a model without reasoning control. A value the model does not document is a configuration error. Default: the lowest documented effort.',
+  'models.profiles.<name>.maxOutputTokens':
+    'Output limit of the call. Default: about 1.5 times the measured 95th percentile for the call site. A reply cut off by it is repaired once with double the limit.',
   'models.profiles.<name>.temperature': 'Sampling temperature. Default 0.',
   'models.profiles.<name>.timeoutMs': 'Per-call timeout in milliseconds.',
   'models.profiles.<name>.retries': 'Attempts after the first for invalid output or an unavailable provider. Default: `models.maxRetries`.',
-  'models.profiles.<name>.structuredOutput': '`json_schema` sends the reply schema, `json_object` asks for JSON, `none` for neither. Default: `json_schema` where the model documents it. Replies are always validated.',
+  'models.profiles.<name>.structuredOutput':
+    '`json_schema` sends the reply schema, `json_object` asks for JSON, `none` for neither. Default: `json_schema` where the model documents it. Replies are always validated.',
   'models.redaction': 'What is filled in an image before any vision call, besides `analysis.visual.masks`: an image whose sensitive regions cannot be determined is not sent (`image_not_redactable`).',
   'models.redaction.selectors': 'Elements whose pixels are never sent to a model.',
   'models.redaction.patterns': 'Further sensitive patterns (regular expressions) for page text; matching elements are filled like secrets.',
   'models.gateway': 'Route Workers AI requests through this Cloudflare AI Gateway and cache identical requests. Requests under retention `none` skip the cache; a cached answer is recorded as cached.',
-  'models.gateway.id': 'The gateway\'s id.',
-  'models.gateway.cacheTtlSeconds': 'How long an identical request is answered from the cache, in seconds (the gateway\'s minimum is 60).',
+  'models.gateway.id': "The gateway's id.",
+  'models.gateway.cacheTtlSeconds': "How long an identical request is answered from the cache, in seconds (the gateway's minimum is 60).",
   'models.retention': 'What is kept of each model call: prompts and responses (`full`), only model, token counts and outcome (`metadata_only`), or nothing (`none`).',
   'models.maxRetries': 'How often a model call is repeated after output that fails validation. After that the output is discarded and the review continues without it.',
-  'models.maxConcurrentCalls': 'Independent model calls of one role (classification batches) in flight at once. Results are the same as one after another; each call is reserved and recorded on its own.',
+  'models.maxConcurrentCalls':
+    'Independent model calls of one role (classification batches) in flight at once. Results are the same as one after another; each call is reserved and recorded on its own.',
 
   report: 'How findings become a check conclusion.',
   'report.failOn': 'A confirmed regression or unintended change at or above this severity fails the check.',
   'report.minCompletenessForHigh': 'Evidence completeness below which a `high` or `critical` severity is lowered to `medium`.',
   'report.minConfidenceForHigh': 'Confidence below which a `high` or `critical` severity is lowered to `medium`.',
-  'report.costFooter': 'Add one line with the review\'s estimated cost (by category, at the dated price table, with the statement that the provider\'s billing is authoritative) to the pull-request comment.',
+  'report.costFooter':
+    "Add one line with the review's estimated cost (by category, at the dated price table, with the statement that the provider's billing is authoritative) to the pull-request comment.",
 
   retention: 'How long stored data is kept, in days.',
   'retention.screenshotsDays': 'Screenshots and diff images.',
@@ -226,10 +239,14 @@ export const DESCRIPTIONS: Record<string, string> = {
   'budgets.limits.maxViewports': 'Viewport profiles per route or scenario; further profiles in a list are not used.',
   'budgets.limits.maxPerformanceRoutes': 'Routes measured with Lighthouse: the first ones in `routes.include` with `performance: true`. `0` turns performance measurement off.',
   'budgets.limits.maxDurationMinutes': 'A review still running after this time is cancelled with `duration_limit`.',
-  'budgets.limits.maxDerivedPerRoute': 'Scenarios derived from controls discovered on a page, per route and viewport, taken in turn from forms, controls, selects and links. The rest is listed as not run with reason `per_route_limit`.',
-  'budgets.limits.deriveOn': 'Where interaction scenarios derived from a page (forms, dialogs, filters, links) run. `all_routes` (default): on every planned route. `changed_routes` (opt-in, faster): only on routes with a changed file in their import graph, and on every route when a change is global (global CSS, design tokens, configuration, manifests, lockfiles, build configuration, routing, shared state, the application shell) or cannot be placed. The other routes still get their load scenario; the interaction scenarios not run are listed as `route_not_changed` with the reason, and the report says which routes were limited. See [concepts](concepts.md#interaction-scenarios-and-changed-routes).',
-  'budgets.limits.maxConcurrentExecutions': 'Browser executions of one review in flight at once, each in its own context. Unset, the host decides: 4 locally, 2 on CI runners. 1 runs them one after another.',
-  'budgets.prices': 'Prices that replace the built-in, dated price table\'s entries they name (in micro-dollars, rounded up per entry). A model with no price is never called (`unpriced_operation`). Omitted: the built-in table and its date are used.',
+  'budgets.limits.maxDerivedPerRoute':
+    'Scenarios derived from controls discovered on a page, per route and viewport, taken in turn from forms, controls, selects and links. The rest is listed as not run with reason `per_route_limit`.',
+  'budgets.limits.deriveOn':
+    'Where interaction scenarios derived from a page (forms, dialogs, filters, links) run. `all_routes` (default): on every planned route. `changed_routes` (opt-in, faster): only on routes with a changed file in their import graph, and on every route when a change is global (global CSS, design tokens, configuration, manifests, lockfiles, build configuration, routing, shared state, the application shell) or cannot be placed. The other routes still get their load scenario; the interaction scenarios not run are listed as `route_not_changed` with the reason, and the report says which routes were limited. See [concepts](concepts.md#interaction-scenarios-and-changed-routes).',
+  'budgets.limits.maxConcurrentExecutions':
+    'Browser executions of one review in flight at once, each in its own context. Unset, the host decides: 4 locally, 2 on CI runners. 1 runs them one after another.',
+  'budgets.prices':
+    "Prices that replace the built-in, dated price table's entries they name (in micro-dollars, rounded up per entry). A model with no price is never called (`unpriced_operation`). Omitted: the built-in table and its date are used.",
   'budgets.prices.date': 'Date the prices were checked (`YYYY-MM-DD`). Shown with every cost.',
   'budgets.prices.browserHourUsd': 'Price of one browser hour.',
   'budgets.prices.perfRunnerHourUsd': 'Price of one hour of the performance runner.',
@@ -240,7 +257,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'budgets.prices.models.<model>.outputPerMTok': 'US dollars per million output tokens.',
 
   cache: 'Reuse of production captures across reviews (the production-baseline cache).',
-  'cache.productionTtlMinutes': 'Minutes a production capture may be reused by a later review, on an exact key match while production still reports the same commit through `readiness.buildIdPath`. `0` turns reuse off.',
+  'cache.productionTtlMinutes':
+    'Minutes a production capture may be reused by a later review, on an exact key match while production still reports the same commit through `readiness.buildIdPath`. `0` turns reuse off.',
 };
 
 /** What each scenario step does. Keyed by `action`. */
@@ -392,7 +410,21 @@ function stepRows(): string[] {
       .map(([name, child]) => {
         const optional = !(variant.required ?? []).includes(name);
         const dflt = child.default !== undefined ? ', default ' + code(JSON.stringify(child.default)) : '';
-        if (name === 'expect') return code('expect') + ': ' + (child.oneOf ?? []).map((e) => '`{ ' + Object.entries(e.properties!).map(([k, v]) => k + ': ' + (v.const !== undefined ? JSON.stringify(v.const) : same(v, TARGET) ? 'target' : v.type)).join(', ') + ' }`').join(' or ');
+        if (name === 'expect')
+          return (
+            code('expect') +
+            ': ' +
+            (child.oneOf ?? [])
+              .map(
+                (e) =>
+                  '`{ ' +
+                  Object.entries(e.properties!)
+                    .map(([k, v]) => k + ': ' + (v.const !== undefined ? JSON.stringify(v.const) : same(v, TARGET) ? 'target' : v.type))
+                    .join(', ') +
+                  ' }`',
+              )
+              .join(' or ')
+          );
         return code(name) + (optional ? '?' : '') + ': ' + typeOf(child) + dflt;
       });
     out.push('| ' + code(action) + ' | ' + cell(keys.join('; ')) + ' | ' + cell(what) + ' |');
@@ -415,7 +447,9 @@ function targetRows(): string[] {
   for (const variant of TARGET.anyOf ?? []) {
     const first = (variant.required ?? [])[0]!;
     if (!by[first]) throw new Error('target form "' + first + '" has no description');
-    const shape = Object.entries(variant.properties!).map(([k, v]) => k + ((variant.required ?? []).includes(k) ? '' : '?') + ': ' + v.type).join(', ');
+    const shape = Object.entries(variant.properties!)
+      .map(([k, v]) => k + ((variant.required ?? []).includes(k) ? '' : '?') + ': ' + v.type)
+      .join(', ');
     out.push('| `{ ' + shape + ' }` | ' + by[first] + ' |');
   }
   return out;
@@ -437,7 +471,10 @@ export function renderReference(): string {
 
   const L: string[] = [];
   L.push('_Generated from `packages/schemas/src/config.ts`. Do not edit this block by hand; run `tsx docs/scripts/generate-config-reference.ts`._', '');
-  L.push('Notation: `[]` is an item of a list, `<name>` an entry of a map, `<env>` is `production` or `preview`, `<role>` is `visual` or `reasoning`. A key marked **required** has no default; every other key may be left out. Unknown top-level keys are rejected.', '');
+  L.push(
+    'Notation: `[]` is an item of a list, `<name>` an entry of a map, `<env>` is `production` or `preview`, `<role>` is `visual` or `reasoning`. A key marked **required** has no default; every other key may be left out. Unknown top-level keys are rejected.',
+    '',
+  );
   L.push('Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-Z a-z 0-9 _ . : -`; `date` is `YYYY-MM-DD`; `URL` is an absolute URL.', '');
 
   let section = '';
@@ -457,7 +494,8 @@ export function renderReference(): string {
   L.push('', '### Targets', '', 'How a step finds its element. Exactly one form per target.', '');
   L.push(...targetRows());
   L.push('', '### Built-in viewport profiles', '', '| Name | Width | Height | Scale | Mobile | Touch |', '|---|---|---|---|---|---|');
-  for (const [name, v] of Object.entries(BUILTIN_VIEWPORTS)) L.push('| ' + code(name) + ' | ' + v.width + ' | ' + v.height + ' | ' + v.deviceScaleFactor + ' | ' + (v.isMobile ? 'yes' : 'no') + ' | ' + (v.hasTouch ? 'yes' : 'no') + ' |');
+  for (const [name, v] of Object.entries(BUILTIN_VIEWPORTS))
+    L.push('| ' + code(name) + ' | ' + v.width + ' | ' + v.height + ' | ' + v.deviceScaleFactor + ' | ' + (v.isMobile ? 'yes' : 'no') + ' | ' + (v.hasTouch ? 'yes' : 'no') + ' |');
   return L.join('\n');
 }
 

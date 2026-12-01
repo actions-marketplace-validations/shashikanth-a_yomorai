@@ -6,8 +6,16 @@
 import { describe, expect, it } from 'vitest';
 import { ManualClock, type DeploymentCandidate, type DiscoveryContext } from '@yomorai/core';
 import {
-  cloudflarePagesProvider, cloudflareWorkersProvider, commentProvider, defaultProviders, discoverDeployment, githubDeploymentsProvider,
-  parseBuildId, staticProvider, type DiscoverOptions, type RejectionReason,
+  cloudflarePagesProvider,
+  cloudflareWorkersProvider,
+  commentProvider,
+  defaultProviders,
+  discoverDeployment,
+  githubDeploymentsProvider,
+  parseBuildId,
+  staticProvider,
+  type DiscoverOptions,
+  type RejectionReason,
 } from '@yomorai/deployments';
 import { FakeGitHub } from '@yomorai/github';
 import { Deployment, RepoConfig, YomoraiError, type DiscoverySource, type Environment } from '@yomorai/schemas';
@@ -69,7 +77,13 @@ function world(o: WorldOptions = {}) {
   }) as typeof fetch;
 
   const ctx: DiscoveryContext = {
-    repository: REPO, prNumber: 7, headSha: SHA_B, baseSha: SHA_A, environment, config: config.environments[environment], github,
+    repository: REPO,
+    prNumber: 7,
+    headSha: SHA_B,
+    baseSha: SHA_A,
+    environment,
+    config: config.environments[environment],
+    github,
     secrets: { get: async (name) => o.secrets?.[name] ?? null },
     fetch: fetchImpl,
   };
@@ -83,7 +97,13 @@ function world(o: WorldOptions = {}) {
     onRejected: (candidate, reason) => void rejected.push({ candidate, reason }),
   };
   return {
-    ctx, opts, github, clock, requests, sleeps, rejected,
+    ctx,
+    opts,
+    github,
+    clock,
+    requests,
+    sleeps,
+    rejected,
     run: () => discoverDeployment(ctx, opts),
     requestsTo: (origin: string) => requests.filter((r) => new URL(r.url).origin === origin),
     /** A successful GitHub deployment of `sha` at `url`. */
@@ -118,7 +138,15 @@ describe('deployment providers', () => {
     const d = w.deploy(SHA_B, PREVIEW);
     const result = await w.run();
     expect(result).toEqual({
-      deployment: { environment: 'preview', url: PREVIEW, provider: 'github-deployments', deploymentId: String(d.id), sha: SHA_B, source: 'github-deployment', readyAt: new Date(w.clock.now()).toISOString() },
+      deployment: {
+        environment: 'preview',
+        url: PREVIEW,
+        provider: 'github-deployments',
+        deploymentId: String(d.id),
+        sha: SHA_B,
+        source: 'github-deployment',
+        readyAt: new Date(w.clock.now()).toISOString(),
+      },
     });
     expect(Deployment.parse(result.deployment)).toEqual(result.deployment);
   });
@@ -161,10 +189,16 @@ describe('deployment providers', () => {
   it('[DEPLOY-001] finds the Cloudflare Pages preview deployment whose trigger commit is the head SHA', async () => {
     const w = world({ secrets: { CLOUDFLARE_API_TOKEN: CF_TOKEN }, sites: { [CF]: () => json(pagesPreview) } });
     const source = { type: 'cloudflare-pages', accountId: 'acc123', project: 'shop' } as const;
-    expect(await cloudflarePagesProvider.discover(w.ctx, source)).toEqual([{
-      url: 'https://f64788e9.shop-preview.pages.dev', provider: 'cloudflare-pages', deploymentId: 'f64788e9-fccd-4d4a-a28a-cb84f88f6b01',
-      sha: SHA_B, source: 'cloudflare-pages-api', ready: true,
-    }]);
+    expect(await cloudflarePagesProvider.discover(w.ctx, source)).toEqual([
+      {
+        url: 'https://f64788e9.shop-preview.pages.dev',
+        provider: 'cloudflare-pages',
+        deploymentId: 'f64788e9-fccd-4d4a-a28a-cb84f88f6b01',
+        sha: SHA_B,
+        source: 'cloudflare-pages-api',
+        ready: true,
+      },
+    ]);
     expect(w.requests).toEqual([{ url: `${CF}/client/v4/accounts/acc123/pages/projects/shop/deployments?env=preview&page=1`, redirect: 'manual', authorization: `Bearer ${CF_TOKEN}` }]);
 
     // Still building: reported, but not ready.
@@ -199,10 +233,16 @@ describe('deployment providers', () => {
   it('[DEPLOY-001] finds the Cloudflare Workers version tagged with the head SHA and takes its URL from the API response', async () => {
     const w = world({ secrets: { CLOUDFLARE_API_TOKEN: CF_TOKEN }, sites: { [CF]: () => json(workersVersions) } });
     const source = { type: 'cloudflare-workers', accountId: 'acc123', script: 'shop-web' } as const;
-    expect(await cloudflareWorkersProvider.discover(w.ctx, source)).toEqual([{
-      url: 'https://18f97339-shop-web.acme.workers.dev', provider: 'cloudflare-workers', deploymentId: '18f97339-c287-4872-9bdd-e2135c07ec12',
-      sha: SHA_B, source: 'cloudflare-workers-api', ready: true,
-    }]);
+    expect(await cloudflareWorkersProvider.discover(w.ctx, source)).toEqual([
+      {
+        url: 'https://18f97339-shop-web.acme.workers.dev',
+        provider: 'cloudflare-workers',
+        deploymentId: '18f97339-c287-4872-9bdd-e2135c07ec12',
+        sha: SHA_B,
+        source: 'cloudflare-workers-api',
+        ready: true,
+      },
+    ]);
     expect(w.requests).toEqual([{ url: `${CF}/client/v4/accounts/acc123/workers/workers/shop-web/versions?page=1&per_page=100`, redirect: 'manual', authorization: `Bearer ${CF_TOKEN}` }]);
 
     // A version for the head SHA that lists no URL yields nothing: the workers.dev hostname is never assembled.
@@ -219,9 +259,7 @@ describe('deployment providers', () => {
 
   it('[DEPLOY-001] offers an explicitly configured URL with an unknown SHA', async () => {
     const w = world();
-    expect(await staticProvider.discover(w.ctx, { type: 'static', url: PREVIEW })).toEqual([
-      { url: PREVIEW, provider: 'static', deploymentId: 'static', sha: null, source: 'config', ready: true },
-    ]);
+    expect(await staticProvider.discover(w.ctx, { type: 'static', url: PREVIEW })).toEqual([{ url: PREVIEW, provider: 'static', deploymentId: 'static', sha: null, source: 'config', ready: true }]);
   });
 });
 
@@ -232,7 +270,10 @@ describe('preview discovery', () => {
     // The fake lists deployments by SHA like GitHub does, so hand discovery a provider that reports the stale one.
     w.opts.providers = {
       ...defaultProviders,
-      'github-deployments': { type: 'github-deployments', discover: async () => [{ url: PREVIEW, provider: 'github-deployments', deploymentId: String(stale.id), sha: SHA_C, source: 'github-deployment', ready: true }] },
+      'github-deployments': {
+        type: 'github-deployments',
+        discover: async () => [{ url: PREVIEW, provider: 'github-deployments', deploymentId: String(stale.id), sha: SHA_C, source: 'github-deployment', ready: true }],
+      },
     };
     const err = await rejection(w.run());
     expect(err).toMatchObject({ code: 'preview_not_found_for_sha', retryable: false });
@@ -269,7 +310,8 @@ describe('preview discovery', () => {
 
     // The site still serves the previous build, then the new one.
     const rolling = world({
-      discovery: source, readiness: { buildIdPath: '/build.json' },
+      discovery: source,
+      readiness: { buildIdPath: '/build.json' },
       sites: { [PREVIEW]: (url, hit) => (url.pathname === '/build.json' ? json({ sha: hit < 3 ? SHA_C : SHA_B }) : up(url, hit)) },
     });
     const result = await rolling.run();
@@ -296,8 +338,10 @@ describe('preview discovery', () => {
   it('[DEPLOY-003] uses the provider URL verbatim and records where it came from', async () => {
     const origin = 'https://f64788e9.shop-preview.pages.dev';
     const w = world({
-      discovery: [{ type: 'cloudflare-pages', accountId: 'acc123', project: 'shop' }], origins: [origin],
-      secrets: { CLOUDFLARE_API_TOKEN: CF_TOKEN }, readiness: { paths: ['/', '/checkout'] },
+      discovery: [{ type: 'cloudflare-pages', accountId: 'acc123', project: 'shop' }],
+      origins: [origin],
+      secrets: { CLOUDFLARE_API_TOKEN: CF_TOKEN },
+      readiness: { paths: ['/', '/checkout'] },
       sites: { [CF]: () => json(pagesPreview), [origin]: up },
     });
     const { deployment } = await w.run();
@@ -342,8 +386,10 @@ describe('preview discovery', () => {
     const building = structuredClone(pagesPreview);
     building.result[0]!.latest_stage = { ...building.result[0]!.latest_stage, name: 'build', status: 'active' };
     const w2 = world({
-      discovery: [{ type: 'cloudflare-pages', accountId: 'a', project: 'shop' }], origins: ['https://f64788e9.shop-preview.pages.dev'],
-      secrets: { CLOUDFLARE_API_TOKEN: CF_TOKEN }, sites: { [CF]: () => json(building) },
+      discovery: [{ type: 'cloudflare-pages', accountId: 'a', project: 'shop' }],
+      origins: ['https://f64788e9.shop-preview.pages.dev'],
+      secrets: { CLOUDFLARE_API_TOKEN: CF_TOKEN },
+      sites: { [CF]: () => json(building) },
     });
     expect(await rejection(w2.run())).toMatchObject({ code: 'deployment_not_ready', retryable: true });
 
@@ -355,7 +401,10 @@ describe('preview discovery', () => {
   });
 
   it('[DEPLOY-005] fails with deployment_identity_mismatch when the preview serves a build identifier other than the head SHA', async () => {
-    const serve = (body: Response | string): Site => (url, hit) => (url.pathname === '/__build' ? (typeof body === 'string' ? text(body) : body.clone()) : up(url, hit));
+    const serve =
+      (body: Response | string): Site =>
+      (url, hit) =>
+        url.pathname === '/__build' ? (typeof body === 'string' ? text(body) : body.clone()) : up(url, hit);
     const w = world({ readiness: { buildIdPath: '/__build' }, sites: { [PREVIEW]: serve(`${SHA_C}\n`) } });
     w.deploy(SHA_B, PREVIEW);
     const err = await rejection(w.run());
@@ -382,25 +431,33 @@ describe('preview discovery', () => {
     const comment = w.github.addComment(REPO, 7, { author: 'deploy-bot[bot]', authorIsBot: true, body: `Built ${SHA_B}\nPreview: https://evil.example.net/login` });
     const err = await rejection(w.run());
     expect(err.code).toBe('preview_not_found_for_sha');
-    expect(w.rejected).toEqual([{
-      candidate: { url: 'https://evil.example.net/login', provider: 'comment', deploymentId: `comment-${comment.id}`, sha: SHA_B, source: 'comment:deploy-bot[bot]', ready: true },
-      reason: 'origin_not_allowed',
-    }]);
+    expect(w.rejected).toEqual([
+      {
+        candidate: { url: 'https://evil.example.net/login', provider: 'comment', deploymentId: `comment-${comment.id}`, sha: SHA_B, source: 'comment:deploy-bot[bot]', ready: true },
+        reason: 'origin_not_allowed',
+      },
+    ]);
     // Not one request was made to the advertised origin.
     expect(w.requests).toEqual([]);
   });
 
   it('[DEPLOY-006] matches the allowlist by exact origin, not by prefix or suffix', async () => {
-    const lookalikes = ['https://preview.example.com.evil.net', 'https://preview.example.com@evil.net/', 'http://preview.example.com', 'https://preview.example.com:8443', 'https://xpreview.example.com', 'not a url'];
+    const lookalikes = [
+      'https://preview.example.com.evil.net',
+      'https://preview.example.com@evil.net/',
+      'http://preview.example.com',
+      'https://preview.example.com:8443',
+      'https://xpreview.example.com',
+      'not a url',
+    ];
     const w = world({ discovery: [{ type: 'comment', pattern: 'Preview: (\\S.*)$' }], sites: { [PREVIEW]: up } });
     for (const url of lookalikes) w.github.addComment(REPO, 7, { author: 'deploy-bot[bot]', authorIsBot: true, body: `Built ${SHA_B}\nPreview: ${url}` });
     w.github.addComment(REPO, 7, { author: 'deploy-bot[bot]', authorIsBot: true, body: `Built ${SHA_B}\nPreview: ${PREVIEW}/pr-7` });
     const { deployment } = await w.run();
     expect(deployment.url).toBe(`${PREVIEW}/pr-7`);
-    expect(w.rejected.map((r) => [r.candidate.url, r.reason]).sort()).toEqual([
-      ...lookalikes.filter((u) => u !== 'not a url').map((u) => [u, 'origin_not_allowed']),
-      ['not a url', 'invalid_url'],
-    ].sort());
+    expect(w.rejected.map((r) => [r.candidate.url, r.reason]).sort()).toEqual(
+      [...lookalikes.filter((u) => u !== 'not a url').map((u) => [u, 'origin_not_allowed']), ['not a url', 'invalid_url']].sort(),
+    );
     expect(w.requests.every((r) => new URL(r.url).origin === PREVIEW)).toBe(true);
   });
 
@@ -436,7 +493,10 @@ describe('production discovery', () => {
   });
 
   it('[DEPLOY-004] learns the production SHA from the build identifier and reports whether it is the PR base', async () => {
-    const serving = (sha: string): Site => (url, hit) => (url.pathname === '/version' ? text(sha) : up(url, hit));
+    const serving =
+      (sha: string): Site =>
+      (url, hit) =>
+        url.pathname === '/version' ? text(sha) : up(url, hit);
     const same = await production({ readiness: { buildIdPath: '/version' }, sites: { [PRODUCTION]: serving(SHA_A) } }).run();
     expect(same).toMatchObject({ deployment: { sha: SHA_A }, baseline: 'matches_base' });
     // Scenario: production behind base — the production SHA differs from the PR base SHA.
@@ -449,7 +509,8 @@ describe('production discovery', () => {
   it('[DEPLOY-004] records the commit the provider reports for the current production deployment', async () => {
     // The newest production deployment is still building; the one serving traffic was built from another commit than the base.
     const w = production({
-      discovery: [{ type: 'cloudflare-pages', accountId: 'acc123', project: 'shop' }], secrets: { CLOUDFLARE_API_TOKEN: CF_TOKEN },
+      discovery: [{ type: 'cloudflare-pages', accountId: 'acc123', project: 'shop' }],
+      secrets: { CLOUDFLARE_API_TOKEN: CF_TOKEN },
       sites: { [CF]: () => json(pagesProduction), [PRODUCTION]: up },
     });
     const result = await w.run();
@@ -468,7 +529,8 @@ describe('production discovery', () => {
 
   it('[DEPLOY-005] rejects production whose page identifier contradicts the provider, and fails fast when nothing is configured to wait for', async () => {
     const w = production({
-      discovery: [{ type: 'cloudflare-pages', accountId: 'acc123', project: 'shop' }], secrets: { CLOUDFLARE_API_TOKEN: CF_TOKEN },
+      discovery: [{ type: 'cloudflare-pages', accountId: 'acc123', project: 'shop' }],
+      secrets: { CLOUDFLARE_API_TOKEN: CF_TOKEN },
       readiness: { buildIdPath: '/version' },
       sites: { [CF]: () => json(pagesProduction), [PRODUCTION]: (url, hit) => (url.pathname === '/version' ? text(SHA_A) : up(url, hit)) },
     });

@@ -37,7 +37,9 @@ const root = tracer.startTrace({
 });
 const stage = root.child('stage:classify', { metadata: { attempt: 1 } });
 stage.child('gate decision', { type: 'guardrail', input: { proposed: 'confirmed_regression' } }).end({ output: { decided: 'inconclusive', rule: 'incomplete_evidence' } });
-stage.child('classify findings', { type: 'generation', model: 'sample-model', input: [{ role: 'user', content: 'sample' }] }).end({ output: { proposals: 0 }, usage: { input: 10, output: 5, total: 15 } });
+stage
+  .child('classify findings', { type: 'generation', model: 'sample-model', input: [{ role: 'user', content: 'sample' }] })
+  .end({ output: { proposals: 0 }, usage: { input: 10, output: 5, total: 15 } });
 stage.end({ output: { findings: 0 } });
 root.end({ output: { conclusion: 'success' } });
 await tracer.flush();

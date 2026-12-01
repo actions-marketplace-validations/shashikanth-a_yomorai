@@ -11,7 +11,15 @@ const signed = (n: number) => (n > 0 ? '+' : '') + r(n);
 function nodeText(v: unknown): string {
   if (!v || typeof v !== 'object') return String(v);
   const n = v as Record<string, unknown>;
-  const parts = [n.tag ? '<' + String(n.tag) + '>' : null, n.role ? 'role ' + String(n.role) : null, n.name ? '“' + String(n.name) + '”' : n.name === '' ? 'no accessible name' : null, n.text ? 'text “' + String(n.text) + '”' : null, n.outcome ? 'outcome ' + String(n.outcome) : null, n.dialogOpen !== undefined ? (n.dialogOpen ? 'dialog open' : 'no dialog') : null, n.visible === false ? 'not visible' : null];
+  const parts = [
+    n.tag ? '<' + String(n.tag) + '>' : null,
+    n.role ? 'role ' + String(n.role) : null,
+    n.name ? '“' + String(n.name) + '”' : n.name === '' ? 'no accessible name' : null,
+    n.text ? 'text “' + String(n.text) + '”' : null,
+    n.outcome ? 'outcome ' + String(n.outcome) : null,
+    n.dialogOpen !== undefined ? (n.dialogOpen ? 'dialog open' : 'no dialog') : null,
+    n.visible === false ? 'not visible' : null,
+  ];
   return parts.filter(Boolean).join(' · ') || JSON.stringify(v);
 }
 
@@ -31,20 +39,86 @@ export function factLines(f: Finding): { key: string; text: ReactNode }[] {
   if (isBox(pb) && isBox(vb)) {
     const mx = typeof dx === 'number' ? dx : vb.x - pb.x;
     const my = typeof dy === 'number' ? dy : vb.y - pb.y;
-    if (mx || my) out.push({ key: 'moved', text: <>bounding box moved <b className="mono">{signed(mx)}px x, {signed(my)}px y</b></> });
-    if (pb.width !== vb.width || pb.height !== vb.height) out.push({ key: 'size', text: <>size <span className="mono">{r(pb.width)}×{r(pb.height)} → {r(vb.width)}×{r(vb.height)}</span></> });
-    out.push({ key: 'boxes', text: <span className="mono small muted">production {boxText(pb)} · preview {boxText(vb)}</span> });
+    if (mx || my)
+      out.push({
+        key: 'moved',
+        text: (
+          <>
+            bounding box moved{' '}
+            <b className="mono">
+              {signed(mx)}px x, {signed(my)}px y
+            </b>
+          </>
+        ),
+      });
+    if (pb.width !== vb.width || pb.height !== vb.height)
+      out.push({
+        key: 'size',
+        text: (
+          <>
+            size{' '}
+            <span className="mono">
+              {r(pb.width)}×{r(pb.height)} → {r(vb.width)}×{r(vb.height)}
+            </span>
+          </>
+        ),
+      });
+    out.push({
+      key: 'boxes',
+      text: (
+        <span className="mono small muted">
+          production {boxText(pb)} · preview {boxText(vb)}
+        </span>
+      ),
+    });
   } else {
-    if (isBox(pb)) out.push({ key: 'pb', text: <>in production at <span className="mono">{boxText(pb)}</span></> });
-    if (isBox(vb)) out.push({ key: 'vb', text: <>in preview at <span className="mono">{boxText(vb)}</span></> });
+    if (isBox(pb))
+      out.push({
+        key: 'pb',
+        text: (
+          <>
+            in production at <span className="mono">{boxText(pb)}</span>
+          </>
+        ),
+      });
+    if (isBox(vb))
+      out.push({
+        key: 'vb',
+        text: (
+          <>
+            in preview at <span className="mono">{boxText(vb)}</span>
+          </>
+        ),
+      });
   }
   const dw = take('dw');
   const dh = take('dh');
-  if (typeof dw === 'number' || typeof dh === 'number') out.push({ key: 'dwdh', text: <>size change <span className="mono">{signed(Number(dw ?? 0))} w, {signed(Number(dh ?? 0))} h</span></> });
+  if (typeof dw === 'number' || typeof dh === 'number')
+    out.push({
+      key: 'dwdh',
+      text: (
+        <>
+          size change{' '}
+          <span className="mono">
+            {signed(Number(dw ?? 0))} w, {signed(Number(dh ?? 0))} h
+          </span>
+        </>
+      ),
+    });
   const changed = take('changed');
   if (changed && typeof changed === 'object') {
     for (const [prop, v] of Object.entries(changed as Record<string, { production?: unknown; preview?: unknown }>)) {
-      out.push({ key: 'c-' + prop, text: <><code>{prop}</code> <span className="mono">{String(v.production)} → {String(v.preview)}</span></> });
+      out.push({
+        key: 'c-' + prop,
+        text: (
+          <>
+            <code>{prop}</code>{' '}
+            <span className="mono">
+              {String(v.production)} → {String(v.preview)}
+            </span>
+          </>
+        ),
+      });
     }
   }
   const rule = take('ruleId');
@@ -58,7 +132,12 @@ export function factLines(f: Finding): { key: string; text: ReactNode }[] {
       text: (
         <>
           axe rule <code>{rule}</code> new in preview (impact: <b>{String(impact ?? 'unknown')}</b>)
-          {target ? <> at <code>{String(target)}</code></> : null}
+          {target ? (
+            <>
+              {' '}
+              at <code>{String(target)}</code>
+            </>
+          ) : null}
           {help ? <span className="muted"> — {String(help)}</span> : null}
           {typeof helpUrl === 'string' && (
             <>
@@ -76,26 +155,90 @@ export function factLines(f: Finding): { key: string; text: ReactNode }[] {
   }
   const step = take('step');
   const stepIndex = take('stepIndex');
-  if (typeof stepIndex === 'number') out.push({ key: 'step', text: <>at step <b>{stepIndex + 1}</b> <code>{step ? JSON.stringify(step) : ''}</code></> });
+  if (typeof stepIndex === 'number')
+    out.push({
+      key: 'step',
+      text: (
+        <>
+          at step <b>{stepIndex + 1}</b> <code>{step ? JSON.stringify(step) : ''}</code>
+        </>
+      ),
+    });
   const prod = take('production');
   const prev = take('preview');
-  if (prod !== undefined) out.push({ key: 'prod', text: <>production: <span className="mono">{nodeText(prod)}</span></> });
-  if (prev !== undefined) out.push({ key: 'prev', text: <>preview: <span className="mono">{nodeText(prev)}</span></> });
+  if (prod !== undefined)
+    out.push({
+      key: 'prod',
+      text: (
+        <>
+          production: <span className="mono">{nodeText(prod)}</span>
+        </>
+      ),
+    });
+  if (prev !== undefined)
+    out.push({
+      key: 'prev',
+      text: (
+        <>
+          preview: <span className="mono">{nodeText(prev)}</span>
+        </>
+      ),
+    });
   const metric = take('metric');
-  if (typeof metric === 'string') out.push({ key: 'metric', text: <>metric <code>{metric}</code></> });
+  if (typeof metric === 'string')
+    out.push({
+      key: 'metric',
+      text: (
+        <>
+          metric <code>{metric}</code>
+        </>
+      ),
+    });
   const regions = take('pixelRegions');
   const count = take('pixelRegionCount');
   if (Array.isArray(regions)) out.push({ key: 'px', text: <>{String(count ?? regions.length)} region(s) of changed pixels</> });
   const consequence = take('consequenceOf');
-  if (consequence) out.push({ key: 'conseq', text: <>a consequence of <code>{String(consequence)}</code> observed in the same scenario</> });
+  if (consequence)
+    out.push({
+      key: 'conseq',
+      text: (
+        <>
+          a consequence of <code>{String(consequence)}</code> observed in the same scenario
+        </>
+      ),
+    });
   const overlay = take('overlayBox');
-  if (isBox(overlay)) out.push({ key: 'overlay', text: <>overlaying element at <span className="mono">{boxText(overlay)}</span></> });
+  if (isBox(overlay))
+    out.push({
+      key: 'overlay',
+      text: (
+        <>
+          overlaying element at <span className="mono">{boxText(overlay)}</span>
+        </>
+      ),
+    });
   const position = take('position');
-  if (position) out.push({ key: 'position', text: <>computed position <code>{String(position)}</code></> });
+  if (position)
+    out.push({
+      key: 'position',
+      text: (
+        <>
+          computed position <code>{String(position)}</code>
+        </>
+      ),
+    });
   const controls = take('controls');
   if (Array.isArray(controls)) {
     for (const [i, c] of (controls as { selector?: string; box?: unknown; coveredRatio?: number }[]).entries()) {
-      out.push({ key: 'ctl' + i, text: <>covers <b className="mono">{typeof c.coveredRatio === 'number' ? Math.round(c.coveredRatio * 100) + '%' : 'part'}</b> of control <code className="break">{c.selector}</code>{isBox(c.box) ? <span className="mono muted"> ({boxText(c.box)})</span> : null}</> });
+      out.push({
+        key: 'ctl' + i,
+        text: (
+          <>
+            covers <b className="mono">{typeof c.coveredRatio === 'number' ? Math.round(c.coveredRatio * 100) + '%' : 'part'}</b> of control <code className="break">{c.selector}</code>
+            {isBox(c.box) ? <span className="mono muted"> ({boxText(c.box)})</span> : null}
+          </>
+        ),
+      });
     }
   }
   const newElement = take('newElement');
@@ -103,7 +246,15 @@ export function factLines(f: Finding): { key: string; text: ReactNode }[] {
   const descendants = take('affectedDescendants');
   if (typeof descendants === 'number' && descendants > 0) out.push({ key: 'desc', text: <>{descendants} descendant element(s) moved with it</> });
   take('selector');
-  for (const [k, v] of Object.entries(facts)) out.push({ key: k, text: <><code>{k}</code> <span className="mono break">{typeof v === 'object' ? JSON.stringify(v) : String(v)}</span></> });
+  for (const [k, v] of Object.entries(facts))
+    out.push({
+      key: k,
+      text: (
+        <>
+          <code>{k}</code> <span className="mono break">{typeof v === 'object' ? JSON.stringify(v) : String(v)}</span>
+        </>
+      ),
+    });
   return out;
 }
 
@@ -214,7 +365,8 @@ export function AssessmentBlock({ fd, review, onEvidence }: { fd: FindingDetail;
             AI assessment
           </h3>
           <p className="muted">
-            No model assessment for this finding: {g.proposed === null ? 'no reasoning model ran, or its output was rejected.' : 'the model output was not kept.'} The classification below was made by deterministic rules alone.
+            No model assessment for this finding: {g.proposed === null ? 'no reasoning model ran, or its output was rejected.' : 'the model output was not kept.'} The classification below was made by
+            deterministic rules alone.
           </p>
         </section>
       )}
@@ -260,7 +412,14 @@ export function AssessmentBlock({ fd, review, onEvidence }: { fd: FindingDetail;
           </p>
         )}
         <p className="small muted">
-          Rules applied: {g.rules.length ? g.rules.map((x) => <code key={x} style={{ marginRight: 6 }}>{x}</code>) : 'none — the proposal was accepted as is.'}
+          Rules applied:{' '}
+          {g.rules.length
+            ? g.rules.map((x) => (
+                <code key={x} style={{ marginRight: 6 }}>
+                  {x}
+                </code>
+              ))
+            : 'none — the proposal was accepted as is.'}
         </p>
         <p className="small muted">
           Confidence <span className="mono">{pct(f.confidence)}</span> · evidence completeness <span className="mono">{pct(f.evidenceCompleteness)}</span>

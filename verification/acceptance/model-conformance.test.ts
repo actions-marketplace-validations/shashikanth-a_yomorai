@@ -26,7 +26,14 @@ const stalePublication = (h: Harness): void => {
     const review = c.state.reviews[id];
     if (review?.state !== 'superseded' || review.stages.some((st) => st.stage !== 'publish' && st.status !== 'succeeded')) return real(id, opts);
     const pr = c.state.prs[String(review.target.prNumber)]!;
-    c.state.publications.push({ reviewId: id, sha: review.target.headSha, headAtPublication: pr.headSha, at: new Date(0).toISOString(), ...(opts?.conclusion ? { conclusion: opts.conclusion } : {}), ...(opts?.enrichment ? { enrichment: true } : {}) });
+    c.state.publications.push({
+      reviewId: id,
+      sha: review.target.headSha,
+      headAtPublication: pr.headSha,
+      at: new Date(0).toISOString(),
+      ...(opts?.conclusion ? { conclusion: opts.conclusion } : {}),
+      ...(opts?.enrichment ? { enrichment: true } : {}),
+    });
     return { ok: true, sha: review.target.headSha };
   };
 };
@@ -76,7 +83,10 @@ describe('model-to-implementation conformance', () => {
   }, 120_000);
 
   it('[VERIFY-004] the unmodified coordinator passes the same property with the same seed', () => {
-    const out = fc.check(fc.property(sequences, (actions) => run(actions)), { numRuns: 500, seed: 20261130 });
+    const out = fc.check(
+      fc.property(sequences, (actions) => run(actions)),
+      { numRuns: 500, seed: 20261130 },
+    );
     expect(out.failed).toBe(false);
   }, 120_000);
 });

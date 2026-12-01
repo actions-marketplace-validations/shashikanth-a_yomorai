@@ -21,7 +21,8 @@ describe('compareSteps', () => {
     const r = compareSteps({
       production: outcomes(PROD, [{ action: 'navigate' }, { action: 'click', dialogOpen: true }]),
       preview: outcomes(PREV, [{ action: 'navigate' }, { action: 'click', dialogOpen: false }]),
-      scenario: scenario([nav, filters]), ...common,
+      scenario: scenario([nav, filters]),
+      ...common,
     });
     expect(r.observations.map((o) => o.kind)).toEqual(['broken_modal']);
     const o = r.observations[0]!;
@@ -46,9 +47,13 @@ describe('compareSteps', () => {
       const r = compareSteps({
         production: outcomes(PROD, [{ action: step.action }]),
         preview: outcomes(PREV, [{ action: step.action, outcome: outcome as 'timed_out' }]),
-        scenario: scenario([step]), ...common,
+        scenario: scenario([step]),
+        ...common,
       });
-      expect(r.observations.map((o) => [o.kind, o.deterministicFailure]), `${step.action} ${outcome}`).toEqual([[kind, true]]);
+      expect(
+        r.observations.map((o) => [o.kind, o.deterministicFailure]),
+        `${step.action} ${outcome}`,
+      ).toEqual([[kind, true]]);
     }
   });
 
@@ -56,7 +61,8 @@ describe('compareSteps', () => {
     const r = compareSteps({
       production: outcomes(PROD, [{ action: 'click', url: `${PROD}/account?tab=1` }]),
       preview: outcomes(PREV, [{ action: 'click', url: `${PREV}/login?next=%2Faccount` }]),
-      scenario: scenario([{ action: 'click', target: { role: 'link', name: 'Account' } }]), ...common,
+      scenario: scenario([{ action: 'click', target: { role: 'link', name: 'Account' } }]),
+      ...common,
     });
     expect(r.observations.map((o) => o.kind)).toEqual(['unexpected_redirect']);
     expect(r.observations[0]!.facts).toMatchObject({ productionPath: '/account', previewPath: '/login' });
@@ -80,7 +86,8 @@ describe('compareSteps', () => {
     const r = compareSteps({
       production: prodRun,
       preview: outcomes(PREV, [{ action: 'navigate' }, { action: 'type' }, { action: 'submit' }, { action: 'assert' }]),
-      scenario: contactScenario, ...common,
+      scenario: contactScenario,
+      ...common,
     });
     expect(r).toEqual({ observations: [], gaps: [] });
   });
@@ -89,7 +96,8 @@ describe('compareSteps', () => {
     const r = compareSteps({
       production: prodRun,
       preview: outcomes(PREV, [{ action: 'navigate' }, { action: 'type' }, { action: 'submit', outcome: 'error', message: 'HTTP 500' }, { action: 'assert', outcome: 'not_run' }]),
-      scenario: contactScenario, ...common,
+      scenario: contactScenario,
+      ...common,
     });
     expect(r.observations.map((o) => o.kind)).toEqual(['form_submission_failure']);
     const o = r.observations[0]!;
@@ -103,7 +111,10 @@ describe('compareSteps', () => {
     const preview = outcomes(PREV, [{ action: 'navigate' }, { action: 'type' }, { action: 'submit' }, { action: 'assert', outcome: 'assertion_failed' }]);
     const previewRuntime = [event({ type: 'http_error', message: 'POST /api/contact 500', status: 500, method: 'POST', url: `${PREV}/api/contact`, stepIndex: 2 })];
     const r = compareSteps({ production: prodRun, preview, previewRuntime, scenario: contactScenario, ...common });
-    expect(r.observations.map((o) => [o.kind, o.previewOnly])).toEqual([['form_submission_failure', true], ['preview_only_failure', true]]);
+    expect(r.observations.map((o) => [o.kind, o.previewOnly])).toEqual([
+      ['form_submission_failure', true],
+      ['preview_only_failure', true],
+    ]);
     expect(r.observations[0]!.facts.request).toMatchObject({ status: 500, method: 'POST', path: '/api/contact' });
   });
 
@@ -117,7 +128,8 @@ describe('compareSteps', () => {
     const r = compareSteps({
       production: outcomes(PROD, [{ action: 'navigate' }, { action: 'click', outcome: 'not_run' }]),
       preview: outcomes(PREV, [{ action: 'navigate' }, { action: 'click', outcome: 'timed_out' }]),
-      scenario: scenario([nav, filters]), ...common,
+      scenario: scenario([nav, filters]),
+      ...common,
     });
     expect(r.observations).toEqual([]);
     expect(r.gaps).toHaveLength(1);

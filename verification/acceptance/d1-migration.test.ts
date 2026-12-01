@@ -6,10 +6,16 @@ import { MIGRATIONS_DIR, MIGRATION_TIMESTAMP, migrationFiles, schemaSql } from '
 import { nodeSqliteDriver } from '../../packages/adapters-node/src/storage/index.ts';
 
 const statementsOf = (sql: string): string[] =>
-  sql.split(/;\s*\n/).map((x) => x.replace(/^--.*$/gm, '').trim()).filter(Boolean);
+  sql
+    .split(/;\s*\n/)
+    .map((x) => x.replace(/^--.*$/gm, '').trim())
+    .filter(Boolean);
 
 /** What `wrangler d1 migrations apply` does: every .sql file in the directory, in name order. */
-const committedFiles = (): string[] => readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
+const committedFiles = (): string[] =>
+  readdirSync(MIGRATIONS_DIR)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
 
 async function migrate(files: string[]) {
   const driver = nodeSqliteDriver(':memory:');

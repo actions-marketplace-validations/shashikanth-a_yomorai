@@ -7,44 +7,128 @@
  * Units: 1 = 100 CSS px of the captured page. Page y runs downward in px; the scene's y runs up.
  */
 import {
-  AdditiveBlending, BoxGeometry, BufferGeometry, CanvasTexture, Color, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, Group,
-  InstancedBufferAttribute, InstancedBufferGeometry, LineBasicMaterial, LineSegments, LinearFilter, Mesh, MeshBasicMaterial,
-  PerspectiveCamera, PlaneGeometry, Points, SRGBColorSpace, Scene, ShaderMaterial, TextureLoader, Vector3, type BufferAttribute, type Texture,
+  AdditiveBlending,
+  BoxGeometry,
+  BufferGeometry,
+  CanvasTexture,
+  Color,
+  DoubleSide,
+  DynamicDrawUsage,
+  Float32BufferAttribute,
+  Group,
+  InstancedBufferAttribute,
+  InstancedBufferGeometry,
+  LineBasicMaterial,
+  LineSegments,
+  LinearFilter,
+  Mesh,
+  MeshBasicMaterial,
+  PerspectiveCamera,
+  PlaneGeometry,
+  Points,
+  SRGBColorSpace,
+  Scene,
+  ShaderMaterial,
+  TextureLoader,
+  Vector3,
+  type BufferAttribute,
+  type Texture,
 } from 'three';
 import data from '../../data/specimen.json';
 import scanData from '../../data/scan.json';
 import { GLOW } from './post.ts';
 
 type Cls = 'intended_change' | 'unintended_change' | 'confirmed_regression' | 'inconclusive' | 'environmental_difference';
-interface DomBox { id: number; d: number; t: string; r: string | null; n: string | null; b: number[]; l: number; i: number }
-interface AxBox { id: string; role: string; name: string; d: number; b: number[] | null; f: number }
-interface Bar { path: string; type: string; start: number; duration: number; bytes: number }
-interface Side { sha: string; dom: DomBox[]; ax: { total: number; nodes: AxBox[] }; waterfall: Bar[]; maxDepth: number }
+interface DomBox {
+  id: number;
+  d: number;
+  t: string;
+  r: string | null;
+  n: string | null;
+  b: number[];
+  l: number;
+  i: number;
+}
+interface AxBox {
+  id: string;
+  role: string;
+  name: string;
+  d: number;
+  b: number[] | null;
+  f: number;
+}
+interface Bar {
+  path: string;
+  type: string;
+  start: number;
+  duration: number;
+  bytes: number;
+}
+interface Side {
+  sha: string;
+  dom: DomBox[];
+  ax: { total: number; nodes: AxBox[] };
+  waterfall: Bar[];
+  maxDepth: number;
+}
 const spec = data as unknown as {
-  viewport: { width: number; height: number }; textures: { production: string; preview: string; mask: string };
-  production: Side; preview: Side;
+  viewport: { width: number; height: number };
+  textures: { production: string; preview: string; mask: string };
+  production: Side;
+  preview: Side;
   match: { pairs: [number, number][]; moved: { p: number; q: number; f: string | null; c: Cls | null }[] };
 };
-export const scan = scanData as { lit: string; glow: string; tags: { id: string; classification: Cls; glyph: string; head: string; text: string; box: { x: number; y: number; width: number; height: number } }[] };
+export const scan = scanData as {
+  lit: string;
+  glow: string;
+  tags: { id: string; classification: Cls; glyph: string; head: string; text: string; box: { x: number; y: number; width: number; height: number } }[];
+};
 
-const VW = spec.viewport.width, VH = spec.viewport.height;
-export const PW = VW / 100, PH = VH / 100;
-export const COLORS = { signal: new Color(0xff4a1c), intended: new Color(0x34e39a), ambient: new Color(0x8fa3b8), caution: new Color(0xf2b33d), dom: new Color(0x4d8dff), ax: new Color(0xf5d98b), beam: new Color(0xbff4ff), bone: new Color(0xe6ecf0) };
+const VW = spec.viewport.width,
+  VH = spec.viewport.height;
+export const PW = VW / 100,
+  PH = VH / 100;
+export const COLORS = {
+  signal: new Color(0xff4a1c),
+  intended: new Color(0x34e39a),
+  ambient: new Color(0x8fa3b8),
+  caution: new Color(0xf2b33d),
+  dom: new Color(0x4d8dff),
+  ax: new Color(0xf5d98b),
+  beam: new Color(0xbff4ff),
+  bone: new Color(0xe6ecf0),
+};
 const CLS_COLOR = (c: Cls | null) => (c === 'intended_change' ? COLORS.intended : c === 'environmental_difference' ? COLORS.ambient : c === 'inconclusive' ? COLORS.caution : COLORS.signal);
 const CLS_N = (c: Cls | null) => (c === null ? 0 : c === 'intended_change' ? 2 : c === 'environmental_difference' ? 3 : 1);
 /** Layer depths when fully separated: pixels, DOM, accessibility, performance. */
 export const LAYER_Z = [0, 2.3, 4.6, 6.9];
 
 const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
-const ss = (a: number, b: number, v: number) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+const ss = (a: number, b: number, v: number) => {
+  const t = clamp((v - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const X = (px: number) => px / 100 - PW / 2;
 const Y = (py: number) => PH / 2 - py / 100;
 
 /** Everything the scroll timeline drives, as continuous functions of p. */
 export interface State {
-  turn: number; laser: number; scanOn: number; dimPage: number; sep: number; em: number[];
-  prodIn: number; threads: number; payoff: number; tags: number; prodOut: number; pins: number; layerTags: number[]; axTags: number; perfTags: number;
+  turn: number;
+  laser: number;
+  scanOn: number;
+  dimPage: number;
+  sep: number;
+  em: number[];
+  prodIn: number;
+  threads: number;
+  payoff: number;
+  tags: number;
+  prodOut: number;
+  pins: number;
+  layerTags: number[];
+  axTags: number;
+  perfTags: number;
 }
 export function stateAt(p: number): State {
   const L = clamp((p - 0.1) / 0.44); // the laser descends linearly: 0.10 → 0.54
@@ -162,15 +246,33 @@ const RIBBON_VS = 'attribute vec3 c; attribute float a; varying vec3 vC; varying
 
 function textTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void): CanvasTexture {
   const s = 2048 / w;
-  const c = document.createElement('canvas'); c.width = Math.round(w * s); c.height = Math.round(h * s);
-  const g = c.getContext('2d')!; g.scale(s, s); draw(g);
-  const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; t.minFilter = LinearFilter; t.generateMipmaps = false; t.anisotropy = 8;
+  const c = document.createElement('canvas');
+  c.width = Math.round(w * s);
+  c.height = Math.round(h * s);
+  const g = c.getContext('2d')!;
+  g.scale(s, s);
+  draw(g);
+  const t = new CanvasTexture(c);
+  t.colorSpace = SRGBColorSpace;
+  t.minFilter = LinearFilter;
+  t.generateMipmaps = false;
+  t.anisotropy = 8;
   return t;
 }
 
 interface Stack {
-  root: Group; layers: Group[]; face: ShaderMaterial; faceGlow: ShaderMaterial; body: MeshBasicMaterial;
-  dom: ShaderMaterial; domGlow: ShaderMaterial; ax: ShaderMaterial; axLines: ShaderMaterial; bars: ShaderMaterial; barLabels: MeshBasicMaterial; sheet: ShaderMaterial;
+  root: Group;
+  layers: Group[];
+  face: ShaderMaterial;
+  faceGlow: ShaderMaterial;
+  body: MeshBasicMaterial;
+  dom: ShaderMaterial;
+  domGlow: ShaderMaterial;
+  ax: ShaderMaterial;
+  axLines: ShaderMaterial;
+  bars: ShaderMaterial;
+  barLabels: MeshBasicMaterial;
+  sheet: ShaderMaterial;
   domCenter: Map<number, { x: number; y: number; d: number; moved: boolean }>;
 }
 
@@ -179,8 +281,11 @@ export class Capture {
   readonly camera = new PerspectiveCamera(30, 1, 0.5, 600);
   readonly Q: Stack; // preview
   readonly P: Stack; // production
-  private ribbons: Mesh; private ribbonGeo: BufferGeometry; private ribbonData: { p: number; q: number; c: Cls | null }[];
-  private faint: LineSegments; private faintData: [number, number][];
+  private ribbons: Mesh;
+  private ribbonGeo: BufferGeometry;
+  private ribbonData: { p: number; q: number; c: Cls | null }[];
+  private faint: LineSegments;
+  private faintData: [number, number][];
   private pinGroup = new Group();
   private pinMats: ShaderMaterial[] = [];
   private backdrop: Mesh;
@@ -194,32 +299,64 @@ export class Capture {
   constructor() {
     this.scene.background = new Color(0x050709);
     const loader = new TextureLoader();
-    const load = (src: string) => new Promise<Texture>((resolve, reject) => loader.load('/' + src, (t) => { t.colorSpace = SRGBColorSpace; t.anisotropy = 8; resolve(t); }, undefined, reject));
-    const texProd = load(spec.textures.production), texPrev = load(spec.textures.preview), texLit = load(scan.lit);
+    const load = (src: string) =>
+      new Promise<Texture>((resolve, reject) =>
+        loader.load(
+          '/' + src,
+          (t) => {
+            t.colorSpace = SRGBColorSpace;
+            t.anisotropy = 8;
+            resolve(t);
+          },
+          undefined,
+          reject,
+        ),
+      );
+    const texProd = load(spec.textures.production),
+      texPrev = load(spec.textures.preview),
+      texLit = load(scan.lit);
 
     // Backdrop: a pool of cool key light falling off into the dark (the "volume").
-    this.backdrop = new Mesh(new PlaneGeometry(220, 140), new ShaderMaterial({
-      depthWrite: false, uniforms: { k: { value: 1 } },
-      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: 'varying vec2 vUv; uniform float k; void main(){ vec2 q = (vUv - vec2(0.5, 0.58)) * vec2(1.6, 1.0); float r = length(q); vec3 c = mix(vec3(0.010, 0.014, 0.022), vec3(0.0012, 0.0016, 0.0024), smoothstep(0.0, 0.5, r)); c += vec3(0.004, 0.007, 0.012) * smoothstep(0.25, 0.0, abs(vUv.y - 0.36)) * smoothstep(0.6, 0.0, abs(vUv.x - 0.5)); gl_FragColor = vec4(c * k, 1.0); }',
-    }));
+    this.backdrop = new Mesh(
+      new PlaneGeometry(220, 140),
+      new ShaderMaterial({
+        depthWrite: false,
+        uniforms: { k: { value: 1 } },
+        vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader:
+          'varying vec2 vUv; uniform float k; void main(){ vec2 q = (vUv - vec2(0.5, 0.58)) * vec2(1.6, 1.0); float r = length(q); vec3 c = mix(vec3(0.010, 0.014, 0.022), vec3(0.0012, 0.0016, 0.0024), smoothstep(0.0, 0.5, r)); c += vec3(0.004, 0.007, 0.012) * smoothstep(0.25, 0.0, abs(vUv.y - 0.36)) * smoothstep(0.6, 0.0, abs(vUv.x - 0.5)); gl_FragColor = vec4(c * k, 1.0); }',
+      }),
+    );
     this.scene.add(this.backdrop);
 
     // A floor that recedes into fog under the stacks, and a soft contact shadow: depth cues.
-    this.floor = new Mesh(new PlaneGeometry(260, 260), new ShaderMaterial({
-      transparent: true, depthWrite: false, uniforms: { origin: { value: new Vector3() }, k: { value: 1 } },
-      vertexShader: 'varying vec3 w; void main(){ vec4 p = modelMatrix * vec4(position, 1.0); w = p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }',
-      fragmentShader: `varying vec3 w; uniform vec3 origin; uniform float k;
+    this.floor = new Mesh(
+      new PlaneGeometry(260, 260),
+      new ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        uniforms: { origin: { value: new Vector3() }, k: { value: 1 } },
+        vertexShader: 'varying vec3 w; void main(){ vec4 p = modelMatrix * vec4(position, 1.0); w = p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }',
+        fragmentShader: `varying vec3 w; uniform vec3 origin; uniform float k;
         float line(vec2 p, float s){ vec2 g = abs(fract(p / s - 0.5) - 0.5) / fwidth(p / s); return 1.0 - min(min(g.x, g.y), 1.0); }
         void main(){ float d = length(w.xz - origin.xz); float fog = exp(-d * 0.055); float a = (line(w.xz, 1.0) * 0.35 + line(w.xz, 5.0) * 0.8) * fog * 0.16 * k;
           float pool = smoothstep(16.0, 0.0, d) * 0.05 * k; gl_FragColor = vec4(vec3(0.55, 0.72, 0.9) * a + vec3(0.03, 0.05, 0.08) * pool, a + pool); }`,
-    }));
-    this.floor.rotation.x = -Math.PI / 2; this.floor.position.y = -PH / 2 - 1.1;
+      }),
+    );
+    this.floor.rotation.x = -Math.PI / 2;
+    this.floor.position.y = -PH / 2 - 1.1;
     this.scene.add(this.floor);
-    const sc = document.createElement('canvas'); sc.width = sc.height = 128;
-    const sg = sc.getContext('2d')!; const gr = sg.createRadialGradient(64, 64, 2, 64, 64, 62); gr.addColorStop(0, 'rgba(0,0,0,.75)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); sg.fillStyle = gr; sg.fillRect(0, 0, 128, 128);
+    const sc = document.createElement('canvas');
+    sc.width = sc.height = 128;
+    const sg = sc.getContext('2d')!;
+    const gr = sg.createRadialGradient(64, 64, 2, 64, 64, 62);
+    gr.addColorStop(0, 'rgba(0,0,0,.75)');
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    sg.fillStyle = gr;
+    sg.fillRect(0, 0, 128, 128);
     this.shadow = new Mesh(new PlaneGeometry(1, 1), new MeshBasicMaterial({ map: new CanvasTexture(sc), transparent: true, depthWrite: false }));
-    this.shadow.rotation.x = -Math.PI / 2; this.shadow.position.y = -PH / 2 - 1.09;
+    this.shadow.rotation.x = -Math.PI / 2;
+    this.shadow.position.y = -PH / 2 - 1.09;
     this.scene.add(this.shadow);
 
     this.Q = this.build('preview', texPrev, texLit);
@@ -229,7 +366,8 @@ export class Capture {
     // Threads between paired elements: faint lines for every pair, ribbons for the ones that moved.
     this.faintData = spec.match.pairs;
     const SEG = 18;
-    const fg = new BufferGeometry(); fg.setAttribute('position', new Float32BufferAttribute(new Float32Array(this.faintData.length * SEG * 2 * 3), 3));
+    const fg = new BufferGeometry();
+    fg.setAttribute('position', new Float32BufferAttribute(new Float32Array(this.faintData.length * SEG * 2 * 3), 3));
     (fg.getAttribute('position') as BufferAttribute).setUsage(DynamicDrawUsage);
     this.faint = new LineSegments(fg, new LineBasicMaterial({ color: 0x6f8fb8, transparent: true, opacity: 0, blending: AdditiveBlending, depthWrite: false }));
     this.faint.frustumCulled = false;
@@ -240,7 +378,10 @@ export class Capture {
     this.ribbonGeo.setAttribute('position', new Float32BufferAttribute(new Float32Array(n * 3), 3));
     this.ribbonGeo.setAttribute('c', new Float32BufferAttribute(new Float32Array(n * 3), 3));
     this.ribbonGeo.setAttribute('a', new Float32BufferAttribute(new Float32Array(n), 1));
-    this.ribbons = new Mesh(this.ribbonGeo, new ShaderMaterial({ vertexShader: RIBBON_VS, fragmentShader: RIBBON_FS, transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide }));
+    this.ribbons = new Mesh(
+      this.ribbonGeo,
+      new ShaderMaterial({ vertexShader: RIBBON_VS, fragmentShader: RIBBON_FS, transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide }),
+    );
     this.ribbons.frustumCulled = false;
     this.scene.add(this.faint, this.ribbons);
 
@@ -250,11 +391,20 @@ export class Capture {
         float corner = step(min(d.x, d.y), 1.0e9) * (1.0 - smoothstep(0.0, 1.0, min(abs(vUv.x - 0.5), abs(vUv.y - 0.5)) * 2.0 - 0.7));
         float a = (line * (0.7 + 0.3 * corner)) * opacity; gl_FragColor = vec4(color * a, a); }`;
     for (const t of scan.tags) {
-      const b = t.box; const h = Math.min(b.height, VH - b.y);
-      const m = new ShaderMaterial({ vertexShader: FACE_VS, fragmentShader: PIN_FS, transparent: true, depthWrite: false, blending: AdditiveBlending, uniforms: { size: { value: [b.width, h] }, color: { value: CLS_COLOR(t.classification).clone() }, opacity: { value: 0 } } });
+      const b = t.box;
+      const h = Math.min(b.height, VH - b.y);
+      const m = new ShaderMaterial({
+        vertexShader: FACE_VS,
+        fragmentShader: PIN_FS,
+        transparent: true,
+        depthWrite: false,
+        blending: AdditiveBlending,
+        uniforms: { size: { value: [b.width, h] }, color: { value: CLS_COLOR(t.classification).clone() }, opacity: { value: 0 } },
+      });
       const q = new Mesh(new PlaneGeometry(b.width / 100 + 0.06, h / 100 + 0.06), m);
       q.position.set(X(b.x + b.width / 2), Y(b.y + h / 2), 0.1);
-      this.pinGroup.add(q); this.pinMats.push(m);
+      this.pinGroup.add(q);
+      this.pinMats.push(m);
     }
     this.Q.layers[0]!.add(this.pinGroup);
 
@@ -264,69 +414,159 @@ export class Capture {
   private build(name: 'production' | 'preview', tex: Promise<Texture>, lit: Promise<Texture>): Stack {
     const side = spec[name];
     const root = new Group();
-    const layers = [0, 1, 2, 3].map(() => { const g = new Group(); root.add(g); return g; });
+    const layers = [0, 1, 2, 3].map(() => {
+      const g = new Group();
+      root.add(g);
+      return g;
+    });
     const common = { transparent: true, depthWrite: false };
 
     // 0 · Pixels: the screenshot on a thin dark slab; the lit diff on a second, glowing pass.
     const body = new MeshBasicMaterial({ color: 0x0b0f13, transparent: true });
-    const slab = new Mesh(new BoxGeometry(PW + 0.08, PH + 0.08, 0.14), body); slab.position.z = -0.075;
-    const faceU = () => ({ map: { value: null as Texture | null }, lit: { value: null as Texture | null }, dim: { value: 1 }, litK: { value: 0 }, laser: { value: -100 }, scanOn: { value: 0 }, opacity: { value: 1 }, glowOnly: { value: 0 } });
+    const slab = new Mesh(new BoxGeometry(PW + 0.08, PH + 0.08, 0.14), body);
+    slab.position.z = -0.075;
+    const faceU = () => ({
+      map: { value: null as Texture | null },
+      lit: { value: null as Texture | null },
+      dim: { value: 1 },
+      litK: { value: 0 },
+      laser: { value: -100 },
+      scanOn: { value: 0 },
+      opacity: { value: 1 },
+      glowOnly: { value: 0 },
+    });
     const face = new ShaderMaterial({ vertexShader: FACE_VS, fragmentShader: FACE_FS, uniforms: faceU(), transparent: true });
     const faceGlow = new ShaderMaterial({ vertexShader: FACE_VS, fragmentShader: FACE_FS, uniforms: faceU(), transparent: true, depthWrite: false, blending: AdditiveBlending });
     faceGlow.uniforms.glowOnly!.value = 1;
-    void tex.then((t) => { face.uniforms.map!.value = t; faceGlow.uniforms.map!.value = t; });
-    void lit.then((t) => { face.uniforms.lit!.value = t; faceGlow.uniforms.lit!.value = t; });
-    const faceMesh = new Mesh(new PlaneGeometry(PW, PH), face); faceMesh.position.z = 0.001;
-    const glowMesh = new Mesh(new PlaneGeometry(PW, PH), faceGlow); glowMesh.position.z = 0.004; glowMesh.layers.set(GLOW);
+    void tex.then((t) => {
+      face.uniforms.map!.value = t;
+      faceGlow.uniforms.map!.value = t;
+    });
+    void lit.then((t) => {
+      face.uniforms.lit!.value = t;
+      faceGlow.uniforms.lit!.value = t;
+    });
+    const faceMesh = new Mesh(new PlaneGeometry(PW, PH), face);
+    faceMesh.position.z = 0.001;
+    const glowMesh = new Mesh(new PlaneGeometry(PW, PH), faceGlow);
+    glowMesh.position.z = 0.004;
+    glowMesh.layers.set(GLOW);
     layers[0]!.add(slab, faceMesh, glowMesh);
 
     // 1 · DOM: every visible element, outlined, coloured by depth; landmarks heavier.
     const movedC = new Map(spec.match.moved.map((m) => [name === 'production' ? m.p : m.q, m.c]));
     const domCenter = new Map<number, { x: number; y: number; d: number; moved: boolean }>();
-    const ig = new InstancedBufferGeometry(); ig.copy(new PlaneGeometry(1, 1) as unknown as InstancedBufferGeometry);
-    const boxA = new Float32Array(side.dom.length * 4), infoA = new Float32Array(side.dom.length * 4);
+    const ig = new InstancedBufferGeometry();
+    ig.copy(new PlaneGeometry(1, 1) as unknown as InstancedBufferGeometry);
+    const boxA = new Float32Array(side.dom.length * 4),
+      infoA = new Float32Array(side.dom.length * 4);
     side.dom.forEach((n, i) => {
       boxA.set([n.b[0]!, n.b[1]!, Math.max(1, n.b[2]!), Math.max(1, n.b[3]!)], i * 4);
       const c = movedC.get(n.id) ?? null;
       infoA.set([n.d, n.l, CLS_N(c), 0], i * 4);
       domCenter.set(n.id, { x: n.b[0]! + n.b[2]! / 2, y: n.b[1]! + n.b[3]! / 2, d: n.d, moved: !!c });
     });
-    ig.setAttribute('box', new InstancedBufferAttribute(boxA, 4)); ig.setAttribute('info', new InstancedBufferAttribute(infoA, 4)); ig.instanceCount = side.dom.length;
-    const domU = () => ({ laser: { value: -100 }, sep: { value: 1 }, layerZ: { value: LAYER_Z[1] }, payoff: { value: 0 }, peelAll: { value: 0 }, opacity: { value: 1 }, maxDepth: { value: side.maxDepth }, cDeep: { value: new Color(0x1d46c8) }, cShallow: { value: new Color(0x7fd6ff) }, cSignal: { value: COLORS.signal }, cIntended: { value: COLORS.intended }, cAmbient: { value: COLORS.ambient }, glowOnly: { value: 0 }, hot: { value: -1 } });
+    ig.setAttribute('box', new InstancedBufferAttribute(boxA, 4));
+    ig.setAttribute('info', new InstancedBufferAttribute(infoA, 4));
+    ig.instanceCount = side.dom.length;
+    const domU = () => ({
+      laser: { value: -100 },
+      sep: { value: 1 },
+      layerZ: { value: LAYER_Z[1] },
+      payoff: { value: 0 },
+      peelAll: { value: 0 },
+      opacity: { value: 1 },
+      maxDepth: { value: side.maxDepth },
+      cDeep: { value: new Color(0x1d46c8) },
+      cShallow: { value: new Color(0x7fd6ff) },
+      cSignal: { value: COLORS.signal },
+      cIntended: { value: COLORS.intended },
+      cAmbient: { value: COLORS.ambient },
+      glowOnly: { value: 0 },
+      hot: { value: -1 },
+    });
     const dom = new ShaderMaterial({ vertexShader: DOM_VS, fragmentShader: DOM_FS, uniforms: domU(), ...common, blending: AdditiveBlending, side: DoubleSide });
     const domGlow = new ShaderMaterial({ vertexShader: DOM_VS, fragmentShader: DOM_FS, uniforms: domU(), ...common, blending: AdditiveBlending, side: DoubleSide });
     domGlow.uniforms.glowOnly!.value = 1;
-    const domMesh = new Mesh(ig, dom); domMesh.frustumCulled = false;
-    const domGlowMesh = new Mesh(ig, domGlow); domGlowMesh.frustumCulled = false; domGlowMesh.layers.set(GLOW);
+    const domMesh = new Mesh(ig, dom);
+    domMesh.frustumCulled = false;
+    const domGlowMesh = new Mesh(ig, domGlow);
+    domGlowMesh.frustumCulled = false;
+    domGlowMesh.layers.set(GLOW);
     layers[1]!.add(domMesh, domGlowMesh);
 
     // 2 · Accessibility tree: named nodes as points of light, joined to their parents.
     const placed = side.ax.nodes.filter((n) => n.b);
-    const pos: number[] = [], named: number[] = [], pyA: number[] = [];
-    for (const n of placed) { const b = n.b!; pos.push(X(b[0]! + b[2]! / 2), Y(b[1]! + b[3]! / 2), 0); named.push(n.name ? 1 : 0); pyA.push(b[1]! + b[3]! / 2); }
-    const pg = new BufferGeometry(); pg.setAttribute('position', new Float32BufferAttribute(pos, 3)); pg.setAttribute('named', new Float32BufferAttribute(named, 1)); pg.setAttribute('pageY', new Float32BufferAttribute(pyA, 1));
-    const ax = new ShaderMaterial({ vertexShader: AX_VS, fragmentShader: AX_FS, ...common, blending: AdditiveBlending, uniforms: { laser: { value: -100 }, sep: { value: 1 }, layerZ: { value: LAYER_Z[2] }, peelAll: { value: 0 }, size: { value: 0.55 }, vh: { value: 800 }, color: { value: COLORS.ax }, opacity: { value: 1 } } });
-    const pts = new Points(pg, ax); pts.frustumCulled = false;
+    const pos: number[] = [],
+      named: number[] = [],
+      pyA: number[] = [];
+    for (const n of placed) {
+      const b = n.b!;
+      pos.push(X(b[0]! + b[2]! / 2), Y(b[1]! + b[3]! / 2), 0);
+      named.push(n.name ? 1 : 0);
+      pyA.push(b[1]! + b[3]! / 2);
+    }
+    const pg = new BufferGeometry();
+    pg.setAttribute('position', new Float32BufferAttribute(pos, 3));
+    pg.setAttribute('named', new Float32BufferAttribute(named, 1));
+    pg.setAttribute('pageY', new Float32BufferAttribute(pyA, 1));
+    const ax = new ShaderMaterial({
+      vertexShader: AX_VS,
+      fragmentShader: AX_FS,
+      ...common,
+      blending: AdditiveBlending,
+      uniforms: {
+        laser: { value: -100 },
+        sep: { value: 1 },
+        layerZ: { value: LAYER_Z[2] },
+        peelAll: { value: 0 },
+        size: { value: 0.55 },
+        vh: { value: 800 },
+        color: { value: COLORS.ax },
+        opacity: { value: 1 },
+      },
+    });
+    const pts = new Points(pg, ax);
+    pts.frustumCulled = false;
     // Edges: each node to the nearest preceding node of smaller depth (its parent in tree order).
-    const lp: number[] = [], ly: number[] = [], lz: number[] = [];
+    const lp: number[] = [],
+      ly: number[] = [],
+      lz: number[] = [];
     const all = side.ax.nodes;
     all.forEach((n, i) => {
       if (!n.b) return;
-      let j = i - 1; while (j >= 0 && (all[j]!.d >= n.d || !all[j]!.b)) j--;
+      let j = i - 1;
+      while (j >= 0 && (all[j]!.d >= n.d || !all[j]!.b)) j--;
       if (j < 0) return;
-      const a = all[j]!.b!, b = n.b;
+      const a = all[j]!.b!,
+        b = n.b;
       lp.push(X(a[0]! + a[2]! / 2), Y(a[1]! + a[3]! / 2), 0, X(b[0]! + b[2]! / 2), Y(b[1]! + b[3]! / 2), 0);
-      ly.push(a[1]! + a[3]! / 2, b[1]! + b[3]! / 2); lz.push(1, 1);
+      ly.push(a[1]! + a[3]! / 2, b[1]! + b[3]! / 2);
+      lz.push(1, 1);
     });
-    const lg = new BufferGeometry(); lg.setAttribute('position', new Float32BufferAttribute(lp, 3)); lg.setAttribute('pageY', new Float32BufferAttribute(ly, 1)); lg.setAttribute('zk', new Float32BufferAttribute(lz, 1));
-    const axLines = new ShaderMaterial({ vertexShader: LINE_VS, fragmentShader: LINE_FS, ...common, blending: AdditiveBlending, uniforms: { laser: { value: -100 }, sep: { value: 1 }, layerZ: { value: LAYER_Z[2] }, peelAll: { value: 0 }, color: { value: COLORS.ax.clone().multiplyScalar(0.55) }, opacity: { value: 1 } } });
-    const edges = new LineSegments(lg, axLines); edges.frustumCulled = false;
+    const lg = new BufferGeometry();
+    lg.setAttribute('position', new Float32BufferAttribute(lp, 3));
+    lg.setAttribute('pageY', new Float32BufferAttribute(ly, 1));
+    lg.setAttribute('zk', new Float32BufferAttribute(lz, 1));
+    const axLines = new ShaderMaterial({
+      vertexShader: LINE_VS,
+      fragmentShader: LINE_FS,
+      ...common,
+      blending: AdditiveBlending,
+      uniforms: { laser: { value: -100 }, sep: { value: 1 }, layerZ: { value: LAYER_Z[2] }, peelAll: { value: 0 }, color: { value: COLORS.ax.clone().multiplyScalar(0.55) }, opacity: { value: 1 } },
+    });
+    const edges = new LineSegments(lg, axLines);
+    edges.frustumCulled = false;
     layers[2]!.add(pts, edges);
 
     // 3 · Performance: the request waterfall as solid bars; production as a ghost lane under the preview's.
-    const wf = side.waterfall, other = spec.production.waterfall;
+    const wf = side.waterfall,
+      other = spec.production.waterfall;
     const scale = Math.max(...[...spec.production.waterfall, ...spec.preview.waterfall].map((b) => b.start + b.duration));
-    const left = 560, right = VW - 90, top = 150, row = 170;
+    const left = 560,
+      right = VW - 90,
+      top = 150,
+      row = 170;
     const sx = (ms: number) => left + (ms / scale) * (right - left);
     const bars: { b: number[]; tint: Color }[] = [];
     const TYPE = (t: string) => (t === 'document' ? new Color(0xe9eef2) : t === 'script' ? new Color(0x8fb6ff) : t === 'link' ? new Color(0xc7d3de) : new Color(0x9fe8c9));
@@ -336,29 +576,59 @@ export class Capture {
       const o = other[i];
       if (name === 'preview' && o) bars.push({ b: [sx(o.start), y + 82, Math.max(6, sx(o.start + o.duration) - sx(o.start)), 14], tint: new Color(0x3a4756) });
     });
-    const bg = new InstancedBufferGeometry(); bg.copy(new BoxGeometry(1, 1, 1) as unknown as InstancedBufferGeometry);
+    const bg = new InstancedBufferGeometry();
+    bg.copy(new BoxGeometry(1, 1, 1) as unknown as InstancedBufferGeometry);
     bg.setAttribute('box', new InstancedBufferAttribute(new Float32Array(bars.flatMap((x) => x.b)), 4));
     bg.setAttribute('tint', new InstancedBufferAttribute(new Float32Array(bars.flatMap((x) => [x.tint.r, x.tint.g, x.tint.b])), 3));
     bg.instanceCount = bars.length;
-    const barsMat = new ShaderMaterial({ vertexShader: BARS_VS, fragmentShader: BARS_FS, transparent: true, depthWrite: false, uniforms: { laser: { value: -100 }, sep: { value: 1 }, layerZ: { value: LAYER_Z[3] }, peelAll: { value: 0 }, opacity: { value: 1 } } });
-    const barMesh = new Mesh(bg, barsMat); barMesh.frustumCulled = false;
+    const barsMat = new ShaderMaterial({
+      vertexShader: BARS_VS,
+      fragmentShader: BARS_FS,
+      transparent: true,
+      depthWrite: false,
+      uniforms: { laser: { value: -100 }, sep: { value: 1 }, layerZ: { value: LAYER_Z[3] }, peelAll: { value: 0 }, opacity: { value: 1 } },
+    });
+    const barMesh = new Mesh(bg, barsMat);
+    barMesh.frustumCulled = false;
     const tick = scale > 60 ? 20 : 10;
     const labels = textTexture(VW, VH, (g) => {
       g.textBaseline = 'middle';
-      g.strokeStyle = 'rgba(154,165,175,.35)'; g.lineWidth = 1.5;
-      g.textAlign = 'center'; g.font = '22px "Geist Mono", ui-monospace, monospace'; g.fillStyle = '#7D8994';
-      for (let t = 0; t <= scale; t += tick) { g.beginPath(); g.moveTo(sx(t), 110); g.lineTo(sx(t), VH - 80); g.stroke(); }
+      g.strokeStyle = 'rgba(154,165,175,.35)';
+      g.lineWidth = 1.5;
+      g.textAlign = 'center';
+      g.font = '22px "Geist Mono", ui-monospace, monospace';
+      g.fillStyle = '#7D8994';
+      for (let t = 0; t <= scale; t += tick) {
+        g.beginPath();
+        g.moveTo(sx(t), 110);
+        g.lineTo(sx(t), VH - 80);
+        g.stroke();
+      }
     });
     const barLabels = new MeshBasicMaterial({ map: labels, transparent: true, depthWrite: false, side: DoubleSide });
-    const labelMesh = new Mesh(new PlaneGeometry(PW, PH), barLabels); labelMesh.position.z = 0.0;
-    const perfGroup = new Group(); perfGroup.add(barMesh, labelMesh);
-    labelMesh.onBeforeRender = () => { labelMesh.position.z = LAYER_Z[3]! * (barsMat.uniforms.sep!.value as number) * Math.max(barsMat.uniforms.peelAll!.value as number, clamp(((barsMat.uniforms.laser!.value as number) - 40) / (VH - 40))) + 0.005; };
+    const labelMesh = new Mesh(new PlaneGeometry(PW, PH), barLabels);
+    labelMesh.position.z = 0.0;
+    const perfGroup = new Group();
+    perfGroup.add(barMesh, labelMesh);
+    labelMesh.onBeforeRender = () => {
+      labelMesh.position.z =
+        LAYER_Z[3]! * (barsMat.uniforms.sep!.value as number) * Math.max(barsMat.uniforms.peelAll!.value as number, clamp(((barsMat.uniforms.laser!.value as number) - 40) / (VH - 40))) + 0.005;
+    };
     layers[3]!.add(perfGroup);
 
     // The laser: a horizontal sheet of light through the whole stack.
-    const sheet = new ShaderMaterial({ vertexShader: FACE_VS, fragmentShader: SHEET_FS, ...common, blending: AdditiveBlending, side: DoubleSide, uniforms: { opacity: { value: 0 }, color: { value: COLORS.beam } } });
+    const sheet = new ShaderMaterial({
+      vertexShader: FACE_VS,
+      fragmentShader: SHEET_FS,
+      ...common,
+      blending: AdditiveBlending,
+      side: DoubleSide,
+      uniforms: { opacity: { value: 0 }, color: { value: COLORS.beam } },
+    });
     const sheetMesh = new Mesh(new PlaneGeometry(PW + 2.4, LAYER_Z[3]! + 1.6), sheet);
-    sheetMesh.rotation.x = -Math.PI / 2; sheetMesh.position.z = (LAYER_Z[3]! + 1.6) / 2 - 0.4; sheetMesh.layers.enable(GLOW);
+    sheetMesh.rotation.x = -Math.PI / 2;
+    sheetMesh.position.z = (LAYER_Z[3]! + 1.6) / 2 - 0.4;
+    sheetMesh.layers.enable(GLOW);
     sheetMesh.name = 'sheet';
     root.add(sheetMesh);
 
@@ -367,25 +637,38 @@ export class Capture {
 
   /** World position of a page point (px) on a stack's layer, at the current separation. */
   anchor(stack: 'P' | 'Q', layer: number, px: number, py: number, out: Vector3, lift = 0): Vector3 {
-    const s = this[stack]; const st = this.state;
+    const s = this[stack];
+    const st = this.state;
     const peel = stack === 'P' ? 1 : clamp((st.laser - py + 10) / 130);
     return s.root.localToWorld(out.set(X(px), Y(py), (LAYER_Z[layer]! * peel + lift) * st.sep + 0.05));
   }
 
   private setStack(s: Stack, st: State, peelAll: number, opacity: number, p: number) {
     const laser = peelAll > 0 ? VH + 400 : st.laser;
-    for (const m of [s.dom, s.domGlow, s.ax, s.axLines, s.bars]) { m.uniforms.laser!.value = laser; m.uniforms.sep!.value = st.sep; m.uniforms.peelAll!.value = peelAll; }
-    for (const m of [s.dom, s.domGlow]) { m.uniforms.payoff!.value = st.payoff; }
-    s.face.uniforms.laser!.value = st.laser; s.faceGlow.uniforms.laser!.value = st.laser;
+    for (const m of [s.dom, s.domGlow, s.ax, s.axLines, s.bars]) {
+      m.uniforms.laser!.value = laser;
+      m.uniforms.sep!.value = st.sep;
+      m.uniforms.peelAll!.value = peelAll;
+    }
+    for (const m of [s.dom, s.domGlow]) {
+      m.uniforms.payoff!.value = st.payoff;
+    }
+    s.face.uniforms.laser!.value = st.laser;
+    s.faceGlow.uniforms.laser!.value = st.laser;
     const scanOn = peelAll > 0 ? 0 : st.scanOn;
-    s.face.uniforms.scanOn!.value = scanOn; s.faceGlow.uniforms.scanOn!.value = scanOn;
+    s.face.uniforms.scanOn!.value = scanOn;
+    s.faceGlow.uniforms.scanOn!.value = scanOn;
     s.face.uniforms.dim!.value = st.dimPage;
     const litK = peelAll > 0 ? st.payoff * 0.8 : st.payoff;
-    s.face.uniforms.litK!.value = litK; s.faceGlow.uniforms.litK!.value = litK * 0.9;
-    s.face.uniforms.opacity!.value = opacity; s.faceGlow.uniforms.opacity!.value = opacity; s.body.opacity = opacity;
+    s.face.uniforms.litK!.value = litK;
+    s.faceGlow.uniforms.litK!.value = litK * 0.9;
+    s.face.uniforms.opacity!.value = opacity;
+    s.faceGlow.uniforms.opacity!.value = opacity;
+    s.body.opacity = opacity;
     const sepVis = st.sep;
     const dimMatch = lerp(1, 0.55, st.payoff);
-    s.dom.uniforms.opacity!.value = opacity * st.em[1]! * sepVis; s.domGlow.uniforms.opacity!.value = opacity * sepVis;
+    s.dom.uniforms.opacity!.value = opacity * st.em[1]! * sepVis;
+    s.domGlow.uniforms.opacity!.value = opacity * sepVis;
     s.ax.uniforms.opacity!.value = opacity * st.em[2]! * lerp(1, 0.15, st.payoff) * sepVis;
     s.axLines.uniforms.opacity!.value = opacity * st.em[2]! * 0.8 * lerp(1, 0.12, st.payoff) * sepVis;
     s.bars.uniforms.opacity!.value = opacity * st.em[3]! * lerp(1, 0.18, st.payoff) * sepVis * sepVis;
@@ -394,7 +677,8 @@ export class Capture {
     const sheetMesh = s.root.getObjectByName('sheet')!;
     sheetMesh.position.y = Y(Math.max(-50, Math.min(VH + 50, st.laser)));
     sheetMesh.visible = scanOn > 0.01;
-    void dimMatch; void p;
+    void dimMatch;
+    void p;
   }
 
   apply(p: number, aspect: number, narrow: boolean): void {
@@ -427,8 +711,12 @@ export class Capture {
       [0.9, [0.18, 0.15, 19, 11.4, -0.4, 0, 0.8]],
       [1.0, [0.08, 0.05, 15.6, 10.0, 0.1, 0, 0.1]],
     ];
-    let i = 0; while (i < keys.length - 2 && p > keys[i + 1]![0]) i++;
-    const k0 = keys[Math.max(0, i - 1)]![1], k1 = keys[i]![1], k2 = keys[i + 1]![1], k3 = keys[Math.min(keys.length - 1, i + 2)]![1];
+    let i = 0;
+    while (i < keys.length - 2 && p > keys[i + 1]![0]) i++;
+    const k0 = keys[Math.max(0, i - 1)]![1],
+      k1 = keys[i]![1],
+      k2 = keys[i + 1]![1],
+      k3 = keys[Math.min(keys.length - 1, i + 2)]![1];
     const t = clamp((p - keys[i]![0]) / (keys[i + 1]![0] - keys[i]![0]));
     const cr = (a: number, b: number, c: number, d: number) => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (-a + 3 * b - 3 * c + d) * t * t * t);
     const c = k1.map((_, j) => cr(k0[j]!, k1[j]!, k2[j]!, k3[j]!));
@@ -453,7 +741,9 @@ export class Capture {
     this.updateThreads(st);
   }
 
-  setViewportHeight(h: number): void { for (const s of [this.Q, this.P]) s.ax.uniforms.vh!.value = h; }
+  setViewportHeight(h: number): void {
+    for (const s of [this.Q, this.P]) s.ax.uniforms.vh!.value = h;
+  }
 
   private updateThreads(st: State) {
     const show = st.threads;
@@ -462,52 +752,88 @@ export class Capture {
     const { a, b, c, d, e, f } = this.tmp;
     const curve = (t: number, p0: Vector3, p1: Vector3, out: Vector3) => {
       // A quadratic arc lifted toward the camera.
-      const mx = (p0.x + p1.x) / 2, my = (p0.y + p1.y) / 2 + 1.2, mz = Math.max(p0.z, p1.z) + 3.2;
-      const u = 1 - t; return out.set(u * u * p0.x + 2 * u * t * mx + t * t * p1.x, u * u * p0.y + 2 * u * t * my + t * t * p1.y, u * u * p0.z + 2 * u * t * mz + t * t * p1.z);
+      const mx = (p0.x + p1.x) / 2,
+        my = (p0.y + p1.y) / 2 + 1.2,
+        mz = Math.max(p0.z, p1.z) + 3.2;
+      const u = 1 - t;
+      return out.set(u * u * p0.x + 2 * u * t * mx + t * t * p1.x, u * u * p0.y + 2 * u * t * my + t * t * p1.y, u * u * p0.z + 2 * u * t * mz + t * t * p1.z);
     };
     const end = (stack: 'P' | 'Q', id: number, out: Vector3) => {
-      const m = this[stack].domCenter.get(id)!; const s = this[stack];
+      const m = this[stack].domCenter.get(id)!;
+      const s = this[stack];
       return s.root.localToWorld(out.set(X(m.x), Y(m.y), (LAYER_Z[1]! + m.d * 0.07 + (m.moved ? st.payoff * 1.1 : 0)) * st.sep));
     };
     const SEG = 18;
     const fp = this.faint.geometry.getAttribute('position') as BufferAttribute;
     let k = 0;
     for (const [pi, qi] of this.faintData) {
-      if (!this.P.domCenter.has(pi) || !this.Q.domCenter.has(qi)) { for (let s = 0; s < SEG * 2; s++) fp.setXYZ(k++, 0, 0, 0); continue; }
-      end('P', pi, a); end('Q', qi, b);
+      if (!this.P.domCenter.has(pi) || !this.Q.domCenter.has(qi)) {
+        for (let s = 0; s < SEG * 2; s++) fp.setXYZ(k++, 0, 0, 0);
+        continue;
+      }
+      end('P', pi, a);
+      end('Q', qi, b);
       for (let s = 0; s < SEG; s++) {
-        const t0 = (s / SEG) * show, t1 = ((s + 1) / SEG) * show;
-        curve(t0, a, b, c); curve(t1, a, b, d);
-        fp.setXYZ(k++, c.x, c.y, c.z); fp.setXYZ(k++, d.x, d.y, d.z);
+        const t0 = (s / SEG) * show,
+          t1 = ((s + 1) / SEG) * show;
+        curve(t0, a, b, c);
+        curve(t1, a, b, d);
+        fp.setXYZ(k++, c.x, c.y, c.z);
+        fp.setXYZ(k++, d.x, d.y, d.z);
       }
     }
     fp.needsUpdate = true;
     (this.faint.material as LineBasicMaterial).opacity = show * lerp(0.35, 0.07, st.payoff);
 
     const RS = 28;
-    const pos = this.ribbonGeo.getAttribute('position') as BufferAttribute, col = this.ribbonGeo.getAttribute('c') as BufferAttribute, al = this.ribbonGeo.getAttribute('a') as BufferAttribute;
+    const pos = this.ribbonGeo.getAttribute('position') as BufferAttribute,
+      col = this.ribbonGeo.getAttribute('c') as BufferAttribute,
+      al = this.ribbonGeo.getAttribute('a') as BufferAttribute;
     const cam = this.camera.position;
     let v = 0;
-    const push = (p: Vector3, cc: Color, aa: number) => { pos.setXYZ(v, p.x, p.y, p.z); col.setXYZ(v, cc.r, cc.g, cc.b); al.setX(v, aa); v++; };
+    const push = (p: Vector3, cc: Color, aa: number) => {
+      pos.setXYZ(v, p.x, p.y, p.z);
+      col.setXYZ(v, cc.r, cc.g, cc.b);
+      al.setX(v, aa);
+      v++;
+    };
     for (const r of this.ribbonData) {
-      end('P', r.p, a); end('Q', r.q, b);
+      end('P', r.p, a);
+      end('Q', r.q, b);
       const color = CLS_COLOR(r.c);
       const w = (r.c === 'unintended_change' ? 0.016 : 0.013) * (0.7 + 0.3 * st.payoff);
       const alpha = show * lerp(0.35, 0.5, st.payoff) * (this.hot ? 0.3 : 1);
       for (let s = 0; s < RS; s++) {
-        const t0 = (s / RS) * show, t1 = ((s + 1) / RS) * show;
-        curve(t0, a, b, c); curve(t1, a, b, d);
-        e.subVectors(d, c); f.subVectors(cam, c); e.cross(f).normalize().multiplyScalar(w);
-        const c0 = c.clone().add(e), c1 = c.clone().sub(e), d0 = d.clone().add(e), d1 = d.clone().sub(e);
-        push(c0, color, alpha); push(c1, color, alpha); push(d0, color, alpha);
-        push(c1, color, alpha); push(d1, color, alpha); push(d0, color, alpha);
+        const t0 = (s / RS) * show,
+          t1 = ((s + 1) / RS) * show;
+        curve(t0, a, b, c);
+        curve(t1, a, b, d);
+        e.subVectors(d, c);
+        f.subVectors(cam, c);
+        e.cross(f).normalize().multiplyScalar(w);
+        const c0 = c.clone().add(e),
+          c1 = c.clone().sub(e),
+          d0 = d.clone().add(e),
+          d1 = d.clone().sub(e);
+        push(c0, color, alpha);
+        push(c1, color, alpha);
+        push(d0, color, alpha);
+        push(c1, color, alpha);
+        push(d1, color, alpha);
+        push(d0, color, alpha);
       }
     }
     pos.needsUpdate = col.needsUpdate = al.needsUpdate = true;
   }
 }
 
-export const counts = { dom: spec.preview.dom.length, ax: spec.preview.ax.total, axNamed: spec.preview.ax.nodes.filter((n) => n.name && n.b).length, requests: spec.preview.waterfall.length, shas: { production: spec.production.sha.slice(0, 7), preview: spec.preview.sha.slice(0, 7) } };
+export const counts = {
+  dom: spec.preview.dom.length,
+  ax: spec.preview.ax.total,
+  axNamed: spec.preview.ax.nodes.filter((n) => n.name && n.b).length,
+  requests: spec.preview.waterfall.length,
+  shas: { production: spec.production.sha.slice(0, 7), preview: spec.preview.sha.slice(0, 7) },
+};
 /** One label per request, anchored at the end of the preview's bar (HTML, so it stays legible at any angle). */
 const WF = { left: 560, right: VW - 90, top: 150, row: 170, scale: Math.max(...[...spec.production.waterfall, ...spec.preview.waterfall].map((b) => b.start + b.duration)) };
 export const perfLabels = spec.preview.waterfall.map((b, i) => {
@@ -515,4 +841,7 @@ export const perfLabels = spec.preview.waterfall.map((b, i) => {
   const x = WF.left + ((b.start + b.duration) / WF.scale) * (WF.right - WF.left);
   return { head: `${b.type} · ${b.path}`, text: `${b.bytes.toLocaleString('en-GB')} B · ${b.duration} ms${o ? ` (production ${o.duration} ms)` : ''}`, x, y: WF.top + i * WF.row + 51 };
 });
-export const axLabels = spec.preview.ax.nodes.filter((n) => n.name && n.b && ['button', 'region', 'heading', 'textbox', 'navigation'].includes(n.role)).slice(0, 7).map((n) => ({ role: n.role, name: n.name, b: n.b! }));
+export const axLabels = spec.preview.ax.nodes
+  .filter((n) => n.name && n.b && ['button', 'region', 'heading', 'textbox', 'navigation'].includes(n.role))
+  .slice(0, 7)
+  .map((n) => ({ role: n.role, name: n.name, b: n.b! }));

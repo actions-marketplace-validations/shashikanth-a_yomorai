@@ -29,38 +29,60 @@ interface Seen {
 }
 const seen: Seen[] = [];
 
-const html = (body: string, head = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>t</title><style>pre { white-space: pre-wrap; word-break: break-all }</style>${head}</head><body>${body}</body></html>`;
+const html = (body: string, head = '') =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>t</title><style>pre { white-space: pre-wrap; word-break: break-all }</style>${head}</head><body>${body}</body></html>`;
 const report = (id: string, expr: string) => `<pre id="${id}"></pre><script>setTimeout(() => { document.getElementById('${id}').textContent = JSON.stringify(${expr}); }, 30);</script>`;
 
 let controlUrl = '';
 const PAGES: Record<string, (req: IncomingMessage, res: ServerResponse) => void> = {
-  '/': (_q, r) => void r.writeHead(200, { 'content-type': 'text/html' }).end(html('<h1>Home</h1><button>Buy</button><a href="/device">Device</a><script>console.error("home logged an error")</script>')),
-  '/device': (_q, r) => void r.writeHead(200, { 'content-type': 'text/html' }).end(html('<h1>Device</h1>' + report('device', '{ w: innerWidth, h: innerHeight, dpr: devicePixelRatio, touch: navigator.maxTouchPoints, ontouch: "ontouchstart" in window, ua: navigator.userAgent }'), '<meta name="viewport" content="width=device-width, initial-scale=1">')),
-  '/animated': (_q, r) =>
-    void r.writeHead(200, { 'content-type': 'text/html' }).end(
-      html(
-        '<h1>Hero</h1><div id="box"></div><div id="fade">fading</div>' +
-          report('env', '{ reduced: matchMedia("(prefers-reduced-motion: reduce)").matches, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, locale: navigator.language, duration: getComputedStyle(document.getElementById("box")).animationDuration, transition: getComputedStyle(document.getElementById("fade")).transitionDuration, x: document.getElementById("box").getBoundingClientRect().x }'),
-        '<style>@keyframes slide { from { transform: translateX(0) } to { transform: translateX(600px) } } #box { width: 80px; height: 80px; background: #c33; animation: slide 1.7s linear infinite; } #fade { transition: opacity 9s; opacity: 1 } body { margin: 0 }</style><script>addEventListener("load", () => { document.getElementById("fade").style.opacity = "0.2"; })</script>',
+  '/': (_q, r) =>
+    void r.writeHead(200, { 'content-type': 'text/html' }).end(html('<h1>Home</h1><button>Buy</button><a href="/device">Device</a><script>console.error("home logged an error")</script>')),
+  '/device': (_q, r) =>
+    void r
+      .writeHead(200, { 'content-type': 'text/html' })
+      .end(
+        html(
+          '<h1>Device</h1>' + report('device', '{ w: innerWidth, h: innerHeight, dpr: devicePixelRatio, touch: navigator.maxTouchPoints, ontouch: "ontouchstart" in window, ua: navigator.userAgent }'),
+          '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        ),
       ),
-    ),
+  '/animated': (_q, r) =>
+    void r
+      .writeHead(200, { 'content-type': 'text/html' })
+      .end(
+        html(
+          '<h1>Hero</h1><div id="box"></div><div id="fade">fading</div>' +
+            report(
+              'env',
+              '{ reduced: matchMedia("(prefers-reduced-motion: reduce)").matches, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, locale: navigator.language, duration: getComputedStyle(document.getElementById("box")).animationDuration, transition: getComputedStyle(document.getElementById("fade")).transitionDuration, x: document.getElementById("box").getBoundingClientRect().x }',
+            ),
+          '<style>@keyframes slide { from { transform: translateX(0) } to { transform: translateX(600px) } } #box { width: 80px; height: 80px; background: #c33; animation: slide 1.7s linear infinite; } #fade { transition: opacity 9s; opacity: 1 } body { margin: 0 }</style><script>addEventListener("load", () => { document.getElementById("fade").style.opacity = "0.2"; })</script>',
+        ),
+      ),
   '/slow': (_q, r) => void setTimeout(() => r.writeHead(200, { 'content-type': 'text/html' }).end(html('<h1>Slow</h1><button>Next</button>')), 800),
   '/set-state': (_q, r) =>
     void r
       .writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'session=from-execution-a; Path=/; HttpOnly' })
       .end(html('<h1>A</h1><script>localStorage.setItem("mark", "from-execution-a"); sessionStorage.setItem("mark", "a"); document.cookie = "js=from-execution-a; path=/";</script>')),
-  '/read-state': (_q, r) => void r.writeHead(200, { 'content-type': 'text/html' }).end(html('<h1>B</h1>' + report('state', '{ local: localStorage.getItem("mark"), session: sessionStorage.getItem("mark"), cookie: document.cookie }'))),
+  '/read-state': (_q, r) =>
+    void r
+      .writeHead(200, { 'content-type': 'text/html' })
+      .end(html('<h1>B</h1>' + report('state', '{ local: localStorage.getItem("mark"), session: sessionStorage.getItem("mark"), cookie: document.cookie }'))),
   '/bindings': (_q, r) =>
-    void r.writeHead(200, { 'content-type': 'text/html' }).end(
-      html(
-        '<h1>Bindings</h1><iframe id="clean" src="about:blank"></iframe>' +
-          '<pre id="bindings"></pre><script>(() => { const clean = new Set(Object.getOwnPropertyNames(document.getElementById("clean").contentWindow)); const extra = Object.getOwnPropertyNames(window).filter((n) => !clean.has(n) && !/^\\d+$/.test(n)); document.getElementById("bindings").textContent = JSON.stringify(extra); })();</script>',
+    void r
+      .writeHead(200, { 'content-type': 'text/html' })
+      .end(
+        html(
+          '<h1>Bindings</h1><iframe id="clean" src="about:blank"></iframe>' +
+            '<pre id="bindings"></pre><script>(() => { const clean = new Set(Object.getOwnPropertyNames(document.getElementById("clean").contentWindow)); const extra = Object.getOwnPropertyNames(window).filter((n) => !clean.has(n) && !/^\\d+$/.test(n)); document.getElementById("bindings").textContent = JSON.stringify(extra); })();</script>',
+        ),
       ),
-    ),
   '/attack': (_q, r) =>
     void r.writeHead(200, { 'content-type': 'text/html' }).end(
       html(
-        '<h1>Attack</h1><form id="f" method="POST" action="' + controlUrl + '/webhooks/github" target="sink"><input name="payload" value="{}"></form><iframe name="sink"></iframe>' +
+        '<h1>Attack</h1><form id="f" method="POST" action="' +
+          controlUrl +
+          '/webhooks/github" target="sink"><input name="payload" value="{}"></form><iframe name="sink"></iframe>' +
           `<script>
             const cp = ${JSON.stringify(controlUrl)};
             const body = JSON.stringify({ prNumber: 7, sha: "${'b'.repeat(40)}" });
@@ -109,7 +131,13 @@ beforeAll(async () => {
   }, '127.0.0.1');
 
   // The control plane: the real local API over a real engine, behind a recorder that sees every header.
-  engine = await createLocalEngine({ repository: 'acme/shop', config, configVersion: 'v1', actor: 'local:maintainer', browser: { name: 'unused', execute: async () => Promise.reject(new Error('unused')), close: async () => {} } });
+  engine = await createLocalEngine({
+    repository: 'acme/shop',
+    config,
+    configVersion: 'v1',
+    actor: 'local:maintainer',
+    browser: { name: 'unused', execute: async () => Promise.reject(new Error('unused')), close: async () => {} },
+  });
   api = await startLocalServer({ engine, port: 0, token: 'yomorai-local-token-' + 'x'.repeat(24) });
   control = await listen((req, res) => {
     const chunks: Buffer[] = [];
@@ -163,8 +191,21 @@ afterAll(async () => {
 /* --------------------------------------------------------------- helpers */
 
 const scenario = (id: string, route: string, steps: ScenarioStep[] = [], over: Partial<Scenario> = {}): Scenario => ({
-  id, name: id, route, viewport: 'desktop-1440', authProfile: null, sources: ['configured'], impact: 'configured', priority: 1, requires: [],
-  steps: [{ action: 'navigate', path: route }, ...steps], removedInProduction: [], productionStopBefore: null, status: 'planned', notes: [], ...over,
+  id,
+  name: id,
+  route,
+  viewport: 'desktop-1440',
+  authProfile: null,
+  sources: ['configured'],
+  impact: 'configured',
+  priority: 1,
+  requires: [],
+  steps: [{ action: 'navigate', path: route }, ...steps],
+  removedInProduction: [],
+  productionStopBefore: null,
+  status: 'planned',
+  notes: [],
+  ...over,
 });
 
 let n = 0;
@@ -189,7 +230,12 @@ function memoryStores() {
   const blobs = new Map<string, Uint8Array>();
   const stored: EvidenceItem[] = [];
   return {
-    blobs: { put: async (h: string, d: Uint8Array) => ({ created: !blobs.has(h) && Boolean(blobs.set(h, d)) }), get: async (h: string) => blobs.get(h) ?? null, has: async (h: string) => blobs.has(h), delete: async () => {} },
+    blobs: {
+      put: async (h: string, d: Uint8Array) => ({ created: !blobs.has(h) && Boolean(blobs.set(h, d)) }),
+      get: async (h: string) => blobs.get(h) ?? null,
+      has: async (h: string) => blobs.has(h),
+      delete: async () => {},
+    },
     store: { putEvidence: async (i: EvidenceItem) => void stored.push(i) },
     stored,
     blobMap: blobs,
@@ -197,7 +243,16 @@ function memoryStores() {
 }
 
 const provenance = (over: Partial<ExecutionProvenance> = {}): ExecutionProvenance => ({
-  reviewId: 'rev_1', repository: 'acme/shop', prNumber: 7, commitSha: 'b'.repeat(40), deploymentId: 'dep-42', route: '/', viewport: 'desktop-1440', pass: 1, attempt: 1, ...over,
+  reviewId: 'rev_1',
+  repository: 'acme/shop',
+  prNumber: 7,
+  commitSha: 'b'.repeat(40),
+  deploymentId: 'dep-42',
+  route: '/',
+  viewport: 'desktop-1440',
+  pass: 1,
+  attempt: 1,
+  ...over,
 });
 
 /* ----------------------------------------------------------------- tests */
@@ -272,7 +327,15 @@ describe('viewports and determinism', () => {
 
 describe('evidence', () => {
   it('[BROWSER-004] a checkpoint stores screenshot, DOM, accessibility tree, audit, console, errors, requests and timings', async () => {
-    const r = await provider.execute(request('preview', scenario('home', '/', [{ action: 'checkpoint', name: 'landed' }, { action: 'navigate', path: '/missing' }])));
+    const r = await provider.execute(
+      request(
+        'preview',
+        scenario('home', '/', [
+          { action: 'checkpoint', name: 'landed' },
+          { action: 'navigate', path: '/missing' },
+        ]),
+      ),
+    );
     const s = memoryStores();
     const out = await persistExecution({ result: r, provenance: provenance(), ...s, ids: new SequentialIds(), redactor: createRedactor(), expiresAt: () => null });
     expect(out.gaps).toEqual([]);
@@ -287,14 +350,38 @@ describe('evidence', () => {
     expect(timing.entries.length).toBeGreaterThan(0);
   }, 60_000);
 
-  it('[BROWSER-015] each checkpoint\'s screenshot and DOM snapshot are stored as soon as captured; the result carries their ids, not their bytes', async () => {
+  it("[BROWSER-015] each checkpoint's screenshot and DOM snapshot are stored as soon as captured; the result carries their ids, not their bytes", async () => {
     const s = memoryStores();
     const ids = new SequentialIds();
-    const streaming = createEvidenceSink({ provenance: provenance(), ...s, ids, redactor: createRedactor(), expiresAt: () => null, environment: 'preview', scenarioId: 'home-streamed', executionId: 'ex-streamed', now: () => new Date().toISOString() });
+    const streaming = createEvidenceSink({
+      provenance: provenance(),
+      ...s,
+      ids,
+      redactor: createRedactor(),
+      expiresAt: () => null,
+      environment: 'preview',
+      scenarioId: 'home-streamed',
+      executionId: 'ex-streamed',
+      now: () => new Date().toISOString(),
+    });
     // What has been stored when each step starts: the checkpoint before it is already there.
     const storedWhen: string[][] = [];
-    const sink = { put: async (item: Parameters<typeof streaming.sink.put>[0]) => { await streaming.sink.put(item); storedWhen.push(s.stored.map((i) => i.metadata.checkpoint + ':' + i.kind)); } };
-    const r = await provider.execute(request('preview', scenario('home-streamed', '/', [{ action: 'checkpoint', name: 'landed' }, { action: 'navigate', path: '/missing' }]), { sink }));
+    const sink = {
+      put: async (item: Parameters<typeof streaming.sink.put>[0]) => {
+        await streaming.sink.put(item);
+        storedWhen.push(s.stored.map((i) => i.metadata.checkpoint + ':' + i.kind));
+      },
+    };
+    const r = await provider.execute(
+      request(
+        'preview',
+        scenario('home-streamed', '/', [
+          { action: 'checkpoint', name: 'landed' },
+          { action: 'navigate', path: '/missing' },
+        ]),
+        { sink },
+      ),
+    );
     for (const cp of r.checkpoints) {
       expect(cp.screenshot, cp.name).toBeNull();
       expect(cp.dom, cp.name).toBeNull();
@@ -371,7 +458,10 @@ describe('isolation', () => {
     const abort = new AbortController();
     const cancelled = tracked.execute(request('preview', scenario('cancel', '/slow', [{ action: 'click', target: { role: 'button', name: 'Next' } }]), { signal: abort.signal }));
     setTimeout(() => abort.abort(), 200);
-    const err = await cancelled.then(() => null, (e: unknown) => e);
+    const err = await cancelled.then(
+      () => null,
+      (e: unknown) => e,
+    );
     expect(err).toBeInstanceOf(YomoraiError);
     expect((err as YomoraiError).code).toBe('cancelled');
 
@@ -382,7 +472,10 @@ describe('isolation', () => {
   }, 90_000);
 
   it('[BROWSER-006] cookies, local storage and session storage set by one execution are not observable in another with the same profile, sequentially or concurrently', async () => {
-    const auth = { origins: [new URL(app.url).origin], storageState: { cookies: [{ name: 'profile', value: 'shared-profile', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'Lax' as const }], origins: [] } };
+    const auth = {
+      origins: [new URL(app.url).origin],
+      storageState: { cookies: [{ name: 'profile', value: 'shared-profile', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'Lax' as const }], origins: [] },
+    };
     const a = scenario('pr-10', '/set-state', [{ action: 'navigate', path: '/read-state' }]);
     const b = scenario('pr-11', '/read-state');
     const [ra, rb] = await Promise.all([tracked.execute(request('preview', a, { auth })), tracked.execute(request('preview', b, { auth }))]);
@@ -419,7 +512,13 @@ describe('privileged operations', () => {
       reviews: engine.coordinator.listReviews(7).length,
     };
     seen.length = 0;
-    const auth = { origins: [new URL(app.url).origin], storageState: { cookies: [{ name: 'app-session', value: 'reviewed-app-identity', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'Lax' as const }], origins: [] } };
+    const auth = {
+      origins: [new URL(app.url).origin],
+      storageState: {
+        cookies: [{ name: 'app-session', value: 'reviewed-app-identity', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'Lax' as const }],
+        origins: [],
+      },
+    };
     await provider.execute(request('preview', scenario('attack', '/attack', [{ action: 'waitFor', state: 'ready' }]), { auth }));
     await new Promise((r) => setTimeout(r, 500));
 

@@ -89,7 +89,14 @@ export class Metrics {
   private readonly durations = new Map<string, { point: MetricPoint; count: number; max: number }>();
 
   private key(name: string, labels: Record<string, string>) {
-    return name + '|' + Object.keys(labels).sort().map((k) => k + '=' + labels[k]).join(',');
+    return (
+      name +
+      '|' +
+      Object.keys(labels)
+        .sort()
+        .map((k) => k + '=' + labels[k])
+        .join(',')
+    );
   }
 
   count(name: string, labels: Record<string, string> = {}, by = 1): void {

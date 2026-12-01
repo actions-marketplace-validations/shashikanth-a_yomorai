@@ -42,12 +42,13 @@ export interface LedgerState {
 
 export const emptyLedger = (): LedgerState => ({ scopes: {}, reservations: {}, overruns: [] });
 
-export type ReserveResult =
-  | { ok: true; opId: string }
-  | { ok: false; scope: string; remainingUsd: number; requestedUsd: number };
+export type ReserveResult = { ok: true; opId: string } | { ok: false; scope: string; remainingUsd: number; requestedUsd: number };
 
 export class BudgetLedger {
-  constructor(private state: LedgerState = emptyLedger(), private readonly onChange: (s: LedgerState) => void = () => {}) {}
+  constructor(
+    private state: LedgerState = emptyLedger(),
+    private readonly onChange: (s: LedgerState) => void = () => {},
+  ) {}
 
   snapshot(): LedgerState {
     return structuredClone(this.state);

@@ -52,7 +52,14 @@ function capturing(inner: ModelProvider, calls: CapturedCall[]): ModelProvider {
       const res = await inner.complete(request);
       const task = request.system.includes('state what this pull request intends') ? 'intent' : request.system.includes('describe what is visibly different') ? 'visual' : 'classify';
       const parts = request.messages.flatMap((m) => m.content);
-      calls.push({ task, system: request.system, text: parts.filter((c) => c.type === 'text').map((c) => (c as { text: string }).text), images: parts.filter((c) => c.type === 'image').length, reply: res.text, outputTokens: res.usage.outputTokens });
+      calls.push({
+        task,
+        system: request.system,
+        text: parts.filter((c) => c.type === 'text').map((c) => (c as { text: string }).text),
+        images: parts.filter((c) => c.type === 'image').length,
+        reply: res.text,
+        outputTokens: res.usage.outputTokens,
+      });
       return res;
     },
   };

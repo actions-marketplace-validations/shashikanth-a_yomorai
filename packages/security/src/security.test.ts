@@ -1,7 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import {
-  canonicalJson, codeBlock, codeSpan, createRedactor, decryptBlob, encryptBlob, escapeMarkdown, generateKeyHex, matchesGlob,
-  matchesUrlGlob, profileAad, REDACTED, sha256Hex, signWebhookBody, timingSafeEqual, utf8, verifyWebhookSignature,
+  canonicalJson,
+  codeBlock,
+  codeSpan,
+  createRedactor,
+  decryptBlob,
+  encryptBlob,
+  escapeMarkdown,
+  generateKeyHex,
+  matchesGlob,
+  matchesUrlGlob,
+  profileAad,
+  REDACTED,
+  sha256Hex,
+  signWebhookBody,
+  timingSafeEqual,
+  utf8,
+  verifyWebhookSignature,
 } from './index.ts';
 
 describe('webhook signatures', () => {

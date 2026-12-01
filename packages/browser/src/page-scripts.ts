@@ -40,14 +40,102 @@ export interface RawDomSnapshot {
 
 /** Serialise the rendered DOM with geometry, semantics and a subset of computed style. */
 export function collectDom(maxNodes: number): RawDomSnapshot {
-  const KEEP_ATTRS = ['id', 'class', 'href', 'src', 'srcset', 'alt', 'title', 'type', 'name', 'placeholder', 'for', 'role', 'value', 'disabled', 'checked', 'open', 'hidden', 'tabindex', 'data-testid', 'lang', 'datetime'];
-  const STYLE_PROPS = ['display', 'position', 'color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border-radius', 'opacity', 'z-index', 'text-align'];
+  const KEEP_ATTRS = [
+    'id',
+    'class',
+    'href',
+    'src',
+    'srcset',
+    'alt',
+    'title',
+    'type',
+    'name',
+    'placeholder',
+    'for',
+    'role',
+    'value',
+    'disabled',
+    'checked',
+    'open',
+    'hidden',
+    'tabindex',
+    'data-testid',
+    'lang',
+    'datetime',
+  ];
+  const STYLE_PROPS = [
+    'display',
+    'position',
+    'color',
+    'background-color',
+    'font-family',
+    'font-size',
+    'font-weight',
+    'line-height',
+    'margin-top',
+    'margin-right',
+    'margin-bottom',
+    'margin-left',
+    'padding-top',
+    'padding-right',
+    'padding-bottom',
+    'padding-left',
+    'border-radius',
+    'opacity',
+    'z-index',
+    'text-align',
+  ];
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'META', 'LINK', 'HEAD', 'BASE', 'TITLE']);
-  const IMPLICIT: Record<string, string> = { A: 'link', BUTTON: 'button', NAV: 'navigation', MAIN: 'main', HEADER: 'banner', FOOTER: 'contentinfo', ASIDE: 'complementary', FORM: 'form', H1: 'heading', H2: 'heading', H3: 'heading', H4: 'heading', H5: 'heading', H6: 'heading', IMG: 'img', UL: 'list', OL: 'list', LI: 'listitem', TABLE: 'table', SELECT: 'combobox', TEXTAREA: 'textbox', DIALOG: 'dialog', SECTION: 'region', ARTICLE: 'article' };
-  const INPUT_ROLES: Record<string, string> = { checkbox: 'checkbox', radio: 'radio', button: 'button', submit: 'button', reset: 'button', range: 'slider', search: 'searchbox', email: 'textbox', text: 'textbox', tel: 'textbox', url: 'textbox', password: 'textbox', number: 'spinbutton' };
+  const IMPLICIT: Record<string, string> = {
+    A: 'link',
+    BUTTON: 'button',
+    NAV: 'navigation',
+    MAIN: 'main',
+    HEADER: 'banner',
+    FOOTER: 'contentinfo',
+    ASIDE: 'complementary',
+    FORM: 'form',
+    H1: 'heading',
+    H2: 'heading',
+    H3: 'heading',
+    H4: 'heading',
+    H5: 'heading',
+    H6: 'heading',
+    IMG: 'img',
+    UL: 'list',
+    OL: 'list',
+    LI: 'listitem',
+    TABLE: 'table',
+    SELECT: 'combobox',
+    TEXTAREA: 'textbox',
+    DIALOG: 'dialog',
+    SECTION: 'region',
+    ARTICLE: 'article',
+  };
+  const INPUT_ROLES: Record<string, string> = {
+    checkbox: 'checkbox',
+    radio: 'radio',
+    button: 'button',
+    submit: 'button',
+    reset: 'button',
+    range: 'slider',
+    search: 'searchbox',
+    email: 'textbox',
+    text: 'textbox',
+    tel: 'textbox',
+    url: 'textbox',
+    password: 'textbox',
+    number: 'spinbutton',
+  };
 
   const textOf = (ids: string | null): string =>
-    (ids ?? '').split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? '').join(' ').replace(/\s+/g, ' ').trim();
+    (ids ?? '')
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((id) => document.getElementById(id)?.textContent ?? '')
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
 
   const accessibleName = (el: Element): string | null => {
     const labelledby = el.getAttribute('aria-labelledby');
@@ -58,7 +146,11 @@ export function collectDom(maxNodes: number): RawDomSnapshot {
     const label = el.getAttribute('aria-label');
     if (label && label.trim()) return label.trim();
     if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) {
-      const labels = el.labels ? Array.from(el.labels).map((l) => (l.textContent ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean) : [];
+      const labels = el.labels
+        ? Array.from(el.labels)
+            .map((l) => (l.textContent ?? '').replace(/\s+/g, ' ').trim())
+            .filter(Boolean)
+        : [];
       if (labels.length) return labels.join(' ');
       if (el instanceof HTMLInputElement && ['button', 'submit', 'reset'].includes(el.type) && el.value) return el.value;
       const ph = el.getAttribute('placeholder');
@@ -129,7 +221,9 @@ export function collectDom(maxNodes: number): RawDomSnapshot {
       tag: el.tagName.toLowerCase(),
       attrs,
       text: own.replace(/\s+/g, ' ').trim().slice(0, 500),
-      box: hasBox ? { x: Math.round((rect.left + scrollX) * 100) / 100, y: Math.round((rect.top + scrollY) * 100) / 100, width: Math.round(rect.width * 100) / 100, height: Math.round(rect.height * 100) / 100 } : null,
+      box: hasBox
+        ? { x: Math.round((rect.left + scrollX) * 100) / 100, y: Math.round((rect.top + scrollY) * 100) / 100, width: Math.round(rect.width * 100) / 100, height: Math.round(rect.height * 100) / 100 }
+        : null,
       visible,
       interactive: isInteractive(el),
       role: roleOf(el),
@@ -165,7 +259,11 @@ export function describeFocus(): { role: string; name: string; tag: string; path
   while (cur && cur !== document.body) {
     const parent: Element | null = cur.parentElement;
     const tag = cur.tagName.toLowerCase();
-    const index = parent ? Array.from(parent.children).filter((c) => c.tagName === cur!.tagName).indexOf(cur) + 1 : 1;
+    const index = parent
+      ? Array.from(parent.children)
+          .filter((c) => c.tagName === cur!.tagName)
+          .indexOf(cur) + 1
+      : 1;
     segs.unshift(tag + '[' + index + ']');
     cur = parent;
   }
@@ -203,7 +301,9 @@ export function collectResources(): { url: string; type: string; transferSize: n
 /** Signs that a login needs a human (AUTH-003). Detection only; nothing is solved or bypassed. */
 export function detectChallenge(): 'captcha' | 'mfa' | null {
   const frames = Array.from(document.querySelectorAll('iframe'));
-  const captchaFrame = frames.some((f) => /recaptcha|hcaptcha|challenges\.cloudflare\.com|turnstile|arkoselabs|funcaptcha|captcha/i.test((f.getAttribute('src') ?? '') + ' ' + (f.getAttribute('title') ?? '')));
+  const captchaFrame = frames.some((f) =>
+    /recaptcha|hcaptcha|challenges\.cloudflare\.com|turnstile|arkoselabs|funcaptcha|captcha/i.test((f.getAttribute('src') ?? '') + ' ' + (f.getAttribute('title') ?? '')),
+  );
   if (captchaFrame || document.querySelector('.g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]')) return 'captcha';
   const otp = document.querySelector('input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="mfa" i], input[name*="totp" i], input[id*="otp" i], input[name*="verification" i]');
   if (otp) return 'mfa';

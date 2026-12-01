@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { decideRequest, isSafeListed, wouldBeGuardedInProduction, type GuardPolicy } from './guard.ts';
 
-const prod: GuardPolicy = { environment: 'production', allowedOrigins: ['https://app.example.com'], safeRequests: [{ method: 'POST', url: 'https://app.example.com/api/search*', reason: 'read-only search' }] };
+const prod: GuardPolicy = {
+  environment: 'production',
+  allowedOrigins: ['https://app.example.com'],
+  safeRequests: [{ method: 'POST', url: 'https://app.example.com/api/search*', reason: 'read-only search' }],
+};
 const prev: GuardPolicy = { environment: 'preview', allowedOrigins: ['https://preview.example.com'], safeRequests: [] };
 const req = (method: string, url: string, isMainFrameNavigation = false) => ({ method, url, isMainFrameNavigation });
 

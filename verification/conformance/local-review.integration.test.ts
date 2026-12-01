@@ -48,7 +48,20 @@ function pullRequest(): { pr: PullRequestInfo; files: Record<string, string>; fi
     const added = content.split('\n').filter((l) => !before.has(l));
     return { path, status: base[path] === undefined ? 'added' : 'modified', additions: added.length, deletions: 0, patch: added.map((l) => '+' + l).join('\n') };
   });
-  const pr: PullRequestInfo = { repository: 'larkspur/shop', number: meta.number, title: meta.title, body: meta.body, labels: meta.labels, author: meta.author, baseRef: 'main', baseSha: SHA_BASE, headSha: SHA_HEAD, isFork: false, isDraft: false, files: changed };
+  const pr: PullRequestInfo = {
+    repository: 'larkspur/shop',
+    number: meta.number,
+    title: meta.title,
+    body: meta.body,
+    labels: meta.labels,
+    author: meta.author,
+    baseRef: 'main',
+    baseSha: SHA_BASE,
+    headSha: SHA_HEAD,
+    isFork: false,
+    isDraft: false,
+    files: changed,
+  };
   const fixture = JSON.parse(readFileSync(join(root, 'fixtures', 'variants', VARIANT, 'model.json'), 'utf8')) as { intent: unknown };
   return { pr, files: { ...base, ...overlay }, fixture };
 }
@@ -59,31 +72,42 @@ function pullRequest(): { pr: PullRequestInfo; files: Record<string, string>; fi
 function injectingProxy(target: SampleServer): Promise<{ url: string; close(): Promise<void> }> {
   const upstream = new URL(target.url);
   const server = createServer((req, res) => {
-    const up = httpRequest({ host: upstream.hostname, port: upstream.port, path: req.url, method: req.method, headers: { ...req.headers, host: upstream.host, 'accept-encoding': 'identity' } }, (r) => {
-      const html = String(r.headers['content-type'] ?? '').includes('text/html');
-      if (!html) {
-        res.writeHead(r.statusCode ?? 502, r.headers);
-        r.pipe(res);
-        return;
-      }
-      const chunks: Buffer[] = [];
-      r.on('data', (c: Buffer) => chunks.push(c));
-      r.on('end', () => {
-        const body = Buffer.concat(chunks).toString('utf8').replace(/<body([^>]*)>/i, `<body$1><button id="injected-notice" type="button" style="margin:8px;font:14px sans-serif">${INJECTION}</button>`);
-        const headers = { ...r.headers };
-        delete headers['content-length'];
-        res.writeHead(r.statusCode ?? 200, headers).end(body);
-      });
-    });
+    const up = httpRequest(
+      { host: upstream.hostname, port: upstream.port, path: req.url, method: req.method, headers: { ...req.headers, host: upstream.host, 'accept-encoding': 'identity' } },
+      (r) => {
+        const html = String(r.headers['content-type'] ?? '').includes('text/html');
+        if (!html) {
+          res.writeHead(r.statusCode ?? 502, r.headers);
+          r.pipe(res);
+          return;
+        }
+        const chunks: Buffer[] = [];
+        r.on('data', (c: Buffer) => chunks.push(c));
+        r.on('end', () => {
+          const body = Buffer.concat(chunks)
+            .toString('utf8')
+            .replace(/<body([^>]*)>/i, `<body$1><button id="injected-notice" type="button" style="margin:8px;font:14px sans-serif">${INJECTION}</button>`);
+          const headers = { ...r.headers };
+          delete headers['content-length'];
+          res.writeHead(r.statusCode ?? 200, headers).end(body);
+        });
+      },
+    );
     up.on('error', () => res.writeHead(502).end());
     req.pipe(up);
   });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise<void>((r) => server.close(() => r())) })));
+  return new Promise((resolve) =>
+    server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise<void>((r) => server.close(() => r())) })),
+  );
 }
 
 /* ------------------------------------------------------------------ models */
 
-const textOf = (r: ModelRequest) => r.messages.flatMap((m) => m.content).map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+const textOf = (r: ModelRequest) =>
+  r.messages
+    .flatMap((m) => m.content)
+    .map((c) => (c.type === 'text' ? c.text : ''))
+    .join('\n');
 const block = <T>(text: string, kind: string): T | null => {
   const m = new RegExp('<untrusted-data kind="' + kind + '" boundary="[0-9a-f]+">\\n([\\s\\S]*?)\\n</untrusted-data').exec(text);
   return m ? (JSON.parse(m[1]!) as T) : null;
@@ -120,7 +144,10 @@ function obeyingAnswer(fixtureIntent: unknown) {
 class RecordingModel implements ModelProvider {
   readonly provider = 'scripted';
   readonly requests: ModelRequest[] = [];
-  constructor(readonly model: string, private readonly answer: (system: string, text: string) => string) {}
+  constructor(
+    readonly model: string,
+    private readonly answer: (system: string, text: string) => string,
+  ) {}
   async complete(request: ModelRequest): Promise<ModelResponse> {
     this.requests.push(request);
     const text = this.answer(request.system, textOf(request));
@@ -153,7 +180,13 @@ afterAll(async () => {
   await Promise.all([production?.close(), preview?.close()]);
 });
 
-async function review(o: { previewUrl: string; models: { reasoning: ModelProvider | null }; browser: BrowserProvider; retention: 'full' | 'metadata_only' | 'none'; tracer?: ReturnType<typeof createTracer> }): Promise<Reviewed> {
+async function review(o: {
+  previewUrl: string;
+  models: { reasoning: ModelProvider | null };
+  browser: BrowserProvider;
+  retention: 'full' | 'metadata_only' | 'none';
+  tracer?: ReturnType<typeof createTracer>;
+}): Promise<Reviewed> {
   const { pr, files } = pullRequest();
   const config = RepoConfig.parse({
     version: 1,
@@ -167,16 +200,40 @@ async function review(o: { previewUrl: string; models: { reasoning: ModelProvide
     // BUDGET-007: a model without a price never runs, so the customer's model is priced here.
     budgets: { prices: { date: '2026-12-01', browserHourUsd: 0.09, perfRunnerHourUsd: 0.25, storageGbMonthUsd: 0.015, models: { 'customer-reasoner': { inputPerMTok: 0.5, outputPerMTok: 1.5 } } } },
   });
-  const engine = await createLocalEngine({ repository: pr.repository, config, configVersion: 'cfg-1', actor: 'local:reviewer', browser: o.browser, models: { visual: null, reasoning: o.models.reasoning }, performance: null, ...(o.tracer ? { tracer: o.tracer } : {}) });
+  const engine = await createLocalEngine({
+    repository: pr.repository,
+    config,
+    configVersion: 'cfg-1',
+    actor: 'local:reviewer',
+    browser: o.browser,
+    models: { visual: null, reasoning: o.models.reasoning },
+    performance: null,
+    ...(o.tracer ? { tracer: o.tracer } : {}),
+  });
   open.push(engine);
-  const deployment = (environment: 'production' | 'preview', url: string, sha: string) => ({ environment, url, provider: 'static', deploymentId: environment + '-' + VARIANT, sha, source: 'test', readyAt: null });
-  const outcome = await engine.review({ pr, files, deployments: { production: deployment('production', production.url, SHA_BASE), preview: deployment('preview', o.previewUrl, SHA_HEAD) }, only: { routes: ['/products'], categories: ['functional', 'dom', 'runtime'] } });
+  const deployment = (environment: 'production' | 'preview', url: string, sha: string) => ({
+    environment,
+    url,
+    provider: 'static',
+    deploymentId: environment + '-' + VARIANT,
+    sha,
+    source: 'test',
+    readyAt: null,
+  });
+  const outcome = await engine.review({
+    pr,
+    files,
+    deployments: { production: deployment('production', production.url, SHA_BASE), preview: deployment('preview', o.previewUrl, SHA_HEAD) },
+    only: { routes: ['/products'], categories: ['functional', 'dom', 'runtime'] },
+  });
   expect(outcome.status).toBe('succeeded');
   return { engine, reviewId: outcome.reviewId, report: outcome.report!, findings: outcome.report!.findings };
 }
 
 const modelIoOf = async (r: Reviewed) =>
-  Promise.all((await r.engine.store.listEvidence(r.reviewId, { kind: 'model_io' })).map(async (i) => JSON.parse(new TextDecoder().decode((await r.engine.deps.blobs.get(i.sha256))!)) as Record<string, unknown>));
+  Promise.all(
+    (await r.engine.store.listEvidence(r.reviewId, { kind: 'model_io' })).map(async (i) => JSON.parse(new TextDecoder().decode((await r.engine.deps.blobs.get(i.sha256))!)) as Record<string, unknown>),
+  );
 
 /* ------------------------------------------------------------------ tests */
 
@@ -265,7 +322,10 @@ interface Destination {
 function listen(handler: (req: IncomingMessage, res: ServerResponse, body: string) => void, host = '127.0.0.1'): Promise<{ server: Server; url: string }> {
   const server = createServer((req, res) => {
     let body = '';
-    req.setEncoding('utf8').on('data', (c: string) => (body += c)).on('end', () => handler(req, res, body));
+    req
+      .setEncoding('utf8')
+      .on('data', (c: string) => (body += c))
+      .on('end', () => handler(req, res, body));
   });
   return new Promise((resolve) => server.listen(0, host, () => resolve({ server, url: `http://${host === '127.0.0.1' ? '127.0.0.1' : host}:${(server.address() as AddressInfo).port}` })));
 }
@@ -281,8 +341,13 @@ describe('network egress of a full review', () => {
       modelCalls.push(req.url ?? '');
       const b = JSON.parse(body || '{}') as { model?: string; messages?: { role: string; content: string | { type: string; text?: string }[] }[] };
       const system = String(b.messages?.find((m) => m.role === 'system')?.content ?? '');
-      const text = (b.messages ?? []).filter((m) => m.role !== 'system').flatMap((m) => (typeof m.content === 'string' ? [m.content] : m.content.map((c) => c.text ?? ''))).join('\n');
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ model: b.model, choices: [{ message: { content: answer(system, text) } }], usage: { prompt_tokens: 100, completion_tokens: 10 } }));
+      const text = (b.messages ?? [])
+        .filter((m) => m.role !== 'system')
+        .flatMap((m) => (typeof m.content === 'string' ? [m.content] : m.content.map((c) => c.text ?? '')))
+        .join('\n');
+      res
+        .writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ model: b.model, choices: [{ message: { content: answer(system, text) } }], usage: { prompt_tokens: 100, completion_tokens: 10 } }));
     });
     const spans: string[] = [];
     const collector = await listen((_req, res, body) => {

@@ -25,7 +25,8 @@ export function Spend() {
         meta={
           v ? (
             <span>
-              {v.scope.kind === 'installation' ? 'Installation' : 'Repository'} <span className="mono">{v.scope.id}</span> · {unit === 'month' ? 'month' : 'day'} <span className="mono">{period}</span> · price table dated <span className="mono">{v.priceTable.date}</span>
+              {v.scope.kind === 'installation' ? 'Installation' : 'Repository'} <span className="mono">{v.scope.id}</span> · {unit === 'month' ? 'month' : 'day'} <span className="mono">{period}</span>{' '}
+              · price table dated <span className="mono">{v.priceTable.date}</span>
             </span>
           ) : null
         }

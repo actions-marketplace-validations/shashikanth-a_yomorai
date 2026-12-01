@@ -48,7 +48,9 @@ beforeAll(async () => {
     routes: { framework: 'react-router', include: [{ path: '/account', authProfile: 'tester', critical: true }] },
     authProfiles: {
       tester: {
-        mode: 'authenticated', environment: 'preview', origins: [prev.url],
+        mode: 'authenticated',
+        environment: 'preview',
+        origins: [prev.url],
         login: {
           path: '/login',
           steps: [
@@ -65,7 +67,11 @@ beforeAll(async () => {
   const secretValues = secretValuesOf(payload);
   let resolver: AuthResolver | null = null;
   engine = await createLocalEngine({
-    repository: REPO, config, configVersion: 'test', actor: 'local:reviewer', browser,
+    repository: REPO,
+    config,
+    configVersion: 'test',
+    actor: 'local:reviewer',
+    browser,
     secrets: { get: async (name) => (name === 'YOMORAI_PROFILE_KEY' ? KEY : null) },
     secretValues,
     logger: createLogger({ sink: logs.sink, redact: createRedactor(secretValues).redact }),
@@ -73,13 +79,40 @@ beforeAll(async () => {
   });
   await saveProfileSecret({ store: engine.store, keyHex: KEY, keyVersion: 'k1', repository: REPO, environment: 'preview', profileId: 'tester', payload, clock: systemClock });
   resolver = createAuthResolver({
-    config, store: engine.store, secrets: engine.deps.secrets, browser, coordinator: engine.deps.coordinator,
+    config,
+    store: engine.store,
+    secrets: engine.deps.secrets,
+    browser,
+    coordinator: engine.deps.coordinator,
     audit: async (r) => void (await engine.store.appendAudit(r)),
     registerSecrets: (values) => values.filter((v) => !secretValues.includes(v)).forEach((v) => sessionCookies.add(v)),
-    clock: systemClock, sleep: engine.deps.sleep, analysis: config.analysis,
+    clock: systemClock,
+    sleep: engine.deps.sleep,
+    analysis: config.analysis,
   });
-  const pr: PullRequestInfo = { repository: REPO, number: 31, title: 'Account page copy', body: 'Rewords the account page.', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: SHA_PROD, headSha: SHA_PREV, isFork: false, isDraft: false, files: [] };
-  const deployment = (environment: 'production' | 'preview', s: SampleServer, sha: string) => ({ environment, url: s.url, provider: 'static', deploymentId: environment + '-1', sha, source: 'test', readyAt: null });
+  const pr: PullRequestInfo = {
+    repository: REPO,
+    number: 31,
+    title: 'Account page copy',
+    body: 'Rewords the account page.',
+    labels: [],
+    author: 'dev-ada',
+    baseRef: 'main',
+    baseSha: SHA_PROD,
+    headSha: SHA_PREV,
+    isFork: false,
+    isDraft: false,
+    files: [],
+  };
+  const deployment = (environment: 'production' | 'preview', s: SampleServer, sha: string) => ({
+    environment,
+    url: s.url,
+    provider: 'static',
+    deploymentId: environment + '-1',
+    sha,
+    source: 'test',
+    readyAt: null,
+  });
   const outcome = await engine.review({ pr, deployments: { production: deployment('production', prod, SHA_PROD), preview: deployment('preview', prev, SHA_PREV) } });
   reviewId = outcome.reviewId;
   logins = prev.requests().filter((r) => r.method === 'POST' && r.path === '/api/login').length;

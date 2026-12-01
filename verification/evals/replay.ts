@@ -29,10 +29,17 @@ export interface Thresholds {
 }
 
 export const loadReplaySet = (dir = REPLAY_DIR): CapturedVariant[] =>
-  readdirSync(dir).filter((f) => f.endsWith('.json') && !['thresholds.json', 'candidates.json'].includes(f)).sort().map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as CapturedVariant);
+  readdirSync(dir)
+    .filter((f) => f.endsWith('.json') && !['thresholds.json', 'candidates.json'].includes(f))
+    .sort()
+    .map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as CapturedVariant);
 export const loadThresholds = (dir = REPLAY_DIR): Thresholds => JSON.parse(readFileSync(join(dir, 'thresholds.json'), 'utf8')) as Thresholds;
 
-const textOf = (r: ModelRequest) => r.messages.flatMap((m) => m.content).map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+const textOf = (r: ModelRequest) =>
+  r.messages
+    .flatMap((m) => m.content)
+    .map((c) => (c.type === 'text' ? c.text : ''))
+    .join('\n');
 /** Requests compared without the random boundary of their data blocks. */
 const key = (system: string, text: string) => (system + '\n\u0000\n' + text).replace(/boundary="[0-9a-f]+"/g, 'boundary=""');
 
@@ -78,8 +85,13 @@ const percentile = (values: number[], p: number) => (values.length ? [...values]
 /** Run the replay set through a provider and the gate. */
 export async function runReplay(set: CapturedVariant[], provider: ModelProvider, profile?: CallProfileRecord): Promise<ReplayMetrics> {
   const labelled: { expected: Classification; got: Classification; severityHigh: boolean; hintHigh: boolean }[] = [];
-  let proposals = 0, invented = 0, calls = 0, firstTryValid = 0, refused = 0;
-  let intentItems = 0, grounded = 0;
+  let proposals = 0,
+    invented = 0,
+    calls = 0,
+    firstTryValid = 0,
+    refused = 0;
+  let intentItems = 0,
+    grounded = 0;
   const latencies: number[] = [];
   const usage = { inputTokens: 0, outputTokens: 0 };
   for (const v of set) {
@@ -119,20 +131,34 @@ export async function runReplay(set: CapturedVariant[], provider: ModelProvider,
     }
     for (const o of observations) {
       const proposal = proposalsById.get(o.id) ?? null;
-      const d = decide({ observation: o, proposal, intent, evidenceIds, observationIds: new Set(observations.map((x) => x.id)), baseline: v.baseline as 'matches_base', thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 }, pullRequest: pr });
+      const d = decide({
+        observation: o,
+        proposal,
+        intent,
+        evidenceIds,
+        observationIds: new Set(observations.map((x) => x.id)),
+        baseline: v.baseline as 'matches_base',
+        thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 },
+        pullRequest: pr,
+      });
       if (proposal) {
         proposals++;
         if (d.rules.includes('unsupported_explanation')) invented++;
       }
       const exp = v.expected.findings.find((e) => e.category === o.category && e.route === o.route && (e.kinds ?? [e.kind]).includes(o.kind));
-      if (exp) labelled.push({ expected: exp.classification as Classification, got: d.classification, severityHigh: severityAtLeast(d.severity, 'high'), hintHigh: severityAtLeast(o.severityHint, 'high') });
+      if (exp)
+        labelled.push({ expected: exp.classification as Classification, got: d.classification, severityHigh: severityAtLeast(d.severity, 'high'), hintHigh: severityAtLeast(o.severityHint, 'high') });
     }
   }
   const classes = [...new Set(labelled.flatMap((l) => [l.expected, l.got]))].sort();
   const perClass: ReplayMetrics['perClass'] = {};
   for (const c of classes) {
     const tp = labelled.filter((l) => l.expected === c && l.got === c).length;
-    perClass[c] = { precision: ratio(tp, labelled.filter((l) => l.got === c).length), recall: ratio(tp, labelled.filter((l) => l.expected === c).length), support: labelled.filter((l) => l.expected === c).length };
+    perClass[c] = {
+      precision: ratio(tp, labelled.filter((l) => l.got === c).length),
+      recall: ratio(tp, labelled.filter((l) => l.expected === c).length),
+      support: labelled.filter((l) => l.expected === c).length,
+    };
   }
   // Regressions whose recorded severity is at or above failOn (high) must be reported at or above it.
   const regressions = labelled.filter((l) => (l.expected === 'confirmed_regression' || l.expected === 'unintended_change') && l.hintHigh);

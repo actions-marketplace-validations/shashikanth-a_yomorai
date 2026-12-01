@@ -29,14 +29,16 @@ const NOT_PASSING: ScenarioStatus[] = ScenarioStatus.options.filter((s) => s !==
 function engineReport(scenarios: Scenario[], findings = [] as ReturnType<typeof sampleFinding>[]): ReviewReport {
   const notCompared = scenarios.filter((s) => s.status !== 'compared').length;
   const partial = notCompared > 0;
-  return ReviewReport.parse(sampleReport({
-    scenarios,
-    findings,
-    partial,
-    partialReasons: partial ? [notCompared + ' scenario(s) did not run in both environments'] : [],
-    conclusion: conclude(findings, { failOn: 'high', partial }),
-    categories: { functional: { status: partial ? 'partial' : 'completed' } },
-  }));
+  return ReviewReport.parse(
+    sampleReport({
+      scenarios,
+      findings,
+      partial,
+      partialReasons: partial ? [notCompared + ' scenario(s) did not run in both environments'] : [],
+      conclusion: conclude(findings, { failOn: 'high', partial }),
+      categories: { functional: { status: partial ? 'partial' : 'completed' } },
+    }),
+  );
 }
 
 /** Every text surface of a report, by name. */
@@ -114,7 +116,10 @@ describe('no claim without execution', () => {
   });
 
   it('[CLASS-007] every non-passing status at once beside one compared scenario: only the compared one is counted as compared', async () => {
-    const scenarios = [sampleScenario({ id: 'sc-ok', name: 'Compared one', status: 'compared' }), ...NOT_PASSING.map((status, i) => sampleScenario({ id: 'sc-' + i, name: 'Not compared ' + i, status, notes: [status] }))];
+    const scenarios = [
+      sampleScenario({ id: 'sc-ok', name: 'Compared one', status: 'compared' }),
+      ...NOT_PASSING.map((status, i) => sampleScenario({ id: 'sc-' + i, name: 'Not compared ' + i, status, notes: [status] })),
+    ];
     const report = engineReport(scenarios);
     for (const [where, text] of Object.entries(await surfaces(report))) expect(text, where).not.toMatch(PASS);
     expect(renderComment(report)).toContain(`1 scenario compared in both environments; ${NOT_PASSING.length} not fully compared`);
@@ -150,17 +155,30 @@ describe('no claim without execution', () => {
     for (const forged of ['passed', 'PASSED', 'success', 'ok']) {
       const report = { ...engineReport([sampleScenario({ name: 'Forged', status: 'skipped_limit' })]) };
       report.scenarios = [{ ...report.scenarios[0]!, status: forged as ScenarioStatus }];
-      for (const [where, text] of Object.entries({ comment: renderComment(report), text: renderText(report), html: renderHtml(report), status: statusText(sampleReview({ state: 'succeeded' }), report, []) })) {
+      for (const [where, text] of Object.entries({
+        comment: renderComment(report),
+        text: renderText(report),
+        html: renderHtml(report),
+        status: statusText(sampleReview({ state: 'succeeded' }), report, []),
+      })) {
         expect(text, `${forged} / ${where}`).not.toMatch(PASS);
         expect(text, `${forged} / ${where}`).not.toContain(forged === 'ok' ? 'Compared in both' : forged);
       }
-      expect(renderComment(report).split('\n').find((l) => l.includes('Forged'))).toContain('Not run');
+      expect(
+        renderComment(report)
+          .split('\n')
+          .find((l) => l.includes('Forged')),
+      ).toContain('Not run');
     }
   });
 
   it('[CLASS-007] when the comment is cut to fit, skipped scenarios are still counted and nothing turns into a pass', async () => {
-    const scenarios = Array.from({ length: 400 }, (_, i) => sampleScenario({ id: 'sc-' + i, name: 'Route ' + i + ' ' + 'x'.repeat(100), status: NOT_PASSING[i % NOT_PASSING.length]!, notes: ['n'.repeat(300)] }));
-    const findings = Array.from({ length: 120 }, (_, i) => sampleFinding({ id: 'F-' + String(i).padStart(3, '0'), severity: 'medium', classification: 'unintended_change', explanation: 'e'.repeat(400) }));
+    const scenarios = Array.from({ length: 400 }, (_, i) =>
+      sampleScenario({ id: 'sc-' + i, name: 'Route ' + i + ' ' + 'x'.repeat(100), status: NOT_PASSING[i % NOT_PASSING.length]!, notes: ['n'.repeat(300)] }),
+    );
+    const findings = Array.from({ length: 120 }, (_, i) =>
+      sampleFinding({ id: 'F-' + String(i).padStart(3, '0'), severity: 'medium', classification: 'unintended_change', explanation: 'e'.repeat(400) }),
+    );
     const report = engineReport(scenarios, findings);
     for (const maxLength of [60_000, 8_000, 2_000, 600]) {
       const comment = renderComment(report, { maxLength });

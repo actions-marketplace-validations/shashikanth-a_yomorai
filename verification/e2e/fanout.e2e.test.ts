@@ -29,25 +29,28 @@ describe('wide fan-out on Browser Run', () => {
     const sessions = new Map<string, Browser>();
     const acquiredAt: number[] = [];
     let n = 0;
-    const provider = () => browserRunProvider({ fetch: async () => undefined } as never, {
-      launch: (async () => { throw new Error('not used with sessions'); }) as never,
-      acquire: (async () => {
-        acquiredAt.push(Date.now());
-        const id = 's' + ++n;
-        sessions.set(id, await chromium.launch({ headless: true }));
-        return { sessionId: id };
-      }) as never,
-      connect: (async (_b: never, id: string) => {
-        const b = sessions.get(id)!;
-        return new Proxy(b, { get: (t, p) => (p === 'close' ? async () => {} : p === 'once' ? () => t : Reflect.get(t, p, t)) });
-      }) as never,
-      sessions: {
-        take: async () => slots.takeSession(Date.now()),
-        give: async (id) => slots.giveSession(id, Date.now()),
-        drop: async (id) => slots.dropSession(id),
-        launchTurn: async () => slots.reserveLaunch(Date.now()),
-      },
-    });
+    const provider = () =>
+      browserRunProvider({ fetch: async () => undefined } as never, {
+        launch: (async () => {
+          throw new Error('not used with sessions');
+        }) as never,
+        acquire: (async () => {
+          acquiredAt.push(Date.now());
+          const id = 's' + ++n;
+          sessions.set(id, await chromium.launch({ headless: true }));
+          return { sessionId: id };
+        }) as never,
+        connect: (async (_b: never, id: string) => {
+          const b = sessions.get(id)!;
+          return new Proxy(b, { get: (t, p) => (p === 'close' ? async () => {} : p === 'once' ? () => t : Reflect.get(t, p, t)) });
+        }) as never,
+        sessions: {
+          take: async () => slots.takeSession(Date.now()),
+          give: async (id) => slots.giveSession(id, Date.now()),
+          drop: async (id) => slots.dropSession(id),
+          launchTurn: async () => slots.reserveLaunch(Date.now()),
+        },
+      });
     try {
       const batches = Array.from({ length: 6 }, provider);
       const results = await Promise.all(batches.map((p, i) => p.execute(request(site, 'preview', scenario('s' + i, '/', [{ action: 'navigate', path: '/' }])))));

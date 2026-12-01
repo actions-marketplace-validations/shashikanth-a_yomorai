@@ -6,7 +6,10 @@ import { executionInit, executionStep, type ExecutionAction } from './models.ts'
 /** Conformance of the coordinator to formal/execution/Execution.tla; the mapping is documented in execution-harness.ts. */
 describe('execution model conformance', () => {
   it('[LIFE-001, LIFE-002, LIFE-004, LIFE-006, LIFE-007, LIFE-008, LIFE-015, VERIFY-004] the coordinator follows Execution.tla under duplicates, reordering, retries, failures, cancellation, verdicts and comment edits', () => {
-    fc.assert(fc.property(fc.array(action, { maxLength: 90, size: 'max' }), (actions) => run(actions)), { numRuns: 10_000 });
+    fc.assert(
+      fc.property(fc.array(action, { maxLength: 90, size: 'max' }), (actions) => run(actions)),
+      { numRuns: 10_000 },
+    );
     // The verdict and edit actions (LIFE-015) make each run longer: about 60 s on an idle machine.
   }, 300_000);
 
@@ -73,7 +76,10 @@ describe('execution model conformance', () => {
       fc.property(fc.array(action, { maxLength: 90, size: 'max' }), (actions) =>
         run(actions, (h) => {
           // Planted defect: the edit is authorized with whatever conclusion was published first.
-          const c = h.c as unknown as { authorizePublication: (id: string, o?: { enrichment?: boolean; conclusion?: string }) => unknown; snapshot: () => { publications: { reviewId: string; interim?: boolean; enrichment?: boolean; conclusion?: string }[] } };
+          const c = h.c as unknown as {
+            authorizePublication: (id: string, o?: { enrichment?: boolean; conclusion?: string }) => unknown;
+            snapshot: () => { publications: { reviewId: string; interim?: boolean; enrichment?: boolean; conclusion?: string }[] };
+          };
           const original = c.authorizePublication.bind(c);
           c.authorizePublication = (id, o) => {
             const first = c.snapshot().publications.find((p) => p.reviewId === id && !p.interim && !p.enrichment);

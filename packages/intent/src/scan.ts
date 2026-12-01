@@ -22,8 +22,39 @@ export interface Token {
 export const HOLE = '\u0001';
 
 const OPERATORS = [
-  '>>>=', '...', '===', '!==', '**=', '<<=', '>>=', '>>>', '&&=', '||=', '??=',
-  '=>', '==', '!=', '<=', '>=', '&&', '||', '??', '?.', '++', '--', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '**', '<<', '>>',
+  '>>>=',
+  '...',
+  '===',
+  '!==',
+  '**=',
+  '<<=',
+  '>>=',
+  '>>>',
+  '&&=',
+  '||=',
+  '??=',
+  '=>',
+  '==',
+  '!=',
+  '<=',
+  '>=',
+  '&&',
+  '||',
+  '??',
+  '?.',
+  '++',
+  '--',
+  '+=',
+  '-=',
+  '*=',
+  '/=',
+  '%=',
+  '&=',
+  '|=',
+  '^=',
+  '**',
+  '<<',
+  '>>',
 ];
 const REGEX_AFTER_KEYWORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await']);
 const JSX_AFTER_KEYWORD = new Set(['return', 'default', 'case', 'yield', 'else', 'do', 'await']);
@@ -101,7 +132,11 @@ export function tokenize(src: string, jsx: boolean): Token[] {
     let hasEscape = false;
     while (i < n) {
       const c = src.charCodeAt(i);
-      if (c === 92) { hasEscape = true; i += 2; continue; }
+      if (c === 92) {
+        hasEscape = true;
+        i += 2;
+        continue;
+      }
       if (c === quote || c === 10) break;
       i++;
     }
@@ -118,7 +153,10 @@ export function tokenize(src: string, jsx: boolean): Token[] {
     let chunkStart = i;
     while (i < n) {
       const c = src.charCodeAt(i);
-      if (c === 92) { i += 2; continue; }
+      if (c === 92) {
+        i += 2;
+        continue;
+      }
       if (c === 96) break;
       if (c === 36 && src.charCodeAt(i + 1) === 123) {
         chunks.push(src.slice(chunkStart, i));
@@ -161,11 +199,26 @@ export function tokenize(src: string, jsx: boolean): Token[] {
     let selfClosed = false;
     for (;;) {
       skipSpace();
-      if (i >= n) { depth--; return; }
+      if (i >= n) {
+        depth--;
+        return;
+      }
       const c = src.charCodeAt(i);
-      if (c === 47 && src.charCodeAt(i + 1) === 62) { out.push({ t: 'jsxEnd', v: '/>' }); i += 2; selfClosed = true; break; }
-      if (c === 62) { out.push({ t: 'jsxEnd', v: '>' }); i++; break; }
-      if (c === 123) { readBraced(); continue; }
+      if (c === 47 && src.charCodeAt(i + 1) === 62) {
+        out.push({ t: 'jsxEnd', v: '/>' });
+        i += 2;
+        selfClosed = true;
+        break;
+      }
+      if (c === 62) {
+        out.push({ t: 'jsxEnd', v: '>' });
+        i++;
+        break;
+      }
+      if (c === 123) {
+        readBraced();
+        continue;
+      }
       if (isIdStart(c)) {
         let k = i;
         while (k < n) {
@@ -193,7 +246,10 @@ export function tokenize(src: string, jsx: boolean): Token[] {
       }
       i++;
     }
-    if (selfClosed) { depth--; return; }
+    if (selfClosed) {
+      depth--;
+      return;
+    }
     for (;;) {
       if (i >= n) break;
       const c = src.charCodeAt(i);
@@ -206,11 +262,17 @@ export function tokenize(src: string, jsx: boolean): Token[] {
           break;
         }
         const d = src.charCodeAt(i + 1);
-        if (isIdStart(d) || d === 62) { lexJsx(); continue; }
+        if (isIdStart(d) || d === 62) {
+          lexJsx();
+          continue;
+        }
         i++;
         continue;
       }
-      if (c === 123) { readBraced(); continue; }
+      if (c === 123) {
+        readBraced();
+        continue;
+      }
       let k = i;
       while (k < n) {
         const d = src.charCodeAt(k);
@@ -230,7 +292,10 @@ export function tokenize(src: string, jsx: boolean): Token[] {
     let braces = 0;
     while (i < n) {
       const c = src.charCodeAt(i);
-      if (isSpace(c)) { i++; continue; }
+      if (isSpace(c)) {
+        i++;
+        continue;
+      }
       if (c === 47) {
         const d = src.charCodeAt(i + 1);
         if (d === 47) {
@@ -251,10 +316,16 @@ export function tokenize(src: string, jsx: boolean): Token[] {
           while (j < limit) {
             const e = src.charCodeAt(j);
             if (e === 10) break;
-            if (e === 92) { j += 2; continue; }
+            if (e === 92) {
+              j += 2;
+              continue;
+            }
             if (e === 91) inClass = true;
             else if (e === 93) inClass = false;
-            else if (e === 47 && !inClass) { ok = true; break; }
+            else if (e === 47 && !inClass) {
+              ok = true;
+              break;
+            }
             j++;
           }
           if (ok) {
@@ -266,8 +337,14 @@ export function tokenize(src: string, jsx: boolean): Token[] {
           }
         }
       }
-      if (c === 34 || c === 39) { readString(c); continue; }
-      if (c === 96) { readTemplate(); continue; }
+      if (c === 34 || c === 39) {
+        readString(c);
+        continue;
+      }
+      if (c === 96) {
+        readTemplate();
+        continue;
+      }
       if (isDigit(c) || (c === 46 && isDigit(src.charCodeAt(i + 1)))) {
         let j = i + 1;
         while (j < n) {
@@ -286,10 +363,21 @@ export function tokenize(src: string, jsx: boolean): Token[] {
         i = j;
         continue;
       }
-      if (c === 60 && jsx && jsxAllowed() && looksLikeJsx()) { lexJsx(); continue; }
-      if (c === 123) { braces++; out.push({ t: 'p', v: '{' }); i++; continue; }
+      if (c === 60 && jsx && jsxAllowed() && looksLikeJsx()) {
+        lexJsx();
+        continue;
+      }
+      if (c === 123) {
+        braces++;
+        out.push({ t: 'p', v: '{' });
+        i++;
+        continue;
+      }
       if (c === 125) {
-        if (braces === 0 && stopAtBrace) { depth--; return; }
+        if (braces === 0 && stopAtBrace) {
+          depth--;
+          return;
+        }
         braces--;
         out.push({ t: 'p', v: '}' });
         i++;
@@ -297,7 +385,10 @@ export function tokenize(src: string, jsx: boolean): Token[] {
       }
       let op = '';
       for (const candidate of OPERATORS) {
-        if (src.startsWith(candidate, i)) { op = candidate; break; }
+        if (src.startsWith(candidate, i)) {
+          op = candidate;
+          break;
+        }
       }
       if (op === '') op = src[i]!;
       out.push({ t: 'p', v: op });
@@ -341,8 +432,15 @@ export interface ImportRef {
   kind: 'static' | 'dynamic' | 'require' | 'reexport' | 'css';
   typeOnly: boolean;
 }
-export interface Binding { spec: string; imported: string; typeOnly: boolean }
-export interface ReExport { spec: string; names: Map<string, string> | '*' }
+export interface Binding {
+  spec: string;
+  imported: string;
+  typeOnly: boolean;
+}
+export interface ReExport {
+  spec: string;
+  names: Map<string, string> | '*';
+}
 export interface RequestFacts {
   /** Resolved request targets and the top-level function that issues them. */
   endpoints: { url: string; fn: string | null }[];
@@ -406,7 +504,12 @@ export function normalizeUrl(raw: string): string | null {
     if (u[1] !== '/') return null;
     u = u.slice(1);
   }
-  const cut = Math.min(...['?', '#'].map((c) => { const at = u.indexOf(c); return at === -1 ? u.length : at; }));
+  const cut = Math.min(
+    ...['?', '#'].map((c) => {
+      const at = u.indexOf(c);
+      return at === -1 ? u.length : at;
+    }),
+  );
   u = u.slice(0, cut).split(PARAM).join(':param');
   if (u.length > 1 && u.endsWith('/') && !u.endsWith('://')) u = u.slice(0, -1);
   if (u === '' || u === ':param') return null;
@@ -453,15 +556,29 @@ function addClassWords(facts: ModuleFacts, tok: Token): void {
   }
 }
 
-interface FnRange { name: string; start: number; end: number; params: string[] }
+interface FnRange {
+  name: string;
+  start: number;
+  end: number;
+  params: string[];
+}
 
 /** Extract everything the analysis needs from one token stream. */
 export function scanScript(t: Token[], facts: ModuleFacts): void {
   const m = matchBrackets(t);
   const len = t.length;
-  const isP = (k: number, v: string): boolean => { const tok = t[k]; return tok !== undefined && tok.t === 'p' && tok.v === v; };
-  const isId = (k: number, v?: string): boolean => { const tok = t[k]; return tok !== undefined && tok.t === 'id' && (v === undefined || tok.v === v); };
-  const closeOf = (k: number): number => { const c = m[k]; return c === undefined ? -1 : c; };
+  const isP = (k: number, v: string): boolean => {
+    const tok = t[k];
+    return tok !== undefined && tok.t === 'p' && tok.v === v;
+  };
+  const isId = (k: number, v?: string): boolean => {
+    const tok = t[k];
+    return tok !== undefined && tok.t === 'id' && (v === undefined || tok.v === v);
+  };
+  const closeOf = (k: number): number => {
+    const c = m[k];
+    return c === undefined ? -1 : c;
+  };
 
   /** Index of the first `v` token at nesting depth 0 in [a, b), or -1. */
   const findTop = (a: number, b: number, v: string): number => {
@@ -497,7 +614,10 @@ export function scanScript(t: Token[], facts: ModuleFacts): void {
       if (tok.t === 'p') {
         const c = closeOf(k);
         if (c > k) {
-          if (expect) { names.push(''); expect = false; }
+          if (expect) {
+            names.push('');
+            expect = false;
+          }
           k = c;
           continue;
         }
@@ -526,18 +646,30 @@ export function scanScript(t: Token[], facts: ModuleFacts): void {
       k = c > k ? c + 1 : k + 1;
       continue;
     }
-    if (tok.t !== 'id') { k++; continue; }
+    if (tok.t !== 'id') {
+      k++;
+      continue;
+    }
     if (tok.v === 'function' || tok.v === 'class') {
       let nameAt = k + 1;
       if (isP(nameAt, '*')) nameAt++;
-      if (!isId(nameAt)) { k++; continue; }
+      if (!isId(nameAt)) {
+        k++;
+        continue;
+      }
       const name = t[nameAt]!.v;
       facts.declared.add(name);
-      if (tok.v === 'class') { k = nameAt + 1; continue; }
+      if (tok.v === 'class') {
+        k = nameAt + 1;
+        continue;
+      }
       let paren = nameAt + 1;
       while (paren < len && !isP(paren, '(') && !isP(paren, '{') && !isP(paren, ';')) paren++;
       const close = isP(paren, '(') ? closeOf(paren) : -1;
-      if (close < 0) { k = nameAt + 1; continue; }
+      if (close < 0) {
+        k = nameAt + 1;
+        continue;
+      }
       let body = -1;
       for (let j = close + 1; j < len; j++) {
         const cur = t[j]!;
@@ -546,7 +678,10 @@ export function scanScript(t: Token[], facts: ModuleFacts): void {
         const c = closeOf(j);
         if (cur.v === '{') {
           const prev = t[j - 1]!;
-          if (prev.t === 'p' && TYPE_PREFIX.has(prev.v) && c > j) { j = c; continue; }
+          if (prev.t === 'p' && TYPE_PREFIX.has(prev.v) && c > j) {
+            j = c;
+            continue;
+          }
           body = j;
           break;
         }
@@ -566,11 +701,17 @@ export function scanScript(t: Token[], facts: ModuleFacts): void {
         if (cur.t === 'p') {
           if (cur.v === '=' || cur.v === ';') break;
           const c = closeOf(eq);
-          if (c > eq) { eq = c + 1; continue; }
+          if (c > eq) {
+            eq = c + 1;
+            continue;
+          }
         }
         eq++;
       }
-      if (!isP(eq, '=')) { k = eq + 1; continue; }
+      if (!isP(eq, '=')) {
+        k = eq + 1;
+        continue;
+      }
       const v = eq + 1;
       let end = v;
       while (end < len) {
@@ -578,7 +719,10 @@ export function scanScript(t: Token[], facts: ModuleFacts): void {
         if (cur.t === 'p') {
           if (cur.v === ';') break;
           const c = closeOf(end);
-          if (c > end) { end = c + 1; continue; }
+          if (c > end) {
+            end = c + 1;
+            continue;
+          }
         } else if (cur.t === 'id' && end > v + 1 && (STATEMENT.has(cur.v) || cur.v === 'function')) {
           const prev = t[end - 1]!;
           const continues = prev.t === 'p' && prev.v !== ')' && prev.v !== ']' && prev.v !== '}';
@@ -611,7 +755,10 @@ export function scanScript(t: Token[], facts: ModuleFacts): void {
 
   // ---- request target resolution ----------------------------------------------------------
   type Part = { k: 'lit'; v: string } | { k: 'param'; i: number } | { k: 'dyn' };
-  interface Resolved { urls: string[]; wrapper: { index: number; prefix: string } | null }
+  interface Resolved {
+    urls: string[];
+    wrapper: { index: number; prefix: string } | null;
+  }
   const NONE: Resolved = { urls: [], wrapper: null };
 
   const identPart = (name: string, params: string[]): Part => {
@@ -651,7 +798,10 @@ export function scanScript(t: Token[], facts: ModuleFacts): void {
   const resolveTarget = (a0: number, b0: number, params: string[], hops = 0): Resolved => {
     let a = a0;
     let b = b0;
-    while (a < b && isP(a, '(') && closeOf(a) === b - 1) { a++; b--; }
+    while (a < b && isP(a, '(') && closeOf(a) === b - 1) {
+      a++;
+      b--;
+    }
     if (a >= b || hops > 6) return NONE;
     if (isId(a, 'await')) a++;
     if (isP(a, '[') && closeOf(a) === b - 1) {
@@ -741,7 +891,10 @@ export function scanScript(t: Token[], facts: ModuleFacts): void {
         if (tok.t === 'id' || tok.t === 'str') ids.push(tok.v);
       }
       let typeOnly = false;
-      if (ids.length > 1 && ids[0] === 'type' && ids[1] !== 'as') { typeOnly = true; ids.shift(); }
+      if (ids.length > 1 && ids[0] === 'type' && ids[1] !== 'as') {
+        typeOnly = true;
+        ids.shift();
+      }
       if (ids.length === 1) out.push({ local: ids[0]!, other: ids[0]!, typeOnly });
       else if (ids.length === 3 && ids[1] === 'as') out.push({ local: ids[0]!, other: ids[2]!, typeOnly });
     }
@@ -754,7 +907,10 @@ export function scanScript(t: Token[], facts: ModuleFacts): void {
   // ---- pass 2: everything else ------------------------------------------------------------
   for (let k = 0; k < len; k++) {
     const tok = t[k]!;
-    if (tok.t === 'str' || tok.t === 'tpl' || tok.t === 'jsxText') { addVars(tok.v); continue; }
+    if (tok.t === 'str' || tok.t === 'tpl' || tok.t === 'jsxText') {
+      addVars(tok.v);
+      continue;
+    }
 
     if (tok.t === 'jsxOpen') {
       const nav = NAV_TAGS.has(tok.v);
@@ -792,7 +948,10 @@ export function scanScript(t: Token[], facts: ModuleFacts): void {
     if (name === 'import' && !prevDot) {
       const next = t[k + 1];
       if (!next) continue;
-      if (next.t === 'str') { facts.imports.push({ spec: next.v, kind: 'static', typeOnly: false }); continue; }
+      if (next.t === 'str') {
+        facts.imports.push({ spec: next.v, kind: 'static', typeOnly: false });
+        continue;
+      }
       if (next.t === 'p' && next.v === '(') {
         const arg = t[k + 2];
         if (arg && (arg.t === 'str' || (arg.t === 'tpl' && (arg.x?.length ?? 0) === 0))) {
@@ -804,14 +963,20 @@ export function scanScript(t: Token[], facts: ModuleFacts): void {
       let from = -1;
       for (let j = k + 1; j < Math.min(len, k + 2000); j++) {
         const cur = t[j]!;
-        if (cur.t === 'id' && cur.v === 'from' && t[j + 1]?.t === 'str') { from = j; break; }
+        if (cur.t === 'id' && cur.v === 'from' && t[j + 1]?.t === 'str') {
+          from = j;
+          break;
+        }
         if ((cur.t === 'p' && (cur.v === ';' || cur.v === '(')) || (cur.t === 'id' && cur.v === 'import')) break;
       }
       if (from === -1) continue;
       const spec = t[from + 1]!.v;
       let c = k + 1;
       let typeOnly = false;
-      if (isId(c, 'type') && c + 1 < from && !isP(c + 1, ',')) { typeOnly = true; c++; }
+      if (isId(c, 'type') && c + 1 < from && !isP(c + 1, ',')) {
+        typeOnly = true;
+        c++;
+      }
       facts.imports.push({ spec, kind: 'static', typeOnly });
       if (isId(c) && c < from) {
         facts.bindings.set(t[c]!.v, { spec, imported: 'default', typeOnly });
@@ -831,11 +996,17 @@ export function scanScript(t: Token[], facts: ModuleFacts): void {
     if (name === 'export' && !prevDot) {
       let c = k + 1;
       let typeOnly = false;
-      if (isId(c, 'type') && (isP(c + 1, '{') || isP(c + 1, '*'))) { typeOnly = true; c++; }
+      if (isId(c, 'type') && (isP(c + 1, '{') || isP(c + 1, '*'))) {
+        typeOnly = true;
+        c++;
+      }
       if (isP(c, '*')) {
         let j = c + 1;
         let alias: string | null = null;
-        if (isId(j, 'as') && t[j + 1] !== undefined) { alias = t[j + 1]!.v; j += 2; }
+        if (isId(j, 'as') && t[j + 1] !== undefined) {
+          alias = t[j + 1]!.v;
+          j += 2;
+        }
         if (isId(j, 'from') && t[j + 1]?.t === 'str') {
           const spec = t[j + 1]!.v;
           facts.imports.push({ spec, kind: 'reexport', typeOnly });
@@ -861,7 +1032,7 @@ export function scanScript(t: Token[], facts: ModuleFacts): void {
       if (isId(c, 'default')) {
         let j = c + 1;
         if (isId(j, 'async')) j++;
-        if ((isId(j, 'function') || isId(j, 'class'))) {
+        if (isId(j, 'function') || isId(j, 'class')) {
           let nameAt = j + 1;
           if (isP(nameAt, '*')) nameAt++;
           if (isId(nameAt)) defaultName = t[nameAt]!.v;
@@ -895,7 +1066,10 @@ export function scanScript(t: Token[], facts: ModuleFacts): void {
     if (DECL.has(name) && isId(k + 1) && isP(k + 2, '=')) {
       for (let j = k + 3; j < Math.min(len, k + 60); j++) {
         if (isP(j, ';')) break;
-        if (isId(j, 'import') && isP(j + 1, '(') && t[j + 2]?.t === 'str') { facts.lazy.set(t[k + 1]!.v, t[j + 2]!.v); break; }
+        if (isId(j, 'import') && isP(j + 1, '(') && t[j + 2]?.t === 'str') {
+          facts.lazy.set(t[k + 1]!.v, t[j + 2]!.v);
+          break;
+        }
       }
     }
 
@@ -908,8 +1082,9 @@ export function scanScript(t: Token[], facts: ModuleFacts): void {
         const cur = t[j]!;
         if (cur.t === 'p') {
           if (cur.v === '(' || cur.v === '[' || cur.v === '{') d++;
-          else if (cur.v === ')' || cur.v === ']' || cur.v === '}') { if (--d < 0) break; }
-          else if (d === 0 && (cur.v === ';' || (stopAtComma && cur.v === ','))) break;
+          else if (cur.v === ')' || cur.v === ']' || cur.v === '}') {
+            if (--d < 0) break;
+          } else if (d === 0 && (cur.v === ';' || (stopAtComma && cur.v === ','))) break;
         } else if (cur.t === 'str' || cur.t === 'tpl') addClassWords(facts, cur);
         else if (cur.t === 'jsxOpen' || (cur.t === 'id' && d === 0 && (DECL.has(cur.v) || cur.v === 'return' || cur.v === 'function'))) break;
       }
@@ -954,7 +1129,10 @@ export function scanScript(t: Token[], facts: ModuleFacts): void {
       let inner = false;
       for (let j = open + 1; j < close; j++) {
         const cur = t[j]!;
-        if (cur.t === 'id' && (REQUEST_FUNCS.has(cur.v) || HTTP_CLIENTS.has(cur.v))) { inner = true; break; }
+        if (cur.t === 'id' && (REQUEST_FUNCS.has(cur.v) || HTTP_CLIENTS.has(cur.v))) {
+          inner = true;
+          break;
+        }
       }
       if (!inner) {
         for (let j = open + 1; j < close; j++) {

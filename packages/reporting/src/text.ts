@@ -4,8 +4,19 @@
  */
 import type { ReviewReport } from '@yomorai/schemas';
 import {
-  BASELINE_TEXT, classificationLabel, exitCodeFor, formatCost, formatDelta, formatNumber, perfVerdictLabel, plural, scenarioStatusLabel, shortSha, sortFindings,
-  verdictOf, viewOf,
+  BASELINE_TEXT,
+  classificationLabel,
+  exitCodeFor,
+  formatCost,
+  formatDelta,
+  formatNumber,
+  perfVerdictLabel,
+  plural,
+  scenarioStatusLabel,
+  shortSha,
+  sortFindings,
+  verdictOf,
+  viewOf,
 } from './model.ts';
 
 export interface TextOptions {
@@ -15,7 +26,10 @@ export interface TextOptions {
 
 /** Printable single-line text: no control or bidirectional-override characters. */
 export function plain(input: unknown, maxLength = 120): string {
-  const s = String(input ?? '').replace(/[\u0000-\u001F\u007F-\u009F\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim();
+  const s = String(input ?? '')
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   return s.length > maxLength ? s.slice(0, maxLength - 1) + '…' : s;
 }
 
@@ -25,8 +39,13 @@ const SEVERITY_COLOR: Record<string, keyof typeof ANSI> = { critical: 'red', hig
 function table(rows: string[][], paint: (cell: string, row: number, col: number) => string): string[] {
   const widths: number[] = [];
   for (const row of rows) row.forEach((cell, i) => (widths[i] = Math.max(widths[i] ?? 0, [...cell].length)));
-  return rows.map((row, r) =>
-    '  ' + row.map((cell, c) => paint(cell, r, c) + (c === row.length - 1 ? '' : ' '.repeat((widths[c] ?? 0) - [...cell].length + 2))).join('').trimEnd(),
+  return rows.map(
+    (row, r) =>
+      '  ' +
+      row
+        .map((cell, c) => paint(cell, r, c) + (c === row.length - 1 ? '' : ' '.repeat((widths[c] ?? 0) - [...cell].length + 2)))
+        .join('')
+        .trimEnd(),
   );
 }
 
@@ -38,7 +57,9 @@ export function renderText(report: ReviewReport, opts: TextOptions = {}): string
   const { target } = report;
 
   out.push(paint(`Yomorai review ${plain(report.reviewId, 64)}`, 'bold'));
-  out.push(`${plain(target.repository, 100)}#${target.prNumber}  commit ${shortSha(plain(target.headSha, 40))}  base ${shortSha(plain(target.baseSha, 40))}  (${BASELINE_TEXT[report.baseline] ?? BASELINE_TEXT.unknown})`);
+  out.push(
+    `${plain(target.repository, 100)}#${target.prNumber}  commit ${shortSha(plain(target.headSha, 40))}  base ${shortSha(plain(target.baseSha, 40))}  (${BASELINE_TEXT[report.baseline] ?? BASELINE_TEXT.unknown})`,
+  );
   out.push('');
   out.push(paint(`${verdict.glyph} ${verdict.headline}`, 'bold', report.conclusion === 'failure' ? 'red' : report.conclusion === 'neutral' ? 'yellow' : 'green') + ` - ${verdict.detail}`);
   if (report.partial) {
@@ -65,19 +86,40 @@ export function renderText(report: ReviewReport, opts: TextOptions = {}): string
 
   if (report.evidenceGaps.length > 0) {
     out.push('', paint(`Evidence gaps (${report.evidenceGaps.length})`, 'bold'));
-    out.push(...table(report.evidenceGaps.map((g) => [plain(g.kind, 20), plain(g.environment, 12), plain(g.scenarioId, 40), plain(g.checkpoint, 30), plain(g.reason, 100)]), (cell) => cell));
+    out.push(
+      ...table(
+        report.evidenceGaps.map((g) => [plain(g.kind, 20), plain(g.environment, 12), plain(g.scenarioId, 40), plain(g.checkpoint, 30), plain(g.reason, 100)]),
+        (cell) => cell,
+      ),
+    );
   }
 
   out.push('', paint('Scenarios', 'bold'), `  ${plural(view.compared.length, 'scenario')} compared in both environments; ${view.notCompared.length} not fully compared.`);
   if (view.notCompared.length > 0) {
-    out.push(...table(
-      view.notCompared.map((s) => ['◌ ' + scenarioStatusLabel(s.status), plain(s.name, 50), plain(s.route, 40), plain(s.viewport, 20), plain((s.notes ?? []).join('; ') || 'no reason was recorded', 100)]),
-      (cell) => cell,
-    ));
+    out.push(
+      ...table(
+        view.notCompared.map((s) => [
+          '◌ ' + scenarioStatusLabel(s.status),
+          plain(s.name, 50),
+          plain(s.route, 40),
+          plain(s.viewport, 20),
+          plain((s.notes ?? []).join('; ') || 'no reason was recorded', 100),
+        ]),
+        (cell) => cell,
+      ),
+    );
   }
 
   const perfRows = report.performance.flatMap((p) =>
-    p.metrics.map((m) => [plain(p.route, 40), plain(p.formFactor, 8), plain(m.metric, 16), formatNumber(m.production.median), formatNumber(m.preview.median), formatDelta(m.delta), perfVerdictLabel(m.verdict)]),
+    p.metrics.map((m) => [
+      plain(p.route, 40),
+      plain(p.formFactor, 8),
+      plain(m.metric, 16),
+      formatNumber(m.production.median),
+      formatNumber(m.preview.median),
+      formatDelta(m.delta),
+      perfVerdictLabel(m.verdict),
+    ]),
   );
   if (perfRows.length > 0) {
     out.push('', paint('Performance (medians)', 'bold'));

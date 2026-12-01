@@ -42,8 +42,7 @@ export interface Box {
   width: number;
   height: number;
 }
-export const isBox = (v: unknown): v is Box =>
-  !!v && typeof v === 'object' && ['x', 'y', 'width', 'height'].every((k) => typeof (v as Record<string, unknown>)[k] === 'number');
+export const isBox = (v: unknown): v is Box => !!v && typeof v === 'object' && ['x', 'y', 'width', 'height'].every((k) => typeof (v as Record<string, unknown>)[k] === 'number');
 
 export interface Region {
   box: Box;

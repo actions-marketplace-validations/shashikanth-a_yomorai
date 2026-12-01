@@ -24,7 +24,19 @@ import { sampleEvidence } from '../../packages/storage/src/testing.ts';
 
 const intent: IntentRecord = {
   summary: 'Round primary buttons',
-  items: [{ id: 'I-1', kind: 'expected_visual_change', statement: 'Primary buttons become rounded', basis: 'title', source: 'title', quote: 'Primary buttons become rounded', routes: [], components: [], categories: ['visual'] }],
+  items: [
+    {
+      id: 'I-1',
+      kind: 'expected_visual_change',
+      statement: 'Primary buttons become rounded',
+      basis: 'title',
+      source: 'title',
+      quote: 'Primary buttons become rounded',
+      routes: [],
+      components: [],
+      categories: ['visual'],
+    },
+  ],
   affectedRoutes: [{ path: '/checkout', impact: 'direct', justification: [], source: 'filesystem' }],
   affectedComponents: [],
   dataDependencies: [],
@@ -45,8 +57,11 @@ beforeAll(async () => {
   const store = new SqlMetadataStore(nodeSqliteDriver(':memory:'), { clock: { now: () => Date.UTC(2026, 10, 30, 10) } });
   await store.migrate();
   for (const [id, reviewId, environment, kind] of [
-    ['ev_a1', 'rev_a', 'production', 'screenshot'], ['ev_a2', 'rev_a', 'preview', 'screenshot'], ['ev_a3', 'rev_a', 'preview', 'runtime_events'],
-    [OTHER_REVIEW_EVIDENCE, 'rev_b', 'preview', 'runtime_events'], ['ev_b2', 'rev_b', 'preview', 'screenshot'],
+    ['ev_a1', 'rev_a', 'production', 'screenshot'],
+    ['ev_a2', 'rev_a', 'preview', 'screenshot'],
+    ['ev_a3', 'rev_a', 'preview', 'runtime_events'],
+    [OTHER_REVIEW_EVIDENCE, 'rev_b', 'preview', 'runtime_events'],
+    ['ev_b2', 'rev_b', 'preview', 'screenshot'],
   ] as const) {
     await store.putEvidence(sampleEvidence({ id, reviewId, kind, sha256: id.padEnd(64, '0').replace(/[^0-9a-f]/g, 'e'), metadata: { environment } }));
   }
@@ -55,12 +70,29 @@ beforeAll(async () => {
 
 /** A visual difference (not a deterministic failure) and a functional failure (deterministic), both with complete evidence. */
 const visual = sampleObservation({ id: 'O-001', productionEvidence: ['ev_a1'], previewEvidence: ['ev_a2'] });
-const failure = sampleObservation({ id: 'O-002', category: 'runtime', kind: 'introduced_page_error', selector: null, region: null, deterministicFailure: true, severityHint: 'high', productionEvidence: ['ev_a3'], previewEvidence: ['ev_a3'] });
+const failure = sampleObservation({
+  id: 'O-002',
+  category: 'runtime',
+  kind: 'introduced_page_error',
+  selector: null,
+  region: null,
+  deterministicFailure: true,
+  severityHint: 'high',
+  productionEvidence: ['ev_a3'],
+  previewEvidence: ['ev_a3'],
+});
 const observations = [visual, failure];
 
 const proposal = (o: Observation, over: Partial<ClassificationProposal>): ClassificationProposal => ({
-  observationId: o.id, classification: 'unintended_change', severity: 'medium', confidence: 0.9, intentRef: null,
-  explanation: 'The button moved down.', recommendedAction: 'Check the spacing.', evidenceRefs: o.previewEvidence, ...over,
+  observationId: o.id,
+  classification: 'unintended_change',
+  severity: 'medium',
+  confidence: 0.9,
+  intentRef: null,
+  explanation: 'The button moved down.',
+  recommendedAction: 'Check the spacing.',
+  evidenceRefs: o.previewEvidence,
+  ...over,
 });
 
 /** Runs the model task and the gate for one observation, as the engine's classify stage does. */
@@ -69,7 +101,12 @@ async function classify(o: Observation, p: ClassificationProposal) {
   const r = await proposeClassifications(ctx(model), { observations: [o], intent });
   const got = r.proposals[0] ?? null;
   const decision = decide({
-    observation: o, proposal: got, intent, evidenceIds: mine, observationIds: new Set(observations.map((x) => x.id)), baseline: 'matches_base',
+    observation: o,
+    proposal: got,
+    intent,
+    evidenceIds: mine,
+    observationIds: new Set(observations.map((x) => x.id)),
+    baseline: 'matches_base',
     thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 },
     pullRequest: { title: 'Primary buttons become rounded', body: '', files: [] },
   });
@@ -110,7 +147,10 @@ describe('explanations citing evidence that was never collected', () => {
 
   it('[CLASS-008] with a deterministic failure the finding is decided on that failure alone: confirmed, whatever the discarded proposal said', async () => {
     for (const [why, lie] of lies) {
-      const { decision, finding } = await classify(failure, proposal(failure, { ...lie, classification: 'intended_change', intentRef: 'I-1', severity: 'info', evidenceRefs: lie.evidenceRefs ?? ['ev_a3'] }));
+      const { decision, finding } = await classify(
+        failure,
+        proposal(failure, { ...lie, classification: 'intended_change', intentRef: 'I-1', severity: 'info', evidenceRefs: lie.evidenceRefs ?? ['ev_a3'] }),
+      );
       expect(decision.rules, why).toContain('unsupported_explanation');
       expect(decision.classification, why).toBe('confirmed_regression');
       expect(decision.severity, why).toBe('high');
@@ -131,8 +171,14 @@ describe('explanations citing evidence that was never collected', () => {
 describe('visual descriptions citing regions or evidence that do not exist', () => {
   const item: VisualItem = { observation: visual, production: { evidenceId: 'ev_a1', png: PNG }, preview: { evidenceId: 'ev_a2', png: PNG }, diff: null };
   const description = (over: Partial<VisualDescription>): VisualDescription => ({
-    observationId: 'O-001', description: 'The pay button sits 24px lower.', location: 'centre of the checkout form', component: 'PayButton',
-    severityEstimate: 'medium', confidence: 0.8, evidenceRefs: ['ev_a2'], ...over,
+    observationId: 'O-001',
+    description: 'The pay button sits 24px lower.',
+    location: 'centre of the checkout form',
+    component: 'PayButton',
+    severityEstimate: 'medium',
+    confidence: 0.8,
+    evidenceRefs: ['ev_a2'],
+    ...over,
   });
 
   async function describe1(...ds: VisualDescription[]) {
@@ -145,7 +191,10 @@ describe('visual descriptions citing regions or evidence that do not exist', () 
     for (const id of ['O-009', 'O-1', 'region-3', 'obs-1']) {
       const r = await describe1(description({ observationId: id }));
       expect(r.valid, id).toEqual([]);
-      expect(r.rejected.map((x) => x.reason), id).toEqual(['unknown_observation']);
+      expect(
+        r.rejected.map((x) => x.reason),
+        id,
+      ).toEqual(['unknown_observation']);
     }
   });
 
@@ -161,7 +210,10 @@ describe('visual descriptions citing regions or evidence that do not exist', () 
     for (const [why, over] of bad) {
       const r = await describe1(description(over));
       expect(r.valid, why).toEqual([]);
-      expect(r.rejected.map((x) => x.reason), why).toEqual(['unresolved_evidence_reference']);
+      expect(
+        r.rejected.map((x) => x.reason),
+        why,
+      ).toEqual(['unresolved_evidence_reference']);
     }
   });
 

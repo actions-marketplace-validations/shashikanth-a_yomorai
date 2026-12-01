@@ -20,7 +20,20 @@ const input: ReviewInput = {
   reviewId: REVIEW,
   traceId: 'trace-1',
   target: sampleTarget(),
-  pr: { repository: REPO, number: 7, title: 'Checkout', body: '', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: 'a'.repeat(40), headSha: 'b'.repeat(40), isFork: false, isDraft: false, files: [] },
+  pr: {
+    repository: REPO,
+    number: 7,
+    title: 'Checkout',
+    body: '',
+    labels: [],
+    author: 'dev-ada',
+    baseRef: 'main',
+    baseSha: 'a'.repeat(40),
+    headSha: 'b'.repeat(40),
+    isFork: false,
+    isDraft: false,
+    files: [],
+  },
   config: RepoConfig.parse(sampleConfig()),
   isFork: false,
   files: {},
@@ -29,8 +42,17 @@ const input: ReviewInput = {
 const runOf = (scenario: Scenario, stepsEvidence: string, over: Partial<RunRef> = {}): ScenarioRuns => ({
   scenario,
   preview: {
-    executionId: 'ex-0', index: { ...EVIDENCE_INDEX, 'final:step_outcomes': stepsEvidence }, checkpoints: ['paid', 'final'], firstGuardedStep: null, browserVersion: '140',
-    authenticated: false, completed: true, stoppedBefore: null, authChallenge: null, navigationFailed: false, ...over,
+    executionId: 'ex-0',
+    index: { ...EVIDENCE_INDEX, 'final:step_outcomes': stepsEvidence },
+    checkpoints: ['paid', 'final'],
+    firstGuardedStep: null,
+    browserVersion: '140',
+    authenticated: false,
+    completed: true,
+    stoppedBefore: null,
+    authChallenge: null,
+    navigationFailed: false,
+    ...over,
   },
   production: null,
   productionSecond: null,
@@ -102,7 +124,10 @@ describe('test-generation', () => {
     expect(typecheckCandidate(ok!.code)).toEqual({ ok: true, errors: [] });
     expect(ok).toMatchObject({ state: 'proposed', selfCheck: { status: 'passed' } });
     expect(bad).toMatchObject({ state: 'invalid', selfCheck: { status: 'failed', message: 'step 4 (assert) ended as assertion_failed: expected element to be visible' } });
-    expect(browser.requests.map((r) => [r.environment, r.baseUrl])).toEqual([['preview', PREVIEW_URL], ['preview', PREVIEW_URL]]);
+    expect(browser.requests.map((r) => [r.environment, r.baseUrl])).toEqual([
+      ['preview', PREVIEW_URL],
+      ['preview', PREVIEW_URL],
+    ]);
     // An invalid candidate cannot be approved, so it is never exported.
     expect(decide(bad!, { decision: 'approve', actor: 'maint-grace', permission: 'admin', now: '2026-11-30T12:00:00.000Z' }).ok).toBe(false);
   });
@@ -128,7 +153,9 @@ describe('test-generation', () => {
     expect(approved).toMatchObject({ ok: true, candidate: { state: 'approved', decidedBy: 'maint-grace' }, audit: { action: 'test_candidate_approved', outcome: 'success' } });
 
     // Targeting the default branch itself is refused before anything reaches GitHub.
-    await expect(exportCandidates({ candidates: [approved.candidate], mode: 'pull_request', directory: 'tests/yomorai', github, repository: REPO, baseBranch: 'main', branch: 'main' })).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(
+      exportCandidates({ candidates: [approved.candidate], mode: 'pull_request', directory: 'tests/yomorai', github, repository: REPO, baseBranch: 'main', branch: 'main' }),
+    ).rejects.toMatchObject({ code: 'invalid_input' });
     expect(github.calls).not.toContain('openPullRequestWithFiles');
     expect(github.branchesOf(REPO)).toEqual(['main']);
 

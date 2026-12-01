@@ -15,8 +15,17 @@ import type { DomNode } from '@yomorai/schemas';
  * Combinators (descendant, `>`, `+`, `~`) and pseudo-classes are not
  * supported; a selector using them is reported as unsupported and masks nothing.
  */
-interface AttrTest { name: string; op: string | null; value: string }
-interface Compound { tag: string | null; id: string | null; classes: string[]; attrs: AttrTest[] }
+interface AttrTest {
+  name: string;
+  op: string | null;
+  value: string;
+}
+interface Compound {
+  tag: string | null;
+  id: string | null;
+  classes: string[];
+  attrs: AttrTest[];
+}
 
 const TAG = /^([a-zA-Z][\w-]*|\*)/;
 const ID = /^#([\w-]+)/;
@@ -49,11 +58,22 @@ function splitList(selector: string): string[] {
   let quote = '';
   let current = '';
   for (const c of selector) {
-    if (quote) { if (c === quote) quote = ''; current += c; continue; }
-    if (c === '"' || c === "'") { quote = c; current += c; continue; }
+    if (quote) {
+      if (c === quote) quote = '';
+      current += c;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
+      current += c;
+      continue;
+    }
     if (c === '[') depth += 1;
     if (c === ']') depth -= 1;
-    if (c === ',' && depth === 0) { parts.push(current); current = ''; } else current += c;
+    if (c === ',' && depth === 0) {
+      parts.push(current);
+      current = '';
+    } else current += c;
   }
   parts.push(current);
   return parts;
@@ -78,13 +98,20 @@ export function compileSelector(selector: string): ((node: DomNode) => boolean) 
       const v = n.attrs[a.name];
       if (v === undefined) return false;
       switch (a.op) {
-        case null: return true;
-        case '=': return v === a.value;
-        case '^=': return a.value !== '' && v.startsWith(a.value);
-        case '$=': return a.value !== '' && v.endsWith(a.value);
-        case '*=': return a.value !== '' && v.includes(a.value);
-        case '~=': return v.split(/\s+/).includes(a.value);
-        default: return false;
+        case null:
+          return true;
+        case '=':
+          return v === a.value;
+        case '^=':
+          return a.value !== '' && v.startsWith(a.value);
+        case '$=':
+          return a.value !== '' && v.endsWith(a.value);
+        case '*=':
+          return a.value !== '' && v.includes(a.value);
+        case '~=':
+          return v.split(/\s+/).includes(a.value);
+        default:
+          return false;
       }
     });
   };

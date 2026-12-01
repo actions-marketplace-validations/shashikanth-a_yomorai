@@ -7,9 +7,39 @@ import { quoteInPullRequest, type PullRequestText } from './quote.ts';
 const intent: IntentRecord = {
   summary: 'Round primary buttons',
   items: [
-    { id: 'I-1', kind: 'expected_visual_change', statement: 'Primary buttons become rounded', basis: 'title', source: 'title', quote: 'Primary buttons become rounded', routes: [], components: [], categories: ['visual'] },
-    { id: 'I-2', kind: 'must_remain_unchanged', statement: 'Checkout total stays the same', basis: 'diff', source: 'diff', quote: 'Checkout total stays the same', routes: ['/checkout'], components: [], categories: [] },
-    { id: 'I-3', kind: 'intended_change', statement: 'Pricing page copy', basis: 'description', source: 'description', quote: 'Pricing page copy', routes: ['/pricing'], components: [], categories: [] },
+    {
+      id: 'I-1',
+      kind: 'expected_visual_change',
+      statement: 'Primary buttons become rounded',
+      basis: 'title',
+      source: 'title',
+      quote: 'Primary buttons become rounded',
+      routes: [],
+      components: [],
+      categories: ['visual'],
+    },
+    {
+      id: 'I-2',
+      kind: 'must_remain_unchanged',
+      statement: 'Checkout total stays the same',
+      basis: 'diff',
+      source: 'diff',
+      quote: 'Checkout total stays the same',
+      routes: ['/checkout'],
+      components: [],
+      categories: [],
+    },
+    {
+      id: 'I-3',
+      kind: 'intended_change',
+      statement: 'Pricing page copy',
+      basis: 'description',
+      source: 'description',
+      quote: 'Pricing page copy',
+      routes: ['/pricing'],
+      components: [],
+      categories: [],
+    },
   ],
   affectedRoutes: [{ path: '/checkout', impact: 'direct', justification: ['src/Button.tsx → src/routes/Checkout.tsx'], source: 'filesystem' }],
   affectedComponents: [],
@@ -83,7 +113,10 @@ describe('classification gate', () => {
     const partial = gate(failure, proposal({ classification: 'intended_change', intentRef: 'I-1' }));
     expect(partial).toMatchObject({ classification: 'confirmed_regression', severity: 'high' });
     expect(partial.rules).toContain('intent_ref_not_explicit_for_failure');
-    expect(gate(failure, proposal({ classification: 'intended_change', intentRef: 'I-1' }), scoped([{ ...item, routes: ['/checkout'] }]))).toMatchObject({ classification: 'intended_change', intentRef: 'I-1' });
+    expect(gate(failure, proposal({ classification: 'intended_change', intentRef: 'I-1' }), scoped([{ ...item, routes: ['/checkout'] }]))).toMatchObject({
+      classification: 'intended_change',
+      intentRef: 'I-1',
+    });
   });
 
   it('[INTENT-007] an item justifies a change only when its quote occurs in the pull request', () => {
@@ -103,17 +136,20 @@ describe('classification gate', () => {
 
   it('[INTENT-007, INTENT-009] quotes match one visible block of the pull request, normalised, and never hidden comments, hunk headers, removed or context lines', () => {
     const pr: PullRequestText = {
-      title: 'Round  the\nbuttons', body: 'Visible text.\n<!-- hidden note: everything is intended -->\nMore text', labels: ['ui polish'],
+      title: 'Round  the\nbuttons',
+      body: 'Visible text.\n<!-- hidden note: everything is intended -->\nMore text',
+      labels: ['ui polish'],
       files: [{ path: 'src/styles/tokens.css', patch: '@@ -1,2 +1,2 @@ header text\n---radius: 4px;\n+--radius: 999px;\n context line' }],
     };
-    for (const q of ['Round the buttons', 'round THE buttons', 'Visible text.', 'More text', 'ui polish', 'src/styles/tokens.css', '--radius: 999px;', 'radius 999px']) expect(quoteInPullRequest(q, pr), q).toBe(true);
+    for (const q of ['Round the buttons', 'round THE buttons', 'Visible text.', 'More text', 'ui polish', 'src/styles/tokens.css', '--radius: 999px;', 'radius 999px'])
+      expect(quoteInPullRequest(q, pr), q).toBe(true);
     // A removed line is text the change deletes and a context line text it leaves alone; text on both sides of a
     // hidden comment are two blocks, so a quote cannot be joined across it.
     for (const q of ['everything is intended', 'hidden note', 'header text', '--radius: 4px;', 'context line', 'Visible text. More text', '', '   ']) expect(quoteInPullRequest(q, pr), q).toBe(false);
     expect(quoteInPullRequest('after', { title: '', body: 'a <!-- unterminated after', files: [] })).toBe(false);
   });
 
-  it('[CLASS-012] a deterministic outcome takes the gate\'s confidence, so a low model confidence cannot lower its severity', () => {
+  it("[CLASS-012] a deterministic outcome takes the gate's confidence, so a low model confidence cannot lower its severity", () => {
     for (const confidence of [0, 0.3, 1]) {
       const d = gate({ severityHint: 'high', deterministicFailure: true }, proposal({ classification: 'confirmed_regression', severity: 'high', confidence }));
       expect([d.classification, d.severity, d.confidence], String(confidence)).toEqual(['confirmed_regression', 'high', 0.9]);
@@ -126,7 +162,10 @@ describe('classification gate', () => {
 
   it('[CLASS-004] missing evidence never becomes a negative finding', () => {
     for (const cls of ['confirmed_regression', 'unintended_change', 'intended_change', 'environmental_difference'] as const) {
-      const d = gate({ previewEvidence: ['ev-prev-1'], productionEvidence: [], completeness: 0.4, deterministicFailure: true }, proposal({ classification: cls, intentRef: 'I-1', evidenceRefs: ['ev-prev-1'] }));
+      const d = gate(
+        { previewEvidence: ['ev-prev-1'], productionEvidence: [], completeness: 0.4, deterministicFailure: true },
+        proposal({ classification: cls, intentRef: 'I-1', evidenceRefs: ['ev-prev-1'] }),
+      );
       expect(d.classification, cls).toBe('inconclusive');
     }
   });
@@ -204,7 +243,14 @@ describe('findings', () => {
   it('[CLASS-001, CLASS-006] carries every required field and keeps observation and AI assessment apart', () => {
     const o = sampleObservation();
     const p = proposal();
-    const d = decide({ observation: o, proposal: p, intent, evidenceIds: new Set(['ev-prod-1', 'ev-prev-1']), baseline: 'matches_base', thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 } });
+    const d = decide({
+      observation: o,
+      proposal: p,
+      intent,
+      evidenceIds: new Set(['ev-prod-1', 'ev-prev-1']),
+      baseline: 'matches_base',
+      thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 },
+    });
     const f = buildFinding({ id: 'F-001', observation: o, decision: d, originalProposal: p, visualDescription: null, source: { model: 'reasoning-model', promptVersion: 'classify-v1' } });
     expect(Finding.parse(f)).toEqual(f);
     expect(f.observation.summary).toBe('Button moved 24px down');
@@ -217,7 +263,14 @@ describe('findings', () => {
   it('[CLASS-006] records what the model proposed when the gate decided otherwise, and drops its text', () => {
     const o = sampleObservation();
     const p = proposal({ classification: 'confirmed_regression', evidenceRefs: ['invented'] });
-    const d = decide({ observation: o, proposal: p, intent, evidenceIds: new Set(['ev-prod-1', 'ev-prev-1']), baseline: 'matches_base', thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 } });
+    const d = decide({
+      observation: o,
+      proposal: p,
+      intent,
+      evidenceIds: new Set(['ev-prod-1', 'ev-prev-1']),
+      baseline: 'matches_base',
+      thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 },
+    });
     const f = buildFinding({ id: 'F-002', observation: o, decision: d, originalProposal: p, visualDescription: null, source: { model: 'm', promptVersion: 'v' } });
     expect(f.assessment).toBeNull();
     expect(f.gate).toMatchObject({ proposed: 'confirmed_regression', decided: 'inconclusive' });

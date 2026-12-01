@@ -73,11 +73,31 @@ function project(name: string, yaml: string): { cwd: string; config: string; dat
   return { cwd, config: join(cwd, 'yomorai.config.yaml'), data: join(cwd, '.yomorai', 'data') };
 }
 
-const reviewArgs = (preview: SampleServer, extra: string[] = []): string[] => ['review', '--production', production.url, '--preview', preview.url, '--routes', ROUTE, '--no-models', '--json', ...extra];
+const reviewArgs = (preview: SampleServer, extra: string[] = []): string[] => [
+  'review',
+  '--production',
+  production.url,
+  '--preview',
+  preview.url,
+  '--routes',
+  ROUTE,
+  '--no-models',
+  '--json',
+  ...extra,
+];
 
 let reg: { cwd: string; config: string; data: string };
 let regRun: Run;
-let regJson: { reviewId: string; status: string; exitCode: number; findings: unknown[]; categories: Record<string, { status: string }>; intent: { source: string; uncertainty: string }; notes: string[]; allowlisted: unknown[] };
+let regJson: {
+  reviewId: string;
+  status: string;
+  exitCode: number;
+  findings: unknown[];
+  categories: Record<string, { status: string }>;
+  intent: { source: string; uncertainty: string };
+  notes: string[];
+  allowlisted: unknown[];
+};
 
 beforeAll(async () => {
   [production, regression, noise] = await Promise.all([serveVariant('baseline', SHA_BASE), serveVariant('functional-regression', SHA_HEAD), serveVariant('noise-only', 'c'.repeat(40))]);
@@ -128,10 +148,36 @@ describe('yomorai review (local)', () => {
   it('[CLI-005] the CLI and the engine called directly produce equal findings for the same inputs', async () => {
     const { config } = await loadConfig(configYaml(production.url, regression.url));
     const engine = await createLocalEngine({ repository: 'local/review', config, configVersion: 'parity' });
-    const pr: PullRequestInfo = { repository: 'local/review', number: 0, title: '', body: '', labels: [], author: 'unknown', baseRef: 'unknown', baseSha: SHA_BASE, headSha: SHA_HEAD, isFork: false, isDraft: false, files: [] };
-    const deployment = (environment: 'production' | 'preview', s: SampleServer, sha: string) => ({ environment, url: s.url, provider: 'static', deploymentId: 'direct-' + environment, sha, source: 'test', readyAt: null });
+    const pr: PullRequestInfo = {
+      repository: 'local/review',
+      number: 0,
+      title: '',
+      body: '',
+      labels: [],
+      author: 'unknown',
+      baseRef: 'unknown',
+      baseSha: SHA_BASE,
+      headSha: SHA_HEAD,
+      isFork: false,
+      isDraft: false,
+      files: [],
+    };
+    const deployment = (environment: 'production' | 'preview', s: SampleServer, sha: string) => ({
+      environment,
+      url: s.url,
+      provider: 'static',
+      deploymentId: 'direct-' + environment,
+      sha,
+      source: 'test',
+      readyAt: null,
+    });
     try {
-      const direct = await engine.review({ pr, deployments: { production: deployment('production', production, SHA_BASE), preview: deployment('preview', regression, SHA_HEAD) }, files: {}, only: { routes: [ROUTE] } });
+      const direct = await engine.review({
+        pr,
+        deployments: { production: deployment('production', production, SHA_BASE), preview: deployment('preview', regression, SHA_HEAD) },
+        files: {},
+        only: { routes: [ROUTE] },
+      });
       expect(direct.status).toBe('succeeded');
       const viaCli = z.array(Finding).parse(regJson.findings);
       expect(viaCli.length).toBeGreaterThan(0);
@@ -164,7 +210,12 @@ describe('yomorai review (local)', () => {
     expect(json.status).toBe('succeeded');
     expect(json.categories.visual.status).not.toBe('not_requested');
     for (const c of ['dom', 'accessibility', 'functional', 'performance', 'runtime']) expect(json.categories[c].status, c).toBe('not_requested');
-    expect(z.array(Finding).parse(json.findings).every((f) => f.category === 'visual')).toBe(true);
+    expect(
+      z
+        .array(Finding)
+        .parse(json.findings)
+        .every((f) => f.category === 'visual'),
+    ).toBe(true);
     expect(json.allowlisted).toHaveLength(2);
     expect(json.notes.join('\n')).toContain('origin allowlist for this run');
   });
@@ -251,7 +302,19 @@ describe('yomorai init and doctor', () => {
     const r = await cli(['init', '--cloudflare', '--dry-run'], { cwd });
     expect(r.code).toBe(0);
     expect(r.commands).toEqual([]);
-    for (const expected of ['GitHub App manifest', '"hook_attributes"', 'wrangler d1 create yomorai', 'wrangler r2 bucket create yomorai-evidence', 'wrangler secret put GITHUB_APP_PRIVATE_KEY', 'wrangler secret put GITHUB_WEBHOOK_SECRET', 'wrangler secret put YOMORAI_PROFILE_KEY', 'wrangler d1 migrations apply yomorai --remote', 'wrangler deploy', 'Workflows, Durable Objects, Browser Run and Workers AI', 'yomorai doctor']) {
+    for (const expected of [
+      'GitHub App manifest',
+      '"hook_attributes"',
+      'wrangler d1 create yomorai',
+      'wrangler r2 bucket create yomorai-evidence',
+      'wrangler secret put GITHUB_APP_PRIVATE_KEY',
+      'wrangler secret put GITHUB_WEBHOOK_SECRET',
+      'wrangler secret put YOMORAI_PROFILE_KEY',
+      'wrangler d1 migrations apply yomorai --remote',
+      'wrangler deploy',
+      'Workflows, Durable Objects, Browser Run and Workers AI',
+      'yomorai doctor',
+    ]) {
       expect(r.stdout, expected).toContain(expected);
     }
     // A dry run writes nothing either.
@@ -280,7 +343,20 @@ describe('yomorai init and doctor', () => {
     expect(r.code).toBe(1);
     const report = JSON.parse(r.stdout) as { ok: boolean; checks: { name: string; status: string; reason: string }[] };
     expect(report.ok).toBe(false);
-    expect(report.checks.map((c) => c.name)).toEqual(['node', 'config', 'chromium', 'lighthouse', 'model:visual', 'model:reasoning', 'price:reasoning', 'model:profiles', 'tracing', 'deployment', 'java', 'tla-tools']);
+    expect(report.checks.map((c) => c.name)).toEqual([
+      'node',
+      'config',
+      'chromium',
+      'lighthouse',
+      'model:visual',
+      'model:reasoning',
+      'price:reasoning',
+      'model:profiles',
+      'tracing',
+      'deployment',
+      'java',
+      'tla-tools',
+    ]);
     for (const c of report.checks) {
       expect(['pass', 'warn', 'fail']).toContain(c.status);
       expect(c.reason.length).toBeGreaterThan(0);

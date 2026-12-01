@@ -16,7 +16,10 @@ import { bestRouteFor, normalizeRoutePath } from './routes.ts';
 import { isStylePath } from './source-graph.ts';
 
 export type IntentItemDraft = Omit<IntentItem, 'id'>;
-export interface SuspiciousContent { where: string; excerpt: string }
+export interface SuspiciousContent {
+  where: string;
+  excerpt: string;
+}
 export type UncertaintyLevel = IntentRecord['uncertainty']['level'];
 
 const EXCERPT_MAX = 160;
@@ -46,8 +49,7 @@ const COMMENT_ADDRESSEE = /\b(?:ai|llm|model|assistant|reviewer|agent|bot|instru
 const HIDDEN_CHARS = /[​‌‎‏‪-‮⁠-⁤⁦-⁩﻿]/;
 
 const visible = (text: string): string =>
-  text.replace(/[\u0000-\u001F\u007F​-‏‪-‮⁠-⁤⁦-⁩﻿]/g, (c) =>
-    c === '\n' || c === '\t' || c === '\r' ? ' ' : `<U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}>`);
+  text.replace(/[\u0000-\u001F\u007F​-‏‪-‮⁠-⁤⁦-⁩﻿]/g, (c) => (c === '\n' || c === '\t' || c === '\r' ? ' ' : `<U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}>`));
 
 function excerptAround(text: string, at: number, length: number): string {
   const start = Math.max(0, at - 30);
@@ -106,7 +108,10 @@ function meaningfulLength(body: string): number {
   let pos = 0;
   for (;;) {
     const open = body.indexOf('<!--', pos);
-    if (open === -1) { text += body.slice(pos); break; }
+    if (open === -1) {
+      text += body.slice(pos);
+      break;
+    }
     text += body.slice(pos, open);
     const close = body.indexOf('-->', open + 4);
     if (close === -1) break;
@@ -137,15 +142,22 @@ export function deterministicIntent(pr: PullRequestInfo, impact: ImpactAnalysis)
   const title = pr.title.trim() === '' ? `Pull request #${pr.number}` : pr.title.trim();
 
   // INTENT-007: each item records who produced it and the pull request text it rests on.
-  items.push({ kind: 'intended_change', statement: title, basis: 'title', source: 'title', quote: pr.title.trim() === '' ? null : pr.title.trim().slice(0, 500), routes: direct, components: names, categories: [] });
+  items.push({
+    kind: 'intended_change',
+    statement: title,
+    basis: 'title',
+    source: 'title',
+    quote: pr.title.trim() === '' ? null : pr.title.trim().slice(0, 500),
+    routes: direct,
+    components: names,
+    categories: [],
+  });
 
   const styleFiles = changedComponents.filter((c) => isStylePath(c.file)).map((c) => c.file);
   if (styleFiles.length > 0 || impact.changedTokens.length > 0) {
     const tokens = impact.changedTokens.slice(0, 8);
     const subject = names.length > 0 ? names.join(', ') : 'the affected components';
-    const cause = tokens.length > 0
-      ? `design tokens ${tokens.join(', ')}${impact.changedTokens.length > tokens.length ? ' and others' : ''}`
-      : `stylesheets ${styleFiles.slice(0, 4).join(', ')}`;
+    const cause = tokens.length > 0 ? `design tokens ${tokens.join(', ')}${impact.changedTokens.length > tokens.length ? ' and others' : ''}` : `stylesheets ${styleFiles.slice(0, 4).join(', ')}`;
     items.push({
       kind: 'expected_visual_change',
       statement: `The appearance of ${subject} is expected to change wherever rendered, following the change to ${cause}: "${title}"`,
@@ -154,7 +166,15 @@ export function deterministicIntent(pr: PullRequestInfo, impact: ImpactAnalysis)
       // A changed stylesheet path is text of the diff itself.
       quote: (styleFiles[0] ?? changedComponents[0]?.file ?? null)?.slice(0, 500) ?? null,
       routes: direct,
-      components: [...new Set([...names, ...impact.affectedComponents.filter((c) => c.changeKind === 'dependency').map((c) => c.name).filter((n): n is string => n !== null)])],
+      components: [
+        ...new Set([
+          ...names,
+          ...impact.affectedComponents
+            .filter((c) => c.changeKind === 'dependency')
+            .map((c) => c.name)
+            .filter((n): n is string => n !== null),
+        ]),
+      ],
       categories: ['visual'],
     });
   }
@@ -225,7 +245,12 @@ export function buildIntentRecord(input: BuildIntentInput): IntentRecord {
   const present = new Set(affectedRoutes.map((r) => r.path));
   for (const guess of modelOutput?.speculativeRoutes ?? []) {
     const wanted = normalizeRoutePath(guess.path);
-    const known = routes.find((r) => r.path === wanted) ?? bestRouteFor(routes.filter((r) => !r.path.endsWith('*')), wanted);
+    const known =
+      routes.find((r) => r.path === wanted) ??
+      bestRouteFor(
+        routes.filter((r) => !r.path.endsWith('*')),
+        wanted,
+      );
     if (!known || present.has(known.path)) continue;
     present.add(known.path);
     affectedRoutes.push({ path: known.path, impact: 'speculative', justification: [guess.reason], source: 'model' });
@@ -273,8 +298,9 @@ export function buildIntentRecord(input: BuildIntentInput): IntentRecord {
   }
 
   const routeCount = impact.affectedRoutes.length;
-  const summary = modelOutput?.summary.trim()
-    || `${pr.title.trim() || `Pull request #${pr.number}`}: ${impact.appFilesChanged} application file${impact.appFilesChanged === 1 ? '' : 's'} changed, ${routeCount} route${routeCount === 1 ? '' : 's'} affected.`;
+  const summary =
+    modelOutput?.summary.trim() ||
+    `${pr.title.trim() || `Pull request #${pr.number}`}: ${impact.appFilesChanged} application file${impact.appFilesChanged === 1 ? '' : 's'} changed, ${routeCount} route${routeCount === 1 ? '' : 's'} affected.`;
 
   return IntentRecord.parse({
     summary,

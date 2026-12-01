@@ -7,7 +7,13 @@ const TEXT_ROLES = new Set(['StaticText', 'InlineTextBox', 'LineBreak']);
 const FORM_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'listbox', 'checkbox', 'radio', 'switch', 'slider', 'spinbutton']);
 
 const axFacts = (n: AxNode): Record<string, unknown> => ({
-  id: n.id, role: n.role, name: n.name, description: n.description, focusable: n.focusable, states: n.states, domId: n.domId,
+  id: n.id,
+  role: n.role,
+  name: n.name,
+  description: n.description,
+  focusable: n.focusable,
+  states: n.states,
+  domId: n.domId,
 });
 const axLabel = (n: AxNode): string => `${n.role}${n.name ? ` "${clip(n.name, 48)}"` : ''}`;
 
@@ -40,7 +46,10 @@ function matchAx(production: AxTree, preview: AxTree, domPairs: [number, number]
   const prev = preview.nodes.filter((n) => !TEXT_ROLES.has(n.role));
   const matched = new Map<string, AxNode>();
   const taken = new Set<string>();
-  const pair = (p: AxNode, q: AxNode) => { matched.set(p.id, q); taken.add(q.id); };
+  const pair = (p: AxNode, q: AxNode) => {
+    matched.set(p.id, q);
+    taken.add(q.id);
+  };
 
   if (domPairs) {
     const prevDomFor = new Map(domPairs);
@@ -61,7 +70,8 @@ function matchAx(production: AxTree, preview: AxTree, domPairs: [number, number]
       const key = prevKey(q);
       if (key === null) continue;
       const list = queues.get(key);
-      if (list) list.push(q); else queues.set(key, [q]);
+      if (list) list.push(q);
+      else queues.set(key, [q]);
     }
     for (const p of prod) {
       if (matched.has(p.id)) continue;
@@ -75,7 +85,10 @@ function matchAx(production: AxTree, preview: AxTree, domPairs: [number, number]
   // Last resort: the same place in the tree. The two trees have separate id spaces.
   const prodPaths = axPaths(production);
   const prevPaths = axPaths(preview);
-  byKey((n) => prodPaths.get(n.id) ?? null, (n) => prevPaths.get(n.id) ?? null);
+  byKey(
+    (n) => prodPaths.get(n.id) ?? null,
+    (n) => prevPaths.get(n.id) ?? null,
+  );
   const out: [AxNode, AxNode][] = [];
   for (const p of prod) {
     const q = matched.get(p.id);
@@ -114,29 +127,36 @@ export function compareAxTree(input: CompareAxTreeInput): { observations: Observ
     if (hadName && !hasName) {
       const form = FORM_ROLES.has(b.role) || FORM_ROLES.has(a.role);
       drafts.push({
-        ...base, kind: form ? 'missing_label' : 'broken_accessible_name', severityHint: 'high', deterministicFailure: true,
-        summary: form
-          ? `Form control ${axLabel(a)} is labelled in production and has no label in preview`
-          : `Accessible name of ${axLabel(a)} is empty in preview`,
+        ...base,
+        kind: form ? 'missing_label' : 'broken_accessible_name',
+        severityHint: 'high',
+        deterministicFailure: true,
+        summary: form ? `Form control ${axLabel(a)} is labelled in production and has no label in preview` : `Accessible name of ${axLabel(a)} is empty in preview`,
         facts: { ...both, name: { production: a.name, preview: b.name } },
       });
     } else if (a.name.trim() !== b.name.trim() && hadName) {
       drafts.push({
-        ...base, kind: 'accessible_name_change', severityHint: 'low',
+        ...base,
+        kind: 'accessible_name_change',
+        severityHint: 'low',
         summary: `Accessible name of ${a.role} changed from "${clip(a.name, 40)}" to "${clip(b.name, 40)}"`,
         facts: { ...both, name: { production: a.name, preview: b.name } },
       });
     }
     if (a.role !== b.role) {
       drafts.push({
-        ...base, kind: 'role_change', severityHint: 'medium',
+        ...base,
+        kind: 'role_change',
+        severityHint: 'medium',
         summary: `Role of ${axLabel(a)} changed from ${a.role} to ${b.role}`,
         facts: { ...both, role: { production: a.role, preview: b.role } },
       });
     }
     if (a.focusable !== b.focusable) {
       drafts.push({
-        ...base, kind: 'focusability_change', severityHint: a.focusable ? 'high' : 'low',
+        ...base,
+        kind: 'focusability_change',
+        severityHint: a.focusable ? 'high' : 'low',
         summary: `${axLabel(a)} is ${a.focusable ? 'focusable' : 'not focusable'} in production and ${b.focusable ? 'focusable' : 'not focusable'} in preview`,
         facts: { ...both, focusable: { production: a.focusable, preview: b.focusable } },
       });
@@ -145,7 +165,9 @@ export function compareAxTree(input: CompareAxTreeInput): { observations: Observ
     const added = b.states.filter((s) => !a.states.includes(s)).sort();
     if (removed.length > 0 || added.length > 0) {
       drafts.push({
-        ...base, kind: 'state_change', severityHint: 'low',
+        ...base,
+        kind: 'state_change',
+        severityHint: 'low',
         summary: `State of ${axLabel(a)} changed (${[...removed.map((s) => `-${s}`), ...added.map((s) => `+${s}`)].join(', ')})`,
         facts: { ...both, removedStates: removed, addedStates: added },
       });
@@ -177,10 +199,7 @@ export function compareFocusOrder(input: CompareFocusOrderInput): { observations
   const prevStops = [...preview.stops].sort((a, b) => a.index - b.index);
   const partner = new Map<number, number>();
   const taken = new Set<number>();
-  const passes: ((s: Stop) => string | null)[] = [
-    (s) => (s.name.trim() !== '' ? `${s.role}\u0000${s.name.trim()}\u0000${s.tag}` : null),
-    (s) => (s.path !== '' ? s.path : null),
-  ];
+  const passes: ((s: Stop) => string | null)[] = [(s) => (s.name.trim() !== '' ? `${s.role}\u0000${s.name.trim()}\u0000${s.tag}` : null), (s) => (s.path !== '' ? s.path : null)];
   for (const keyOf of passes) {
     const queues = new Map<string, number[]>();
     prevStops.forEach((s, j) => {
@@ -188,13 +207,17 @@ export function compareFocusOrder(input: CompareFocusOrderInput): { observations
       const key = keyOf(s);
       if (key === null) return;
       const list = queues.get(key);
-      if (list) list.push(j); else queues.set(key, [j]);
+      if (list) list.push(j);
+      else queues.set(key, [j]);
     });
     prodStops.forEach((s, i) => {
       if (partner.has(i)) return;
       const key = keyOf(s);
       const j = key === null ? undefined : queues.get(key)?.shift();
-      if (j !== undefined) { partner.set(i, j); taken.add(j); }
+      if (j !== undefined) {
+        partner.set(i, j);
+        taken.add(j);
+      }
     });
   }
 
@@ -208,7 +231,12 @@ export function compareFocusOrder(input: CompareFocusOrderInput): { observations
     prodStops.forEach((s, i) => {
       if (partner.has(i)) return;
       drafts.push({
-        category: 'accessibility', kind: 'focus_stop_removed', severityHint: 'medium', selector: s.path, position: { y: i, x: 1 }, completeness,
+        category: 'accessibility',
+        kind: 'focus_stop_removed',
+        severityHint: 'medium',
+        selector: s.path,
+        position: { y: i, x: 1 },
+        completeness,
         summary: `Focus stop ${stopLabel(s)} is reachable by keyboard in production and not in preview`,
         facts: { stop: s, productionStops: prodStops.length, previewStops: prevStops.length },
       });
@@ -221,12 +249,21 @@ export function compareFocusOrder(input: CompareFocusOrderInput): { observations
   const inPrev = [...inProd].sort((a, b) => (partner.get(a) ?? 0) - (partner.get(b) ?? 0));
   const at = inProd.findIndex((i, k) => inPrev[k] !== i);
   if (at >= 0) {
-    const window = (list: number[]) => list.slice(at, at + 5).map((i) => { const s = prodStops[i]; return s ? stopLabel(s) : '?'; });
+    const window = (list: number[]) =>
+      list.slice(at, at + 5).map((i) => {
+        const s = prodStops[i];
+        return s ? stopLabel(s) : '?';
+      });
     const first = prodStops[inProd[at] ?? 0];
     const before = window(inProd);
     const after = window(inPrev);
     drafts.push({
-      category: 'accessibility', kind: 'focus_order_change', severityHint: 'medium', selector: first?.path ?? null, position: { y: inProd[at] ?? 0, x: 0 }, completeness,
+      category: 'accessibility',
+      kind: 'focus_order_change',
+      severityHint: 'medium',
+      selector: first?.path ?? null,
+      position: { y: inProd[at] ?? 0, x: 0 },
+      completeness,
       summary: `Keyboard focus order differs from matched stop ${at + 1}: ${before.join(' → ')} became ${after.join(' → ')}`,
       facts: { firstDivergence: at, before, after, matchedStops: inProd.length, productionStops: prodStops.length, previewStops: prevStops.length },
     });

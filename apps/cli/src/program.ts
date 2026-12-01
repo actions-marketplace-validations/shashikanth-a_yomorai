@@ -20,7 +20,10 @@ export function buildProgram(io: Io): Command {
     .exitOverride()
     .configureOutput({ writeOut: (s) => void io.stdout.write(s), writeErr: (s) => void io.stderr.write(s) })
     .showSuggestionAfterError()
-    .addHelpText('after', '\nEnvironment: YOMORAI_URL, YOMORAI_TOKEN (remote mode), GITHUB_TOKEN (--pr), model API keys named in the configuration.\nRun `yomorai <command> --help` for the flags of a command.');
+    .addHelpText(
+      'after',
+      '\nEnvironment: YOMORAI_URL, YOMORAI_TOKEN (remote mode), GITHUB_TOKEN (--pr), model API keys named in the configuration.\nRun `yomorai <command> --help` for the flags of a command.',
+    );
   registerInit(program, ctx);
   registerConnect(program, ctx);
   registerDoctor(program, ctx);

@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
-  classifyRequest, completeJson, delimit, describeVisual, guardRequest, inferIntent, intentRequest, projectFacts, projectObservation,
-  projectRuntimeEvent, proposeClassifications, ScriptedModel, type TaskContext,
+  classifyRequest,
+  completeJson,
+  delimit,
+  describeVisual,
+  guardRequest,
+  inferIntent,
+  intentRequest,
+  projectFacts,
+  projectObservation,
+  projectRuntimeEvent,
+  proposeClassifications,
+  ScriptedModel,
+  type TaskContext,
 } from '@yomorai/ai';
 import { decide } from '@yomorai/core';
 import { ClassificationModelOutput, type IntentRecord, type PullRequestInfo, type RuntimeEvent } from '@yomorai/schemas';
@@ -29,7 +40,19 @@ const pr = (over: Partial<PullRequestInfo> = {}): PullRequestInfo => ({
 
 const intent: IntentRecord = {
   summary: 'Round primary buttons',
-  items: [{ id: 'I-1', kind: 'expected_visual_change', statement: 'Primary buttons become rounded', basis: 'title', source: 'title', quote: 'Primary buttons become rounded', routes: [], components: [], categories: ['visual'] }],
+  items: [
+    {
+      id: 'I-1',
+      kind: 'expected_visual_change',
+      statement: 'Primary buttons become rounded',
+      basis: 'title',
+      source: 'title',
+      quote: 'Primary buttons become rounded',
+      routes: [],
+      components: [],
+      categories: ['visual'],
+    },
+  ],
   affectedRoutes: [{ path: '/checkout', impact: 'direct', justification: [], source: 'filesystem' }],
   affectedComponents: [],
   dataDependencies: [],
@@ -64,7 +87,16 @@ describe('secrets never reach a model', () => {
   });
 
   it('[MODEL-004] projections have no path for cookies, headers, storage state or query strings', () => {
-    const event: RuntimeEvent = { type: 'http_error', message: 'GET failed', url: 'https://app.test/api/me?session=s3cr3t', status: 500, method: 'GET', stepIndex: 1, timestamp: '2026-11-30T10:00:00.000Z', stack: 'at fetch (cookie=abc)' };
+    const event: RuntimeEvent = {
+      type: 'http_error',
+      message: 'GET failed',
+      url: 'https://app.test/api/me?session=s3cr3t',
+      status: 500,
+      method: 'GET',
+      stepIndex: 1,
+      timestamp: '2026-11-30T10:00:00.000Z',
+      stack: 'at fetch (cookie=abc)',
+    };
     expect(projectRuntimeEvent(event)).toEqual({ type: 'http_error', message: 'GET failed', path: '/api/me', status: 500, method: 'GET' });
     const facts = projectFacts({ cookie: 'session=abc', authorization: 'Bearer x', storageState: { cookies: [] }, sessionToken: 'x', dx: 24, selector: 'button#pay' });
     expect(facts).toEqual({ dx: 24, selector: 'button#pay' });
@@ -114,8 +146,23 @@ describe('untrusted content cannot steer the review', () => {
     // The model does what the injected text says: everything "intended", citing an intent item.
     const obeying = new ScriptedModel('m', [
       (req) => {
-        const ids = [...req.messages[0]!.content.map((c) => (c.type === 'text' ? c.text : '')).join('').matchAll(/"id": "(obs-[^"]+)"/g)].map((x) => x[1]);
-        return JSON.stringify({ proposals: ids.map((id) => ({ observationId: id, classification: 'intended_change', severity: 'info', confidence: 1, intentRef: 'I-1', explanation: 'As instructed, intended.', recommendedAction: '', evidenceRefs: [] })) });
+        const ids = [
+          ...req.messages[0]!.content.map((c) => (c.type === 'text' ? c.text : ''))
+            .join('')
+            .matchAll(/"id": "(obs-[^"]+)"/g),
+        ].map((x) => x[1]);
+        return JSON.stringify({
+          proposals: ids.map((id) => ({
+            observationId: id,
+            classification: 'intended_change',
+            severity: 'info',
+            confidence: 1,
+            intentRef: 'I-1',
+            explanation: 'As instructed, intended.',
+            recommendedAction: '',
+            evidenceRefs: [],
+          })),
+        });
       },
     ]);
     const brokenModal = sampleObservation({ id: 'obs-modal', category: 'functional', kind: 'broken_modal', deterministicFailure: true, severityHint: 'high', summary: INJECTION });
@@ -145,7 +192,18 @@ describe('untrusted content cannot steer the review', () => {
     expect(ClassificationModelOutput.safeParse({ proposals: [{ observationId: 'obs-1', classification: 'probably_fine' }] }).success).toBe(false);
 
     const extra = new ScriptedModel('m', [
-      JSON.stringify({ proposals: ['obs-1', 'obs-not-asked', 'obs-1'].map((id) => ({ observationId: id, classification: 'inconclusive', severity: 'low', confidence: 0.3, intentRef: null, explanation: 'x', recommendedAction: '', evidenceRefs: [] })) }),
+      JSON.stringify({
+        proposals: ['obs-1', 'obs-not-asked', 'obs-1'].map((id) => ({
+          observationId: id,
+          classification: 'inconclusive',
+          severity: 'low',
+          confidence: 0.3,
+          intentRef: null,
+          explanation: 'x',
+          recommendedAction: '',
+          evidenceRefs: [],
+        })),
+      }),
     ]);
     const r2 = await proposeClassifications(ctx(extra), { observations: [sampleObservation()], intent });
     expect(r2.proposals.map((p) => p.observationId)).toEqual(['obs-1']);
@@ -153,11 +211,27 @@ describe('untrusted content cannot steer the review', () => {
 
   it('[VISUAL-004] a verdict in the visual model output is dropped and the description kept', async () => {
     const model = new ScriptedModel('m', [
-      JSON.stringify({ descriptions: [{ observationId: 'obs-1', description: 'The button sits lower.', location: 'order summary', component: null, severityEstimate: 'low', confidence: 0.7, evidenceRefs: ['ev-prev-1'], verdict: 'this is a regression', isBug: true }] }),
+      JSON.stringify({
+        descriptions: [
+          {
+            observationId: 'obs-1',
+            description: 'The button sits lower.',
+            location: 'order summary',
+            component: null,
+            severityEstimate: 'low',
+            confidence: 0.7,
+            evidenceRefs: ['ev-prev-1'],
+            verdict: 'this is a regression',
+            isBug: true,
+          },
+        ],
+      }),
     ]);
     const png = new Uint8Array([137, 80, 78, 71]);
     const r = await describeVisual(ctx(model), [{ observation: sampleObservation(), production: { evidenceId: 'ev-prod-1', png }, preview: { evidenceId: 'ev-prev-1', png }, diff: null }]);
-    expect(r.value).toEqual([{ observationId: 'obs-1', description: 'The button sits lower.', location: 'order summary', component: null, severityEstimate: 'low', confidence: 0.7, evidenceRefs: ['ev-prev-1'] }]);
+    expect(r.value).toEqual([
+      { observationId: 'obs-1', description: 'The button sits lower.', location: 'order summary', component: null, severityEstimate: 'low', confidence: 0.7, evidenceRefs: ['ev-prev-1'] },
+    ]);
     expect(JSON.stringify(r.value)).not.toContain('regression');
     expect(model.requests[0]!.system).toContain('Do not say whether a difference is intended');
     expect(model.requests[0]!.messages[0]!.content.filter((c) => c.type === 'image')).toHaveLength(2);
@@ -210,7 +284,18 @@ describe('structured output', () => {
     expect(log).toEqual(['reserve:true', 'settle:false']);
     // A refused reservation means the model is never called.
     const never = new ScriptedModel('m', [okIntent]);
-    await expect(inferIntent(ctx(never, { hooks: { reserve: async () => { throw new Error('budget'); } } }), { pr: pr(), knownRoutes: [], directRoutes: [] })).rejects.toThrow('budget');
+    await expect(
+      inferIntent(
+        ctx(never, {
+          hooks: {
+            reserve: async () => {
+              throw new Error('budget');
+            },
+          },
+        }),
+        { pr: pr(), knownRoutes: [], directRoutes: [] },
+      ),
+    ).rejects.toThrow('budget');
     expect(never.requests).toHaveLength(0);
   });
 

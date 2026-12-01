@@ -52,12 +52,32 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
 export async function startFakeDeployment(opts: { token?: string; permission?: 'read' | 'write' | 'maintain' } = {}): Promise<FakeDeployment> {
   const token = opts.token ?? 'yom_test_' + 'x'.repeat(24);
   const state: Omit<FakeDeployment, 'url' | 'close'> = {
-    token, requests: [], reviews: new Map(), plan: { startState: 'queued', then: ['running', 'succeeded'] }, auditBrokenAt: null, schemaUpToDate: true, exportBytes: new Uint8Array(),
+    token,
+    requests: [],
+    reviews: new Map(),
+    plan: { startState: 'queued', then: ['running', 'succeeded'] },
+    auditBrokenAt: null,
+    schemaUpToDate: true,
+    exportBytes: new Uint8Array(),
   };
   let n = 0;
   const summary = (r: Review, findings: Finding[]): ReviewSummary => ({
-    id: r.id, repository: r.target.repository, prNumber: r.target.prNumber, prTitle: null, author: r.author, headSha: r.target.headSha, baseSha: r.target.baseSha, state: r.state,
-    createdAt: r.createdAt, updatedAt: r.updatedAt, partial: r.partial, conclusion: null, findings: null, evidenceCompleteness: null, costUsd: null, canApprove: r.state === 'pending_approval' && findings.length === 0,
+    id: r.id,
+    repository: r.target.repository,
+    prNumber: r.target.prNumber,
+    prTitle: null,
+    author: r.author,
+    headSha: r.target.headSha,
+    baseSha: r.target.baseSha,
+    state: r.state,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+    partial: r.partial,
+    conclusion: null,
+    findings: null,
+    evidenceCompleteness: null,
+    costUsd: null,
+    canApprove: r.state === 'pending_approval' && findings.length === 0,
   });
   const server = createServer((req, res) => {
     void (async () => {
@@ -74,12 +94,25 @@ export async function startFakeDeployment(opts: { token?: string; permission?: '
       if (authorization !== 'Bearer ' + token) return fail(401, 'not_authorized', 'A valid API token is required.');
       const p = url.pathname;
       let m: RegExpExecArray | null;
-      if (p === '/api/me') return json(200, { user: { login: 'token:ci', avatarUrl: null }, via: 'token', repositories: [{ repository: 'acme/shop', permission: opts.permission ?? 'write', canApprove: opts.permission === 'maintain' }] });
-      if (p === '/api/audit/verify') return json(200, state.auditBrokenAt === null ? { ok: true, records: 12 } : { ok: false, brokenAtSeq: state.auditBrokenAt, reason: 'record ' + state.auditBrokenAt + ' does not match its hash: modified' });
+      if (p === '/api/me')
+        return json(200, {
+          user: { login: 'token:ci', avatarUrl: null },
+          via: 'token',
+          repositories: [{ repository: 'acme/shop', permission: opts.permission ?? 'write', canApprove: opts.permission === 'maintain' }],
+        });
+      if (p === '/api/audit/verify')
+        return json(
+          200,
+          state.auditBrokenAt === null ? { ok: true, records: 12 } : { ok: false, brokenAtSeq: state.auditBrokenAt, reason: 'record ' + state.auditBrokenAt + ' does not match its hash: modified' },
+        );
       if ((m = /^\/api\/repos\/([^/]+)\/([^/]+)\/reviews$/.exec(p))) {
         const repository = decodeURIComponent(m[1]!) + '/' + decodeURIComponent(m[2]!);
         if (repository !== 'acme/shop') return fail(404, 'not_found', 'Repository ' + repository + ' is not installed.');
-        if (req.method === 'GET') return json(200, { items: [...state.reviews.values()].filter((r) => !url.searchParams.get('pr') || String(r.review.target.prNumber) === url.searchParams.get('pr')).map((r) => summary(r.review, r.findings)), nextCursor: null });
+        if (req.method === 'GET')
+          return json(200, {
+            items: [...state.reviews.values()].filter((r) => !url.searchParams.get('pr') || String(r.review.target.prNumber) === url.searchParams.get('pr')).map((r) => summary(r.review, r.findings)),
+            nextCursor: null,
+          });
         const parsed = StartReviewRequest.safeParse(body);
         if (!parsed.success) return fail(422, 'invalid_input', 'The request body is not a valid StartReviewRequest.');
         if (opts.permission === 'read') return fail(403, 'not_authorized', 'The token does not have the review scope.');
@@ -92,7 +125,16 @@ export async function startFakeDeployment(opts: { token?: string; permission?: '
         if (!entry) return fail(404, 'not_found', 'Review ' + decodeURIComponent(m[1]!) + ' does not exist.');
         const sub = m[2] ?? '';
         if (sub === '') {
-          const detail: ReviewDetail = { review: entry.review, summary: summary(entry.review, entry.findings), report: null, deployments: [], intent: null, scenarios: [], evidenceGaps: [], humanAuth: null };
+          const detail: ReviewDetail = {
+            review: entry.review,
+            summary: summary(entry.review, entry.findings),
+            report: null,
+            deployments: [],
+            intent: null,
+            scenarios: [],
+            evidenceGaps: [],
+            humanAuth: null,
+          };
           return json(200, detail);
         }
         if (sub === '/findings') return json(200, entry.findings);
@@ -115,7 +157,12 @@ export async function startFakeDeployment(opts: { token?: string; permission?: '
           const waiting = entry.review.state === 'pending_approval' || entry.review.state === 'awaiting_human_auth';
           for (const next of waiting ? [] : state.plan.then) {
             entry.review = { ...entry.review, state: next };
-            if (next === 'running') res.write('data: ' + JSON.stringify({ type: 'stage', reviewId: entry.review.id, stage: 'execute_preview', status: 'running', attempt: 1, at: '2026-11-30T10:00:02.000Z', errorCode: null }) + '\n\n');
+            if (next === 'running')
+              res.write(
+                'data: ' +
+                  JSON.stringify({ type: 'stage', reviewId: entry.review.id, stage: 'execute_preview', status: 'running', attempt: 1, at: '2026-11-30T10:00:02.000Z', errorCode: null }) +
+                  '\n\n',
+              );
             res.write('data: ' + JSON.stringify({ type: 'review', review: entry.review }) + '\n\n');
           }
           return void res.end();

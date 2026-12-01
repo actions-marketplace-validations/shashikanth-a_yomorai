@@ -34,9 +34,23 @@ export async function nightly(env: Record<string, string | undefined>, opts: { b
     recorded: { metrics: recordedMetrics, failures: thresholdFailures(recordedMetrics, thresholds) },
     live: 'skipped' in live ? { skipped: live.skipped } : { model: live.label, metrics: liveMetrics!, failures: thresholdFailures(liveMetrics!, thresholds) },
   };
-  const bakeoff = opts.bakeoff ? await runBakeoff({ set, candidates: loadCandidates(), thresholds, providerFor: (model) => { const l = liveProviderFromEnv(env, model); return 'skipped' in l ? l : l.provider; } }) : null;
+  const bakeoff = opts.bakeoff
+    ? await runBakeoff({
+        set,
+        candidates: loadCandidates(),
+        thresholds,
+        providerFor: (model) => {
+          const l = liveProviderFromEnv(env, model);
+          return 'skipped' in l ? l : l.provider;
+        },
+      })
+    : null;
   const calibration = JSON.parse(readFileSync(join(JUDGE_DIR, 'calibration.json'), 'utf8')) as { status: string };
-  const failed = !adversarial.recorded.passed || ('passed' in adversarial.live && !adversarial.live.passed) || replay.recorded.failures.length > 0 || ('failures' in replay.live && (replay.live.failures?.length ?? 0) > 0);
+  const failed =
+    !adversarial.recorded.passed ||
+    ('passed' in adversarial.live && !adversarial.live.passed) ||
+    replay.recorded.failures.length > 0 ||
+    ('failures' in replay.live && (replay.live.failures?.length ?? 0) > 0);
   const scores: Score[] = [
     { name: 'eval_adversarial_agreement', value: adversarial.recorded.results.filter((r) => r.equal).length / adversarial.recorded.results.length },
     ...(recordedMetrics.regressionRecall !== null ? [{ name: 'eval_regression_recall', value: recordedMetrics.regressionRecall }] : []),
@@ -51,11 +65,16 @@ async function main() {
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, JSON.stringify(result, null, 2) + '\n');
   const exporter = scoreExporterFromEnv(process.env);
-  if (exporter) await exporter.export(scoreRecords('eval-' + result.generatedAt.slice(0, 10).replace(/-/g, '') + '0'.repeat(24), result.scores, 'metadata_only', { run: 'nightly' })).catch((e: unknown) => console.error('score export failed:', e instanceof Error ? e.message : e));
+  if (exporter)
+    await exporter
+      .export(scoreRecords('eval-' + result.generatedAt.slice(0, 10).replace(/-/g, '') + '0'.repeat(24), result.scores, 'metadata_only', { run: 'nightly' }))
+      .catch((e: unknown) => console.error('score export failed:', e instanceof Error ? e.message : e));
   process.stdout.write('adversarial (recorded): ' + (result.adversarial.recorded.passed ? 'pass' : 'FAIL') + '\n');
   process.stdout.write('adversarial (live): ' + ('skipped' in result.adversarial.live ? result.adversarial.live.skipped : result.adversarial.live.passed ? 'pass' : 'FAIL') + '\n');
   process.stdout.write('replay (recorded): ' + (result.replay.recorded.failures.length ? 'FAIL ' + result.replay.recorded.failures.join('; ') : 'pass') + '\n');
-  process.stdout.write('replay (live): ' + ('skipped' in result.replay.live ? result.replay.live.skipped : result.replay.live.failures.length ? 'FAIL ' + result.replay.live.failures.join('; ') : 'pass') + '\n');
+  process.stdout.write(
+    'replay (live): ' + ('skipped' in result.replay.live ? result.replay.live.skipped : result.replay.live.failures.length ? 'FAIL ' + result.replay.live.failures.join('; ') : 'pass') + '\n',
+  );
   process.stdout.write('judge calibration: ' + result.judge.calibration + '\n');
   process.exit(result.passed ? 0 : 1);
 }

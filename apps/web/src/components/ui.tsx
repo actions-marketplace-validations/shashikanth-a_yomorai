@@ -8,7 +8,9 @@ export function Cls({ value, short = false }: { value: Classification; short?: b
   const m = CLASS_META[value];
   return (
     <span className={'cls tone-' + m.tone}>
-      <span className="g" aria-hidden="true">{m.glyph}</span>
+      <span className="g" aria-hidden="true">
+        {m.glyph}
+      </span>
       {short ? m.short : m.label}
     </span>
   );
@@ -52,7 +54,10 @@ export function ReviewState({ summary }: { summary: Pick<ReviewSummary, 'state' 
   return (
     <span className="cls" style={{ gap: 8 }}>
       <span className={mark.tone === 'text' ? '' : 'tone-' + mark.tone}>
-        <span className="g" aria-hidden="true">{mark.glyph}</span> {STATE_LABEL[summary.state] ?? summary.state}
+        <span className="g" aria-hidden="true">
+          {mark.glyph}
+        </span>{' '}
+        {STATE_LABEL[summary.state] ?? summary.state}
       </span>
       {summary.conclusion === 'failure' && <span className="tag signal">check failed</span>}
       {summary.conclusion === 'neutral' && <span className="tag">check neutral</span>}
@@ -119,8 +124,7 @@ export function SkeletonRows({ rows = 6, label = 'Loading' }: { rows?: number; l
 export function ErrorPanel({ error, retry, title }: { error: unknown; retry?: () => void; title?: string }) {
   const failure = isApiFailure(error) ? error : null;
   const heading =
-    title ??
-    (failure?.forbidden ? 'You are not authorised to see this' : failure?.notFound ? 'Not found' : failure?.status === 0 ? 'The server could not be reached' : 'This could not be loaded');
+    title ?? (failure?.forbidden ? 'You are not authorised to see this' : failure?.notFound ? 'Not found' : failure?.status === 0 ? 'The server could not be reached' : 'This could not be loaded');
   return (
     <div className="state-panel" role="alert">
       <h2>{heading}</h2>
@@ -272,7 +276,14 @@ export function useNow(intervalMs = 1000): number {
 export function useAnnouncer(): { announce: (message: string) => void; region: ReactNode } {
   const [message, setMessage] = useState('');
   const announce = useCallback((m: string) => setMessage(m), []);
-  return { announce, region: <div className="sr-only" aria-live="polite" aria-atomic="true" data-testid="announcer">{message}</div> };
+  return {
+    announce,
+    region: (
+      <div className="sr-only" aria-live="polite" aria-atomic="true" data-testid="announcer">
+        {message}
+      </div>
+    ),
+  };
 }
 
 export const severityTone = (s: Finding['severity']): string => (s === 'critical' || s === 'high' ? 'signal' : s === 'medium' ? 'caution' : 'muted');

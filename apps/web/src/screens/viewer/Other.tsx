@@ -35,7 +35,17 @@ export function stepText(s: ScenarioStep): string {
 
 const OUTCOME_TONE: Record<string, string> = { succeeded: '', not_run: 'muted', blocked: 'tone-caution' };
 
-export function StepsTab({ scenario, prod, prev, prodEvents }: { scenario: Scenario | undefined; prod: StepOutcomes | undefined; prev: StepOutcomes | undefined; prodEvents: RuntimeEvent[] | undefined }) {
+export function StepsTab({
+  scenario,
+  prod,
+  prev,
+  prodEvents,
+}: {
+  scenario: Scenario | undefined;
+  prod: StepOutcomes | undefined;
+  prev: StepOutcomes | undefined;
+  prodEvents: RuntimeEvent[] | undefined;
+}) {
   if (!scenario) return <p className="muted">The scenario of this finding is not in the review.</p>;
   const stop = scenario.productionStopBefore;
   const blocked = (prodEvents ?? []).filter((e) => e.blockedBy);
@@ -46,7 +56,10 @@ export function StepsTab({ scenario, prod, prev, prodEvents }: { scenario: Scena
     return (
       <span className={'mono small ' + (OUTCOME_TONE[s.outcome] ?? 'tone-signal')}>
         {s.outcome.replace(/_/g, ' ')}
-        <span className="muted"> · {Math.round(s.durationMs)}ms{s.dialogOpen ? ' · dialog open' : ' · no dialog'}</span>
+        <span className="muted">
+          {' '}
+          · {Math.round(s.durationMs)}ms{s.dialogOpen ? ' · dialog open' : ' · no dialog'}
+        </span>
         {s.message && <span className="step-msg">{s.message}</span>}
       </span>
     );
@@ -54,7 +67,10 @@ export function StepsTab({ scenario, prod, prev, prodEvents }: { scenario: Scena
   return (
     <div className="stack" data-testid="steps-tab">
       <p className="small">
-        <b>{scenario.name}</b> <span className="mono muted">· {scenario.id} · {scenario.sources.join(', ')} · {scenario.impact}</span>
+        <b>{scenario.name}</b>{' '}
+        <span className="mono muted">
+          · {scenario.id} · {scenario.sources.join(', ')} · {scenario.impact}
+        </span>
       </p>
       <table className="table steps-table">
         <thead>
@@ -95,7 +111,10 @@ export function StepsTab({ scenario, prod, prev, prodEvents }: { scenario: Scena
         <ul className="ruled small">
           {blocked.map((e, i) => (
             <li key={i}>
-              <code>{e.blockedBy === 'production_guard' ? 'blocked_by_production_guard' : 'blocked_by_' + e.blockedBy}</code> <span className="mono">{e.method ?? ''} {e.url}</span>
+              <code>{e.blockedBy === 'production_guard' ? 'blocked_by_production_guard' : 'blocked_by_' + e.blockedBy}</code>{' '}
+              <span className="mono">
+                {e.method ?? ''} {e.url}
+              </span>
             </li>
           ))}
         </ul>
@@ -104,14 +123,23 @@ export function StepsTab({ scenario, prod, prev, prodEvents }: { scenario: Scena
   );
 }
 
-export function ConsoleTab({ prod, prev, prodNet, prevNet, ignored }: { prod: RuntimeEvent[] | undefined; prev: RuntimeEvent[] | undefined; prodNet: ResourceTiming | undefined; prevNet: ResourceTiming | undefined; ignored: ReviewReport['ignoredRuntimeEvents'] }) {
+export function ConsoleTab({
+  prod,
+  prev,
+  prodNet,
+  prevNet,
+  ignored,
+}: {
+  prod: RuntimeEvent[] | undefined;
+  prev: RuntimeEvent[] | undefined;
+  prodNet: ResourceTiming | undefined;
+  prevNet: ResourceTiming | undefined;
+  ignored: ReviewReport['ignoredRuntimeEvents'];
+}) {
   const key = (e: RuntimeEvent) => e.type + ' ' + normaliseMessage(e.message) + ' ' + normaliseMessage(e.url);
   const pk = new Map((prod ?? []).map((e) => [key(e), e]));
   const vk = new Map((prev ?? []).map((e) => [key(e), e]));
-  const rows = [
-    ...[...vk].map(([k, e]) => ({ e, state: pk.has(k) ? 'both' : 'introduced' })),
-    ...[...pk].filter(([k]) => !vk.has(k)).map(([, e]) => ({ e, state: 'resolved' })),
-  ];
+  const rows = [...[...vk].map(([k, e]) => ({ e, state: pk.has(k) ? 'both' : 'introduced' })), ...[...pk].filter(([k]) => !vk.has(k)).map(([, e]) => ({ e, state: 'resolved' }))];
   const path = (u: string) => {
     try {
       const x = new URL(u);
@@ -136,7 +164,9 @@ export function ConsoleTab({ prod, prev, prodNet, prevNet, ignored }: { prod: Ru
           <ul className="ruled small">
             {rows.map(({ e, state }, i) => (
               <li key={i} className="event-row">
-                <span className={'tag' + (state === 'introduced' ? ' signal' : state === 'resolved' ? ' intended' : '')}>{state === 'introduced' ? 'introduced' : state === 'resolved' ? 'resolved' : 'both'}</span>
+                <span className={'tag' + (state === 'introduced' ? ' signal' : state === 'resolved' ? ' intended' : '')}>
+                  {state === 'introduced' ? 'introduced' : state === 'resolved' ? 'resolved' : 'both'}
+                </span>
                 <span className="mono">{e.type.replace(/_/g, ' ')}</span>
                 <span className="break">{e.message}</span>
                 {e.url && <span className="mono muted break">{e.url}</span>}
@@ -153,7 +183,10 @@ export function ConsoleTab({ prod, prev, prodNet, prevNet, ignored }: { prod: Ru
           <ul className="ruled small">
             {ignored.map((x, i) => (
               <li key={i}>
-                <span className="break">{x.message}</span> <span className="mono muted">× {x.count} · rule {x.rule}</span>
+                <span className="break">{x.message}</span>{' '}
+                <span className="mono muted">
+                  × {x.count} · rule {x.rule}
+                </span>
               </li>
             ))}
           </ul>
@@ -260,7 +293,13 @@ export function PerfTab({ comparisons, status }: { comparisons: PerfComparison[]
                     </td>
                     <td className="num">{val(m.metric, m.threshold)}</td>
                     <td title={m.reason}>
-                      <span className={'tag' + (m.verdict === 'regression' ? ' signal' : m.verdict === 'improvement' ? ' intended' : m.verdict === 'incomparable' || m.verdict === 'not_measured' ? ' caution' : '')}>{m.verdict}</span>
+                      <span
+                        className={
+                          'tag' + (m.verdict === 'regression' ? ' signal' : m.verdict === 'improvement' ? ' intended' : m.verdict === 'incomparable' || m.verdict === 'not_measured' ? ' caution' : '')
+                        }
+                      >
+                        {m.verdict}
+                      </span>
                     </td>
                   </tr>
                 ))}
@@ -274,7 +313,12 @@ export function PerfTab({ comparisons, status }: { comparisons: PerfComparison[]
 }
 
 export function DiffTab({ diff }: { diff: FindingDetail['diff'] }) {
-  if (diff.length === 0) return <p className="muted" data-testid="diff-tab">No changed files could be tied to this finding’s route or component, or this deployment has no pull-request data.</p>;
+  if (diff.length === 0)
+    return (
+      <p className="muted" data-testid="diff-tab">
+        No changed files could be tied to this finding’s route or component, or this deployment has no pull-request data.
+      </p>
+    );
   return (
     <div className="stack" data-testid="diff-tab">
       {diff.map((d) => (

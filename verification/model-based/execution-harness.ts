@@ -2,10 +2,7 @@ import fc from 'fast-check';
 import { expect } from 'vitest';
 import { STAGES } from '@yomorai/schemas';
 import { harness, sha, type Harness } from '../../packages/core/src/testing.ts';
-import {
-  EXEC_TERMINAL, executionInit, executionInvariants, executionStep, type ExecReview, type ExecutionAction, type ExecutionConstants,
-  type ExecutionState,
-} from './models.ts';
+import { EXEC_TERMINAL, executionInit, executionInvariants, executionStep, type ExecReview, type ExecutionAction, type ExecutionConstants, type ExecutionState } from './models.ts';
 
 /**
  * Harness for the conformance of the coordinator to formal/execution/Execution.tla.
@@ -37,7 +34,10 @@ const shaArb = fc.oneof({ weight: 5, arbitrary: fc.constant(0) }, { weight: 1, a
 const deliverSha = fc.integer({ min: 1, max: K.maxSha });
 export const resolve = (a: ExecutionAction, known: number): ExecutionAction => (a.type !== 'push' && a.type !== 'deliver' && a.sha === 0 ? { ...a, sha: known || 1 } : a);
 const on = (type: Exclude<ExecutionAction['type'], 'push' | 'deliver' | 'publish' | 'edit'>, weight: number) => ({ weight, arbitrary: shaArb.map((s) => ({ type, sha: s }) as ExecutionAction) });
-const withVerdict = (type: 'publish' | 'edit', weight: number) => ({ weight, arbitrary: fc.tuple(shaArb, fc.oneof({ weight: 4, arbitrary: fc.constant(1 as const) }, { weight: 1, arbitrary: fc.constant(2 as const) })).map(([s, v]) => ({ type, sha: s, v }) as ExecutionAction) });
+const withVerdict = (type: 'publish' | 'edit', weight: number) => ({
+  weight,
+  arbitrary: fc.tuple(shaArb, fc.oneof({ weight: 4, arbitrary: fc.constant(1 as const) }, { weight: 1, arbitrary: fc.constant(2 as const) })).map(([s, v]) => ({ type, sha: s, v }) as ExecutionAction),
+});
 
 export const action: fc.Arbitrary<ExecutionAction> = fc.oneof(
   { weight: 3, arbitrary: fc.constant<ExecutionAction>({ type: 'push' }) },
@@ -184,7 +184,10 @@ export function run(actions: ExecutionAction[], plant?: (h: Harness) => void): v
     expect(executionInvariants.AtMostOneLive!(asModel), 'AtMostOneLive').toBe(true);
     expect(executionInvariants.EditNotStale!(asModel), 'EditNotStale').toBe(true);
     expect(executionInvariants.EditKeepsVerdict!(asModel), 'EditKeepsVerdict').toBe(true);
-    expect([...completions.values()].every((n) => n <= 1), 'CompletedStageNotReRun').toBe(true);
+    expect(
+      [...completions.values()].every((n) => n <= 1),
+      'CompletedStageNotReRun',
+    ).toBe(true);
     for (const s of Object.keys(before.review).map(Number)) {
       if (EXEC_TERMINAL.includes(before.review[s]!)) expect(impl.review[s], 'TerminalIsFinal').toBe(before.review[s]);
       if (before.review[s] === 'cancelled' || before.review[s] === 'superseded') expect(impl.stage[s], 'NoStageAfterCancel').toBe(before.stage[s]);

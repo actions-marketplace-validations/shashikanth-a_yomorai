@@ -67,7 +67,8 @@ function IntegrityPanel({ items, error }: { items: EvidenceView[]; error: unknow
         <ul className="ruled small">
           {bad.map((e) => (
             <li key={e.id}>
-              <span className="tag signal">{e.status.replace(/_/g, ' ')}</span> <span className="mono">{e.kind.replace(/_/g, ' ')}</span> · {e.metadata.environment} · <span className="mono break">sha256 {e.sha256}</span>
+              <span className="tag signal">{e.status.replace(/_/g, ' ')}</span> <span className="mono">{e.kind.replace(/_/g, ' ')}</span> · {e.metadata.environment} ·{' '}
+              <span className="mono break">sha256 {e.sha256}</span>
               {e.expiresAt && e.status === 'expired' ? ' · expired ' + dateTime(e.expiresAt) : ''}
             </li>
           ))}
@@ -231,7 +232,19 @@ export function EvidenceViewer() {
           />
         );
       case 'dom':
-        return stageBroken ? <p className="muted">Not shown: the evidence of this finding failed verification.</p> : <DomTab prod={domProd.data} prev={domPrev.data} selector={f.observation.selector} onHighlight={(h) => { setHighlight(h); if (h) stage.current?.focusBox(h.box); }} />;
+        return stageBroken ? (
+          <p className="muted">Not shown: the evidence of this finding failed verification.</p>
+        ) : (
+          <DomTab
+            prod={domProd.data}
+            prev={domPrev.data}
+            selector={f.observation.selector}
+            onHighlight={(h) => {
+              setHighlight(h);
+              if (h) stage.current?.focusBox(h.box);
+            }}
+          />
+        );
       case 'a11y':
         return (
           <AccessibilityTab
@@ -312,7 +325,8 @@ export function EvidenceViewer() {
             <div className="state-panel">
               <h2>No screenshots for this finding</h2>
               <p>
-                This {f.category} finding was observed without a {!shotProd ? 'production' : 'preview'} capture at checkpoint <code>{f.observation.checkpoint}</code>. Its facts are under Observed and in the other tabs.
+                This {f.category} finding was observed without a {!shotProd ? 'production' : 'preview'} capture at checkpoint <code>{f.observation.checkpoint}</code>. Its facts are under Observed and
+                in the other tabs.
               </p>
             </div>
           ) : (
@@ -344,7 +358,14 @@ export function EvidenceViewer() {
                   </button>
                 </div>
               </div>
-              <div ref={stageEl} className="stage-focus" tabIndex={0} role="group" aria-roledescription="evidence stage" aria-label={'Production and preview captures, ' + MODES.find((m) => m.id === mode)!.label + ' mode. Drag or use arrow keys to pan; plus and minus to zoom; 0 to fit.'}>
+              <div
+                ref={stageEl}
+                className="stage-focus"
+                tabIndex={0}
+                role="group"
+                aria-roledescription="evidence stage"
+                aria-label={'Production and preview captures, ' + MODES.find((m) => m.id === mode)!.label + ' mode. Drag or use arrow keys to pan; plus and minus to zoom; 0 to fit.'}
+              >
                 {imgProd.data && imgPrev.data ? (
                   <Stage
                     handle={stage}

@@ -24,12 +24,7 @@ const COMMITS = ['a'.repeat(40), 'c'.repeat(40)];
 const KEYS = ['1'.repeat(64), '2'.repeat(64)];
 const TTL_MS = 2 * 60_000;
 
-type Action =
-  | { type: 'deploy' }
-  | { type: 'capture'; key: number; complete: boolean }
-  | { type: 'tamper'; key: number }
-  | { type: 'tick' }
-  | { type: 'reuse'; key: number };
+type Action = { type: 'deploy' } | { type: 'capture'; key: number; complete: boolean } | { type: 'tamper'; key: number } | { type: 'tick' } | { type: 'reuse'; key: number };
 
 const action: fc.Arbitrary<Action> = fc.oneof(
   fc.constant({ type: 'deploy' as const }),
@@ -62,11 +57,43 @@ async function run(actions: Action[], opts: { skipCommitCheck?: boolean } = {}):
       const sha = await sha256Hex(bytes);
       await blobs.put(sha, bytes, 'image/png');
       const evidenceId = 'ev-' + n;
-      await store.putEvidence({ id: evidenceId, reviewId: 'rev-' + n, kind: 'screenshot', sha256: sha, bytes: bytes.length, contentType: 'image/png', expiresAt: null, metadata: { repository: 'acme/shop', prNumber: 1, commitSha: COMMITS[serving]!, deploymentId: 'p', environment: 'production', route: '/', viewport: 'desktop-1440', browserProvider: 'x', browserVersion: '1', timestamp: new Date(now).toISOString(), scenarioId: 'sc-1', executionId: 'ex-' + n, checkpoint: 'final', pass: 1, attempt: 1 } });
+      await store.putEvidence({
+        id: evidenceId,
+        reviewId: 'rev-' + n,
+        kind: 'screenshot',
+        sha256: sha,
+        bytes: bytes.length,
+        contentType: 'image/png',
+        expiresAt: null,
+        metadata: {
+          repository: 'acme/shop',
+          prNumber: 1,
+          commitSha: COMMITS[serving]!,
+          deploymentId: 'p',
+          environment: 'production',
+          route: '/',
+          viewport: 'desktop-1440',
+          browserProvider: 'x',
+          browserVersion: '1',
+          timestamp: new Date(now).toISOString(),
+          scenarioId: 'sc-1',
+          executionId: 'ex-' + n,
+          checkpoint: 'final',
+          pass: 1,
+          attempt: 1,
+        },
+      });
       const entry = await cacheEntryFor({
-        store, key, repository: 'acme/shop', productionCommit: COMMITS[serving]!, scenarioId: 'sc-1', pass: 1, originReviewId: 'rev-' + n,
+        store,
+        key,
+        repository: 'acme/shop',
+        productionCommit: COMMITS[serving]!,
+        scenarioId: 'sc-1',
+        pass: 1,
+        originReviewId: 'rev-' + n,
         run: { ref: { executionId: 'ex-' + n, index: { 'final:screenshot': evidenceId }, completed: a.complete, navigationFailed: false, authChallenge: null }, gaps: [] },
-        nowMs: now, ttlMs: TTL_MS,
+        nowMs: now,
+        ttlMs: TTL_MS,
       });
       if (entry) {
         await store.putBaselineCache(entry);
@@ -88,7 +115,18 @@ async function run(actions: Action[], opts: { skipCommitCheck?: boolean } = {}):
     } else {
       const key = KEYS[a.key]!;
       const discovered = COMMITS[opts.skipCommitCheck ? 0 : serving]!;
-      const r = await reuseBaseline({ store, blobs, fetch: opts.skipCommitCheck ? ((async () => new Response(COMMITS[0]!)) as unknown as typeof fetch) : fetcher, nowMs: now, repository: 'acme/shop', production: { url: 'https://app.example.com', sha: discovered }, buildIdPath: '/build-id' }, key);
+      const r = await reuseBaseline(
+        {
+          store,
+          blobs,
+          fetch: opts.skipCommitCheck ? ((async () => new Response(COMMITS[0]!)) as unknown as typeof fetch) : fetcher,
+          nowMs: now,
+          repository: 'acme/shop',
+          production: { url: 'https://app.example.com', sha: discovered },
+          buildIdPath: '/build-id',
+        },
+        key,
+      );
       if ('hit' in r) {
         const t = truth.get(key);
         if (r.hit.productionCommit !== COMMITS[serving]) violations.push('NoStaleReuse');
@@ -102,9 +140,12 @@ async function run(actions: Action[], opts: { skipCommitCheck?: boolean } = {}):
 
 describe('production-baseline cache conformance to formal/cache', () => {
   it('[STORE-006] no reuse is ever stale, partial, tampered, expired or of another key, in any interleaving', async () => {
-    await fc.assert(fc.asyncProperty(fc.array(action, { minLength: 1, maxLength: 25 }), async (actions) => {
-      expect(await run(actions)).toEqual([]);
-    }), { numRuns: 300 });
+    await fc.assert(
+      fc.asyncProperty(fc.array(action, { minLength: 1, maxLength: 25 }), async (actions) => {
+        expect(await run(actions)).toEqual([]);
+      }),
+      { numRuns: 300 },
+    );
   });
 
   it('[STORE-006] the planted bug of the model (no re-read of production at reuse) is caught', async () => {

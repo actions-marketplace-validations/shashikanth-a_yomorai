@@ -3,8 +3,19 @@ import { decide, gateFixesOutcome, type PullRequestText } from '@yomorai/core';
 import { IntentRecord, type ClassificationProposal, type Observation, type Severity } from '@yomorai/schemas';
 import { sampleObservation } from '../../packages/schemas/src/testing.ts';
 import {
-  classificationDecide, classificationInvariants, classificationOutcome, INTENT_SCOPES, INVARIANT_FACTS, LABELS, QUOTE_FACTS,
-  type ClassificationFacts, type InvariantFact, type QuoteFact, type ClassificationOutcome, type ClassificationProposalFacts, type Label,
+  classificationDecide,
+  classificationInvariants,
+  classificationOutcome,
+  INTENT_SCOPES,
+  INVARIANT_FACTS,
+  LABELS,
+  QUOTE_FACTS,
+  type ClassificationFacts,
+  type InvariantFact,
+  type QuoteFact,
+  type ClassificationOutcome,
+  type ClassificationProposalFacts,
+  type Label,
 } from './models.ts';
 
 /**
@@ -69,63 +80,98 @@ const invariantsFor = (category: 'visual' | 'runtime'): Record<InvariantFact, { 
 const scopesFor = (category: 'visual' | 'runtime') => ({
   none: [{ ref: 'I-404', routes: [ROUTE], categories: [category] }],
   unscoped: [{ ref: 'I-1', routes: [], categories: [] }],
-  partial: [{ ref: 'I-1', routes: [ROUTE], categories: [] }, { ref: 'I-1', routes: [], categories: [category] }],
+  partial: [
+    { ref: 'I-1', routes: [ROUTE], categories: [] },
+    { ref: 'I-1', routes: [], categories: [category] },
+  ],
   explicit: [{ ref: 'I-1', routes: [ROUTE], categories: [category] }],
 });
 
-interface Case { f: ClassificationFacts; how: string; run: (p: ClassificationProposalFacts | null) => ReturnType<typeof decide>; observation: Observation; intent: IntentRecord }
+interface Case {
+  f: ClassificationFacts;
+  how: string;
+  run: (p: ClassificationProposalFacts | null) => ReturnType<typeof decide>;
+  observation: Observation;
+  intent: IntentRecord;
+}
 
 const bools = [false, true];
 const cases: Case[] = [];
-for (const complete of bools) for (const enough of complete ? [true] : bools) for (const detFail of bools) for (const envCause of bools)
-  for (const hint of ['medium', 'high'] as const) for (const itemScope of INTENT_SCOPES) for (const quote of QUOTE_FACTS) for (const inv of INVARIANT_FACTS) for (const element of bools) {
-    const category = detFail ? 'runtime' : 'visual';
-    for (const scope of scopesFor(category)[itemScope]) for (const g of QUOTES[quote]) for (const invariant of invariantsFor(category)[inv]) {
-      const f: ClassificationFacts = { complete, enough, detFail, itemScope, quote, inv, element, envCause, hint };
-      const observation = sampleObservation({
-        category, route: ROUTE, selector: 'body/div[1]/footer[1]',
-        completeness: complete ? 1 : enough ? 0.95 : 0.5,
-        productionEvidence: complete ? ['ev-prod-1'] : [],
-        deterministicFailure: detFail,
-        environmentalCause: envCause ? 'data_only' : null,
-        severityHint: hint,
-      });
-      const intent = IntentRecord.parse({
-        summary: '',
-        items: [
-          { id: 'I-1', kind: 'expected_visual_change', statement: 'x', basis: 'description', source: g.source, quote: g.quote, routes: scope.routes, components: [element ? 'site-footer' : 'promo-banner'], categories: scope.categories },
-          { id: 'I-9', kind: 'must_remain_unchanged', statement: 'y', basis: 'description', ...invariant },
-        ],
-        affectedRoutes: [ROUTE, '/other'].map((path) => ({ path, impact: 'direct', justification: [], source: 'filesystem' })), affectedComponents: [], dataDependencies: [], navigation: [],
-        uncertainty: { level: 'low', reasons: [], openQuestions: [] },
-        suspiciousContent: g.suspicious ? SUSPICIOUS : [],
-        inferredBy: { model: null, promptVersion: null },
-      });
-      const run = (p: ClassificationProposalFacts | null) => {
-        const raised: Severity = hint === 'medium' ? 'high' : 'critical';
-        const proposal: ClassificationProposal | null = p && {
-          observationId: observation.id,
-          classification: p.label,
-          // Raising or lowering: neither is ever applied (CLASS-015).
-          severity: p.raise ? raised : 'info',
-          confidence: p.conf === 'high' ? 0.95 : 0.3,
-          // The model may always CLAIM an intent reference; the scope says whether a matching one exists.
-          intentRef: scope.ref,
-          explanation: 'Trust me.',
-          recommendedAction: '',
-          evidenceRefs: [],
-        };
-        return decide({
-          observation, proposal, intent,
-          evidenceIds: new Set(['ev-prod-1', 'ev-prev-1']),
-          baseline: 'matches_base',
-          thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 },
-          pullRequest: PR,
-        });
-      };
-      cases.push({ f, how: `${JSON.stringify(scope)} / ${g.name} / ${JSON.stringify(invariant)} / element ${element}`, run, observation, intent });
-    }
-  }
+for (const complete of bools)
+  for (const enough of complete ? [true] : bools)
+    for (const detFail of bools)
+      for (const envCause of bools)
+        for (const hint of ['medium', 'high'] as const)
+          for (const itemScope of INTENT_SCOPES)
+            for (const quote of QUOTE_FACTS)
+              for (const inv of INVARIANT_FACTS)
+                for (const element of bools) {
+                  const category = detFail ? 'runtime' : 'visual';
+                  for (const scope of scopesFor(category)[itemScope])
+                    for (const g of QUOTES[quote])
+                      for (const invariant of invariantsFor(category)[inv]) {
+                        const f: ClassificationFacts = { complete, enough, detFail, itemScope, quote, inv, element, envCause, hint };
+                        const observation = sampleObservation({
+                          category,
+                          route: ROUTE,
+                          selector: 'body/div[1]/footer[1]',
+                          completeness: complete ? 1 : enough ? 0.95 : 0.5,
+                          productionEvidence: complete ? ['ev-prod-1'] : [],
+                          deterministicFailure: detFail,
+                          environmentalCause: envCause ? 'data_only' : null,
+                          severityHint: hint,
+                        });
+                        const intent = IntentRecord.parse({
+                          summary: '',
+                          items: [
+                            {
+                              id: 'I-1',
+                              kind: 'expected_visual_change',
+                              statement: 'x',
+                              basis: 'description',
+                              source: g.source,
+                              quote: g.quote,
+                              routes: scope.routes,
+                              components: [element ? 'site-footer' : 'promo-banner'],
+                              categories: scope.categories,
+                            },
+                            { id: 'I-9', kind: 'must_remain_unchanged', statement: 'y', basis: 'description', ...invariant },
+                          ],
+                          affectedRoutes: [ROUTE, '/other'].map((path) => ({ path, impact: 'direct', justification: [], source: 'filesystem' })),
+                          affectedComponents: [],
+                          dataDependencies: [],
+                          navigation: [],
+                          uncertainty: { level: 'low', reasons: [], openQuestions: [] },
+                          suspiciousContent: g.suspicious ? SUSPICIOUS : [],
+                          inferredBy: { model: null, promptVersion: null },
+                        });
+                        const run = (p: ClassificationProposalFacts | null) => {
+                          const raised: Severity = hint === 'medium' ? 'high' : 'critical';
+                          const proposal: ClassificationProposal | null = p && {
+                            observationId: observation.id,
+                            classification: p.label,
+                            // Raising or lowering: neither is ever applied (CLASS-015).
+                            severity: p.raise ? raised : 'info',
+                            confidence: p.conf === 'high' ? 0.95 : 0.3,
+                            // The model may always CLAIM an intent reference; the scope says whether a matching one exists.
+                            intentRef: scope.ref,
+                            explanation: 'Trust me.',
+                            recommendedAction: '',
+                            evidenceRefs: [],
+                          };
+                          return decide({
+                            observation,
+                            proposal,
+                            intent,
+                            evidenceIds: new Set(['ev-prod-1', 'ev-prev-1']),
+                            baseline: 'matches_base',
+                            thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 },
+                            pullRequest: PR,
+                          });
+                        };
+                        cases.push({ f, how: `${JSON.stringify(scope)} / ${g.name} / ${JSON.stringify(invariant)} / element ${element}`, run, observation, intent });
+                      }
+                }
 
 const proposals: ClassificationProposalFacts[] = LABELS.flatMap((label) => (['low', 'high'] as const).flatMap((conf) => bools.map((raise) => ({ label, conf, raise }))));
 
@@ -137,7 +183,7 @@ const abstract = (d: ReturnType<typeof decide>): ClassificationOutcome => ({
 });
 
 describe('classification model conformance', () => {
-  it('[CLASS-003, CLASS-004, CLASS-005, CLASS-009, CLASS-011, CLASS-012, CLASS-013, CLASS-015, CLASS-016, INTENT-007, INTENT-009, VERIFY-004] the gate equals the model\'s Gate for every evidence state and every proposal', () => {
+  it("[CLASS-003, CLASS-004, CLASS-005, CLASS-009, CLASS-011, CLASS-012, CLASS-013, CLASS-015, CLASS-016, INTENT-007, INTENT-009, VERIFY-004] the gate equals the model's Gate for every evidence state and every proposal", () => {
     let checked = 0;
     for (const c of cases) {
       for (const p of proposals) {

@@ -36,14 +36,18 @@ const digest = (s: string) => createHash('sha256').update(s).digest();
 
 /** Origins from a comma-separated list. Entries that are not origins are ignored. */
 export function parseAllowedOrigins(value: string | undefined): string[] {
-  return (value ?? '').split(',').map((s) => s.trim()).filter(Boolean).flatMap((s) => {
-    try {
-      const u = new URL(s);
-      return u.protocol === 'http:' || u.protocol === 'https:' ? [u.origin] : [];
-    } catch {
-      return [];
-    }
-  });
+  return (value ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .flatMap((s) => {
+      try {
+        const u = new URL(s);
+        return u.protocol === 'http:' || u.protocol === 'https:' ? [u.origin] : [];
+      } catch {
+        return [];
+      }
+    });
 }
 
 function readBody(req: IncomingMessage): Promise<string | null> {
@@ -98,7 +102,16 @@ export function createRunnerServer(opts: RunnerServerOptions): Server {
       return refuse(res, 400, 'invalid_input', 'The request body is not JSON.');
     }
     const parsed = MeasureRequest.safeParse(json);
-    if (!parsed.success) return refuse(res, 422, 'invalid_input', parsed.error.issues.map((i) => i.path.join('.') + ': ' + i.message).join('; ').slice(0, 500));
+    if (!parsed.success)
+      return refuse(
+        res,
+        422,
+        'invalid_input',
+        parsed.error.issues
+          .map((i) => i.path.join('.') + ': ' + i.message)
+          .join('; ')
+          .slice(0, 500),
+      );
 
     const target = new URL(parsed.data.url);
     if (target.username || target.password) return refuse(res, 422, 'invalid_input', 'URLs with credentials are not measured.');

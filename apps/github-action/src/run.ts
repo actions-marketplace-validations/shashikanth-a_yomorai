@@ -12,7 +12,7 @@ import { error, InputError, publish, readInputs, type ActionIo, type ActionResul
 import { local, type CliRunner } from './local.ts';
 
 export const UNSAFE_TRIGGER =
-  'This action does not run on pull_request_target: that event gives a workflow the repository\'s secrets and a writable token while a pull request from anyone is in play. ' +
+  "This action does not run on pull_request_target: that event gives a workflow the repository's secrets and a writable token while a pull request from anyone is in play. " +
   'Trigger the workflow on pull_request instead. For pull requests from forks, a maintainer starts the review with `/yomorai review`.';
 
 /** Run the action with the given surroundings. Never throws; the result carries the exit code. */

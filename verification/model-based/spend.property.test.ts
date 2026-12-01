@@ -16,7 +16,13 @@ import { nodeSqliteDriver } from '../../packages/adapters-node/src/storage/index
  */
 
 type Outcome = 'ok' | 'truncated_then_ok' | 'refused' | 'error';
-interface Op { review: number; estimate: number; actual: number; outcome: Outcome; delay: number }
+interface Op {
+  review: number;
+  estimate: number;
+  actual: number;
+  outcome: Outcome;
+  delay: number;
+}
 
 const op: fc.Arbitrary<Op> = fc.record({
   review: fc.integer({ min: 0, max: 2 }),
@@ -27,8 +33,24 @@ const op: fc.Arbitrary<Op> = fc.record({
 });
 
 const entry = (reviewId: string, opId: string, status: SpendEntryInput['status'], costMicros: number): SpendEntryInput => ({
-  reviewId, repository: 'acme/shop', installationId: '42', opId, category: 'model', stage: 'classify', purpose: 'classify', provider: 'workers-ai', model: '@cf/qwen/qwen3.8-27b',
-  effort: 'low', tokens: { input: 100, cachedInput: 0, output: 10, reasoning: 0 }, quantity: null, latencyMs: 5, status, cached: false, costMicros, priceTableVersion: '2026-12-01.1', profile: null,
+  reviewId,
+  repository: 'acme/shop',
+  installationId: '42',
+  opId,
+  category: 'model',
+  stage: 'classify',
+  purpose: 'classify',
+  provider: 'workers-ai',
+  model: '@cf/qwen/qwen3.8-27b',
+  effort: 'low',
+  tokens: { input: 100, cachedInput: 0, output: 10, reasoning: 0 },
+  quantity: null,
+  latencyMs: 5,
+  status,
+  cached: false,
+  costMicros,
+  priceTableVersion: '2026-12-01.1',
+  profile: null,
 });
 
 async function run(ops: Op[]) {
@@ -37,24 +59,29 @@ async function run(ops: Op[]) {
   await store.migrate();
   const ledger = new BudgetLedger();
   const port = { settle: async (opId: string, usd: number) => ledger.settle(opId, usd) };
-  const scopes = (r: string) => [{ scope: 'review:' + r, limitUsd: 0.2 }, { scope: 'repo:acme/shop', limitUsd: 0.4 }];
+  const scopes = (r: string) => [
+    { scope: 'review:' + r, limitUsd: 0.2 },
+    { scope: 'repo:acme/shop', limitUsd: 0.4 },
+  ];
   const sleep = (n: number) => new Promise((resolve) => setTimeout(resolve, n));
-  await Promise.all(ops.map(async (o, i) => {
-    const reviewId = 'rev-' + o.review;
-    // An attempt never costs more than it reserved (the provider's output limit bounds it).
-    const attempt = async (n: number, status: SpendEntryInput['status'], actual: number) => {
-      const opId = reviewId + ':op' + i + ':' + n;
-      if (!ledger.reserve({ opId, reviewId, amountUsd: o.estimate / 1_000_000, scopes: scopes(reviewId) }).ok) return;
-      await sleep(o.delay);
-      await settleOperation({ store, ledger: port }, opId, [entry(reviewId, opId, status, Math.min(actual, o.estimate))]);
-    };
-    if (o.outcome === 'ok') await attempt(1, 'ok', o.actual);
-    else if (o.outcome === 'truncated_then_ok') {
-      await attempt(1, 'truncated', o.actual);
-      await attempt(2, 'ok', Math.floor(o.actual / 2));
-    } else if (o.outcome === 'refused') await attempt(1, 'refused', Math.floor(o.actual / 3));
-    else await attempt(1, 'error', 0);
-  }));
+  await Promise.all(
+    ops.map(async (o, i) => {
+      const reviewId = 'rev-' + o.review;
+      // An attempt never costs more than it reserved (the provider's output limit bounds it).
+      const attempt = async (n: number, status: SpendEntryInput['status'], actual: number) => {
+        const opId = reviewId + ':op' + i + ':' + n;
+        if (!ledger.reserve({ opId, reviewId, amountUsd: o.estimate / 1_000_000, scopes: scopes(reviewId) }).ok) return;
+        await sleep(o.delay);
+        await settleOperation({ store, ledger: port }, opId, [entry(reviewId, opId, status, Math.min(actual, o.estimate))]);
+      };
+      if (o.outcome === 'ok') await attempt(1, 'ok', o.actual);
+      else if (o.outcome === 'truncated_then_ok') {
+        await attempt(1, 'truncated', o.actual);
+        await attempt(2, 'ok', Math.floor(o.actual / 2));
+      } else if (o.outcome === 'refused') await attempt(1, 'refused', Math.floor(o.actual / 3));
+      else await attempt(1, 'error', 0);
+    }),
+  );
   for (const r of [0, 1, 2]) {
     const sum = (await store.listSpend({ reviewId: 'rev-' + r })).reduce((n, e) => n + e.costMicros, 0);
     const settled = Math.round((ledger.usage('review:rev-' + r)?.committedUsd ?? 0) * 1_000_000);

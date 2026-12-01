@@ -82,7 +82,13 @@ export async function runBakeoff(input: {
       }
     }
   }
-  return { generatedAt: (input.now ?? (() => new Date()))().toISOString(), dataset: input.candidates.dataset, candidates: input.candidates.version, priceTable: { version: PRICE_TABLE.version, date: PRICE_TABLE.date }, entries };
+  return {
+    generatedAt: (input.now ?? (() => new Date()))().toISOString(),
+    dataset: input.candidates.dataset,
+    candidates: input.candidates.version,
+    priceTable: { version: PRICE_TABLE.version, date: PRICE_TABLE.date },
+    entries,
+  };
 }
 
 export function entryOf(callSite: string, model: string, effort: string, metrics: ReplayMetrics, thresholds: Thresholds, provider = 'workers-ai'): BakeoffEntry {
@@ -90,7 +96,11 @@ export function entryOf(callSite: string, model: string, effort: string, metrics
   const price = provider === 'scripted' ? { inputPerMTokMicros: 0, outputPerMTokMicros: 0, source: '' } : assertPriced(PRICE_TABLE, provider, model);
   const failures = thresholdFailures(metrics, thresholds);
   return {
-    callSite, model, effort, status: 'measured', metrics,
+    callSite,
+    model,
+    effort,
+    status: 'measured',
+    metrics,
     invalidJsonRate: metrics.firstTrySchemaValidity === null ? null : 1 - metrics.firstTrySchemaValidity,
     costPerReviewMicros: Math.ceil(modelCallMicros(price, { input: metrics.usage.inputTokens, cachedInput: 0, output: metrics.usage.outputTokens, reasoning: 0 }) / reviews),
     failures,

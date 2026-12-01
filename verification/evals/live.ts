@@ -17,7 +17,12 @@ export function liveProviderFromEnv(env: Record<string, string | undefined>, mod
   if (env.CLOUDFLARE_ACCOUNT_ID && env.CLOUDFLARE_API_TOKEN) {
     const m = model ?? env.YOMORAI_EVAL_MODEL ?? '@cf/qwen/qwen3.8-27b';
     return {
-      provider: openAiCompatibleProvider({ provider: 'workers-ai', model: m, baseUrl: 'https://api.cloudflare.com/client/v4/accounts/' + env.CLOUDFLARE_ACCOUNT_ID + '/ai/v1', apiKey: env.CLOUDFLARE_API_TOKEN }),
+      provider: openAiCompatibleProvider({
+        provider: 'workers-ai',
+        model: m,
+        baseUrl: 'https://api.cloudflare.com/client/v4/accounts/' + env.CLOUDFLARE_ACCOUNT_ID + '/ai/v1',
+        apiKey: env.CLOUDFLARE_API_TOKEN,
+      }),
       label: 'workers-ai ' + m,
     };
   }

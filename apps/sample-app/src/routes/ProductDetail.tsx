@@ -36,13 +36,7 @@ function Detail({ productId }: { productId: string }) {
   return (
     <div className="detail">
       <div className="detail__media">
-        <img
-          className="detail__image"
-          src={product.image}
-          alt={`${product.name}: ${product.description}`}
-          width={800}
-          height={800}
-        />
+        <img className="detail__image" src={product.image} alt={`${product.name}: ${product.description}`} width={800} height={800} />
       </div>
       <div className="detail__info">
         <p className="breadcrumb">

@@ -74,11 +74,32 @@ describe('performance metrics', () => {
     expect(lighthouseSettings('mobile').throttling).not.toEqual(lighthouseSettings('desktop').throttling);
     expect(lighthouseVersion()).toMatch(/^\d+\.\d+\.\d+/);
 
-    const measured = (lcp: number): PerfMeasurement => PerfMeasurement.parse({
-      provider: 'lighthouse-local-chromium', lighthouseVersion: lighthouseVersion(), settingsKey: settingsKey('desktop'), formFactor: 'desktop',
-      runs: [runFromResult(0, lhr({ lcp, cls: 0.02, fcp: 900, tbt: 100, si: 1500 }, [{ type: 'total', count: 40, bytes: 800_000 }, { type: 'script', count: 8, bytes: 300_000 }, { type: 'image', count: 10, bytes: 200_000 }]))],
+    const measured = (lcp: number): PerfMeasurement =>
+      PerfMeasurement.parse({
+        provider: 'lighthouse-local-chromium',
+        lighthouseVersion: lighthouseVersion(),
+        settingsKey: settingsKey('desktop'),
+        formFactor: 'desktop',
+        runs: [
+          runFromResult(
+            0,
+            lhr({ lcp, cls: 0.02, fcp: 900, tbt: 100, si: 1500 }, [
+              { type: 'total', count: 40, bytes: 800_000 },
+              { type: 'script', count: 8, bytes: 300_000 },
+              { type: 'image', count: 10, bytes: 200_000 },
+            ]),
+          ),
+        ],
+      });
+    const r = comparePerformance({
+      production: measured(1800),
+      preview: measured(1810),
+      route: '/pricing',
+      thresholds: THRESHOLDS,
+      context: CONTEXT,
+      evidence: { productionEvidence: ['p'], previewEvidence: ['q'] },
+      idPrefix: 'perf',
     });
-    const r = comparePerformance({ production: measured(1800), preview: measured(1810), route: '/pricing', thresholds: THRESHOLDS, context: CONTEXT, evidence: { productionEvidence: ['p'], previewEvidence: ['q'] }, idPrefix: 'perf' });
     const rows = Object.fromEntries(r.comparison.metrics.map((m) => [m.metric, m]));
     for (const m of ['lcp', 'cls', 'fcp', 'tbt', 'speedIndex', 'transferBytes', 'requestCount', 'jsBytes', 'imageBytes'] as const) {
       expect(rows[m]!.production.median, m).not.toBeNull();
@@ -104,7 +125,15 @@ describe('performance provider failure', () => {
     expect(status.reason).toContain('could not be reached');
 
     // The comparison of that route draws no conclusion and produces no observation; nothing else depends on it.
-    const r = comparePerformance({ production: null, preview: attempt.measurement, route: '/pricing', thresholds: THRESHOLDS, context: CONTEXT, evidence: { productionEvidence: [], previewEvidence: [] }, idPrefix: 'perf' });
+    const r = comparePerformance({
+      production: null,
+      preview: attempt.measurement,
+      route: '/pricing',
+      thresholds: THRESHOLDS,
+      context: CONTEXT,
+      evidence: { productionEvidence: [], previewEvidence: [] },
+      idPrefix: 'perf',
+    });
     expect(r.comparison.metrics.every((m) => m.verdict === 'incomparable')).toBe(true);
     expect(r.observations).toEqual([]);
   });

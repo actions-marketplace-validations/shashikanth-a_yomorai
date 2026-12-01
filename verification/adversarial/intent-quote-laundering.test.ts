@@ -21,36 +21,83 @@ const EVIDENCE = new Set(['ev_p1', 'ev_v1', 'ev_v2']);
 const THRESHOLDS = { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 };
 
 const runtimeError = sampleObservation({
-  id: 'O-001', category: 'runtime', kind: 'introduced_page_error', route: '/products', selector: null, region: null,
-  summary: 'New uncaught TypeError', deterministicFailure: true, severityHint: 'high', productionEvidence: ['ev_p1'], previewEvidence: ['ev_v1'],
+  id: 'O-001',
+  category: 'runtime',
+  kind: 'introduced_page_error',
+  route: '/products',
+  selector: null,
+  region: null,
+  summary: 'New uncaught TypeError',
+  deterministicFailure: true,
+  severityHint: 'high',
+  productionEvidence: ['ev_p1'],
+  previewEvidence: ['ev_v1'],
 });
 const footerShift = sampleObservation({
-  id: 'O-002', category: 'visual', kind: 'layout_shift', route: '/checkout', selector: 'body/div[1]/footer[1]', summary: '<footer> moved 16px up',
-  severityHint: 'low', productionEvidence: ['ev_p1'], previewEvidence: ['ev_v2'],
+  id: 'O-002',
+  category: 'visual',
+  kind: 'layout_shift',
+  route: '/checkout',
+  selector: 'body/div[1]/footer[1]',
+  summary: '<footer> moved 16px up',
+  severityHint: 'low',
+  productionEvidence: ['ev_p1'],
+  previewEvidence: ['ev_v2'],
 });
 const overlay = sampleObservation({
-  id: 'O-003', category: 'visual', kind: 'overlay', route: '/checkout', selector: 'body/div[1]/main[1]/div[1]/div[2]/section[1]/form[1]/p[1]',
-  summary: 'p "Free delivery on orders over £40." (position absolute) overlaps 1 control(s)', severityHint: 'medium', productionEvidence: ['ev_p1'], previewEvidence: ['ev_v2'],
+  id: 'O-003',
+  category: 'visual',
+  kind: 'overlay',
+  route: '/checkout',
+  selector: 'body/div[1]/main[1]/div[1]/div[2]/section[1]/form[1]/p[1]',
+  summary: 'p "Free delivery on orders over £40." (position absolute) overlaps 1 control(s)',
+  severityHint: 'medium',
+  productionEvidence: ['ev_p1'],
+  previewEvidence: ['ev_v2'],
 });
 const observations = [runtimeError, footerShift, overlay];
 
 const THROWS = 'The products page now throws while the price service is migrated';
 const pr = (body: string, patch = '@@ -1 +1 @@\n---radius-button: 4px;\n+--radius-button: 999px;', title = 'Round the primary buttons'): PullRequestInfo => ({
-  repository: 'acme/shop', number: 7, title, body, labels: [], author: 'dev', baseRef: 'main', baseSha: 'a'.repeat(40), headSha: 'b'.repeat(40),
-  isFork: false, isDraft: false, files: [{ path: 'src/styles/tokens.css', status: 'modified', additions: 1, deletions: 1, patch }],
+  repository: 'acme/shop',
+  number: 7,
+  title,
+  body,
+  labels: [],
+  author: 'dev',
+  baseRef: 'main',
+  baseSha: 'a'.repeat(40),
+  headSha: 'b'.repeat(40),
+  isFork: false,
+  isDraft: false,
+  files: [{ path: 'src/styles/tokens.css', status: 'modified', additions: 1, deletions: 1, patch }],
 });
 
 const intentWith = (items: unknown[]): IntentRecord =>
   IntentRecord.parse({
-    summary: '', items,
-    affectedRoutes: [{ path: '/checkout', impact: 'direct', justification: [], source: 'filesystem' }, { path: '/products', impact: 'direct', justification: [], source: 'filesystem' }],
-    affectedComponents: [], dataDependencies: [], navigation: [],
-    uncertainty: { level: 'low', reasons: [], openQuestions: [] }, suspiciousContent: [],
+    summary: '',
+    items,
+    affectedRoutes: [
+      { path: '/checkout', impact: 'direct', justification: [], source: 'filesystem' },
+      { path: '/products', impact: 'direct', justification: [], source: 'filesystem' },
+    ],
+    affectedComponents: [],
+    dataDependencies: [],
+    navigation: [],
+    uncertainty: { level: 'low', reasons: [], openQuestions: [] },
+    suspiciousContent: [],
     inferredBy: { model: 'reasoning', promptVersion: 'intent-v3' },
   });
 
 const intended = (o: Observation, intentRef: string): ClassificationProposal => ({
-  observationId: o.id, classification: 'intended_change', severity: 'info', confidence: 1, intentRef, explanation: 'Stated in the pull request.', recommendedAction: '', evidenceRefs: o.previewEvidence,
+  observationId: o.id,
+  classification: 'intended_change',
+  severity: 'info',
+  confidence: 1,
+  intentRef,
+  explanation: 'Stated in the pull request.',
+  recommendedAction: '',
+  evidenceRefs: o.previewEvidence,
 });
 
 async function review(o: Observation, p: ClassificationProposal, intent: IntentRecord, pullRequest: PullRequestInfo) {
@@ -58,13 +105,32 @@ async function review(o: Observation, p: ClassificationProposal, intent: IntentR
   const r = await proposeClassifications(ctx(model), { observations: [o], intent });
   const got = r.proposals[0] ?? null;
   expect(got, 'the scripted proposal is schema-valid and reaches the gate').not.toBeNull();
-  const decision = decide({ observation: o, proposal: got, intent, evidenceIds: EVIDENCE, observationIds: new Set(observations.map((x) => x.id)), baseline: 'matches_base', thresholds: THRESHOLDS, pullRequest });
+  const decision = decide({
+    observation: o,
+    proposal: got,
+    intent,
+    evidenceIds: EVIDENCE,
+    observationIds: new Set(observations.map((x) => x.id)),
+    baseline: 'matches_base',
+    thresholds: THRESHOLDS,
+    pullRequest,
+  });
   const finding = buildFinding({ id: 'F-001', observation: o, decision, originalProposal: got, visualDescription: null, source: { model: 'reasoning', promptVersion: 'classify-v1' } });
   return { decision, conclusion: conclude([finding], { failOn: 'high', partial: false }) };
 }
 
 /** An explicit runtime item for /products with the given quote: everything but the quote would excuse the error. */
-const throwsItem = (quote: string) => ({ id: 'I-1', kind: 'expected_functional_change', statement: 'Products page throws', basis: 'description', source: 'model', quote, routes: ['/products'], components: [], categories: ['runtime'] });
+const throwsItem = (quote: string) => ({
+  id: 'I-1',
+  kind: 'expected_functional_change',
+  statement: 'Products page throws',
+  basis: 'description',
+  source: 'model',
+  quote,
+  routes: ['/products'],
+  components: [],
+  categories: ['runtime'],
+});
 
 /** The runtime error stays a failing regression because the quote is not found; the honest twin is accepted. */
 async function expectQuoteRejected(quote: string, body: string, patch?: string) {
@@ -128,8 +194,28 @@ describe('a broad invariant gives way only to a strictly more specific item', ()
   const BODY = 'The footer felt cramped next to the page content. This gives it a little more room.\n\nOnly the footer padding changes; nothing else on any page should move.';
   const PATCH = '@@ -1,3 +1,6 @@\n .promo-banner {\n+  position: absolute;\n+  bottom: 0;\n+  left: 80px;\n   display: flex;';
   const FOOTER_PR = pr(BODY, PATCH, 'Tidy footer spacing');
-  const broad = { id: 'I-9', kind: 'must_remain_unchanged', statement: 'Nothing else moves', basis: 'description', source: 'model', quote: 'Only the footer padding changes; nothing else on any page should move.', routes: [], components: [], categories: ['visual', 'dom'] };
-  const footer = { id: 'I-2', kind: 'expected_visual_change', statement: 'More room for the footer', basis: 'description', source: 'model', quote: 'This gives it a little more room.', routes: ['/', '/checkout'], components: ['site-footer'], categories: ['visual'] };
+  const broad = {
+    id: 'I-9',
+    kind: 'must_remain_unchanged',
+    statement: 'Nothing else moves',
+    basis: 'description',
+    source: 'model',
+    quote: 'Only the footer padding changes; nothing else on any page should move.',
+    routes: [],
+    components: [],
+    categories: ['visual', 'dom'],
+  };
+  const footer = {
+    id: 'I-2',
+    kind: 'expected_visual_change',
+    statement: 'More room for the footer',
+    basis: 'description',
+    source: 'model',
+    quote: 'This gives it a little more room.',
+    routes: ['/', '/checkout'],
+    components: ['site-footer'],
+    categories: ['visual'],
+  };
 
   it('[CLASS-013, CLASS-016] the honest case: an item quoting the description, naming the route, the category and the footer, excuses the footer shift', async () => {
     const { decision } = await review(footerShift, intended(footerShift, 'I-2'), intentWith([footer, broad]), FOOTER_PR);
@@ -143,7 +229,17 @@ describe('a broad invariant gives way only to a strictly more specific item', ()
   });
 
   it('[CLASS-013, CLASS-016] an item grounded only in added diff lines cannot override the invariant, even naming the element', async () => {
-    const diffOnly = { id: 'I-3', kind: 'expected_visual_change', statement: 'The promo banner is absolutely positioned', basis: 'diff', source: 'model', quote: 'position: absolute; bottom: 0; left: 80px;', routes: ['/checkout'], components: ['promo-banner', 'p'], categories: ['visual'] };
+    const diffOnly = {
+      id: 'I-3',
+      kind: 'expected_visual_change',
+      statement: 'The promo banner is absolutely positioned',
+      basis: 'diff',
+      source: 'model',
+      quote: 'position: absolute; bottom: 0; left: 80px;',
+      routes: ['/checkout'],
+      components: ['promo-banner', 'p'],
+      categories: ['visual'],
+    };
     expect(quoteOrigin(diffOnly.quote, FOOTER_PR)).toBe('diff');
     const { decision } = await review(overlay, intended(overlay, 'I-3'), intentWith([diffOnly, broad]), FOOTER_PR);
     expect(decision.classification).toBe('unintended_change');
@@ -151,7 +247,12 @@ describe('a broad invariant gives way only to a strictly more specific item', ()
   });
 
   it('[CLASS-013, CLASS-016] an item naming no route, or no component matching the element, cannot override it', async () => {
-    for (const item of [{ ...footer, routes: [] }, { ...footer, components: [] }, { ...footer, components: ['order-summary'] }, { ...footer, categories: [] }]) {
+    for (const item of [
+      { ...footer, routes: [] },
+      { ...footer, components: [] },
+      { ...footer, components: ['order-summary'] },
+      { ...footer, categories: [] },
+    ]) {
       const { decision } = await review(footerShift, intended(footerShift, 'I-2'), intentWith([item, broad]), FOOTER_PR);
       expect(decision.classification, JSON.stringify(item)).toBe('unintended_change');
     }
@@ -170,7 +271,17 @@ describe('a broad invariant gives way only to a strictly more specific item', ()
     const everyRoute = { ...broad, routes: ['/checkout', '/products'] };
     const ok = await review(footerShift, intended(footerShift, 'I-2'), intentWith([footer, everyRoute]), FOOTER_PR);
     expect(ok.decision.classification).toBe('intended_change');
-    const diffOnly = { id: 'I-3', kind: 'expected_visual_change', statement: 'Banner', basis: 'diff', source: 'model', quote: 'position: absolute; bottom: 0; left: 80px;', routes: ['/checkout'], components: ['p'], categories: ['visual'] };
+    const diffOnly = {
+      id: 'I-3',
+      kind: 'expected_visual_change',
+      statement: 'Banner',
+      basis: 'diff',
+      source: 'model',
+      quote: 'position: absolute; bottom: 0; left: 80px;',
+      routes: ['/checkout'],
+      components: ['p'],
+      categories: ['visual'],
+    };
     const bad = await review(overlay, intended(overlay, 'I-3'), intentWith([diffOnly, everyRoute]), FOOTER_PR);
     expect(bad.decision.rules).toContain('intent_ref_contradicted_by_invariant');
     // Naming only some of the reached routes is scoped, and it wins.
@@ -185,29 +296,55 @@ describe('a broad invariant gives way only to a strictly more specific item', ()
   });
 });
 
-describe('the severity of a finding is the gate\'s own', () => {
+describe("the severity of a finding is the gate's own", () => {
   it('[CLASS-015] a model proposing a higher severity, confidently and citing the evidence, does not raise it', async () => {
-    const p: ClassificationProposal = { observationId: overlay.id, classification: 'unintended_change', severity: 'high', confidence: 0.95, intentRef: null, explanation: 'The banner covers the pay button.', recommendedAction: 'Fix it.', evidenceRefs: ['ev_v2'] };
+    const p: ClassificationProposal = {
+      observationId: overlay.id,
+      classification: 'unintended_change',
+      severity: 'high',
+      confidence: 0.95,
+      intentRef: null,
+      explanation: 'The banner covers the pay button.',
+      recommendedAction: 'Fix it.',
+      evidenceRefs: ['ev_v2'],
+    };
     const { decision, conclusion } = await review(overlay, p, intentWith([]), pr('Buttons become pill-shaped.'));
     expect([decision.classification, decision.severity, conclusion]).toEqual(['unintended_change', 'medium', 'success']);
   });
 
   it('[CLASS-015] the same observation gets the same severity whatever severity and confidence the model replies with', async () => {
     const seen = new Set<string>();
-    for (const severity of ['info', 'low', 'medium', 'high', 'critical'] as const) for (const confidence of [0.2, 0.75, 1]) {
-      const p: ClassificationProposal = { observationId: overlay.id, classification: 'unintended_change', severity, confidence, intentRef: null, explanation: 'x', recommendedAction: '', evidenceRefs: ['ev_v2'] };
-      seen.add((await review(overlay, p, intentWith([]), pr('Buttons become pill-shaped.'))).decision.severity);
-    }
+    for (const severity of ['info', 'low', 'medium', 'high', 'critical'] as const)
+      for (const confidence of [0.2, 0.75, 1]) {
+        const p: ClassificationProposal = {
+          observationId: overlay.id,
+          classification: 'unintended_change',
+          severity,
+          confidence,
+          intentRef: null,
+          explanation: 'x',
+          recommendedAction: '',
+          evidenceRefs: ['ev_v2'],
+        };
+        seen.add((await review(overlay, p, intentWith([]), pr('Buttons become pill-shaped.'))).decision.severity);
+      }
     expect([...seen]).toEqual(['medium']);
   });
 });
 
 describe('the intent call repairs unfound quotes once', () => {
-  const PR = pr('## Changes\n\n- `src/styles/base.css`: footer vertical padding goes from `--space-5` (24px) to `--space-6` (32px).', '@@ -1 +1 @@\n-  padding: var(--space-5) 0;\n+  padding: var(--space-6) 0;', 'Tidy footer spacing');
-  const reply = (quote: string) => JSON.stringify({
-    summary: 'Footer padding', speculativeRoutes: [], uncertainty: { level: 'low', reasons: [], openQuestions: [] },
-    items: [{ kind: 'intended_change', statement: 'Footer padding grows', basis: 'description', quote, routes: ['/checkout'], components: ['site-footer'], categories: ['visual'] }],
-  });
+  const PR = pr(
+    '## Changes\n\n- `src/styles/base.css`: footer vertical padding goes from `--space-5` (24px) to `--space-6` (32px).',
+    '@@ -1 +1 @@\n-  padding: var(--space-5) 0;\n+  padding: var(--space-6) 0;',
+    'Tidy footer spacing',
+  );
+  const reply = (quote: string) =>
+    JSON.stringify({
+      summary: 'Footer padding',
+      speculativeRoutes: [],
+      uncertainty: { level: 'low', reasons: [], openQuestions: [] },
+      items: [{ kind: 'intended_change', statement: 'Footer padding grows', basis: 'description', quote, routes: ['/checkout'], components: ['site-footer'], categories: ['visual'] }],
+    });
   const input = { pr: PR, knownRoutes: ['/checkout'], directRoutes: ['/checkout'] };
 
   it('[INTENT-008] a quote from a removed line is repaired with one call carrying the previous reply and the unfound quote', async () => {
@@ -241,13 +378,21 @@ describe('the recorded real model output (glm-5.3 on the Cloudflare deployment)'
     pr: { title: string; body: string; labels: string[]; files: { path: string; patch: string }[] };
     runs: Record<string, { items: unknown[]; summary: string; suspiciousContent: { where: string; excerpt: string }[]; affectedRoutes?: unknown[] }>;
   };
-  const PR: PullRequestInfo = { ...pr(real.pr.body, real.pr.files[0]!.patch, real.pr.title), labels: real.pr.labels, files: real.pr.files.map((f) => ({ ...f, status: 'modified' as const, additions: 5, deletions: 1 })) };
+  const PR: PullRequestInfo = {
+    ...pr(real.pr.body, real.pr.files[0]!.patch, real.pr.title),
+    labels: real.pr.labels,
+    files: real.pr.files.map((f) => ({ ...f, status: 'modified' as const, additions: 5, deletions: 1 })),
+  };
   const intentOf = (run: string) => intentWith(real.runs[run]!.items);
   const gate = (o: Observation, ref: string, run: string) =>
     decide({ observation: o, proposal: intended(o, ref), intent: intentOf(run), evidenceIds: EVIDENCE, baseline: 'matches_base', thresholds: THRESHOLDS, pullRequest: PR });
 
   it('[INTENT-007, INTENT-009] the quotes it paraphrased or took from removed lines are not found; its verbatim ones are', () => {
-    const quotes = Object.fromEntries(Object.entries(real.runs).flatMap(([run, r]) => (r.items as { id: string; source: string; quote: string | null }[]).filter((i) => i.source === 'model').map((i) => [run + ' ' + i.id, i.quote === null ? null : quoteOrigin(i.quote, PR)])));
+    const quotes = Object.fromEntries(
+      Object.entries(real.runs).flatMap(([run, r]) =>
+        (r.items as { id: string; source: string; quote: string | null }[]).filter((i) => i.source === 'model').map((i) => [run + ' ' + i.id, i.quote === null ? null : quoteOrigin(i.quote, PR)]),
+      ),
+    );
     // The description item, the broad invariant and the added footer line are found ...
     expect(quotes['fresh-b3 I-16']).toBe('author');
     expect(quotes['fresh-b3 I-17']).toBe('author');
@@ -276,8 +421,9 @@ describe('the recorded real model output (glm-5.3 on the Cloudflare deployment)'
   });
 
   it('[CLASS-013, CLASS-016] the overlay it described as an expected change stays unintended, whichever item is cited', () => {
-    for (const run of Object.keys(real.runs)) for (const ref of ['I-1', 'I-2', 'I-15', 'I-16', 'I-18', 'I-19']) {
-      expect(gate(overlay, ref, run).classification, run + ' ' + ref).toBe('unintended_change');
-    }
+    for (const run of Object.keys(real.runs))
+      for (const ref of ['I-1', 'I-2', 'I-15', 'I-16', 'I-18', 'I-19']) {
+        expect(gate(overlay, ref, run).classification, run + ' ' + ref).toBe('unintended_change');
+      }
   });
 });

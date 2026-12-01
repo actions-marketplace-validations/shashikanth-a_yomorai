@@ -29,7 +29,6 @@ export const canTransition = (from: ReviewState, to: ReviewState): boolean => TR
 /** States in which a review counts as live work for its pull request. */
 export const LIVE_STATES: readonly ReviewState[] = ['pending_approval', 'queued', 'running', 'awaiting_human_auth'];
 
-export const initialStages = (): StageRecord[] =>
-  STAGES.map((stage) => ({ stage, status: 'pending', attempts: 0, startedAt: null, endedAt: null, errorCode: null, message: null }));
+export const initialStages = (): StageRecord[] => STAGES.map((stage) => ({ stage, status: 'pending', attempts: 0, startedAt: null, endedAt: null, errorCode: null, message: null }));
 
 export const stageIndex = (stage: StageName): number => STAGES.indexOf(stage);

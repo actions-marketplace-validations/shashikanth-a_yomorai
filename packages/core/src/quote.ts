@@ -120,10 +120,9 @@ export function addedRuns(patch: string): string[] {
 export function quoteBlocks(pr: PullRequestText): { origin: QuoteOrigin; text: string }[] {
   const author = [pr.title, ...descriptionBlocks(pr.body), ...(pr.labels ?? [])];
   const diff = pr.files.flatMap((f) => [f.path, ...(f.patch === undefined ? [] : addedRuns(f.patch))]);
-  return [
-    ...author.map((t) => ({ origin: 'author' as const, text: normaliseQuoteText(t) })),
-    ...diff.map((t) => ({ origin: 'diff' as const, text: normaliseQuoteText(t) })),
-  ].filter((b) => b.text !== '');
+  return [...author.map((t) => ({ origin: 'author' as const, text: normaliseQuoteText(t) })), ...diff.map((t) => ({ origin: 'diff' as const, text: normaliseQuoteText(t) }))].filter(
+    (b) => b.text !== '',
+  );
 }
 
 /**

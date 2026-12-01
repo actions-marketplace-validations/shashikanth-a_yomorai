@@ -25,7 +25,13 @@ export interface PublisherOptions {
 export function publisher(github: GitHubPort, opts: PublisherOptions = {}): Publisher {
   return async ({ report, reviewId, target, partial, interim, enrichment, spend }) => {
     const links: LinkOptions = { dashboardUrl: opts.dashboardUrl ?? null, reviewUrl: opts.reviewUrlFor?.(reviewId) ?? null };
-    const comment = () => github.upsertComment(target.repository, target.prNumber, COMMENT_MARKER, renderComment(partial && !report.partial ? { ...report, partial: true } : report, { ...links, ...(spend ? { spend } : {}) }));
+    const comment = () =>
+      github.upsertComment(
+        target.repository,
+        target.prNumber,
+        COMMENT_MARKER,
+        renderComment(partial && !report.partial ? { ...report, partial: true } : report, { ...links, ...(spend ? { spend } : {}) }),
+      );
     // LIFE-015, GH-005: the edit after the verdict adds visual descriptions to the comment and never touches the check run.
     if (enrichment) return void (await comment());
     // PERF-006: an interim publication shows the results so far on the same check run, without a conclusion.

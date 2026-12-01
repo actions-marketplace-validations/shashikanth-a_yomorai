@@ -37,7 +37,11 @@ export function ms(value: number): string {
   return Math.floor(value / 60_000) + 'm ' + Math.round((value % 60_000) / 1000) + 's';
 }
 
-export const dateTime = (iso: string): string => iso.replace('T', ' ').replace(/\.\d+Z$/, 'Z').replace(/Z$/, ' UTC');
+export const dateTime = (iso: string): string =>
+  iso
+    .replace('T', ' ')
+    .replace(/\.\d+Z$/, 'Z')
+    .replace(/Z$/, ' UTC');
 export const dateOnly = (iso: string): string => iso.slice(0, 10);
 
 export function bytes(n: number): string {

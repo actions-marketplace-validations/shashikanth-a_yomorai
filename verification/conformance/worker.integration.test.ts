@@ -27,7 +27,18 @@ import { R2BlobStore, type R2BucketLike } from '../../packages/adapters-cloudfla
 import { memoryKv, sqlKv, type SqlStorageLike } from '../../apps/worker/src/kv.ts';
 import { LedgerCore } from '../../apps/worker/src/ledger-core.ts';
 import { RepoCore, type RepoSetup } from '../../apps/worker/src/repo-core.ts';
-import { collectSourceFiles, loadPrepared, permanentlyFailing, plannedScenarios, prepareReview, probeDeployments, runPrepared, runPreparedBatch, runPreparedUntil, type EnginePorts } from '../../apps/worker/src/review-run.ts';
+import {
+  collectSourceFiles,
+  loadPrepared,
+  permanentlyFailing,
+  plannedScenarios,
+  prepareReview,
+  probeDeployments,
+  runPrepared,
+  runPreparedBatch,
+  runPreparedUntil,
+  type EnginePorts,
+} from '../../apps/worker/src/review-run.ts';
 import { BATCH_SIZE, chunk, runReviewSteps, type ReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
 import { BrowserSlots, browserLimitOf, launchIntervalOf } from '../../apps/worker/src/browser-slots.ts';
 import { openSession, sealSession } from '../../apps/worker/src/session.ts';
@@ -121,10 +132,18 @@ function scriptedBrowser(onExecute: (request: ExecutionRequest) => Promise<void>
         startedAt: at,
         endedAt: at,
         steps: { steps, completed: true, stoppedBefore: null },
-        checkpoints: [{
-          name: 'final', afterStep: steps.length - 1, screenshot: null, dom: { url: request.baseUrl, title: 'Shop', viewport: { width: 1440, height: 900 }, document: { width: 1440, height: 900 }, nodes: [], truncated: false },
-          axTree: { nodes: [] }, focusOrder: null, axe: null, missing: [{ kind: 'screenshot' as const, reason: 'the scripted browser takes no screenshots' }],
-        }],
+        checkpoints: [
+          {
+            name: 'final',
+            afterStep: steps.length - 1,
+            screenshot: null,
+            dom: { url: request.baseUrl, title: 'Shop', viewport: { width: 1440, height: 900 }, document: { width: 1440, height: 900 }, nodes: [], truncated: false },
+            axTree: { nodes: [] },
+            focusOrder: null,
+            axe: null,
+            missing: [{ kind: 'screenshot' as const, reason: 'the scripted browser takes no screenshots' }],
+          },
+        ],
         runtime: [],
         resources: { entries: [] },
         blocked: [],
@@ -174,7 +193,12 @@ async function world(): Promise<World> {
   const bucket = fakeR2();
   const github = new FakeGitHub().setRepository(REPO, { isOrgRepo: true, defaultBranch: 'main' });
   github.setFiles(REPO, 'main', { 'yomorai.config.yaml': CONFIG });
-  for (const [user, permission] of [['maint-mia', 'maintain'], ['triage-tom', 'triage'], ['dev-ada', 'write']] as const) github.setPermission(REPO, user, permission);
+  for (const [user, permission] of [
+    ['maint-mia', 'maintain'],
+    ['triage-tom', 'triage'],
+    ['dev-ada', 'write'],
+  ] as const)
+    github.setPermission(REPO, user, permission);
   const ids = new SequentialIds();
   const agentDisk = new Map<string, string>();
   const ledgerDisk = new Map<string, string>();
@@ -182,12 +206,24 @@ async function world(): Promise<World> {
   const broadcasts: ReviewEvent[] = [];
   const build = () =>
     new RepoCore({
-      kv: memoryKv(agentDisk), store, clock, ids, logger: noopLogger,
+      kv: memoryKv(agentDisk),
+      store,
+      clock,
+      ids,
+      logger: noopLogger,
       startWorkflow: async (review) => void workflows.push(review.id),
       broadcast: (event) => void broadcasts.push(event),
     });
   const w: World = {
-    db, store, bucket, github, clock, agentDisk, ledgerDisk, workflows, broadcasts,
+    db,
+    store,
+    bucket,
+    github,
+    clock,
+    agentDisk,
+    ledgerDisk,
+    workflows,
+    broadcasts,
     evidence: new R2BlobStore(bucket),
     inputs: new R2BlobStore(bucket, 'review-inputs/sha256/'),
     agent: build(),
@@ -197,7 +233,11 @@ async function world(): Promise<World> {
       w.ledger = new LedgerCore(memoryKv(ledgerDisk));
     },
     ctx: {
-      secret: SECRET, store, clock, logger: noopLogger, dashboardUrl: 'https://yomorai.example.com',
+      secret: SECRET,
+      store,
+      clock,
+      logger: noopLogger,
+      dashboardUrl: 'https://yomorai.example.com',
       githubFor: () => github,
       // Looked up on every call, as a Durable Object stub would be: an evicted object is simply built again.
       agent: () => ({
@@ -233,7 +273,12 @@ async function world(): Promise<World> {
         releaseAll: async (id) => void w.ledger.releaseAll(id),
       };
       return {
-        store, blobs: w.evidence, secrets: { get: async () => null }, github, browser: scriptedBrowser(), performance: null,
+        store,
+        blobs: w.evidence,
+        secrets: { get: async () => null },
+        github,
+        browser: scriptedBrowser(),
+        performance: null,
         // The agent is looked up per call for the same reason as above.
         coordinator: {
           checkpoint: (id) => w.agent.checkpoint(id),
@@ -247,13 +292,19 @@ async function world(): Promise<World> {
           awaitHumanAuth: (id) => w.agent.awaitHumanAuth(id),
           resumeFromHumanAuth: (id, actor) => w.agent.resumeFromHumanAuth(id, actor),
         },
-        ledger, clock, ids, logger: noopLogger,
+        ledger,
+        clock,
+        ids,
+        logger: noopLogger,
         fetch: (async (input: RequestInfo | URL) => {
           const url = new URL(String(input));
           if (url.pathname === '/build-id') return new Response(url.hostname.startsWith('preview') ? currentPreviewBuild : sha(0));
           return new Response('<html><title>Shop</title></html>', { headers: { 'content-type': 'text/html' } });
         }) as typeof fetch,
-        installationId: String(INSTALLATION), secretValues: [], settings: {}, dashboardUrl: 'https://yomorai.example.com',
+        installationId: String(INSTALLATION),
+        secretValues: [],
+        settings: {},
+        dashboardUrl: 'https://yomorai.example.com',
         models: { visual: null, reasoning: null },
         sleep: async () => {},
         ...over,
@@ -275,14 +326,22 @@ const prPayload = (action: string, headN: number, over: Record<string, unknown> 
   repository,
   sender: { login: 'dev-ada' },
   pull_request: {
-    number: 7, state: action === 'closed' ? 'closed' : 'open', draft: false, updated_at: new Date((updated += 1000)).toISOString(), user: { login: 'dev-ada' }, labels: [],
+    number: 7,
+    state: action === 'closed' ? 'closed' : 'open',
+    draft: false,
+    updated_at: new Date((updated += 1000)).toISOString(),
+    user: { login: 'dev-ada' },
+    labels: [],
     head: { sha: sha(headN), repo: { id: 1, full_name: REPO } },
     base: { sha: sha(0), ref: 'main', repo: { id: 1, full_name: REPO } },
     ...over,
   },
 });
 const commentPayload = (actor: string, body: string) => ({
-  action: 'created', installation, repository, sender: { login: actor, type: 'User' },
+  action: 'created',
+  installation,
+  repository,
+  sender: { login: actor, type: 'User' },
   issue: { number: 7, pull_request: {} },
   comment: { id: ++seq, body, user: { login: actor, type: 'User' } },
 });
@@ -327,7 +386,11 @@ describe('worker: webhook intake', () => {
     ]);
     // A body signed with the right secret but altered afterwards is forged too.
     const body = JSON.stringify(prPayload('opened', 1));
-    const altered = await handleWebhook(w.ctx, new TextEncoder().encode(body.replace('"opened"', '"reopened"')), new Headers({ 'x-github-event': 'pull_request', 'x-github-delivery': 'forged-2', 'x-hub-signature-256': await signWebhookBody(SECRET, body) }));
+    const altered = await handleWebhook(
+      w.ctx,
+      new TextEncoder().encode(body.replace('"opened"', '"reopened"')),
+      new Headers({ 'x-github-event': 'pull_request', 'x-github-delivery': 'forged-2', 'x-hub-signature-256': await signWebhookBody(SECRET, body) }),
+    );
     expect(altered.status).toBe(401);
     expect(await w.agent.listReviews()).toEqual([]);
   });
@@ -393,7 +456,12 @@ describe('worker: approval', () => {
     expect(w.github.calls).toContain('getPermission');
     expect(await w.agent.getReview(review.id)).toMatchObject({ state: 'pending_approval', approval: null });
     expect(w.workflows).toEqual([]);
-    expect((await w.audit()).find((r) => r.action === 'approval_denied')).toMatchObject({ actor: { type: 'user', id: 'triage-tom' }, outcome: 'denied', reason: 'insufficient_permission', target: { repository: REPO, prNumber: 7, sha: sha(1) } });
+    expect((await w.audit()).find((r) => r.action === 'approval_denied')).toMatchObject({
+      actor: { type: 'user', id: 'triage-tom' },
+      outcome: 'denied',
+      reason: 'insufficient_permission',
+      target: { repository: REPO, prNumber: 7, sha: sha(1) },
+    });
     // The author cannot approve their own pull request, whatever their permission.
     w.github.setPermission(REPO, 'dev-ada', 'admin');
     expect((await w.deliver('issue_comment', commentPayload('dev-ada', '/yomorai approve ' + sha(1)))).body).toMatchObject({ outcome: 'denied', reason: 'self_approval_not_allowed' });
@@ -426,7 +494,11 @@ describe('worker: approval', () => {
   it('[AUTHZ-006] the check-run button approves through the same validator, bound to the commit of that check', async () => {
     const review = await opened(w);
     const action = (actor: string, identifier: string, headN = 1) => ({
-      action: 'requested_action', installation, repository, sender: { login: actor }, requested_action: { identifier },
+      action: 'requested_action',
+      installation,
+      repository,
+      sender: { login: actor },
+      requested_action: { identifier },
       check_run: { id: 5, head_sha: sha(headN), external_id: 'yomorai:' + review.id, pull_requests: [{ number: 7 }] },
     });
     expect((await w.deliver('check_run', action('triage-tom', ('approve:' + sha(1)).slice(0, 20)))).body).toMatchObject({ outcome: 'denied', reason: 'insufficient_permission' });
@@ -457,7 +529,7 @@ describe('worker: approval', () => {
     expect(w.workflows).toEqual([second.id]);
   });
 
-  it('[AUTHZ-007] revoke and cancel commands act on the current review with the commenter\'s live permission', async () => {
+  it("[AUTHZ-007] revoke and cancel commands act on the current review with the commenter's live permission", async () => {
     const review = await opened(w);
     expect((await w.agent.approve({ prNumber: 7, sha: sha(1), actor: 'maint-mia', permission: 'maintain', channel: 'comment' })).ok).toBe(true);
     expect((await w.deliver('issue_comment', commentPayload('triage-tom', '/yomorai revoke'))).body).toMatchObject({ outcome: 'denied', reason: 'insufficient_permission' });
@@ -476,7 +548,7 @@ describe('worker: durable state', () => {
   it('[LIFE-008] review state, approvals, delivery memory and the outbox survive eviction of the agent', async () => {
     const review = await opened(w);
     await w.deliver('issue_comment', commentPayload('maint-mia', '/yomorai approve ' + sha(1)));
-    expect((await w.agent.stageStarted(review.id, 'discover_deployments'))).toEqual({ run: true, attempt: 1 });
+    expect(await w.agent.stageStarted(review.id, 'discover_deployments')).toEqual({ run: true, attempt: 1 });
     await w.agent.stageFinished(review.id, 'discover_deployments', { status: 'succeeded' });
     const before = await w.agent.getReview(review.id);
 
@@ -536,15 +608,24 @@ describe('worker: durable state', () => {
     kv.put('state', 's');
     expect(kv.get('review:a')).toBe('1b');
     expect(kv.get('missing')).toBeNull();
-    expect(kv.list('review:')).toEqual([['review:a', '1b'], ['review:b', '2']]);
+    expect(kv.list('review:')).toEqual([
+      ['review:a', '1b'],
+      ['review:b', '2'],
+    ]);
     kv.delete('review:a');
-    expect(sqlKv(sql).list('review')).toEqual([['review:b', '2'], ['reviewer', 'x']]);
+    expect(sqlKv(sql).list('review')).toEqual([
+      ['review:b', '2'],
+      ['reviewer', 'x'],
+    ]);
     db.close();
   });
 
   it('[BUDGET-005] the ledger serializes reservations per installation and keeps them across eviction', async () => {
     const month = monthKey(w.clock.now());
-    const scopes = (reviewId: string) => [{ scope: 'review:' + reviewId, limitUsd: 1 }, { scope: 'installation:42:' + month, limitUsd: 1 }];
+    const scopes = (reviewId: string) => [
+      { scope: 'review:' + reviewId, limitUsd: 1 },
+      { scope: 'installation:42:' + month, limitUsd: 1 },
+    ];
     // Two reviews race for a budget that only one of the two reservations fits in.
     const results = await Promise.all([
       (async () => w.ledger.reserve({ opId: 'a:1', reviewId: 'rev_a', amountUsd: 0.6, scopes: scopes('rev_a') }))(),
@@ -573,7 +654,13 @@ describe('worker: durable state', () => {
 describe('worker: running a review', () => {
   async function approved(headN = 1): Promise<Review> {
     const review = await opened(w, headN);
-    w.github.setFiles(REPO, sha(headN), { 'src/App.tsx': 'export const App = () => null;\n', 'src/App.test.tsx': 'test', 'node_modules/x/index.js': 'x', 'package.json': '{"name":"shop"}', 'docs/readme.md': '# docs' });
+    w.github.setFiles(REPO, sha(headN), {
+      'src/App.tsx': 'export const App = () => null;\n',
+      'src/App.test.tsx': 'test',
+      'node_modules/x/index.js': 'x',
+      'package.json': '{"name":"shop"}',
+      'docs/readme.md': '# docs',
+    });
     const res = await w.deliver('issue_comment', commentPayload('maint-mia', '/yomorai approve ' + sha(headN)));
     expect(res.body.outcome).toBe('approved_and_started');
     return (await w.agent.getReview(review.id))!;
@@ -582,11 +669,21 @@ describe('worker: running a review', () => {
   it('[AUTHZ-005] the configuration is read from the default branch, never from the pull request, and source files are bounded', async () => {
     const review = await approved();
     // The pull request tries to loosen the policy in its own branch.
-    w.github.setFiles(REPO, sha(1), { 'yomorai.config.yaml': CONFIG + 'trust: { allowSelfApproval: true, minApproverPermission: write }\n', 'src/App.tsx': 'export const App = () => null;\n', 'src/big.ts': 'x'.repeat(5000), 'src/b.ts': 'b', 'src/c.ts': 'c' });
+    w.github.setFiles(REPO, sha(1), {
+      'yomorai.config.yaml': CONFIG + 'trust: { allowSelfApproval: true, minApproverPermission: write }\n',
+      'src/App.tsx': 'export const App = () => null;\n',
+      'src/big.ts': 'x'.repeat(5000),
+      'src/b.ts': 'b',
+      'src/c.ts': 'c',
+    });
     const prepared = await prepareReview({ github: w.github, store: w.store, inputs: w.inputs, logger: noopLogger }, review);
     expect(prepared).toMatchObject({ ok: true, maxDurationMinutes: 30 });
     if (!prepared.ok) return;
-    const input = JSON.parse(new TextDecoder().decode((await w.inputs.get(prepared.inputKey))!)) as { config: { trust: { allowSelfApproval: boolean } }; files: Record<string, string>; pr: { title: string; headSha: string } };
+    const input = JSON.parse(new TextDecoder().decode((await w.inputs.get(prepared.inputKey))!)) as {
+      config: { trust: { allowSelfApproval: boolean } };
+      files: Record<string, string>;
+      pr: { title: string; headSha: string };
+    };
     expect(input.config.trust.allowSelfApproval).toBe(false);
     expect(input.pr).toMatchObject({ title: 'Round the primary button', headSha: sha(1) });
     expect(await w.agent.minApproverPermission()).toBe('maintain');
@@ -769,7 +866,10 @@ function stepRuntime() {
 }
 
 const MANY_ROUTES = ['/', '/a', '/b', '/c', '/d', '/e', '/f', '/g', '/h'];
-const CONFIG_MANY = CONFIG.replace('routes: { discover: [], include: [{ path: /, critical: true }] }', 'routes: { discover: [], include: [' + MANY_ROUTES.map((p) => '{ path: "' + p + '", critical: true }').join(', ') + '] }');
+const CONFIG_MANY = CONFIG.replace(
+  'routes: { discover: [], include: [{ path: /, critical: true }] }',
+  'routes: { discover: [], include: [' + MANY_ROUTES.map((p) => '{ path: "' + p + '", critical: true }').join(', ') + '] }',
+);
 
 describe('worker: review as Workflow steps', () => {
   async function approvedMany(): Promise<{ review: Review; inputKey: string }> {
@@ -806,13 +906,16 @@ describe('worker: review as Workflow steps', () => {
     expect(groups.length).toBe(3);
     for (const sc of groups[2]!) lastBatch.add(sc.id);
     const done = new Set<string>();
-    const watching = { ...first, runBatch: async (name: string, list: typeof planned.scenarios) => {
-      const r = await first.runBatch(name, list);
-      done.add(name);
-      // Evicted just after the second batch's result was kept.
-      if (done.size === 2) setTimeout(s.evict, 0);
-      return r;
-    } };
+    const watching = {
+      ...first,
+      runBatch: async (name: string, list: typeof planned.scenarios) => {
+        const r = await first.runBatch(name, list);
+        done.add(name);
+        // Evicted just after the second batch's result was kept.
+        if (done.size === 2) setTimeout(s.evict, 0);
+        return r;
+      },
+    };
     await expect(runReviewSteps(s.runtime, watching)).rejects.toBeInstanceOf(s.Evicted);
     expect([...s.memory.keys()].filter((k) => k.startsWith('exec:')).sort()).toEqual(['exec:w1:0', 'exec:w1:1']);
     // The two batches that finished ran at the same time.
@@ -824,7 +927,10 @@ describe('worker: review as Workflow steps', () => {
     s.resume();
     const fresh = scriptedBrowser();
     const rerun: string[] = [];
-    const outcome = await runReviewSteps(s.runtime, steps(inputKey, () => w.ports({ browser: fresh }), rerun));
+    const outcome = await runReviewSteps(
+      s.runtime,
+      steps(inputKey, () => w.ports({ browser: fresh }), rerun),
+    );
     expect(outcome.status).toBe('succeeded');
     expect(rerun).toEqual(['w1:2']);
     // Only the unfinished batch's scenarios ran in the browser (the rest are generated tests' self-checks, a later stage).
@@ -858,11 +964,14 @@ describe('worker: review as Workflow steps', () => {
     const s = stepRuntime();
     let probes = 0;
     const base = steps(inputKey, () => w.ports());
-    const r: ReviewSteps = { ...base, probeDeployments: async () => {
-      const p = await base.probeDeployments();
-      if (++probes === 3) currentPreviewBuild = sha(1);
-      return p;
-    } };
+    const r: ReviewSteps = {
+      ...base,
+      probeDeployments: async () => {
+        const p = await base.probeDeployments();
+        if (++probes === 3) currentPreviewBuild = sha(1);
+        return p;
+      },
+    };
     const outcome = await runReviewSteps(s.runtime, r);
     expect(outcome.status).toBe('succeeded');
     const names = s.log.map((l) => l.name);
@@ -872,9 +981,19 @@ describe('worker: review as Workflow steps', () => {
   it('[LIFE-014] a permanent failure ends the step without retries, and a retried batch reserves under the same operation keys', async () => {
     const wrapped: string[] = [];
     class NonRetryable extends Error {}
-    const permanent = await permanentlyFailing(async () => { throw new YomoraiError('invalid_config', 'bad config'); }, (e) => (wrapped.push(e.code), new NonRetryable(e.message))).catch((e: unknown) => e);
+    const permanent = await permanentlyFailing(
+      async () => {
+        throw new YomoraiError('invalid_config', 'bad config');
+      },
+      (e) => (wrapped.push(e.code), new NonRetryable(e.message)),
+    ).catch((e: unknown) => e);
     expect(permanent).toBeInstanceOf(NonRetryable);
-    const transient = await permanentlyFailing(async () => { throw new YomoraiError('provider_unavailable', 'try later', { retryable: true }); }, (e) => (wrapped.push(e.code), new NonRetryable(e.message))).catch((e: unknown) => e);
+    const transient = await permanentlyFailing(
+      async () => {
+        throw new YomoraiError('provider_unavailable', 'try later', { retryable: true });
+      },
+      (e) => (wrapped.push(e.code), new NonRetryable(e.message)),
+    ).catch((e: unknown) => e);
     expect(transient).toBeInstanceOf(YomoraiError);
     expect(wrapped).toEqual(['invalid_config']);
 
@@ -913,7 +1032,9 @@ describe('worker: review as Workflow steps', () => {
       return b;
     };
     // First attempt: evidence is written, then the isolate dies (the Workflow reports "exceeded memory limit") before any result is kept.
-    const dying = new Proxy(w.store, { get: (t, p) => (p === 'putPart' ? () => new Promise(() => {}) : typeof Reflect.get(t, p) === 'function' ? (Reflect.get(t, p) as (...a: unknown[]) => unknown).bind(t) : Reflect.get(t, p)) });
+    const dying = new Proxy(w.store, {
+      get: (t, p) => (p === 'putPart' ? () => new Promise(() => {}) : typeof Reflect.get(t, p) === 'function' ? (Reflect.get(t, p) as (...a: unknown[]) => unknown).bind(t) : Reflect.get(t, p)),
+    });
     void runPreparedBatch(w.ports({ browser: varying(), store: dying }), w.inputs, inputKey, batch, 'batch:w1:0');
     await expect.poll(async () => (await w.store.listEvidence(review.id)).length).toBeGreaterThan(0);
     const before = (await w.store.listEvidence(review.id)).map((e) => e.id);
@@ -943,7 +1064,14 @@ describe('worker: review as Workflow steps', () => {
     };
     const masks = async () => (await w.store.listEvidence(review.id)).filter((e) => e.kind === 'diff_mask').map((e) => e.id);
     // First attempt: the executions are kept, a mask is written, then the isolate dies before the comparison is kept.
-    const dying = new Proxy(w.store, { get: (t, p) => (p === 'putPart' ? (id: string, stage: string, key: string, v: unknown) => (stage === 'compare' ? new Promise(() => {}) : t.putPart(id, stage as never, key, v)) : typeof Reflect.get(t, p) === 'function' ? (Reflect.get(t, p) as (...a: unknown[]) => unknown).bind(t) : Reflect.get(t, p)) });
+    const dying = new Proxy(w.store, {
+      get: (t, p) =>
+        p === 'putPart'
+          ? (id: string, stage: string, key: string, v: unknown) => (stage === 'compare' ? new Promise(() => {}) : t.putPart(id, stage as never, key, v))
+          : typeof Reflect.get(t, p) === 'function'
+            ? (Reflect.get(t, p) as (...a: unknown[]) => unknown).bind(t)
+            : Reflect.get(t, p),
+    });
     void runPreparedBatch(w.ports({ browser: differing(), store: dying }), w.inputs, inputKey, batch, 'batch:w1:0');
     await expect.poll(async () => (await masks()).length).toBeGreaterThan(0);
     const before = await masks();
@@ -1011,7 +1139,7 @@ describe('worker: browser slots of a repository', () => {
 });
 
 describe('worker: sessions', () => {
-  it('[DASH-001] a session cookie is sealed: it opens only with the deployment\'s secret, unaltered and unexpired', async () => {
+  it("[DASH-001] a session cookie is sealed: it opens only with the deployment's secret, unaltered and unexpired", async () => {
     const secret = 's'.repeat(40);
     const now = Date.UTC(2026, 10, 30, 10, 0, 0);
     const sealed = await sealSession(secret, { login: 'maint-mia', avatarUrl: null, token: 'ghu_user_token_value', exp: now + 60_000 });
@@ -1045,8 +1173,12 @@ describe('worker: operator self-test review', () => {
     '',
   ].join('\n');
   const body = (over: Record<string, unknown> = {}) => ({
-    production: PROD, preview: PREV, routes: ['/', '/checkout'], viewports: ['desktop-1440', 'mobile-390'],
-    pr: { number: 102, title: 'Tidy footer spacing', body: 'Only the footer padding changes.', diff: DIFF }, ...over,
+    production: PROD,
+    preview: PREV,
+    routes: ['/', '/checkout'],
+    viewports: ['desktop-1440', 'mobile-390'],
+    pr: { number: 102, title: 'Tidy footer spacing', body: 'Only the footer padding changes.', diff: DIFF },
+    ...over,
   });
 
   /** One agent per self-test repository, over a map as its storage, like the Durable Object. */
@@ -1056,7 +1188,15 @@ describe('worker: operator self-test review', () => {
     const core = (repository: string) => {
       let c = cores.get(repository);
       if (!c) {
-        c = new RepoCore({ kv: memoryKv(new Map()), store: w.store, clock: w.clock, ids: new SequentialIds(), logger: noopLogger, startWorkflow: async (review, _setup, options) => void started.push({ reviewId: review.id, options }), broadcast: () => {} });
+        c = new RepoCore({
+          kv: memoryKv(new Map()),
+          store: w.store,
+          clock: w.clock,
+          ids: new SequentialIds(),
+          logger: noopLogger,
+          startWorkflow: async (review, _setup, options) => void started.push({ reviewId: review.id, options }),
+          broadcast: () => {},
+        });
         cores.set(repository, c);
       }
       return c;
@@ -1065,7 +1205,13 @@ describe('worker: operator self-test review', () => {
     const deps: SelfTestDeps = {
       agent: (repository) => {
         const c = core(repository);
-        return { configure: (x) => c.configure(x), requestReview: (x) => c.requestReview(x), approve: (x) => c.approve(x), getReview: (id) => c.getReview(id), startExecution: (id, o) => c.startExecution(id, o) };
+        return {
+          configure: (x) => c.configure(x),
+          requestReview: (x) => c.requestReview(x),
+          approve: (x) => c.approve(x),
+          getReview: (id) => c.getReview(id),
+          startExecution: (id, o) => c.startExecution(id, o),
+        };
       },
       inputs: w.inputs,
       fetch: (async (input: RequestInfo | URL) => {
@@ -1086,7 +1232,9 @@ describe('worker: operator self-test review', () => {
     expect(parseSelfTestRequest({ ...body(), pr: { title: 'x' } })).toMatchObject({ ok: false });
     const ok = parseSelfTestRequest(body());
     expect(ok.ok && ok.value.pr.files).toEqual([{ path: 'src/styles/base.css', status: 'modified', additions: 1, deletions: 1, patch: expect.stringContaining('+  padding: var(--space-6) 0;') }]);
-    expect(parseUnifiedDiff('diff --git a/a.ts b/a.ts\nnew file mode 100644\n--- /dev/null\n+++ b/a.ts\n@@ -0,0 +1 @@\n+x\n')).toMatchObject([{ path: 'a.ts', status: 'added', additions: 1, deletions: 0 }]);
+    expect(parseUnifiedDiff('diff --git a/a.ts b/a.ts\nnew file mode 100644\n--- /dev/null\n+++ b/a.ts\n@@ -0,0 +1 @@\n+x\n')).toMatchObject([
+      { path: 'a.ts', status: 'added', additions: 1, deletions: 0 },
+    ]);
   });
 
   it('[DEPLOYOPS-002, LIFE-013] a self-test review is approved, started with its prepared input, runs without GitHub, and reports its stages, findings and spend', async () => {
@@ -1239,8 +1387,16 @@ describe('worker: wide fan-out', () => {
       maxParallelBatches: 12,
     };
     expect((await runReviewSteps(s.runtime, r)).status).toBe('succeeded');
-    expect(Object.entries(sizes).filter(([n]) => n.startsWith('w1')).map(([, n]) => n)).toEqual([1, 1, 1, 1, 1, 1]);
-    expect(Object.entries(sizes).filter(([n]) => n.startsWith('w2')).map(([, n]) => n)).toEqual(Array.from({ length: 12 }, () => 1));
+    expect(
+      Object.entries(sizes)
+        .filter(([n]) => n.startsWith('w1'))
+        .map(([, n]) => n),
+    ).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(
+      Object.entries(sizes)
+        .filter(([n]) => n.startsWith('w2'))
+        .map(([, n]) => n),
+    ).toEqual(Array.from({ length: 12 }, () => 1));
     expect(peak).toBe(12);
   });
 });

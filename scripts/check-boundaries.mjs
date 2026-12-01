@@ -32,7 +32,12 @@ const violations = [];
 
 for (const top of ['packages', 'apps']) {
   let dir;
-  try { dir = join(root, top); statSync(dir); } catch { continue; }
+  try {
+    dir = join(root, top);
+    statSync(dir);
+  } catch {
+    continue;
+  }
   for (const file of walk(dir)) {
     const rel = relative(root, file).split(sep).join('/');
     const src = readFileSync(file, 'utf8');

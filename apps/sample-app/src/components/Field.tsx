@@ -16,21 +16,7 @@ export interface FieldProps {
   error?: string;
 }
 
-export function Field({
-  id,
-  label,
-  name,
-  value,
-  onChange,
-  type = 'text',
-  multiline = false,
-  required = false,
-  autoComplete,
-  inputMode,
-  maxLength,
-  hint,
-  error,
-}: FieldProps) {
+export function Field({ id, label, name, value, onChange, type = 'text', multiline = false, required = false, autoComplete, inputMode, maxLength, hint, error }: FieldProps) {
   const hintId = hint ? `${id}-hint` : undefined;
   const errorId = error ? `${id}-error` : undefined;
   const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined;

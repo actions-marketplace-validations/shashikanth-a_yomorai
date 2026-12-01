@@ -177,7 +177,13 @@ describe('GitHub Action', () => {
 
   it('[DEPLOYOPS-004] local mode passes only deployed URLs and the default-branch configuration to the CLI', async () => {
     const c = fakeIo(
-      { YOMORAI_INPUT_MODE: 'local', YOMORAI_INPUT_PRODUCTION_URL: 'https://app.example.com', YOMORAI_INPUT_PREVIEW_URL: 'https://preview.example.com/', YOMORAI_INPUT_ROUTES: '/,/pricing', YOMORAI_INPUT_CONFIG_FILE: '/work/.yomorai-default-branch/yomorai.config.yaml' },
+      {
+        YOMORAI_INPUT_MODE: 'local',
+        YOMORAI_INPUT_PRODUCTION_URL: 'https://app.example.com',
+        YOMORAI_INPUT_PREVIEW_URL: 'https://preview.example.com/',
+        YOMORAI_INPUT_ROUTES: '/,/pricing',
+        YOMORAI_INPUT_CONFIG_FILE: '/work/.yomorai-default-branch/yomorai.config.yaml',
+      },
       sameRepoEvent,
     );
     const seen: string[][] = [];
@@ -185,7 +191,21 @@ describe('GitHub Action', () => {
       seen.push(args);
       return { code: 1, stdout: JSON.stringify({ reviewId: 'rev_local', failOn: 'high', findings: [{ classification: 'confirmed_regression' }], failingFindingIds: ['F-1'] }) };
     });
-    expect(seen).toEqual([['review', '--production', 'https://app.example.com', '--preview', 'https://preview.example.com', '--json', '--routes', '/,/pricing', '--config', '/work/.yomorai-default-branch/yomorai.config.yaml', '--no-models']]);
+    expect(seen).toEqual([
+      [
+        'review',
+        '--production',
+        'https://app.example.com',
+        '--preview',
+        'https://preview.example.com',
+        '--json',
+        '--routes',
+        '/,/pricing',
+        '--config',
+        '/work/.yomorai-default-branch/yomorai.config.yaml',
+        '--no-models',
+      ],
+    ]);
     expect(result).toMatchObject({ exitCode: 1, outputs: { 'review-id': 'rev_local', conclusion: 'failure' } });
     expect(c.calls).toEqual([]);
   });

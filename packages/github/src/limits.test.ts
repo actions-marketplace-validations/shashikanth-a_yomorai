@@ -8,7 +8,7 @@ describe('text limits', () => {
     const cut = truncateText('a'.repeat(9) + '😀'.repeat(20), 22);
     expect(cut.length).toBeLessThanOrEqual(22);
     expect(cut.endsWith('…truncated')).toBe(true);
-    expect(/[\ud800-\udbff]$/.test(cut.slice(0, -"…truncated".length - 2))).toBe(false);
+    expect(/[\ud800-\udbff]$/.test(cut.slice(0, -'…truncated'.length - 2))).toBe(false);
   });
 
   it('[GH-002] closes an open code fence, drops a half-cut tag and keeps the marker last', () => {

@@ -21,12 +21,7 @@ export function summarizeSpend(entries: readonly SpendEntry[]): SpendView['total
   return totals;
 }
 
-export function spendView(input: {
-  scope: SpendView['scope'];
-  entries: readonly SpendEntry[];
-  verified: boolean;
-  book?: Pick<PriceBook, 'version' | 'date'>;
-}): SpendView {
+export function spendView(input: { scope: SpendView['scope']; entries: readonly SpendEntry[]; verified: boolean; book?: Pick<PriceBook, 'version' | 'date'> }): SpendView {
   const book = input.book ?? PRICE_TABLE;
   const byDay: Record<string, number> = {};
   const byMonth: Record<string, number> = {};
@@ -40,9 +35,24 @@ export function spendView(input: {
     totals: summarizeSpend(input.entries),
     byDay: input.scope.kind === 'review' ? {} : byDay,
     byMonth: input.scope.kind === 'review' ? {} : byMonth,
-    modelCalls: input.scope.kind === 'review'
-      ? input.entries.filter((e) => e.category === 'model').map((e) => ({ id: e.id, stage: e.stage, purpose: e.purpose, provider: e.provider, model: e.model, effort: e.effort, tokens: e.tokens, latencyMs: e.latencyMs, status: e.status, cached: e.cached, costMicros: e.costMicros }))
-      : [],
+    modelCalls:
+      input.scope.kind === 'review'
+        ? input.entries
+            .filter((e) => e.category === 'model')
+            .map((e) => ({
+              id: e.id,
+              stage: e.stage,
+              purpose: e.purpose,
+              provider: e.provider,
+              model: e.model,
+              effort: e.effort,
+              tokens: e.tokens,
+              latencyMs: e.latencyMs,
+              status: e.status,
+              cached: e.cached,
+              costMicros: e.costMicros,
+            }))
+        : [],
     // The entries say which table priced them; a view over several tables names them all.
     priceTable: { version: versions.length ? versions.join(', ') : book.version, date: book.date },
     verified: input.verified,
@@ -51,11 +61,7 @@ export function spendView(input: {
 }
 
 /** A spend view straight from the store, verified against the ledger's hash chain. */
-export async function readSpendView(
-  store: Pick<MetadataStore, 'listSpend' | 'verifySpend'>,
-  scope: SpendView['scope'],
-  book?: Pick<PriceBook, 'version' | 'date'>,
-): Promise<SpendView> {
+export async function readSpendView(store: Pick<MetadataStore, 'listSpend' | 'verifySpend'>, scope: SpendView['scope'], book?: Pick<PriceBook, 'version' | 'date'>): Promise<SpendView> {
   const filter = scope.kind === 'review' ? { reviewId: scope.id } : scope.kind === 'repository' ? { repository: scope.id } : { installationId: scope.id };
   const entries = await store.listSpend({ ...filter, ...(scope.period ? { period: scope.period } : {}) });
   const verified = (await store.verifySpend()).ok;

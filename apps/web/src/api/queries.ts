@@ -1,7 +1,25 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import type {
-  ApiTokenView, AuditRecord, AuditVerifyResponse, AuthProfileView, ConfigResponse, EvidenceView, Finding, FindingDetail, MeResponse, Page,
-  MemoryEntry, NoiseCandidate, RepoSettings, RepositoryDetail, RepositorySummary, ReviewDetail, ReviewSummary, SpendView, TestCandidate, UsageResponse,
+  ApiTokenView,
+  AuditRecord,
+  AuditVerifyResponse,
+  AuthProfileView,
+  ConfigResponse,
+  EvidenceView,
+  Finding,
+  FindingDetail,
+  MeResponse,
+  Page,
+  MemoryEntry,
+  NoiseCandidate,
+  RepoSettings,
+  RepositoryDetail,
+  RepositorySummary,
+  ReviewDetail,
+  ReviewSummary,
+  SpendView,
+  TestCandidate,
+  UsageResponse,
 } from '@yomorai/schemas';
 import { getBlob, getJson, isApiFailure, repoPath } from './client.ts';
 
@@ -46,7 +64,8 @@ export const fetchReviews = (r: string, cursor: string | null, signal?: AbortSig
 
 export const useReview = (id: string, refetchMs: number | false = false): UseQueryResult<ReviewDetail> =>
   useQuery({ queryKey: keys.review(id), queryFn: ({ signal }) => getJson<ReviewDetail>('/api/reviews/' + enc(id), signal), refetchInterval: refetchMs });
-export const useFindings = (id: string): UseQueryResult<Finding[]> => useQuery({ queryKey: keys.findings(id), queryFn: ({ signal }) => getJson<Finding[]>('/api/reviews/' + enc(id) + '/findings', signal) });
+export const useFindings = (id: string): UseQueryResult<Finding[]> =>
+  useQuery({ queryKey: keys.findings(id), queryFn: ({ signal }) => getJson<Finding[]>('/api/reviews/' + enc(id) + '/findings', signal) });
 export const useFinding = (id: string, fid: string): UseQueryResult<FindingDetail> =>
   useQuery({ queryKey: keys.finding(id, fid), queryFn: ({ signal }) => getJson<FindingDetail>('/api/reviews/' + enc(id) + '/findings/' + enc(fid), signal) });
 export const useReviewEvidence = (id: string): UseQueryResult<EvidenceView[]> =>

@@ -64,10 +64,32 @@ function fakeBrowser(script: (req: ExecutionRequest) => Partial<ExecutionResult>
       const over = script(req);
       const ran = req.stopBefore ?? req.scenario.steps.length;
       return {
-        executionId: req.executionId, environment: req.environment, scenarioId: req.scenario.id, browserProvider: 'fake-browser', browserVersion: '1.0',
-        startedAt: '2026-11-30T10:00:00.000Z', endedAt: '2026-11-30T10:00:01.000Z',
-        steps: { steps: req.scenario.steps.map((s, index) => ({ index, action: s.action, outcome: index < ran ? 'succeeded' as const : 'not_run' as const, url: req.baseUrl, dialogOpen: false, durationMs: 1 })), completed: req.stopBefore === null, stoppedBefore: req.stopBefore },
-        checkpoints: [], runtime: [], resources: { entries: [] }, blocked: [], firstGuardedStep: null, authChallenge: null, browserSeconds: 1,
+        executionId: req.executionId,
+        environment: req.environment,
+        scenarioId: req.scenario.id,
+        browserProvider: 'fake-browser',
+        browserVersion: '1.0',
+        startedAt: '2026-11-30T10:00:00.000Z',
+        endedAt: '2026-11-30T10:00:01.000Z',
+        steps: {
+          steps: req.scenario.steps.map((s, index) => ({
+            index,
+            action: s.action,
+            outcome: index < ran ? ('succeeded' as const) : ('not_run' as const),
+            url: req.baseUrl,
+            dialogOpen: false,
+            durationMs: 1,
+          })),
+          completed: req.stopBefore === null,
+          stoppedBefore: req.stopBefore,
+        },
+        checkpoints: [],
+        runtime: [],
+        resources: { entries: [] },
+        blocked: [],
+        firstGuardedStep: null,
+        authChallenge: null,
+        browserSeconds: 1,
         ...(req.captureStorageState ? { storageState: stateWith(COOKIE) } : {}),
         ...over,
       };
@@ -106,7 +128,15 @@ function setup(over: Partial<AuthResolverDeps> & { profiles?: RepoConfigInput['a
   return { resolver: createAuthResolver(deps), deps, store, browser, audits, clock, waits, sleeps, registered, save };
 }
 
-const ask = (over: Partial<Parameters<ReturnType<typeof createAuthResolver>['stateFor']>[0]> = {}) => ({ reviewId: 'rev-1', repository: REPO, environment: 'preview' as const, profileId: 'tester', baseUrl: PREVIEW, executionId: 'ex-1', ...over });
+const ask = (over: Partial<Parameters<ReturnType<typeof createAuthResolver>['stateFor']>[0]> = {}) => ({
+  reviewId: 'rev-1',
+  repository: REPO,
+  environment: 'preview' as const,
+  profileId: 'tester',
+  baseUrl: PREVIEW,
+  executionId: 'ex-1',
+  ...over,
+});
 const text = (v: unknown) => JSON.stringify(v) + (v instanceof Error ? v.message + JSON.stringify((v as { details?: unknown }).details ?? null) : '');
 
 describe('encrypted profile secrets', () => {
@@ -162,7 +192,10 @@ describe('profile selection', () => {
     const s = setup({ profiles });
     await s.save({ credentials: { email: EMAIL, password: PASSWORD } }, { environment: 'production', profileId: 'prod' });
     s.deps.config.authProfiles.prod!.readOnly = false;
-    await expect(s.resolver.stateFor(ask({ environment: 'production', profileId: 'prod', baseUrl: PRODUCTION }))).rejects.toMatchObject({ code: 'invalid_config', message: expect.stringContaining('readOnly') });
+    await expect(s.resolver.stateFor(ask({ environment: 'production', profileId: 'prod', baseUrl: PRODUCTION }))).rejects.toMatchObject({
+      code: 'invalid_config',
+      message: expect.stringContaining('readOnly'),
+    });
     expect(s.browser.requests).toEqual([]);
     expect(s.audits).toEqual([]);
     // Declared read-only, it loads, and the login keeps production's request guard settings.
@@ -187,7 +220,10 @@ describe('authenticated mode', () => {
     expect(s.browser.requests).toEqual([]);
     expect(state).toEqual({
       origins: [PREVIEW],
-      storageState: { cookies: [{ name: 'session', value: COOKIE, domain: 'preview.example.com', path: '/' }], origins: [{ origin: PREVIEW, localStorage: [{ name: 'token', value: 'local-token-1' }] }] },
+      storageState: {
+        cookies: [{ name: 'session', value: COOKIE, domain: 'preview.example.com', path: '/' }],
+        origins: [{ origin: PREVIEW, localStorage: [{ name: 'token', value: 'local-token-1' }] }],
+      },
     });
   });
 
@@ -199,7 +235,15 @@ describe('authenticated mode', () => {
     const [probe, run] = s.browser.requests;
     // First a look at the page that stops before anything is typed, then the flow itself.
     expect(probe).toMatchObject({ executionId: 'ex-1-login-probe', stopBefore: 1, captureStorageState: false, auth: null });
-    expect(run).toMatchObject({ executionId: 'ex-1-login', environment: 'preview', baseUrl: PREVIEW, stopBefore: null, captureStorageState: true, auth: null, allowedOrigins: [PREVIEW, 'https://other.example.com'] });
+    expect(run).toMatchObject({
+      executionId: 'ex-1-login',
+      environment: 'preview',
+      baseUrl: PREVIEW,
+      stopBefore: null,
+      captureStorageState: true,
+      auth: null,
+      allowedOrigins: [PREVIEW, 'https://other.example.com'],
+    });
     expect(run!.scenario.steps).toEqual([
       { action: 'navigate', path: '/login' },
       { action: 'type', target: { label: 'Email' }, text: EMAIL, clear: true },
@@ -220,7 +264,14 @@ describe('authenticated mode', () => {
     await s.save({ credentials: { email: EMAIL, password: PASSWORD } });
     await s.resolver.stateFor(ask({ reviewId: 'rev-9', executionId: 'ex-9' }));
     expect(s.audits).toEqual([
-      { actor: { type: 'system', id: 'auth-profiles' }, action: 'credential_accessed', target: { repository: REPO, reviewId: 'rev-9', executionId: 'ex-9', subject: 'auth-profile:tester:preview' }, outcome: 'success', reason: 'credentials_loaded', timestamp: '2026-11-30T10:00:00.000Z' },
+      {
+        actor: { type: 'system', id: 'auth-profiles' },
+        action: 'credential_accessed',
+        target: { repository: REPO, reviewId: 'rev-9', executionId: 'ex-9', subject: 'auth-profile:tester:preview' },
+        outcome: 'success',
+        reason: 'credentials_loaded',
+        timestamp: '2026-11-30T10:00:00.000Z',
+      },
     ]);
     for (const secret of [EMAIL, PASSWORD, COOKIE, KEY]) expect(JSON.stringify(s.audits)).not.toContain(secret);
     // A load that fails is recorded too.
@@ -254,7 +305,24 @@ describe('authenticated mode', () => {
 
   it('[AUTH-004] a failed login reports the step, never the typed text or the browser message', async () => {
     const s = setup({
-      script: (req) => (req.stopBefore === null ? { steps: { completed: false, stoppedBefore: null, steps: req.scenario.steps.map((st, index) => ({ index, action: st.action, outcome: index === 4 ? 'error' as const : 'succeeded' as const, url: PREVIEW, dialogOpen: false, durationMs: 1, ...(index === 4 ? { message: 'locator.fill("' + PASSWORD + '") timed out' } : {}) })) } } : {}),
+      script: (req) =>
+        req.stopBefore === null
+          ? {
+              steps: {
+                completed: false,
+                stoppedBefore: null,
+                steps: req.scenario.steps.map((st, index) => ({
+                  index,
+                  action: st.action,
+                  outcome: index === 4 ? ('error' as const) : ('succeeded' as const),
+                  url: PREVIEW,
+                  dialogOpen: false,
+                  durationMs: 1,
+                  ...(index === 4 ? { message: 'locator.fill("' + PASSWORD + '") timed out' } : {}),
+                })),
+              },
+            }
+          : {},
     });
     await s.save({ credentials: { email: EMAIL, password: PASSWORD } });
     const error = await s.resolver.stateFor(ask()).catch((e: unknown) => e);
@@ -264,8 +332,18 @@ describe('authenticated mode', () => {
   });
 
   it('[AUTH-004] placeholders are replaced only in typed text, and an unknown credential name is a configuration error', () => {
-    const steps = substituteCredentials([{ action: 'type', target: { label: 'x' }, text: 'a-{{credentials.a}}-{{credentials.a}}', clear: true }, { action: 'navigate', path: '/{{credentials.a}}' }], { a: 'VALUE' }, 'p');
-    expect(steps).toEqual([{ action: 'type', target: { label: 'x' }, text: 'a-VALUE-VALUE', clear: true }, { action: 'navigate', path: '/{{credentials.a}}' }]);
+    const steps = substituteCredentials(
+      [
+        { action: 'type', target: { label: 'x' }, text: 'a-{{credentials.a}}-{{credentials.a}}', clear: true },
+        { action: 'navigate', path: '/{{credentials.a}}' },
+      ],
+      { a: 'VALUE' },
+      'p',
+    );
+    expect(steps).toEqual([
+      { action: 'type', target: { label: 'x' }, text: 'a-VALUE-VALUE', clear: true },
+      { action: 'navigate', path: '/{{credentials.a}}' },
+    ]);
     expect(() => substituteCredentials([{ action: 'type', target: { label: 'x' }, text: '{{credentials.toString}}', clear: true }], { a: 'VALUE' }, 'p')).toThrow(/credential "toString"/);
   });
 });
@@ -290,10 +368,27 @@ describe('human-assisted mode', () => {
     const ch = channel();
     const notified: unknown[] = [];
     const resumed: string[] = [];
-    const s = setup({ profiles, humanAuth: ch.c, notify: async (i) => void notified.push(i), coordinator: { awaitHumanAuth: async () => ({ ok: true }), resumeFromHumanAuth: async (id) => (resumed.push(id), { ok: true }) } });
+    const s = setup({
+      profiles,
+      humanAuth: ch.c,
+      notify: async (i) => void notified.push(i),
+      coordinator: { awaitHumanAuth: async () => ({ ok: true }), resumeFromHumanAuth: async (id) => (resumed.push(id), { ok: true }) },
+    });
     const pending = s.resolver.stateFor(ask({ profileId: 'sso' }));
     await tick();
-    expect(ch.opened).toEqual([{ reviewId: 'rev-1', executionId: 'ex-1', repository: REPO, environment: 'preview', profileId: 'sso', loginUrl: PREVIEW + '/sso', successSelector: '#account', origins: [PREVIEW], expiresAt: '2026-11-30T10:20:00.000Z' }]);
+    expect(ch.opened).toEqual([
+      {
+        reviewId: 'rev-1',
+        executionId: 'ex-1',
+        repository: REPO,
+        environment: 'preview',
+        profileId: 'sso',
+        loginUrl: PREVIEW + '/sso',
+        successSelector: '#account',
+        origins: [PREVIEW],
+        expiresAt: '2026-11-30T10:20:00.000Z',
+      },
+    ]);
     expect(notified).toEqual([{ reviewId: 'rev-1', profileId: 'sso', environment: 'preview', sessionUrl: 'https://live.example.net/s/one-time-link', expiresAt: '2026-11-30T10:20:00.000Z' }]);
     expect(s.sleeps).toEqual([20 * 60_000]);
     expect(s.audits.map((a) => a.action)).toEqual(['human_auth_requested']);
@@ -302,7 +397,10 @@ describe('human-assisted mode', () => {
     expect(state!.origins).toEqual([PREVIEW]);
     expect((state!.storageState as { cookies: { value: string }[] }).cookies.map((c) => c.value)).toEqual([COOKIE]);
     expect(resumed).toEqual(['rev-1']);
-    expect(s.audits.map((a) => [a.action, a.outcome])).toEqual([['human_auth_requested', 'success'], ['human_auth_completed', 'success']]);
+    expect(s.audits.map((a) => [a.action, a.outcome])).toEqual([
+      ['human_auth_requested', 'success'],
+      ['human_auth_completed', 'success'],
+    ]);
     // No stored secret was read or written, the session link is not in the audit log, and the session is closed.
     expect(s.store.rows.size).toBe(0);
     expect(JSON.stringify(s.audits)).not.toContain('one-time-link');
@@ -319,7 +417,10 @@ describe('human-assisted mode', () => {
     await tick();
     expire();
     expect(await pending).toMatchObject({ code: 'human_auth_timeout', message: expect.stringContaining('20 minutes') });
-    expect(s.audits.map((a) => [a.action, a.outcome, a.reason])).toEqual([['human_auth_requested', 'success', expect.any(String)], ['human_auth_completed', 'failure', 'human_auth_timeout']]);
+    expect(s.audits.map((a) => [a.action, a.outcome, a.reason])).toEqual([
+      ['human_auth_requested', 'success', expect.any(String)],
+      ['human_auth_completed', 'failure', 'human_auth_timeout'],
+    ]);
     expect(ch.signal()!.aborted).toBe(true);
   });
 

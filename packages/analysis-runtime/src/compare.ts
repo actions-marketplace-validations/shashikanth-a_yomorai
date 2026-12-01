@@ -30,17 +30,28 @@ export interface IgnoredRuntimeEvents {
 
 const COMPARED = new Set<RuntimeEvent['type']>(['page_error', 'unhandled_rejection', 'console_error', 'console_warning', 'http_error', 'request_failed', 'csp_violation']);
 const LABEL: Record<RuntimeEvent['type'], string> = {
-  page_error: 'uncaught exception', unhandled_rejection: 'unhandled promise rejection', console_error: 'console error', console_warning: 'console warning',
-  http_error: 'HTTP error', request_failed: 'failed request', csp_violation: 'CSP violation', request_blocked: 'blocked request', navigation_blocked: 'blocked navigation',
+  page_error: 'uncaught exception',
+  unhandled_rejection: 'unhandled promise rejection',
+  console_error: 'console error',
+  console_warning: 'console warning',
+  http_error: 'HTTP error',
+  request_failed: 'failed request',
+  csp_violation: 'CSP violation',
+  request_blocked: 'blocked request',
+  navigation_blocked: 'blocked navigation',
 };
 
 function severityOf(e: RuntimeEvent): Severity {
   switch (e.type) {
     case 'page_error':
-    case 'unhandled_rejection': return 'high';
-    case 'http_error': return (e.status ?? 0) >= 500 ? 'high' : 'medium';
-    case 'console_warning': return 'low';
-    default: return 'medium';
+    case 'unhandled_rejection':
+      return 'high';
+    case 'http_error':
+      return (e.status ?? 0) >= 500 ? 'high' : 'medium';
+    case 'console_warning':
+      return 'low';
+    default:
+      return 'medium';
   }
 }
 
@@ -53,11 +64,26 @@ export function compileIgnorePattern(pattern: string): (e: RuntimeEvent) => bool
   let re: RegExp | null = null;
   const literal = /^\/(.+)\/([a-z]*)$/.exec(pattern);
   if (literal) {
-    try { re = new RegExp(literal[1] ?? '', literal[2] ?? ''); } catch { re = null; }
+    try {
+      re = new RegExp(literal[1] ?? '', literal[2] ?? '');
+    } catch {
+      re = null;
+    }
   }
-  re ??= new RegExp(pattern.split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*'), 'i');
+  re ??= new RegExp(
+    pattern
+      .split('*')
+      .map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+      .join('.*'),
+    'i',
+  );
   const test = re;
-  return (e) => { test.lastIndex = 0; if (test.test(e.message)) return true; test.lastIndex = 0; return e.url !== '' && test.test(e.url); };
+  return (e) => {
+    test.lastIndex = 0;
+    if (test.test(e.message)) return true;
+    test.lastIndex = 0;
+    return e.url !== '' && test.test(e.url);
+  };
 }
 
 function group(events: RuntimeEvent[]): Map<string, RuntimeEventGroup> {
@@ -76,8 +102,7 @@ function group(events: RuntimeEvent[]): Map<string, RuntimeEventGroup> {
   return out;
 }
 
-const ordered = (groups: RuntimeEventGroup[]): RuntimeEventGroup[] =>
-  [...groups].sort((a, b) => ((a.stepIndices[0] ?? -1) - (b.stepIndices[0] ?? -1)) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+const ordered = (groups: RuntimeEventGroup[]): RuntimeEventGroup[] => [...groups].sort((a, b) => (a.stepIndices[0] ?? -1) - (b.stepIndices[0] ?? -1) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 
 export interface CompareRuntimeInput {
   production: RuntimeEvent[] | null;
@@ -126,15 +151,22 @@ export function compareRuntime(input: CompareRuntimeInput): CompareRuntimeResult
   const sift = (events: RuntimeEvent[] | null, environment: 'production' | 'preview'): RuntimeEvent[] => {
     const kept: RuntimeEvent[] = [];
     for (const e of events ?? []) {
-      if (e.blockedBy !== undefined || !COMPARED.has(e.type)) { blocked[environment].push(e); continue; }
+      if (e.blockedBy !== undefined || !COMPARED.has(e.type)) {
+        blocked[environment].push(e);
+        continue;
+      }
       const rule = rules.find((r) => r.matches(e));
       if (rule) {
         const key = `${rule.rule}\u0000${normalizeEvent(e)}`;
         const entry = ignoredMap.get(key);
-        if (entry) entry.count += 1; else ignoredMap.set(key, { message: e.message, rule: rule.rule, count: 1 });
+        if (entry) entry.count += 1;
+        else ignoredMap.set(key, { message: e.message, rule: rule.rule, count: 1 });
         continue;
       }
-      if (environment === 'preview' && stop !== null && e.stepIndex !== null && e.stepIndex >= stop) { late.push(e); continue; }
+      if (environment === 'preview' && stop !== null && e.stepIndex !== null && e.stepIndex >= stop) {
+        late.push(e);
+        continue;
+      }
       kept.push(e);
     }
     return kept;
@@ -152,9 +184,17 @@ export function compareRuntime(input: CompareRuntimeInput): CompareRuntimeResult
   const introduced = ordered([...after.values()].filter((g) => !before.has(g.key)));
   const resolved = ordered([...before.values()].filter((g) => !after.has(g.key)));
   const facts = (g: RuntimeEventGroup): Record<string, unknown> => ({
-    type: g.type, message: g.message, normalizedMessage: normalizeMessage(g.message), path: g.path, status: g.status, method: g.sample.method ?? null,
-    count: g.count, stepIndices: g.stepIndices, stack: g.sample.stack ? g.sample.stack.split('\n').slice(0, 8).join('\n') : null,
-    productionEvents: prodEvents.length, previewEvents: prevEvents.length,
+    type: g.type,
+    message: g.message,
+    normalizedMessage: normalizeMessage(g.message),
+    path: g.path,
+    status: g.status,
+    method: g.sample.method ?? null,
+    count: g.count,
+    stepIndices: g.stepIndices,
+    stack: g.sample.stack ? g.sample.stack.split('\n').slice(0, 8).join('\n') : null,
+    productionEvents: prodEvents.length,
+    previewEvents: prevEvents.length,
   });
   const where = (g: RuntimeEventGroup): string => {
     const step = g.stepIndices[0];
@@ -165,21 +205,32 @@ export function compareRuntime(input: CompareRuntimeInput): CompareRuntimeResult
   const drafts: ObservationDraft[] = [];
   for (const g of introduced) {
     drafts.push({
-      category: 'runtime', kind: `introduced_${g.type}`, severityHint: severityOf(g.sample), deterministicFailure: g.type !== 'console_warning',
-      summary: `New ${LABEL[g.type]} in preview${where(g)}: ${text(g)}`, facts: facts(g),
+      category: 'runtime',
+      kind: `introduced_${g.type}`,
+      severityHint: severityOf(g.sample),
+      deterministicFailure: g.type !== 'console_warning',
+      summary: `New ${LABEL[g.type]} in preview${where(g)}: ${text(g)}`,
+      facts: facts(g),
     });
   }
   for (const g of previewOnly) {
     drafts.push({
-      category: 'runtime', kind: `preview_only_${g.type}`, severityHint: g.type === 'console_warning' ? 'low' : 'medium', previewOnly: true, completeness: 0.5,
+      category: 'runtime',
+      kind: `preview_only_${g.type}`,
+      severityHint: g.type === 'console_warning' ? 'low' : 'medium',
+      previewOnly: true,
+      completeness: 0.5,
       summary: `${LABEL[g.type]} in a preview-only step${where(g)}: ${text(g)} — production did not run this step, so there is no production comparison`,
       facts: { ...facts(g), productionStoppedBefore: stop },
     });
   }
   for (const g of resolved) {
     drafts.push({
-      category: 'runtime', kind: `resolved_${g.type}`, severityHint: 'info',
-      summary: `${LABEL[g.type]} in production no longer occurs in preview${where(g)}: ${text(g)}`, facts: facts(g),
+      category: 'runtime',
+      kind: `resolved_${g.type}`,
+      severityHint: 'info',
+      summary: `${LABEL[g.type]} in production no longer occurs in preview${where(g)}: ${text(g)}`,
+      facts: facts(g),
     });
   }
   return { observations: toObservations(drafts, input.context, input.evidence, input.idPrefix), introduced, resolved, previewOnly, ignored, blocked, gaps };

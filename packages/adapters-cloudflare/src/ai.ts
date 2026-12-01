@@ -62,24 +62,33 @@ export function workersAiProvider(binding: WorkersAiBindingLike, model: string, 
   }
 
   async function complete(request: ModelRequest): Promise<ModelResponse> {
-    const result = await run({
-      messages: [{ role: 'system', content: request.system }, ...request.messages.map((m) => ({ role: m.role, content: toContent(m.content) }))],
-      max_completion_tokens: request.maxOutputTokens,
-      ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
-      // The platform does not guarantee the format; the caller validates the output itself.
-      ...responseFormat(request),
-      // MODEL-014: the documented reasoning control, or nothing.
-      ...effortParameters(model, request.effort),
-    }, request.cache);
+    const result = await run(
+      {
+        messages: [{ role: 'system', content: request.system }, ...request.messages.map((m) => ({ role: m.role, content: toContent(m.content) }))],
+        max_completion_tokens: request.maxOutputTokens,
+        ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
+        // The platform does not guarantee the format; the caller validates the output itself.
+        ...responseFormat(request),
+        // MODEL-014: the documented reasoning control, or nothing.
+        ...effortParameters(model, request.effort),
+      },
+      request.cache,
+    );
     const text = textOf(result);
     if (text === null) throw new YomoraiError('invalid_model_output', 'Workers AI returned an answer without text for model "' + model + '".');
     const usage = isObject(result) && isObject(result.usage) ? result.usage : {};
     const details = (k: string) => (isObject(usage[k]) ? (usage[k] as Record<string, unknown>) : {});
-    const choice = isObject(result) && Array.isArray(result.choices) && isObject(result.choices[0]) ? (result.choices[0] as { finish_reason?: string; message?: { refusal?: string | null } }) : undefined;
+    const choice =
+      isObject(result) && Array.isArray(result.choices) && isObject(result.choices[0]) ? (result.choices[0] as { finish_reason?: string; message?: { refusal?: string | null } }) : undefined;
     return {
       text,
       model,
-      usage: { inputTokens: num(usage.prompt_tokens), outputTokens: num(usage.completion_tokens), cachedInputTokens: num(details('prompt_tokens_details').cached_tokens), reasoningTokens: num(details('completion_tokens_details').reasoning_tokens) },
+      usage: {
+        inputTokens: num(usage.prompt_tokens),
+        outputTokens: num(usage.completion_tokens),
+        cachedInputTokens: num(details('prompt_tokens_details').cached_tokens),
+        reasoningTokens: num(details('completion_tokens_details').reasoning_tokens),
+      },
       finishReason: finishReasonOf(choice),
       cached: false,
     };
@@ -87,8 +96,7 @@ export function workersAiProvider(binding: WorkersAiBindingLike, model: string, 
 
   async function probe(): Promise<ModelCapabilities> {
     const caps: ModelCapabilities = { reachable: false, modelFound: false, imageInput: false, jsonOutput: false, detail: '' };
-    const ask = (content: unknown, json: boolean) =>
-      run({ messages: [{ role: 'user', content }], max_completion_tokens: 16, ...(json ? { response_format: { type: 'json_object' } } : {}) });
+    const ask = (content: unknown, json: boolean) => run({ messages: [{ role: 'user', content }], max_completion_tokens: 16, ...(json ? { response_format: { type: 'json_object' } } : {}) });
     try {
       await ask('Reply with the word ok.', false);
       caps.reachable = true;
@@ -97,8 +105,20 @@ export function workersAiProvider(binding: WorkersAiBindingLike, model: string, 
       const unavailable = error instanceof YomoraiError && error.code === 'model_unavailable';
       return { ...caps, reachable: unavailable, detail: error instanceof Error ? error.message : 'request failed' };
     }
-    caps.jsonOutput = await ask('Reply with the JSON object {"ok": true}.', true).then((r) => textOf(r) !== null, () => false);
-    caps.imageInput = await ask([{ type: 'text', text: 'Reply with the word ok.' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,' + PROBE_PNG } }], false).then(() => true, () => false);
+    caps.jsonOutput = await ask('Reply with the JSON object {"ok": true}.', true).then(
+      (r) => textOf(r) !== null,
+      () => false,
+    );
+    caps.imageInput = await ask(
+      [
+        { type: 'text', text: 'Reply with the word ok.' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,' + PROBE_PNG } },
+      ],
+      false,
+    ).then(
+      () => true,
+      () => false,
+    );
     caps.detail = 'Workers AI binding';
     return caps;
   }

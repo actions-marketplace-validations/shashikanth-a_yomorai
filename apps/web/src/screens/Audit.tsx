@@ -45,7 +45,12 @@ export function Audit() {
           </span>
         }
         actions={
-          <button type="button" className="btn" disabled={all.length === 0} onClick={() => downloadBlob(new Blob([all.map((r) => JSON.stringify(r)).join('\n') + '\n'], { type: 'application/x-ndjson' }), 'yomorai-audit-' + repository.replace('/', '-') + '.ndjson')}>
+          <button
+            type="button"
+            className="btn"
+            disabled={all.length === 0}
+            onClick={() => downloadBlob(new Blob([all.map((r) => JSON.stringify(r)).join('\n') + '\n'], { type: 'application/x-ndjson' }), 'yomorai-audit-' + repository.replace('/', '-') + '.ndjson')}
+          >
             Export loaded records
           </button>
         }

@@ -1,8 +1,29 @@
 import { PART_NAME, type ApiTokenRecord, type MetadataStore, type Page, type SpendFilter, type StoredAuthProfile, type UsageSummary } from '@yomorai/core';
 import {
-  AuditRecord, BaselineCacheEntry, DEFAULT_REPO_SETTINGS, Deployment, Environment, EvidenceGap, EvidenceItem, Finding, IntentRecord, MemoryEntry,
-  NoiseCandidate, RepoConfig, RepoSettings, Review, ReviewReport, Scenario, SpendEntry, StageName, TestCandidate, UsageEvent, YomoraiError,
-  type AuditInput, type EvidenceKind, type SpendEntryInput,
+  AuditRecord,
+  BaselineCacheEntry,
+  DEFAULT_REPO_SETTINGS,
+  Deployment,
+  Environment,
+  EvidenceGap,
+  EvidenceItem,
+  Finding,
+  IntentRecord,
+  MemoryEntry,
+  NoiseCandidate,
+  RepoConfig,
+  RepoSettings,
+  Review,
+  ReviewReport,
+  Scenario,
+  SpendEntry,
+  StageName,
+  TestCandidate,
+  UsageEvent,
+  YomoraiError,
+  type AuditInput,
+  type EvidenceKind,
+  type SpendEntryInput,
 } from '@yomorai/schemas';
 import { canonicalJson, sha256Hex } from '@yomorai/security';
 import { applyMigrations, MIGRATIONS, schemaStatus, type Migration, type SchemaStatus } from './migrations.ts';
@@ -63,7 +84,10 @@ function normIso(value: string, what: string): string {
 }
 
 const encodeCursor = (createdAt: string, id: string): string =>
-  btoa(JSON.stringify([createdAt, id])).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  btoa(JSON.stringify([createdAt, id]))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
 
 function decodeCursor(cursor: string): [string, string] {
   try {
@@ -196,10 +220,10 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
       where.push('(created_at < ? OR (created_at = ? AND id < ?))');
       params.push(createdAt, createdAt, id);
     }
-    const rows = await this.db.all<{ id: string; created_at: string; doc: string }>(
-      `SELECT id, created_at, doc FROM reviews WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT ?`,
-      [...params, limit + 1],
-    );
+    const rows = await this.db.all<{ id: string; created_at: string; doc: string }>(`SELECT id, created_at, doc FROM reviews WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT ?`, [
+      ...params,
+      limit + 1,
+    ]);
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
     return {
@@ -225,8 +249,19 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
          (id, review_id, kind, environment, scenario_id, execution_id, checkpoint, attempt, sha256, bytes, expires_at, expired_at, created_at, doc)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
       [
-        e.id, e.reviewId, e.kind, e.metadata.environment, e.metadata.scenarioId, e.metadata.executionId, e.metadata.checkpoint,
-        e.metadata.attempt, e.sha256, e.bytes, e.expiresAt === null ? null : normIso(e.expiresAt, 'expiresAt'), this.nowIso(), JSON.stringify(e),
+        e.id,
+        e.reviewId,
+        e.kind,
+        e.metadata.environment,
+        e.metadata.scenarioId,
+        e.metadata.executionId,
+        e.metadata.checkpoint,
+        e.metadata.attempt,
+        e.sha256,
+        e.bytes,
+        e.expiresAt === null ? null : normIso(e.expiresAt, 'expiresAt'),
+        this.nowIso(),
+        JSON.stringify(e),
       ],
     );
     if (changes > 0) return;
@@ -263,10 +298,10 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
   }
 
   async listExpiredEvidence(nowIso: string, limit: number): Promise<EvidenceItem[]> {
-    const rows = await this.db.all<EvidenceRow>(
-      'SELECT doc, expired_at FROM evidence WHERE expired_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at, id LIMIT ?',
-      [normIso(nowIso, 'time'), clamp(limit, 0, 10_000)],
-    );
+    const rows = await this.db.all<EvidenceRow>('SELECT doc, expired_at FROM evidence WHERE expired_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at, id LIMIT ?', [
+      normIso(nowIso, 'time'),
+      clamp(limit, 0, 10_000),
+    ]);
     return rows.map((row) => this.evidenceFromRow(row));
   }
 
@@ -282,10 +317,7 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
    * and which has not been marked expired references the blob.
    */
   async blobReferenced(sha256: string): Promise<boolean> {
-    const rows = await this.db.all(
-      'SELECT 1 AS x FROM evidence WHERE sha256 = ? AND expired_at IS NULL AND (expires_at IS NULL OR expires_at > ?) LIMIT 1',
-      [sha256, this.nowIso()],
-    );
+    const rows = await this.db.all('SELECT 1 AS x FROM evidence WHERE sha256 = ? AND expired_at IS NULL AND (expires_at IS NULL OR expires_at > ?) LIMIT 1', [sha256, this.nowIso()]);
     return rows.length > 0;
   }
 
@@ -400,10 +432,7 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
       where.push('review_id IN (SELECT id FROM reviews WHERE repository = ?)');
       params.push(filter.repository);
     }
-    const rows = await this.db.all<{ doc: string }>(
-      `SELECT doc FROM test_candidates${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY rowid`,
-      params,
-    );
+    const rows = await this.db.all<{ doc: string }>(`SELECT doc FROM test_candidates${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY rowid`, params);
     return rows.map((row) => readDoc(TestCandidate, row.doc, 'test candidate'));
   }
 
@@ -490,8 +519,19 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
             sql: `INSERT INTO audit_log (${AUDIT_COLUMNS}, repository)
                   SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM audit_head WHERE id = 1 AND seq = ? AND hash = ?)`,
             params: [
-              record.seq, record.timestamp, record.actor.type, record.actor.id, record.action, JSON.stringify(record.target), record.outcome,
-              record.reason, record.prevHash, record.hash, record.target.repository ?? null, record.seq, record.hash,
+              record.seq,
+              record.timestamp,
+              record.actor.type,
+              record.actor.id,
+              record.action,
+              JSON.stringify(record.target),
+              record.outcome,
+              record.reason,
+              record.prevHash,
+              record.hash,
+              record.target.repository ?? null,
+              record.seq,
+              record.hash,
             ],
           },
         ]);
@@ -515,8 +555,15 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
       return null;
     }
     const parsed = AuditRecord.safeParse({
-      seq: row.seq, timestamp: row.ts, actor: { type: row.actor_type, id: row.actor_id }, action: row.action, target,
-      outcome: row.outcome, reason: row.reason, prevHash: row.prev_hash, hash: row.hash,
+      seq: row.seq,
+      timestamp: row.ts,
+      actor: { type: row.actor_type, id: row.actor_id },
+      action: row.action,
+      target,
+      outcome: row.outcome,
+      reason: row.reason,
+      prevHash: row.prev_hash,
+      hash: row.hash,
     });
     return parsed.success ? parsed.data : null;
   }
@@ -533,10 +580,10 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
       where.push('seq < ?');
       params.push(filter.beforeSeq);
     }
-    const rows = await this.db.all<AuditRow>(
-      `SELECT ${AUDIT_COLUMNS} FROM audit_log${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY seq DESC LIMIT ?`,
-      [...params, clamp(filter.limit ?? 100, 1, 1000)],
-    );
+    const rows = await this.db.all<AuditRow>(`SELECT ${AUDIT_COLUMNS} FROM audit_log${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY seq DESC LIMIT ?`, [
+      ...params,
+      clamp(filter.limit ?? 100, 1, 1000),
+    ]);
     return rows.map((row) => {
       const record = SqlMetadataStore.auditFromRow(row);
       if (!record) throw new YomoraiError('internal', `stored audit record ${row.seq} does not match its schema`);
@@ -549,7 +596,10 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     let expectedSeq = 1;
     let prevHash = '';
     for (;;) {
-      const rows = await this.db.all<AuditRow & { repository: string | null }>(`SELECT ${AUDIT_COLUMNS}, repository FROM audit_log WHERE seq >= ? ORDER BY seq LIMIT ?`, [expectedSeq, AUDIT_VERIFY_PAGE]);
+      const rows = await this.db.all<AuditRow & { repository: string | null }>(`SELECT ${AUDIT_COLUMNS}, repository FROM audit_log WHERE seq >= ? ORDER BY seq LIMIT ?`, [
+        expectedSeq,
+        AUDIT_VERIFY_PAGE,
+      ]);
       for (const row of rows) {
         const seq = Number(row.seq);
         if (seq !== expectedSeq) {
@@ -595,10 +645,13 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
   /** Config versions are immutable: saving the same version again with other content is refused. */
   async saveConfig(repository: string, version: string, config: RepoConfig, author: string): Promise<void> {
     const doc = checkWrite(RepoConfig, config, 'repository configuration');
-    const { changes } = await this.db.run(
-      'INSERT OR IGNORE INTO repo_config_versions (repository, version, config_json, author, saved_at) VALUES (?, ?, ?, ?, ?)',
-      [repository, version, JSON.stringify(doc), author, this.nowIso()],
-    );
+    const { changes } = await this.db.run('INSERT OR IGNORE INTO repo_config_versions (repository, version, config_json, author, saved_at) VALUES (?, ?, ?, ?, ?)', [
+      repository,
+      version,
+      JSON.stringify(doc),
+      author,
+      this.nowIso(),
+    ]);
     if (changes > 0) return;
     const existing = await this.getConfig(repository, version);
     if (!existing || canonicalJson(existing.config) !== canonicalJson(doc)) {
@@ -753,7 +806,26 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
           ...entries.map((e) => ({
             sql: `INSERT INTO spend_entries (seq, id, review_id, repository, installation_id, op_id, category, stage, model, cost_micros, at, day, month, doc, prev_hash, hash)
                   SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM spend_head WHERE id = 1 AND seq = ? AND hash = ?)`,
-            params: [e.seq, e.id, e.reviewId, e.repository, e.installationId, e.opId, e.category, e.stage, e.model, e.costMicros, e.at, e.at.slice(0, 10), e.at.slice(0, 7), JSON.stringify(e), e.prevHash, e.hash, last.seq, last.hash],
+            params: [
+              e.seq,
+              e.id,
+              e.reviewId,
+              e.repository,
+              e.installationId,
+              e.opId,
+              e.category,
+              e.stage,
+              e.model,
+              e.costMicros,
+              e.at,
+              e.at.slice(0, 10),
+              e.at.slice(0, 7),
+              JSON.stringify(e),
+              e.prevHash,
+              e.hash,
+              last.seq,
+              last.hash,
+            ],
           })),
         ]);
         if (results[0]?.changes === 1 && results.slice(1).every((r) => r.changes === 1)) return entries;
@@ -783,7 +855,10 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
       else if (/^\d{4}-\d{2}-\d{2}$/.test(filter.period)) add('day = ?', filter.period);
       else throw new YomoraiError('invalid_input', 'period must be YYYY-MM or YYYY-MM-DD');
     }
-    const rows = await this.db.all<{ doc: string }>(`SELECT doc FROM spend_entries${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY seq LIMIT ?`, [...params, clamp(filter.limit ?? 10_000, 1, 100_000)]);
+    const rows = await this.db.all<{ doc: string }>(`SELECT doc FROM spend_entries${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY seq LIMIT ?`, [
+      ...params,
+      clamp(filter.limit ?? 10_000, 1, 100_000),
+    ]);
     return rows.map((r) => readDoc(SpendEntry, r.doc, 'spend entry'));
   }
 
@@ -793,7 +868,9 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     let prevHash = '';
     for (;;) {
       const rows = await this.db.all<{ seq: number; doc: string; prev_hash: string; hash: string; cost_micros: number; review_id: string | null; repository: string; op_id: string }>(
-        'SELECT seq, doc, prev_hash, hash, cost_micros, review_id, repository, op_id FROM spend_entries WHERE seq >= ? ORDER BY seq LIMIT ?', [expected, AUDIT_VERIFY_PAGE]);
+        'SELECT seq, doc, prev_hash, hash, cost_micros, review_id, repository, op_id FROM spend_entries WHERE seq >= ? ORDER BY seq LIMIT ?',
+        [expected, AUDIT_VERIFY_PAGE],
+      );
       for (const row of rows) {
         const seq = Number(row.seq);
         if (seq !== expected) return { ok: false, brokenAtSeq: expected, reason: `entry ${expected} is missing: deleted` };
@@ -819,7 +896,8 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     }
     const head = (await this.db.all<{ seq: number; hash: string }>('SELECT seq, hash FROM spend_head WHERE id = 1'))[0];
     if (!head) return { ok: false, brokenAtSeq: expected, reason: 'the spend head is missing: deleted' };
-    if (Number(head.seq) !== expected - 1 || head.hash !== prevHash) return { ok: false, brokenAtSeq: Math.max(1, expected - 1), reason: 'the spend head does not match the newest entry: entries were removed or modified' };
+    if (Number(head.seq) !== expected - 1 || head.hash !== prevHash)
+      return { ok: false, brokenAtSeq: Math.max(1, expected - 1), reason: 'the spend head does not match the newest entry: entries were removed or modified' };
     return { ok: true, entries: expected - 1 };
   }
 
@@ -914,10 +992,11 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
 
   async putRepoSettings(repository: string, settings: RepoSettings): Promise<void> {
     const doc = checkWrite(RepoSettings, settings, 'repository settings');
-    await this.db.run(
-      'INSERT INTO repo_settings (repository, doc, updated_at) VALUES (?, ?, ?) ON CONFLICT (repository) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at',
-      [repository, JSON.stringify(doc), this.nowIso()],
-    );
+    await this.db.run('INSERT INTO repo_settings (repository, doc, updated_at) VALUES (?, ?, ?) ON CONFLICT (repository) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at', [
+      repository,
+      JSON.stringify(doc),
+      this.nowIso(),
+    ]);
   }
 
   /* --------------------------------------------- host state and stages */
@@ -928,10 +1007,11 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
   }
 
   async putState(key: string, value: string): Promise<void> {
-    await this.db.run(
-      'INSERT INTO host_state (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
-      [key, value, this.nowIso()],
-    );
+    await this.db.run('INSERT INTO host_state (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at', [
+      key,
+      value,
+      this.nowIso(),
+    ]);
   }
 
   /** StageResultStore (LIFE-008): the stored result of a completed stage. */

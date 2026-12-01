@@ -62,16 +62,26 @@ async function world(secret = SECRET): Promise<World> {
   await store.migrate();
   const github = new FakeGitHub().setRepository(REPO, { isOrgRepo: true, defaultBranch: 'main' });
   github.setFiles(REPO, 'main', { 'yomorai.config.yaml': CONFIG });
-  for (const [user, permission] of [['maint-mia', 'maintain'], ['triage-tom', 'triage'], ['dev-ada', 'write']] as const) github.setPermission(REPO, user, permission);
+  for (const [user, permission] of [
+    ['maint-mia', 'maintain'],
+    ['triage-tom', 'triage'],
+    ['dev-ada', 'write'],
+  ] as const)
+    github.setPermission(REPO, user, permission);
   const disk = new Map<string, string>();
   const workflows: string[] = [];
   const core = new RepoCore({ kv: memoryKv(disk), store, clock, ids: new SequentialIds(), logger: noopLogger, startWorkflow: async (r) => void workflows.push(r.id), broadcast: () => {} });
   const ctx: WebhookContext = { secret, store, clock, logger: noopLogger, dashboardUrl: null, githubFor: () => github, agent: () => core };
   const w: World = {
-    driver, store, github, disk, core, workflows, ctx,
+    driver,
+    store,
+    github,
+    disk,
+    core,
+    workflows,
+    ctx,
     raw: (body, headers) => handleWebhook(ctx, typeof body === 'string' ? new TextEncoder().encode(body) : body, new Headers(headers)),
-    signed: async (event, body, delivery) =>
-      w.raw(body, { 'x-github-event': event, 'x-github-delivery': delivery, 'x-hub-signature-256': await signWebhookBody(SECRET, body) }),
+    signed: async (event, body, delivery) => w.raw(body, { 'x-github-event': event, 'x-github-delivery': delivery, 'x-hub-signature-256': await signWebhookBody(SECRET, body) }),
     audit: async () => (await store.listAudit({ limit: 1000 })).reverse(),
   };
   return w;
@@ -88,7 +98,12 @@ const prBody = (action: string, headN: number, prNumber = 7): string =>
     repository: { full_name: REPO, id: 1 },
     sender: { login: 'dev-ada' },
     pull_request: {
-      number: prNumber, state: 'open', draft: false, updated_at: new Date((updated += 1000)).toISOString(), user: { login: 'dev-ada' }, labels: [],
+      number: prNumber,
+      state: 'open',
+      draft: false,
+      updated_at: new Date((updated += 1000)).toISOString(),
+      user: { login: 'dev-ada' },
+      labels: [],
       head: { sha: sha(headN), repo: { id: 1, full_name: REPO } },
       base: { sha: sha(0), ref: 'main', repo: { id: 1, full_name: REPO } },
     },
@@ -214,12 +229,19 @@ describe('webhook intake under attack', () => {
     expect(await w.store.getState(installationKey(REPO))).toBeNull();
     // A forged approval comment is refused before the command parser ever sees it.
     const comment = JSON.stringify({
-      action: 'created', installation: { id: INSTALLATION }, repository: { full_name: REPO, id: 1 }, sender: { login: 'maint-mia', type: 'User' },
-      issue: { number: 7, pull_request: {} }, comment: { id: 1, body: '/yomorai approve ' + sha(1).slice(0, 7), user: { login: 'maint-mia', type: 'User' } },
+      action: 'created',
+      installation: { id: INSTALLATION },
+      repository: { full_name: REPO, id: 1 },
+      sender: { login: 'maint-mia', type: 'User' },
+      issue: { number: 7, pull_request: {} },
+      comment: { id: 1, body: '/yomorai approve ' + sha(1).slice(0, 7), user: { login: 'maint-mia', type: 'User' } },
     });
     expect((await w.raw(comment, { 'x-github-event': 'issue_comment', 'x-github-delivery': 'cmd-1', 'x-hub-signature-256': await signWebhookBody('guessed-secret', comment) })).status).toBe(401);
     expect(w.github.calls).toEqual([]);
-    expect((await w.audit()).map((r) => [r.action, r.target.subject])).toEqual([['webhook_rejected', 'delivery:inst-1'], ['webhook_rejected', 'delivery:cmd-1']]);
+    expect((await w.audit()).map((r) => [r.action, r.target.subject])).toEqual([
+      ['webhook_rejected', 'delivery:inst-1'],
+      ['webhook_rejected', 'delivery:cmd-1'],
+    ]);
   });
 
   it('[LIFE-009, AUDIT-001] attacker-controlled delivery ids cannot inject text into the audit record', async () => {
@@ -264,10 +286,15 @@ describe('webhook intake under attack', () => {
   it('[AUDIT-001, LIFE-009] a correctly signed approval from a non-maintainer, or for another commit, is denied and the denial is audited', async () => {
     w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(1), baseSha: sha(0), updatedAtMs: updated + 500 });
     expect((await w.signed('pull_request', prBody('opened', 1), 'open-1')).body).toMatchObject({ outcome: 'created' });
-    const command = (actor: string, text: string, id: number) => JSON.stringify({
-      action: 'created', installation: { id: INSTALLATION }, repository: { full_name: REPO, id: 1 }, sender: { login: actor, type: 'User' },
-      issue: { number: 7, pull_request: {} }, comment: { id, body: text, user: { login: actor, type: 'User' } },
-    });
+    const command = (actor: string, text: string, id: number) =>
+      JSON.stringify({
+        action: 'created',
+        installation: { id: INSTALLATION },
+        repository: { full_name: REPO, id: 1 },
+        sender: { login: actor, type: 'User' },
+        issue: { number: 7, pull_request: {} },
+        comment: { id, body: text, user: { login: actor, type: 'User' } },
+      });
     await w.signed('issue_comment', command('triage-tom', '/yomorai approve ' + sha(1).slice(0, 7), 1), 'cmd-triage');
     await w.signed('issue_comment', command('mallory', '/yomorai approve ' + sha(1).slice(0, 7), 2), 'cmd-stranger');
     await w.signed('issue_comment', command('maint-mia', '/yomorai approve ' + sha(9).slice(0, 7), 3), 'cmd-stale');

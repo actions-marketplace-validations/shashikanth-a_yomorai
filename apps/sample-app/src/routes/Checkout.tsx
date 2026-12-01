@@ -127,39 +127,10 @@ export function Checkout() {
           <p className="checkout-panel__intro">We will send your receipt and tracking link to this email.</p>
           <form className="form checkout-form" noValidate onSubmit={onSubmit}>
             <div className="field-row">
-              <Field
-                id="checkout-name"
-                label="Full name"
-                name="name"
-                value={name}
-                onChange={setName}
-                required
-                autoComplete="name"
-                error={errors.name}
-              />
-              <Field
-                id="checkout-email"
-                label="Email"
-                name="email"
-                type="email"
-                value={email}
-                onChange={setEmail}
-                required
-                autoComplete="email"
-                error={errors.email}
-              />
+              <Field id="checkout-name" label="Full name" name="name" value={name} onChange={setName} required autoComplete="name" error={errors.name} />
+              <Field id="checkout-email" label="Email" name="email" type="email" value={email} onChange={setEmail} required autoComplete="email" error={errors.email} />
             </div>
-            <Field
-              id="checkout-address"
-              label="Address"
-              name="address"
-              value={address}
-              onChange={setAddress}
-              required
-              multiline
-              autoComplete="street-address"
-              error={errors.address}
-            />
+            <Field id="checkout-address" label="Address" name="address" value={address} onChange={setAddress} required multiline autoComplete="street-address" error={errors.address} />
             {failed ? (
               <p className="alert" role="alert">
                 Something went wrong

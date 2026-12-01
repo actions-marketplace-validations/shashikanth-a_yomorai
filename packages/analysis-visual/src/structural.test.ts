@@ -4,9 +4,11 @@ import { snapshot } from '../../analysis-dom/src/testing.ts';
 import type { NodeSpec } from '../../analysis-dom/src/testing.ts';
 
 const body: NodeSpec = { tag: 'body', path: 'body', box: { x: 0, y: 0, width: 400, height: 600 } };
-const signals = (production: NodeSpec[], preview: NodeSpec[], shiftPx = 4) =>
-  structuralSignals(snapshot([body, ...production]), snapshot([body, ...preview]), { shiftPx });
-const kinds = (production: NodeSpec[], preview: NodeSpec[]) => signals(production, preview).map((d) => d.kind).sort();
+const signals = (production: NodeSpec[], preview: NodeSpec[], shiftPx = 4) => structuralSignals(snapshot([body, ...production]), snapshot([body, ...preview]), { shiftPx });
+const kinds = (production: NodeSpec[], preview: NodeSpec[]) =>
+  signals(production, preview)
+    .map((d) => d.kind)
+    .sort();
 
 const card = (y: number, styles: Record<string, string> = {}): NodeSpec[] => [
   { tag: 'section', attrs: { id: 'card' }, box: { x: 20, y, width: 300, height: 120 }, styles, path: 'body/section[1]' },
@@ -29,7 +31,8 @@ describe('structuralSignals', () => {
     const preview = card(140);
     preview[2] = { ...preview[2]!, box: { x: 150, y: 200, width: 100, height: 40 } };
     expect(signals(card(100), preview).map((d) => [d.kind, d.selector, d.facts?.dx])).toEqual([
-      ['layout_shift', 'section#card', 0], ['layout_shift', 'body/section[1]/button[1]', 120],
+      ['layout_shift', 'section#card', 0],
+      ['layout_shift', 'body/section[1]/button[1]', 120],
     ]);
   });
 
@@ -43,7 +46,10 @@ describe('structuralSignals', () => {
 
   it('[VISUAL-003] reports missing and added visible elements at their top-most node', () => {
     const drafts = signals(card(100), [{ tag: 'aside', box: { x: 20, y: 300, width: 100, height: 50 }, path: 'body/aside[1]' }]);
-    expect(drafts.map((d) => [d.kind, d.selector, d.facts?.descendants])).toEqual([['missing_element', 'section#card', 2], ['added_element', 'body/aside[1]', 0]]);
+    expect(drafts.map((d) => [d.kind, d.selector, d.facts?.descendants])).toEqual([
+      ['missing_element', 'section#card', 2],
+      ['added_element', 'body/aside[1]', 0],
+    ]);
     const hidden = card(100).map((n) => ({ ...n, visible: false }));
     expect(kinds(hidden, [])).toEqual([]);
   });
@@ -67,7 +73,10 @@ describe('structuralSignals', () => {
     const after = { 'font-size': '18px', 'font-family': 'Inter', color: 'rgb(40, 40, 40)', 'padding-top': '12px', 'border-radius': '9999px' };
     const drafts = signals(card(100, before), card(100, after));
     expect(drafts.map((d) => [d.kind, d.selector, d.facts?.affectedDescendants])).toEqual([
-      ['typography_change', 'section#card', 2], ['colour_change', 'section#card', 2], ['spacing_change', 'section#card', 2], ['border_radius_change', 'section#card', 2],
+      ['typography_change', 'section#card', 2],
+      ['colour_change', 'section#card', 2],
+      ['spacing_change', 'section#card', 2],
+      ['border_radius_change', 'section#card', 2],
     ]);
     expect(drafts[0]!.facts?.changed).toEqual({ 'font-size': { production: '16px', preview: '18px' } });
   });

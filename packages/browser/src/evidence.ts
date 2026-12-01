@@ -99,12 +99,22 @@ function writer(input: WriterInput, written: EvidenceWritten) {
  * with the same provenance, hashing and redaction as `persistExecution`, which then adds the rest. `written`
  * holds what was stored so far, also when the execution fails afterwards (its bytes are still metered).
  */
-export function createEvidenceSink(input: WriterInput & { environment: ExecutionResult['environment']; scenarioId: string; executionId: string; now: () => string }): { sink: CheckpointSink; written: EvidenceWritten } {
+export function createEvidenceSink(input: WriterInput & { environment: ExecutionResult['environment']; scenarioId: string; executionId: string; now: () => string }): {
+  sink: CheckpointSink;
+  written: EvidenceWritten;
+} {
   const written: EvidenceWritten = { items: [], index: {}, bytes: 0 };
   const put = writer(input, written);
   const sink: CheckpointSink = {
     async put(item) {
-      const who: Who = { environment: input.environment, scenarioId: input.scenarioId, executionId: input.executionId, browserProvider: item.browserProvider, browserVersion: item.browserVersion, timestamp: input.now() };
+      const who: Who = {
+        environment: input.environment,
+        scenarioId: input.scenarioId,
+        executionId: input.executionId,
+        browserProvider: item.browserProvider,
+        browserVersion: item.browserVersion,
+        timestamp: input.now(),
+      };
       if (item.kind === 'screenshot') await put(who, 'screenshot', item.checkpoint, item.data as Uint8Array, 'image/png', item.note);
       else await put(who, 'dom_snapshot', item.checkpoint, utf8(JSON.stringify(input.redactor.redactValue(item.data))), JSON_TYPE, item.note);
     },
@@ -112,20 +122,28 @@ export function createEvidenceSink(input: WriterInput & { environment: Execution
   return { sink, written };
 }
 
-export async function persistExecution(input: WriterInput & {
-  result: ExecutionResult;
-  /** BROWSER-015: what a sink already stored for this execution. */
-  streamed?: EvidenceWritten;
-}): Promise<PersistedExecution> {
+export async function persistExecution(
+  input: WriterInput & {
+    result: ExecutionResult;
+    /** BROWSER-015: what a sink already stored for this execution. */
+    streamed?: EvidenceWritten;
+  },
+): Promise<PersistedExecution> {
   const { result } = input;
   const written: EvidenceWritten = input.streamed ?? { items: [], index: {}, bytes: 0 };
   const gaps: EvidenceGap[] = [];
   const write = writer(input, written);
-  const who: Who = { environment: result.environment, scenarioId: result.scenarioId, executionId: result.executionId, browserProvider: result.browserProvider, browserVersion: result.browserVersion, timestamp: result.endedAt };
+  const who: Who = {
+    environment: result.environment,
+    scenarioId: result.scenarioId,
+    executionId: result.executionId,
+    browserProvider: result.browserProvider,
+    browserVersion: result.browserVersion,
+    timestamp: result.endedAt,
+  };
   const put = (kind: EvidenceKind, checkpoint: string, data: Uint8Array, contentType: string, note?: string) => write(who, kind, checkpoint, data, contentType, note);
   const json = (value: unknown) => utf8(JSON.stringify(input.redactor.redactValue(value)));
-  const gap = (kind: EvidenceKind, checkpoint: string, reason: string) =>
-    void gaps.push({ kind, environment: result.environment, scenarioId: result.scenarioId, checkpoint, reason });
+  const gap = (kind: EvidenceKind, checkpoint: string, reason: string) => void gaps.push({ kind, environment: result.environment, scenarioId: result.scenarioId, checkpoint, reason });
 
   // BROWSER-013: a variance pass (the second production pass) captures screenshots and DOM snapshots only.
   const variance = result.capture === 'variance';
@@ -145,7 +163,8 @@ export async function persistExecution(input: WriterInput & {
     else if (reasons.has('focus_order')) gap('focus_order', cp.name, reasons.get('focus_order')!);
   }
   if (result.checkpoints.length === 0) {
-    for (const kind of variance ? (['screenshot', 'dom_snapshot'] as const) : (['screenshot', 'dom_snapshot', 'ax_tree'] as const)) gap(kind, 'final', 'the scenario ended before any checkpoint was reached');
+    for (const kind of variance ? (['screenshot', 'dom_snapshot'] as const) : (['screenshot', 'dom_snapshot', 'ax_tree'] as const))
+      gap(kind, 'final', 'the scenario ended before any checkpoint was reached');
   }
 
   const last = result.checkpoints.at(-1)?.name ?? 'final';

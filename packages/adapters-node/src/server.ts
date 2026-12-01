@@ -7,9 +7,16 @@ import { serve } from '@hono/node-server';
 import { createApi, reviewEvents, ReviewEventHub, type ApiHost, type ApiOptions, type CoordinatorFacade, type Identity } from '@yomorai/api';
 import { iso, type PullRequestSnapshot } from '@yomorai/core';
 import {
-  TERMINAL_STATES, YomoraiError,
-  type Deployment, type PullRequestInfo, type RepoConfig, type Review, type StartReviewRequest, type StartReviewResponse,
-  type TestExportRequest, type TestExportResponse,
+  TERMINAL_STATES,
+  YomoraiError,
+  type Deployment,
+  type PullRequestInfo,
+  type RepoConfig,
+  type Review,
+  type StartReviewRequest,
+  type StartReviewResponse,
+  type TestExportRequest,
+  type TestExportResponse,
 } from '@yomorai/schemas';
 import { exportCandidates } from '@yomorai/testgen';
 import type { LocalEngine } from './local.ts';
@@ -49,10 +56,21 @@ export interface LocalServer {
 
 const COOKIE = 'yomorai_local';
 const MIME: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
-  '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.woff': 'font/woff', '.txt': 'text/plain; charset=utf-8',
-  '.map': 'application/json', '.webmanifest': 'application/manifest+json',
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.txt': 'text/plain; charset=utf-8',
+  '.map': 'application/json',
+  '.webmanifest': 'application/manifest+json',
 };
 
 const same = (a: string, b: string): boolean => {
@@ -127,19 +145,48 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
     const github = engine.deps.github;
     if (github) {
       const pr = await github.getPullRequest(repository, prNumber);
-      return { repository, number: pr.number, title: pr.title, body: pr.body, labels: pr.labels, author: pr.author, baseRef: pr.baseRef, baseSha: pr.baseSha, headSha: pr.headSha, isFork: pr.isFork, isDraft: pr.isDraft, files: await github.listChangedFiles(repository, prNumber) };
+      return {
+        repository,
+        number: pr.number,
+        title: pr.title,
+        body: pr.body,
+        labels: pr.labels,
+        author: pr.author,
+        baseRef: pr.baseRef,
+        baseSha: pr.baseSha,
+        headSha: pr.headSha,
+        isFork: pr.isFork,
+        isDraft: pr.isDraft,
+        files: await github.listChangedFiles(repository, prNumber),
+      };
     }
     // A pull request this engine has reviewed before: its commits are known, its text is not.
     const known = engine.coordinator.getPr(prNumber);
     if (!known) return null;
-    return { repository, number: prNumber, title: '', body: '', labels: known.labels, author: known.author, baseRef: known.baseRef, baseSha: known.baseSha, headSha: known.headSha, isFork: known.isFork, isDraft: known.isDraft, files: [] };
+    return {
+      repository,
+      number: prNumber,
+      title: '',
+      body: '',
+      labels: known.labels,
+      author: known.author,
+      baseRef: known.baseRef,
+      baseSha: known.baseSha,
+      headSha: known.headSha,
+      isFork: known.isFork,
+      isDraft: known.isDraft,
+      files: [],
+    };
   }
 
   async function startReview(name: string, request: StartReviewRequest): Promise<StartReviewResponse> {
     only(name);
     const pr = await pullRequestFor(request.prNumber);
     if (!pr) {
-      throw new YomoraiError('invalid_input', 'This server has no data for pull request #' + request.prNumber + '. Start it with a source of pull request data, or run the review once from the command line.');
+      throw new YomoraiError(
+        'invalid_input',
+        'This server has no data for pull request #' + request.prNumber + '. Start it with a source of pull request data, or run the review once from the command line.',
+      );
     }
     const config = (await engine.store.getConfig(repository))?.config;
     const productionUrl = request.productionUrl ?? (config ? staticUrl(config, 'production') : null);
@@ -148,19 +195,42 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
       throw new YomoraiError('invalid_input', 'A local review needs the production and preview URLs: send productionUrl and previewUrl, or configure static discovery for both environments.');
     }
     const deployment = (environment: 'production' | 'preview', url: string): Deployment => ({
-      environment, url, provider: 'static', deploymentId: 'local-' + environment, sha: environment === 'preview' ? pr.headSha : null, source: 'api:start_review', readyAt: null,
+      environment,
+      url,
+      provider: 'static',
+      deploymentId: 'local-' + environment,
+      sha: environment === 'preview' ? pr.headSha : null,
+      source: 'api:start_review',
+      readyAt: null,
     });
-    const snapshot: PullRequestSnapshot = { number: pr.number, headSha: pr.headSha, baseSha: pr.baseSha, baseRef: pr.baseRef, author: pr.author, isFork: pr.isFork, isDraft: pr.isDraft, labels: pr.labels, seq: clock.now() };
+    const snapshot: PullRequestSnapshot = {
+      number: pr.number,
+      headSha: pr.headSha,
+      baseSha: pr.baseSha,
+      baseRef: pr.baseRef,
+      author: pr.author,
+      isFork: pr.isFork,
+      isDraft: pr.isDraft,
+      labels: pr.labels,
+      seq: clock.now(),
+    };
     const requested = engine.coordinator.requestReview({ pr: snapshot, actor, permission: 'admin', trigger: 'api' });
     if (!requested.ok) throw new YomoraiError('stale_review', 'The review could not be created: ' + requested.reason + '.');
     const reviewId = requested.reviewId;
     const state = engine.coordinator.getReview(reviewId)!.state;
     if (!TERMINAL_STATES.includes(state) && !running.has(reviewId)) {
-      const only_ = { ...(request.categories ? { categories: request.categories } : {}), ...(request.routes ? { routes: request.routes } : {}), ...(request.viewports ? { viewports: request.viewports } : {}) };
+      const only_ = {
+        ...(request.categories ? { categories: request.categories } : {}),
+        ...(request.routes ? { routes: request.routes } : {}),
+        ...(request.viewports ? { viewports: request.viewports } : {}),
+      };
       // The review runs in the background; progress reaches clients through the events stream.
       const run = engine
         .review({ pr, deployments: { production: deployment('production', productionUrl), preview: deployment('preview', previewUrl) }, ...(Object.keys(only_).length ? { only: only_ } : {}) })
-        .then(() => {}, (error: unknown) => engine.deps.logger.error('local_review_failed', { reviewId, error: error instanceof Error ? error.message : String(error) }))
+        .then(
+          () => {},
+          (error: unknown) => engine.deps.logger.error('local_review_failed', { reviewId, error: error instanceof Error ? error.message : String(error) }),
+        )
         .finally(() => {
           running.delete(reviewId);
           poll();
@@ -180,7 +250,11 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
       candidates.push(candidate);
     }
     const result = await exportCandidates({
-      candidates, mode: request.mode, directory: request.directory, repository, actor: identity.login,
+      candidates,
+      mode: request.mode,
+      directory: request.directory,
+      repository,
+      actor: identity.login,
       ...(engine.deps.github ? { github: engine.deps.github } : {}),
       ...(request.branch ? { branch: request.branch } : {}),
     });
@@ -231,7 +305,10 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
       const d = engine.deps;
       const model = (m: typeof d.models.visual, role: string) => (m ? { available: true, detail: m.provider + ' ' + m.model } : { available: false, detail: 'No ' + role + ' model is configured.' });
       return [
-        { name: 'github', ...(d.github ? { available: true, detail: 'GitHub client configured.' } : { available: false, detail: 'The local server has no GitHub App; results are not published to pull requests.' }) },
+        {
+          name: 'github',
+          ...(d.github ? { available: true, detail: 'GitHub client configured.' } : { available: false, detail: 'The local server has no GitHub App; results are not published to pull requests.' }),
+        },
         { name: 'browser', available: true, detail: d.browser.name },
         { name: 'performance', ...(d.performance ? { available: true, detail: d.performance.name } : { available: false, detail: 'No performance runner is configured.' }) },
         { name: 'visual_model', ...model(d.models.visual, 'visual') },

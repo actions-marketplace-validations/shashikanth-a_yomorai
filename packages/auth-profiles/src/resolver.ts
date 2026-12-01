@@ -90,7 +90,8 @@ export function substituteCredentials(steps: ScenarioStep[], credentials: Record
     if (step.action !== 'type') return step;
     const text = step.text.replace(PLACEHOLDER, (_all, name: string) => {
       const value = Object.hasOwn(credentials, name) ? credentials[name] : undefined;
-      if (typeof value !== 'string') throw new YomoraiError('invalid_config', 'The login flow of authentication profile "' + profileId + '" refers to credential "' + name + '", which is not stored for it.');
+      if (typeof value !== 'string')
+        throw new YomoraiError('invalid_config', 'The login flow of authentication profile "' + profileId + '" refers to credential "' + name + '", which is not stored for it.');
       return value;
     });
     return { ...step, text };
@@ -104,9 +105,11 @@ export function createAuthResolver(deps: AuthResolverDeps): AuthResolver {
     const { profileId, environment } = input;
     const profile = Object.hasOwn(deps.config.authProfiles, profileId) ? deps.config.authProfiles[profileId] : undefined;
     if (!profile) throw new YomoraiError('invalid_config', 'Unknown authentication profile "' + profileId + '".');
-    if (profile.environment !== environment) throw new YomoraiError('invalid_config', 'Authentication profile "' + profileId + '" is for ' + profile.environment + ' and cannot be used in ' + environment + '.');
+    if (profile.environment !== environment)
+      throw new YomoraiError('invalid_config', 'Authentication profile "' + profileId + '" is for ' + profile.environment + ' and cannot be used in ' + environment + '.');
     // AUTH-005: configuration validation rejects this too; the check is repeated where the profile is used.
-    if (environment === 'production' && profile.readOnly !== true) throw new YomoraiError('invalid_config', 'Production authentication profile "' + profileId + '" is not declared readOnly: true and will not be loaded.');
+    if (environment === 'production' && profile.readOnly !== true)
+      throw new YomoraiError('invalid_config', 'Production authentication profile "' + profileId + '" is not declared readOnly: true and will not be loaded.');
     let origin: string;
     try {
       origin = new URL(input.baseUrl).origin;
@@ -114,7 +117,8 @@ export function createAuthResolver(deps: AuthResolverDeps): AuthResolver {
       throw new YomoraiError('invalid_config', 'The deployment URL for authentication profile "' + profileId + '" is not a URL.');
     }
     // AUTH-006: credentials are typed, and state is applied, only on declared origins.
-    if (!profile.origins.includes(origin)) throw new YomoraiError('origin_not_allowed', 'Authentication profile "' + profileId + '" does not declare the origin ' + origin + '; its credentials are not used there.');
+    if (!profile.origins.includes(origin))
+      throw new YomoraiError('origin_not_allowed', 'Authentication profile "' + profileId + '" does not declare the origin ' + origin + '; its credentials are not used there.');
     return profile;
   }
 
@@ -151,11 +155,7 @@ export function createAuthResolver(deps: AuthResolverDeps): AuthResolver {
     const login = profile.login;
     if (!login) throw new YomoraiError('invalid_config', 'Authentication profile "' + profileId + '" has neither a stored browser state nor a login flow.');
     const flow = substituteCredentials(login.steps, payload.credentials ?? {}, profileId);
-    const steps: ScenarioStep[] = [
-      { action: 'navigate', path: login.path },
-      ...flow,
-      { action: 'waitFor', target: { css: login.success }, state: 'visible', timeoutMs: SUCCESS_TIMEOUT_MS },
-    ];
+    const steps: ScenarioStep[] = [{ action: 'navigate', path: login.path }, ...flow, { action: 'waitFor', target: { css: login.success }, state: 'visible', timeoutMs: SUCCESS_TIMEOUT_MS }];
     const scenario: Scenario = {
       id: 'auth-login-' + profileId,
       name: 'Sign in (' + profileId + ')',
@@ -190,7 +190,15 @@ export function createAuthResolver(deps: AuthResolverDeps): AuthResolver {
       audits: { axe: false, focusOrder: false },
     });
     const challenged = (kind: 'captcha' | 'mfa') =>
-      new YomoraiError('auth_challenge_detected', 'The sign-in page for authentication profile "' + profileId + '" presents ' + (kind === 'captcha' ? 'a CAPTCHA' : 'a multi-factor challenge') + '. It is not solved or bypassed; use a human_assisted profile for this identity.', { details: { challenge: kind, profileId } });
+      new YomoraiError(
+        'auth_challenge_detected',
+        'The sign-in page for authentication profile "' +
+          profileId +
+          '" presents ' +
+          (kind === 'captcha' ? 'a CAPTCHA' : 'a multi-factor challenge') +
+          '. It is not solved or bypassed; use a human_assisted profile for this identity.',
+        { details: { challenge: kind, profileId } },
+      );
 
     // AUTH-003: look at the page first, without typing. A challenge on it ends the login before any credential is entered.
     const firstInput = steps.findIndex((s) => s.action === 'type');
@@ -204,8 +212,14 @@ export function createAuthResolver(deps: AuthResolverDeps): AuthResolver {
     if (result.authChallenge) throw challenged(result.authChallenge);
     if (!result.steps.completed) {
       const failed = result.steps.steps.find((s) => s.outcome !== 'succeeded');
-      const where = failed ? (failed.index === steps.length - 1 ? 'the success selector did not appear' : 'step ' + failed.index + ' (' + failed.action + ') ended as ' + failed.outcome) : 'the flow did not complete';
-      throw new YomoraiError('not_authorized', 'The login flow of authentication profile "' + profileId + '" did not sign in: ' + where + '.', { details: { profileId, ...(failed ? { step: failed.index, outcome: failed.outcome } : {}) } });
+      const where = failed
+        ? failed.index === steps.length - 1
+          ? 'the success selector did not appear'
+          : 'step ' + failed.index + ' (' + failed.action + ') ended as ' + failed.outcome
+        : 'the flow did not complete';
+      throw new YomoraiError('not_authorized', 'The login flow of authentication profile "' + profileId + '" did not sign in: ' + where + '.', {
+        details: { profileId, ...(failed ? { step: failed.index, outcome: failed.outcome } : {}) },
+      });
     }
     if (result.storageState === undefined) throw new YomoraiError('provider_unavailable', 'The browser provider ' + deps.browser.name + ' did not return the session state after signing in.');
     deps.registerSecrets?.(secretValuesOf({ storageState: result.storageState }));
@@ -238,14 +252,21 @@ export function createAuthResolver(deps: AuthResolverDeps): AuthResolver {
       await deps.notify?.({ reviewId, profileId, environment: input.environment, sessionUrl: session.sessionUrl, expiresAt: session.expiresAt });
 
       const TIMED_OUT = Symbol('timeout');
-      const completion = session.waitForCompletion(abort.signal).then((r) => r, () => null);
+      const completion = session.waitForCompletion(abort.signal).then(
+        (r) => r,
+        () => null,
+      );
       const outcome = await Promise.race([completion, deps.sleep(timeoutMs).then(() => TIMED_OUT)]);
       if (outcome === TIMED_OUT || outcome === null) {
         const reason = outcome === TIMED_OUT ? 'human_auth_timeout' : 'session_ended_without_login';
         await audit(input, 'human_auth_completed', 'failure', reason);
-        throw new YomoraiError('human_auth_timeout', outcome === TIMED_OUT
-          ? 'Nobody completed the login for authentication profile "' + profileId + '" within ' + profile.humanTimeoutMinutes + ' minutes.'
-          : 'The login session for authentication profile "' + profileId + '" ended before a login was confirmed.', { details: { profileId, reason } });
+        throw new YomoraiError(
+          'human_auth_timeout',
+          outcome === TIMED_OUT
+            ? 'Nobody completed the login for authentication profile "' + profileId + '" within ' + profile.humanTimeoutMinutes + ' minutes.'
+            : 'The login session for authentication profile "' + profileId + '" ended before a login was confirmed.',
+          { details: { profileId, reason } },
+        );
       }
       const state = (outcome as { storageState: unknown }).storageState;
       deps.registerSecrets?.(secretValuesOf({ storageState: state }));

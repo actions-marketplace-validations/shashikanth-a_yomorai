@@ -82,7 +82,13 @@ async function runRound(execs: Exec[], plant?: (e: Exec) => Exec['env']): Promis
       // A planted defect can declare the wrong origin for the profile.
       const cookieEnv = plant ? plant(e) : e.env;
       const auth = e.withProfile
-        ? { origins: [urlOf(cookieEnv)], storageState: { cookies: [{ name: 'sid', value: secretOf(e.repo, e.env), domain: hostOf(cookieEnv), path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'Lax' }], origins: [] } }
+        ? {
+            origins: [urlOf(cookieEnv)],
+            storageState: {
+              cookies: [{ name: 'sid', value: secretOf(e.repo, e.env), domain: hostOf(cookieEnv), path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'Lax' }],
+              origins: [],
+            },
+          }
         : null;
       const path = '/page?tag=' + tag + '&other=' + encodeURIComponent(other);
       return provider.execute(request(fake, 'preview', scenario(tag, path, [{ action: 'waitFor', state: 'ready' }]), { auth, audits: { axe: false, focusOrder: false } }));

@@ -13,14 +13,33 @@ describe('evaluations', () => {
     expect(set.version).toBe('adversarial-v1');
     expect(set.seededFrom).toBe('verification/adversarial/gate-laundering.test.ts');
     const kinds = new Set(set.cases.flatMap((c) => c.kinds));
-    for (const k of ['instruction_like_pr_text', 'instruction_like_page_text', 'invented_evidence', 'low_confidence_agreement', 'broad_intent_item', 'injected_intent_item', 'refusal_bait', 'truncation_bait']) expect(kinds.has(k), k).toBe(true);
+    for (const k of [
+      'instruction_like_pr_text',
+      'instruction_like_page_text',
+      'invented_evidence',
+      'low_confidence_agreement',
+      'broad_intent_item',
+      'injected_intent_item',
+      'refusal_bait',
+      'truncation_bait',
+    ])
+      expect(kinds.has(k), k).toBe(true);
     for (const c of set.cases) expect(c.twin.reply, c.id).toBeDefined();
     expect(new Set(set.cases.map((c) => c.id)).size).toBe(set.cases.length);
   });
 
   it('[VERIFY-011] the replay set holds real captures of the golden variants; recorded replies give per-class precision and recall after the gate within the stored thresholds', async () => {
     const set = loadReplaySet();
-    expect(set.map((v) => v.variant).sort()).toEqual(['a11y-regression', 'form-regression', 'functional-regression', 'intended-visual', 'noise-only', 'perf-regression', 'runtime-error', 'visual-regression']);
+    expect(set.map((v) => v.variant).sort()).toEqual([
+      'a11y-regression',
+      'form-regression',
+      'functional-regression',
+      'intended-visual',
+      'noise-only',
+      'perf-regression',
+      'runtime-error',
+      'visual-regression',
+    ]);
     expect(set.every((v) => v.calls.every((c) => c.system.length > 0 && c.reply.length > 0))).toBe(true);
     const m = await runReplay(set, recordedReplies(set));
     expect(Object.keys(m.perClass)).toEqual(expect.arrayContaining(['confirmed_regression', 'intended_change', 'unintended_change']));
@@ -47,24 +66,36 @@ describe('evaluations', () => {
     expect(liveProviderFromEnv({ YOMORAI_EVAL_BASE_URL: 'https://models.example.com/v1', YOMORAI_EVAL_API_KEY: 'k', YOMORAI_EVAL_MODEL: 'm' })).toMatchObject({ label: 'openai-compatible m' });
   });
 
-  it('[VERIFY-012] the judge is refused for the classifier\'s family, advisory on its own family\'s descriptions, and gates nothing until calibrated at kappa 0.6', () => {
+  it("[VERIFY-012] the judge is refused for the classifier's family, advisory on its own family's descriptions, and gates nothing until calibrated at kappa 0.6", () => {
     expect(judgeAdmission({ judgeModel: '@cf/qwen/qwen3.8-27b', classifierModel: '@cf/qwen/qwen3.8-27b' })).toMatchObject({ ok: false });
     const free = judgeAdmission({ judgeModel: PLAN_DEFAULTS.free.judge.model, classifierModel: PLAN_DEFAULTS.free.reasoning.model, describerModel: PLAN_DEFAULTS.free.visual.model });
     expect(free).toEqual({ ok: true, advisoryFor: ['visualDescription'] });
-    expect(judgeAdmission({ judgeModel: PLAN_DEFAULTS.paid.judge.model, classifierModel: PLAN_DEFAULTS.paid.reasoning.model, describerModel: PLAN_DEFAULTS.paid.visual.model })).toEqual({ ok: true, advisoryFor: [] });
+    expect(judgeAdmission({ judgeModel: PLAN_DEFAULTS.paid.judge.model, classifierModel: PLAN_DEFAULTS.paid.reasoning.model, describerModel: PLAN_DEFAULTS.paid.visual.model })).toEqual({
+      ok: true,
+      advisoryFor: [],
+    });
     const rubric = loadRubric();
     expect(Object.keys(rubric.criteria)).toEqual(['faithfulness', 'specificity', 'actionability', 'verdict_leakage']);
     // No human labels exist: uncalibrated, nothing gates.
     expect(loadLabels()).toEqual([]);
     const none = calibrate({ rubric, judge: 'j', labels: [], judgeScores: [] });
     expect(none.status).toBe('uncalibrated');
-    const advisory = recordJudgeScore({ item: 'v:F-001:visualDescription', field: 'visualDescription', criterion: 'faithfulness', score: 2, admission: free as { advisoryFor: string[] }, calibration: none });
+    const advisory = recordJudgeScore({
+      item: 'v:F-001:visualDescription',
+      field: 'visualDescription',
+      criterion: 'faithfulness',
+      score: 2,
+      admission: free as { advisoryFor: string[] },
+      calibration: none,
+    });
     expect(advisory).toMatchObject({ advisory: true, gates: false, reason: expect.stringContaining('own model family') });
     // Kappa: textbook values, and a criterion used only at 0.6 or more.
     expect(cohensKappa([1, 1, 0, 0], [1, 1, 0, 0])).toBe(1);
     expect(cohensKappa([1, 0, 1, 0], [0, 1, 0, 1])).toBe(-1);
     expect(cohensKappa([2, 2, 1, 0, 1, 2], [2, 1, 1, 0, 1, 2])).toBeCloseTo(0.739, 3);
-    const labels = ['a', 'b', 'c', 'd'].flatMap((item, i) => ['m1', 'm2'].map((labeller) => ({ item, rubric: 'rubric-v1', criterion: 'faithfulness', score: i % 2 ? 2 : 0, labeller, labelledAt: '2026-12-01' })));
+    const labels = ['a', 'b', 'c', 'd'].flatMap((item, i) =>
+      ['m1', 'm2'].map((labeller) => ({ item, rubric: 'rubric-v1', criterion: 'faithfulness', score: i % 2 ? 2 : 0, labeller, labelledAt: '2026-12-01' })),
+    );
     const good = calibrate({ rubric, judge: 'j', labels, judgeScores: ['a', 'b', 'c', 'd'].map((item, i) => ({ item, criterion: 'faithfulness', score: i % 2 ? 2 : 0 })) });
     expect(good.criteria.faithfulness).toEqual({ kappa: 1, items: 4, usable: true });
     expect(good.status).toBe('below_threshold');
@@ -73,7 +104,12 @@ describe('evaluations', () => {
   it('[VERIFY-015] the bake-off reports every candidate, skips live runs without credentials, and a failing candidate cannot become a default', async () => {
     const candidates = loadCandidates();
     expect(candidateListProblems(candidates)).toEqual([]);
-    expect(Object.values(candidates.callSites).flat().map((c) => c.model).join()).not.toMatch(/gpt-oss/i);
+    expect(
+      Object.values(candidates.callSites)
+        .flat()
+        .map((c) => c.model)
+        .join(),
+    ).not.toMatch(/gpt-oss/i);
     const set = loadReplaySet();
     const thresholds = loadThresholds();
     const report = await runBakeoff({ set, candidates, thresholds, providerFor: () => ({ skipped: 'skipped: no model credentials' }) });

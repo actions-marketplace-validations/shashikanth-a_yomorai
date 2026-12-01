@@ -30,7 +30,16 @@ function readTree(dir: string, base = dir, out: Record<string, string> = {}): Re
 function patchOf(before: string | undefined, after: string): string {
   const a = new Set((before ?? '').split('\n'));
   const b = new Set(after.split('\n'));
-  return [...(before ?? '').split('\n').filter((l) => !b.has(l)).map((l) => '-' + l), ...after.split('\n').filter((l) => !a.has(l)).map((l) => '+' + l)].join('\n');
+  return [
+    ...(before ?? '')
+      .split('\n')
+      .filter((l) => !b.has(l))
+      .map((l) => '-' + l),
+    ...after
+      .split('\n')
+      .filter((l) => !a.has(l))
+      .map((l) => '+' + l),
+  ].join('\n');
 }
 
 export interface VariantReview {
@@ -74,16 +83,36 @@ export async function reviewVariant(
     publish?: Publisher;
   } = {},
 ): Promise<VariantReview> {
-  const shaBase = opts.shas?.base ?? SHA_BASE, shaHead = opts.shas?.head ?? SHA_HEAD;
+  const shaBase = opts.shas?.base ?? SHA_BASE,
+    shaHead = opts.shas?.head ?? SHA_HEAD;
   const [production, preview] = await Promise.all([serveVariant('baseline', shaBase), serveVariant(name, shaHead)]);
   const base = readTree(appSrc);
   const overlay = readTree(join(variantsDir, name, 'overlay'));
   const meta = JSON.parse(readFileSync(join(variantsDir, name, 'pr.json'), 'utf8')) as { number: number; title: string; body: string; labels: string[]; author: string };
   const files: ChangedFile[] = Object.entries(overlay).map(([path, content]) => {
     const patch = patchOf(base[path], content);
-    return { path, status: base[path] === undefined ? 'added' : 'modified', additions: patch.split('\n').filter((l) => l.startsWith('+')).length, deletions: patch.split('\n').filter((l) => l.startsWith('-')).length, patch };
+    return {
+      path,
+      status: base[path] === undefined ? 'added' : 'modified',
+      additions: patch.split('\n').filter((l) => l.startsWith('+')).length,
+      deletions: patch.split('\n').filter((l) => l.startsWith('-')).length,
+      patch,
+    };
   });
-  const pr: PullRequestInfo = { repository: 'larkspur/shop', number: meta.number, title: meta.title, body: meta.body, labels: meta.labels, author: meta.author, baseRef: 'main', baseSha: shaBase, headSha: shaHead, isFork: false, isDraft: false, files };
+  const pr: PullRequestInfo = {
+    repository: 'larkspur/shop',
+    number: meta.number,
+    title: meta.title,
+    body: meta.body,
+    labels: meta.labels,
+    author: meta.author,
+    baseRef: 'main',
+    baseSha: shaBase,
+    headSha: shaHead,
+    isFork: false,
+    isDraft: false,
+    files,
+  };
   const config = sampleConfig({ production: production.url, preview: preview.url }, opts.config);
   const models = typeof opts.models === 'function' ? opts.models(pr) : opts.models;
   const engine = await createLocalEngine({
@@ -99,7 +128,15 @@ export async function reviewVariant(
     ...(opts.tests ? { tests: true } : {}),
     ...(opts.publish ? { publish: opts.publish } : {}),
   });
-  const deployment = (environment: 'production' | 'preview', s: SampleServer, sha: string) => ({ environment, url: s.url, provider: 'static', deploymentId: environment + '-' + name, sha, source: 'test', readyAt: null });
+  const deployment = (environment: 'production' | 'preview', s: SampleServer, sha: string) => ({
+    environment,
+    url: s.url,
+    provider: 'static',
+    deploymentId: environment + '-' + name,
+    sha,
+    source: 'test',
+    readyAt: null,
+  });
   const outcome = await engine.review({
     pr,
     deployments: { production: deployment('production', production, shaBase), preview: deployment('preview', preview, shaHead) },

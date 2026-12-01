@@ -37,8 +37,14 @@ export function dynamicReason(node: DomNode): string | null {
   if (live !== undefined && live !== 'off') return 'dynamic content: live region (aria-live)';
   const id = node.attrs['id'] ?? '';
   const classes = (node.attrs['class'] ?? '').split(/\s+/);
-  if (node.attrs['data-ad-slot'] !== undefined || node.attrs['data-ad'] !== undefined || (tag === 'ins' && classes.includes('adsbygoogle'))
-    || id.startsWith('google_ads') || id.startsWith('div-gpt-ad')) return 'dynamic content: ad slot';
+  if (
+    node.attrs['data-ad-slot'] !== undefined ||
+    node.attrs['data-ad'] !== undefined ||
+    (tag === 'ins' && classes.includes('adsbygoogle')) ||
+    id.startsWith('google_ads') ||
+    id.startsWith('div-gpt-ad')
+  )
+    return 'dynamic content: ad slot';
   if (node.attrs['aria-roledescription'] === 'carousel' || classes.some((c) => CAROUSEL_CLASSES.has(c))) return 'dynamic content: carousel';
   const text = node.text.trim();
   if (text !== '' && text.length <= MAX_DYNAMIC_TEXT) {
@@ -83,7 +89,10 @@ export function collectMasks(dom: DomSnapshot, config: Pick<VisualConfig, 'masks
     let current: DomNode | undefined = node;
     let guard = 0;
     while (current && guard++ < 10_000) {
-      if (own.has(current.id) || maskedNodeIds.has(current.id)) { maskedNodeIds.add(node.id); break; }
+      if (own.has(current.id) || maskedNodeIds.has(current.id)) {
+        maskedNodeIds.add(node.id);
+        break;
+      }
       current = current.parent === null ? undefined : byId.get(current.parent);
     }
   }

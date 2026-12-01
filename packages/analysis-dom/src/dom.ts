@@ -25,7 +25,13 @@ export function describeNode(n: DomNode): string {
 
 /** The parts of a node worth recording as a fact. */
 export const nodeFacts = (n: DomNode): Record<string, unknown> => ({
-  tag: n.tag, role: n.role, name: n.name, text: n.text, box: n.box, visible: n.visible, path: n.path,
+  tag: n.tag,
+  role: n.role,
+  name: n.name,
+  text: n.text,
+  box: n.box,
+  visible: n.visible,
+  path: n.path,
 });
 
 function ariaDiff(a: DomNode, b: DomNode): Record<string, { production: string | null; preview: string | null }> {
@@ -86,7 +92,13 @@ export function compareDom(input: CompareDomInput): CompareDomResult {
     if (n.interactive) {
       drafts.push({ ...base, kind: 'missing_control', severityHint: n.visible ? 'high' : 'low', summary: `Control ${describeNode(n)} is present in production and absent in preview` });
     } else if (isHeading(n)) {
-      drafts.push({ ...base, kind: 'missing_heading', severityHint: 'medium', summary: `Heading ${describeNode(n)} is present in production and absent in preview`, facts: { ...base.facts, level: headingLevel(n) } });
+      drafts.push({
+        ...base,
+        kind: 'missing_heading',
+        severityHint: 'medium',
+        summary: `Heading ${describeNode(n)} is present in production and absent in preview`,
+        facts: { ...base.facts, level: headingLevel(n) },
+      });
     } else if (isLandmark(n)) {
       drafts.push({ ...base, kind: 'missing_landmark', severityHint: 'medium', summary: `Landmark ${describeNode(n)} is present in production and absent in preview` });
     } else {
@@ -99,8 +111,14 @@ export function compareDom(input: CompareDomInput): CompareDomResult {
     if (!n) continue;
     if (n.interactive) {
       drafts.push({
-        category: 'dom', kind: 'added_control', severityHint: 'low', selector: selectorFor(n), region: n.box, completeness: presence,
-        summary: `Control ${describeNode(n)} is present in preview and absent in production`, facts: { preview: nodeFacts(n) },
+        category: 'dom',
+        kind: 'added_control',
+        severityHint: 'low',
+        selector: selectorFor(n),
+        region: n.box,
+        completeness: presence,
+        summary: `Control ${describeNode(n)} is present in preview and absent in production`,
+        facts: { preview: nodeFacts(n) },
       });
     } else {
       other.added += 1;
@@ -118,7 +136,10 @@ export function compareDom(input: CompareDomInput): CompareDomResult {
 
     if (a.tag !== b.tag || a.role !== b.role) {
       drafts.push({
-        ...base, category: 'dom', kind: 'semantic_change', severityHint: 'medium',
+        ...base,
+        category: 'dom',
+        kind: 'semantic_change',
+        severityHint: 'medium',
         summary: `${describeNode(a)} changed from <${a.tag}> role ${a.role ?? 'none'} to <${b.tag}> role ${b.role ?? 'none'}`,
         facts: { ...both, tag: { production: a.tag, preview: b.tag }, role: { production: a.role, preview: b.role } },
       });
@@ -128,7 +149,10 @@ export function compareDom(input: CompareDomInput): CompareDomResult {
       const after = headingLevel(b);
       if (before !== after) {
         drafts.push({
-          ...base, category: 'dom', kind: 'heading_level_change', severityHint: 'low',
+          ...base,
+          category: 'dom',
+          kind: 'heading_level_change',
+          severityHint: 'low',
           summary: `Heading ${describeNode(a)} changed level from ${before ?? 'unknown'} to ${after ?? 'unknown'}`,
           facts: { ...both, level: { production: before, preview: after } },
         });
@@ -137,7 +161,10 @@ export function compareDom(input: CompareDomInput): CompareDomResult {
     if (a.text.trim() !== b.text.trim()) {
       const dataOnly = isDataOnlyTextChange(a, b);
       drafts.push({
-        ...base, category: 'dom', kind: 'text_change', severityHint: dataOnly ? 'info' : 'low',
+        ...base,
+        category: 'dom',
+        kind: 'text_change',
+        severityHint: dataOnly ? 'info' : 'low',
         environmentalCause: dataOnly ? 'data_only' : null,
         summary: `Text of ${selectorFor(b)} changed from "${clip(a.text.trim(), 40)}" to "${clip(b.text.trim(), 40)}"`,
         facts: { ...both, text: { production: a.text, preview: b.text }, structureIdentical: dataOnly },
@@ -146,14 +173,19 @@ export function compareDom(input: CompareDomInput): CompareDomResult {
     const aria = ariaDiff(a, b);
     if (Object.keys(aria).length > 0) {
       drafts.push({
-        ...base, category: 'accessibility', kind: 'aria_change', severityHint: 'medium',
+        ...base,
+        category: 'accessibility',
+        kind: 'aria_change',
+        severityHint: 'medium',
         summary: `ARIA attributes of ${describeNode(a)} changed: ${Object.keys(aria).join(', ')}`,
         facts: { ...both, changed: aria },
       });
     }
     if (a.visible !== b.visible) {
       drafts.push({
-        ...base, category: 'dom', kind: 'visibility_change',
+        ...base,
+        category: 'dom',
+        kind: 'visibility_change',
         severityHint: !b.visible ? (a.interactive ? 'high' : 'medium') : 'low',
         summary: `${describeNode(a)} is ${a.visible ? 'visible' : 'hidden'} in production and ${b.visible ? 'visible' : 'hidden'} in preview`,
         facts: { ...both, visible: { production: a.visible, preview: b.visible } },
@@ -163,11 +195,18 @@ export function compareDom(input: CompareDomInput): CompareDomResult {
 
   if (other.removed > 0 || other.added > 0) {
     drafts.push({
-      category: 'dom', kind: 'structure_change', severityHint: 'info', completeness: presence,
+      category: 'dom',
+      kind: 'structure_change',
+      severityHint: 'info',
+      completeness: presence,
       summary: `${other.removed} non-semantic element(s) removed and ${other.added} added in preview`,
       facts: {
-        removed: other.removed, added: other.added, addedHeadings: other.addedHeadings, addedLandmarks: other.addedLandmarks,
-        productionNodes: production.nodes.length, previewNodes: preview.nodes.length,
+        removed: other.removed,
+        added: other.added,
+        addedHeadings: other.addedHeadings,
+        addedLandmarks: other.addedLandmarks,
+        productionNodes: production.nodes.length,
+        previewNodes: preview.nodes.length,
       },
     });
   }

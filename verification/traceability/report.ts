@@ -21,8 +21,7 @@ const root = fileURLToPath(new URL('../..', import.meta.url));
 const dir = join(root, 'verification', 'reports');
 mkdirSync(dir, { recursive: true });
 
-const readJson = <T>(name: string): T | null =>
-  existsSync(join(dir, name)) ? (JSON.parse(readFileSync(join(dir, name), 'utf8')) as T) : null;
+const readJson = <T>(name: string): T | null => (existsSync(join(dir, name)) ? (JSON.parse(readFileSync(join(dir, name), 'utf8')) as T) : null);
 
 const junitFiles = readdirSync(dir).filter((f) => /^junit.*\.xml$/.test(f));
 const evidence: Evidence = {

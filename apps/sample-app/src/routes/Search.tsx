@@ -9,13 +9,7 @@ export function Search() {
   const [params] = useSearchParams();
   const query = (params.get('q') ?? '').trim();
   const needle = query.toLowerCase();
-  const results =
-    needle === ''
-      ? []
-      : products.filter(
-          (product) =>
-            product.name.toLowerCase().includes(needle) || product.category.toLowerCase().includes(needle),
-        );
+  const results = needle === '' ? [] : products.filter((product) => product.name.toLowerCase().includes(needle) || product.category.toLowerCase().includes(needle));
 
   return (
     <>

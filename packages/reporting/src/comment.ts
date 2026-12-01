@@ -9,8 +9,19 @@
 import type { EvidenceGap, Finding, ReviewReport, Scenario, SpendView } from '@yomorai/schemas';
 import { code, findingLink, link, md, modelName, reviewLink, type LinkOptions } from './markdown.ts';
 import {
-  BASELINE_TEXT, classificationLabel, formatCost, formatDelta, formatNumber, perfVerdictLabel, plural, scenarioStatusLabel, severityLabel, shortSha,
-  verdictOf, viewOf, type ReportView,
+  BASELINE_TEXT,
+  classificationLabel,
+  formatCost,
+  formatDelta,
+  formatNumber,
+  perfVerdictLabel,
+  plural,
+  scenarioStatusLabel,
+  severityLabel,
+  shortSha,
+  verdictOf,
+  viewOf,
+  type ReportView,
 } from './model.ts';
 
 /** Below GitHub's comment limit, with room for the hidden marker appended on publication. */
@@ -62,11 +73,9 @@ function capped<T>(items: readonly T[], cap: number, render: (item: T) => string
 
 function headerSection(report: ReviewReport): string {
   const { target } = report;
-  return [
-    '## Yomorai review',
-    '',
-    `Commit ${code(shortSha(target.headSha))} compared with base ${code(shortSha(target.baseSha))} · ${BASELINE_TEXT[report.baseline] ?? BASELINE_TEXT.unknown}`,
-  ].join('\n');
+  return ['## Yomorai review', '', `Commit ${code(shortSha(target.headSha))} compared with base ${code(shortSha(target.baseSha))} · ${BASELINE_TEXT[report.baseline] ?? BASELINE_TEXT.unknown}`].join(
+    '\n',
+  );
 }
 
 function verdictSection(report: ReviewReport, view: ReportView): string {
@@ -111,7 +120,10 @@ function intentSection(report: ReviewReport, caps: Caps): string {
   lines.push(...capped(intent.items, caps.list, (item) => `- ${code(item.id, 64)} (${INTENT_KIND_TEXT[item.kind] ?? md(item.kind, 40)}) ${md(item.statement, caps.text)}`, 'intent items'));
   if (intent.uncertainty.level !== 'low') {
     const level = intent.uncertainty.level === 'high' ? 'high' : 'medium';
-    const reasons = intent.uncertainty.reasons.slice(0, Math.max(caps.list, 1)).map((r) => md(r, caps.text)).join('; ');
+    const reasons = intent.uncertainty.reasons
+      .slice(0, Math.max(caps.list, 1))
+      .map((r) => md(r, caps.text))
+      .join('; ');
     lines.push('', `**◌ Uncertainty: ${level}**${reasons ? ' — ' + reasons : ''}`);
     lines.push(...capped(intent.uncertainty.openQuestions ?? [], Math.min(caps.list, 5), (q) => `- Open question: ${md(q, caps.text)}`, 'open questions'));
   }
@@ -129,8 +141,7 @@ const where = (f: Finding): string => {
   return parts.join(' · ');
 };
 
-const observed = (f: Finding, caps: Caps): string =>
-  md(f.observation.summary, caps.text) + (f.observation.selector ? ` (selector ${code(f.observation.selector, 160)})` : '');
+const observed = (f: Finding, caps: Caps): string => md(f.observation.summary, caps.text) + (f.observation.selector ? ` (selector ${code(f.observation.selector, 160)})` : '');
 
 /** The AI part of a finding, each line labelled with the model that wrote it (CLASS-006, DOM-004). */
 function assessmentLines(f: Finding, caps: Caps, indent: string, withAction: boolean): string[] {
@@ -196,14 +207,7 @@ function findingsSection(report: ReviewReport, view: ReportView, blocks: readonl
 
 function collapsedSection(view: ReportView, blocks: readonly string[], count: number): string {
   if (view.secondary.length === 0 || count === 0) return '';
-  return [
-    '<details>',
-    `<summary>Intended, environmental and informational items (${view.secondary.length})</summary>`,
-    '',
-    ...blocks.slice(0, count),
-    '',
-    '</details>',
-  ].join('\n');
+  return ['<details>', `<summary>Intended, environmental and informational items (${view.secondary.length})</summary>`, '', ...blocks.slice(0, count), '', '</details>'].join('\n');
 }
 
 function omittedSection(view: ReportView, primaryShown: number, secondaryShown: number, hasDashboard: boolean): string {
@@ -217,7 +221,13 @@ function gapsSection(report: ReviewReport, caps: Caps): string {
   if (gaps.length === 0) return '';
   const row = (g: EvidenceGap) =>
     `- ${md(g.kind, 40)} · ${ENVIRONMENT_TEXT[g.environment] ?? md(g.environment, 20)} · scenario ${code(g.scenarioId, 64)} · checkpoint ${code(g.checkpoint, 64)} — ${md(g.reason, caps.text)}`;
-  return [`### Evidence gaps (${gaps.length})`, '', 'Evidence that should have been captured but was not. Findings that depend on it are not decided as regressions.', '', ...capped(gaps, caps.list, row, 'gaps')].join('\n');
+  return [
+    `### Evidence gaps (${gaps.length})`,
+    '',
+    'Evidence that should have been captured but was not. Findings that depend on it are not decided as regressions.',
+    '',
+    ...capped(gaps, caps.list, row, 'gaps'),
+  ].join('\n');
 }
 
 function scenariosSection(view: ReportView, caps: Caps): string {
@@ -241,7 +251,9 @@ function performanceSection(report: ReviewReport, caps: Caps): string {
       total++;
       if (rows.length >= max) continue;
       const verdict = perfVerdictLabel(m.verdict) + ((m.verdict === 'incomparable' || m.verdict === 'not_measured') && m.reason ? ': ' + md(m.reason, Math.min(caps.text, 160)) : '');
-      rows.push(`| ${md(p.route, 120)} | ${p.formFactor === 'mobile' ? 'mobile' : 'desktop'} | ${md(m.metric, 40)} | ${formatNumber(m.production.median)} | ${formatNumber(m.preview.median)} | ${formatDelta(m.delta)} | ${verdict} |`);
+      rows.push(
+        `| ${md(p.route, 120)} | ${p.formFactor === 'mobile' ? 'mobile' : 'desktop'} | ${md(m.metric, 40)} | ${formatNumber(m.production.median)} | ${formatNumber(m.preview.median)} | ${formatDelta(m.delta)} | ${verdict} |`,
+      );
     }
   }
   if (total === 0) return '';
@@ -282,7 +294,9 @@ function footerSection(report: ReviewReport, opts: CommentOptions): string {
 function costFooter(spend: SpendView | null): string {
   if (!spend) return '';
   const usd = (m: number) => '$' + (m / 1_000_000).toFixed(4);
-  const parts = Object.entries(spend.totals.byCategory).sort((a, b) => b[1] - a[1]).map(([k, v]) => md(k, 30) + ' ' + usd(v));
+  const parts = Object.entries(spend.totals.byCategory)
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => md(k, 30) + ' ' + usd(v));
   return `Estimated cost ${usd(spend.totals.totalMicros)}${parts.length ? ' (' + parts.join(', ') + ')' : ''} at price table ${md(spend.priceTable.version, 60)} (${md(spend.priceTable.date, 20)})${spend.verified ? '' : ', unverified'}. ${md(spend.notice, 200)}`;
 }
 
@@ -292,10 +306,14 @@ function compose(report: ReviewReport, opts: CommentOptions, mode: Mode, limit: 
   for (const caps of CAP_LEVELS) {
     const primaryBlocks = view.primary.map((f) => findingBlock(f, report, opts, caps));
     const secondaryBlocks = view.secondary.map((f) => collapsedBlock(f, caps));
-    const fixedBefore = mode === 'comment'
-      ? [headerSection(report), verdictSection(report, view), partialSection(report, caps), notesSection(report, caps), intentSection(report, caps)]
-      : [];
-    const fixedAfter = [gapsSection(report, caps), scenariosSection(view, caps), performanceSection(report, caps), factsSection(report, view), ...(mode === 'comment' ? [footerSection(report, opts)] : [])];
+    const fixedBefore = mode === 'comment' ? [headerSection(report), verdictSection(report, view), partialSection(report, caps), notesSection(report, caps), intentSection(report, caps)] : [];
+    const fixedAfter = [
+      gapsSection(report, caps),
+      scenariosSection(view, caps),
+      performanceSection(report, caps),
+      factsSection(report, view),
+      ...(mode === 'comment' ? [footerSection(report, opts)] : []),
+    ];
     const assemble = (p: number, s: number): string =>
       [...fixedBefore, findingsSection(report, view, primaryBlocks, p), collapsedSection(view, secondaryBlocks, s), omittedSection(view, p, s, hasDashboard), ...fixedAfter]
         .filter((part) => part !== '')
@@ -354,5 +372,7 @@ export function renderSummary(report: ReviewReport, opts: LinkOptions = {}): str
     partialSection(report, CAP_LEVELS[1]!),
     `${plural(view.compared.length, 'scenario')} compared in both environments; ${view.notCompared.length} not fully compared. ${plural(report.evidenceGaps.length, 'evidence gap')}. Cost: ${formatCost(report.costUsd)}.`,
     url ? link('Open the review and its evidence in the dashboard', url) : '',
-  ].filter((part) => part !== '').join('\n\n');
+  ]
+    .filter((part) => part !== '')
+    .join('\n\n');
 }

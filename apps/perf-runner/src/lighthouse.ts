@@ -75,7 +75,12 @@ const canonical = (value: unknown): string =>
     ? JSON.stringify(value)
     : Array.isArray(value)
       ? '[' + value.map(canonical).join(',') + ']'
-      : '{' + Object.keys(value).sort().map((k) => JSON.stringify(k) + ':' + canonical((value as Record<string, unknown>)[k])).join(',') + '}';
+      : '{' +
+        Object.keys(value)
+          .sort()
+          .map((k) => JSON.stringify(k) + ':' + canonical((value as Record<string, unknown>)[k]))
+          .join(',') +
+        '}';
 
 /**
  * PERF-004: identifies the measurement conditions. `mode` is part of the key
@@ -111,7 +116,13 @@ function resources(audits: Audits): Pick<Record<PerfMetricName, number | null>, 
     for (const i of summary) {
       if (typeof i.resourceType === 'string' && i.resourceType !== 'total' && typeof i.requestCount === 'number' && i.requestCount > 0) requestsByType[i.resourceType] = i.requestCount;
     }
-    return { transferBytes: size('total'), requestCount: typeof row('total')?.requestCount === 'number' ? (row('total')!.requestCount as number) : null, jsBytes: size('script'), imageBytes: size('image'), requestsByType };
+    return {
+      transferBytes: size('total'),
+      requestCount: typeof row('total')?.requestCount === 'number' ? (row('total')!.requestCount as number) : null,
+      jsBytes: size('script'),
+      imageBytes: size('image'),
+      requestsByType,
+    };
   }
   const requests = items(audits, 'network-requests');
   if (!requests) return { transferBytes: null, requestCount: null, jsBytes: null, imageBytes: null, requestsByType };

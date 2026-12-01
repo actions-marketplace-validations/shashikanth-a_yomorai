@@ -15,10 +15,23 @@ import { classifier } from './scripted-review.ts';
 
 const DESCRIPTION = 'A blue banner labelled New appears to the right of the account token.';
 const describeAll = (r: ModelRequest) => {
-  const text = r.messages.flatMap((m) => m.content).map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+  const text = r.messages
+    .flatMap((m) => m.content)
+    .map((c) => (c.type === 'text' ? c.text : ''))
+    .join('\n');
   const ids = [...text.matchAll(/Observation (O-\d+)/g)].map((m) => m[1]!);
   const refs = JSON.parse(/Evidence ids you may cite: (\[[^\]]*\])/.exec(text)?.[1] ?? '[]') as string[];
-  return JSON.stringify({ descriptions: ids.map((id) => ({ observationId: id, description: DESCRIPTION, location: 'top right', component: 'banner', severityEstimate: 'low', confidence: 0.7, evidenceRefs: refs.slice(0, 1) })) });
+  return JSON.stringify({
+    descriptions: ids.map((id) => ({
+      observationId: id,
+      description: DESCRIPTION,
+      location: 'top right',
+      component: 'banner',
+      severityEstimate: 'low',
+      confidence: 0.7,
+      evidenceRefs: refs.slice(0, 1),
+    })),
+  });
 };
 
 /** A vision model that answers only once released. */
@@ -28,22 +41,36 @@ function gatedVision(reply: (r: ModelRequest) => string | Promise<string>) {
   return { model: new ScriptedModel('scripted-vision', [async (r) => (await gate, reply(r))]), release: () => release() };
 }
 
-const pr: PullRequestInfo = { repository: 'acme/shop', number: 2, title: 'Account banner', body: 'Adds a banner.', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: 'a'.repeat(40), headSha: 'b'.repeat(40), isFork: false, isDraft: false, files: [] };
+const pr: PullRequestInfo = {
+  repository: 'acme/shop',
+  number: 2,
+  title: 'Account banner',
+  body: 'Adds a banner.',
+  labels: [],
+  author: 'dev-ada',
+  baseRef: 'main',
+  baseSha: 'a'.repeat(40),
+  headSha: 'b'.repeat(40),
+  isFork: false,
+  isDraft: false,
+  files: [],
+};
 const deployments = {
   production: { environment: 'production' as const, url: 'https://app.example.com', provider: 'static', deploymentId: 'p', sha: 'a'.repeat(40), source: 'test', readyAt: null },
   preview: { environment: 'preview' as const, url: 'https://preview.example.com', provider: 'static', deploymentId: 'v', sha: 'b'.repeat(40), source: 'test', readyAt: null },
 };
-const config = () => RepoConfig.parse({
-  version: 1,
-  environments: {
-    production: { origins: ['https://app.example.com'], discovery: [{ type: 'static', url: 'https://app.example.com' }] },
-    preview: { origins: ['https://preview.example.com'], discovery: [{ type: 'static', url: 'https://preview.example.com' }] },
-  },
-  routes: { framework: 'none', discover: [], include: [{ path: '/account', critical: true }] },
-  defaultViewports: ['desktop-1440'],
-  analysis: { visual: { dynamicDetectors: false } },
-  cache: { productionTtlMinutes: 0 },
-});
+const config = () =>
+  RepoConfig.parse({
+    version: 1,
+    environments: {
+      production: { origins: ['https://app.example.com'], discovery: [{ type: 'static', url: 'https://app.example.com' }] },
+      preview: { origins: ['https://preview.example.com'], discovery: [{ type: 'static', url: 'https://preview.example.com' }] },
+    },
+    routes: { framework: 'none', discover: [], include: [{ path: '/account', critical: true }] },
+    defaultViewports: ['desktop-1440'],
+    analysis: { visual: { dynamicDetectors: false } },
+    cache: { productionTtlMinutes: 0 },
+  });
 
 function fakeGitHub() {
   const calls: { kind: 'check' | 'comment'; status?: string; conclusion?: string; body?: string }[] = [];
@@ -54,12 +81,22 @@ function fakeGitHub() {
   return { github, calls };
 }
 
-async function setup(visual: ScriptedModel | null, onPublish: (input: Parameters<ReturnType<typeof publisher>>[0], engine: Awaited<ReturnType<typeof createLocalEngine>>) => Promise<void> | void = () => {}) {
+async function setup(
+  visual: ScriptedModel | null,
+  onPublish: (input: Parameters<ReturnType<typeof publisher>>[0], engine: Awaited<ReturnType<typeof createLocalEngine>>) => Promise<void> | void = () => {},
+) {
   const { github, calls } = fakeGitHub();
   const publish = publisher(github);
   const reasoning = classifier();
   const engine: Awaited<ReturnType<typeof createLocalEngine>> = await createLocalEngine({
-    repository: 'acme/shop', config: config(), configVersion: 'test', browser: tokenBrowser(), models: { visual, reasoning: reasoning.model }, clock: new ManualClock(), ids: new SequentialIds(), actor: 'local:test',
+    repository: 'acme/shop',
+    config: config(),
+    configVersion: 'test',
+    browser: tokenBrowser(),
+    models: { visual, reasoning: reasoning.model },
+    clock: new ManualClock(),
+    ids: new SequentialIds(),
+    actor: 'local:test',
     publish: async (input) => {
       await publish(input);
       await onPublish(input, engine);
@@ -97,7 +134,12 @@ describe('verdict first, descriptions once', () => {
     expect(report.pendingDescriptions).toBeUndefined();
     expect(report.conclusion).toBe(calls[0]!.conclusion);
     const audit = await engine.store.listAudit({ repository: 'acme/shop', limit: 200 });
-    expect(audit.filter((a) => a.action === 'result_published').map((a) => a.reason).sort()).toEqual(['enrichment_authorized', 'publication_authorized']);
+    expect(
+      audit
+        .filter((a) => a.action === 'result_published')
+        .map((a) => a.reason)
+        .sort(),
+    ).toEqual(['enrichment_authorized', 'publication_authorized']);
     await engine.close();
   });
 
@@ -108,7 +150,10 @@ describe('verdict first, descriptions once', () => {
       expect(outcome.status, outcome.reason).toBe('succeeded');
       await engine.close();
       const r = outcome.report!;
-      return { r, verdict: { conclusion: r.conclusion, partial: r.partial, partialReasons: r.partialReasons, findings: r.findings.map((f) => [f.observation.kind, f.classification, f.severity, f.confidence]) } };
+      return {
+        r,
+        verdict: { conclusion: r.conclusion, partial: r.partial, partialReasons: r.partialReasons, findings: r.findings.map((f) => [f.observation.kind, f.classification, f.severity, f.confidence]) },
+      };
     };
     const described = await run(new ScriptedModel('scripted-vision', [describeAll]));
     const failed = await run(new ScriptedModel('scripted-vision', [new Error('vision is down')]));
@@ -124,7 +169,11 @@ describe('verdict first, descriptions once', () => {
     const { engine, calls } = await setup(vision.model, (input, e) => {
       if (input.enrichment || input.interim) return;
       // A new commit arrives after the verdict and before the descriptions.
-      e.coordinator.handlePullRequestEvent({ deliveryId: 'd-push', action: 'synchronize', pr: { number: pr.number, headSha: 'c'.repeat(40), baseSha: pr.baseSha, baseRef: pr.baseRef, author: pr.author, isFork: false, isDraft: false, labels: [], seq: Number.MAX_SAFE_INTEGER } });
+      e.coordinator.handlePullRequestEvent({
+        deliveryId: 'd-push',
+        action: 'synchronize',
+        pr: { number: pr.number, headSha: 'c'.repeat(40), baseSha: pr.baseSha, baseRef: pr.baseRef, author: pr.author, isFork: false, isDraft: false, labels: [], seq: Number.MAX_SAFE_INTEGER },
+      });
       vision.release();
     });
     const outcome = await engine.review({ pr, deployments, only: { categories: ['visual'] } });

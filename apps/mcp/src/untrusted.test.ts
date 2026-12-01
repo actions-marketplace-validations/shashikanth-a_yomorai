@@ -15,8 +15,15 @@ describe('untrusted-data projection', () => {
   });
 
   it('[MCP-005] is fail-closed: an undeclared tool, an unknown field, nested arrays and a declared field whose value does not have its shape all go inside', () => {
-    const p = projectUntrusted({ items: [{ route: '/ok', name: 'x' }, { route: '/a b ' + INJECTED }], reasons: [INJECTED], status: INJECTED }, { '/items/*/route': SHAPE.route, '/status': SHAPE.token });
-    expect(p.structured).toEqual({ items: [{ route: '/ok', name: untrustedRef('/items/0/name') }, { route: untrustedRef('/items/1/route') }], reasons: [untrustedRef('/reasons/0')], status: untrustedRef('/status') });
+    const p = projectUntrusted(
+      { items: [{ route: '/ok', name: 'x' }, { route: '/a b ' + INJECTED }], reasons: [INJECTED], status: INJECTED },
+      { '/items/*/route': SHAPE.route, '/status': SHAPE.token },
+    );
+    expect(p.structured).toEqual({
+      items: [{ route: '/ok', name: untrustedRef('/items/0/name') }, { route: untrustedRef('/items/1/route') }],
+      reasons: [untrustedRef('/reasons/0')],
+      status: untrustedRef('/status'),
+    });
     expect(Object.keys(p.untrusted.fields).sort()).toEqual(['/items/0/name', '/items/1/route', '/reasons/0', '/status']);
     const nothingDeclared = projectUntrusted({ reviewId: 'rev_1', spendUsd: 1.5 }, {});
     expect(nothingDeclared.structured).toEqual({ reviewId: untrustedRef('/reviewId'), spendUsd: 1.5 });

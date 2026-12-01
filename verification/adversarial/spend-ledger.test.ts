@@ -55,7 +55,9 @@ describe('spend ledger and price table (adversarial)', () => {
 
   it('[BUDGET-007] a price for the model in the repository configuration lets it run, at that price', async () => {
     const c = classifier('brand-new-model', 'openai-compatible', { inputTokens: 1234, outputTokens: 0 });
-    const config = configWith({ budgets: { prices: { date: '2026-12-01', browserHourUsd: 0.09, perfRunnerHourUsd: 0.25, storageGbMonthUsd: 0.015, models: { 'brand-new-model': { inputPerMTok: 0.35, outputPerMTok: 1 } } } } });
+    const config = configWith({
+      budgets: { prices: { date: '2026-12-01', browserHourUsd: 0.09, perfRunnerHourUsd: 0.25, storageGbMonthUsd: 0.015, models: { 'brand-new-model': { inputPerMTok: 0.35, outputPerMTok: 1 } } } },
+    });
     const { engine, outcome } = await scriptedReview({ config, models: { reasoning: c.model } });
     expect(outcome.status, outcome.reason).toBe('succeeded');
     // The classification call reported 1,234 input tokens and no output: 431.9 micro-dollars, rounded up.

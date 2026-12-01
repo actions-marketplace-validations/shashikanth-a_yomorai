@@ -50,7 +50,10 @@ export const sampleScenario = (over: Partial<Scenario> = {}): Scenario => ({
   impact: 'direct',
   priority: 100,
   requires: [],
-  steps: [{ action: 'navigate', path: '/products' }, { action: 'click', target: { role: 'button', name: 'Open filters' } }],
+  steps: [
+    { action: 'navigate', path: '/products' },
+    { action: 'click', target: { role: 'button', name: 'Open filters' } },
+  ],
   removedInProduction: [],
   productionStopBefore: null,
   status: 'planned',
@@ -82,7 +85,19 @@ export const sampleFinding = (over: Partial<Finding> = {}): Finding => ({
 
 export const sampleIntent = (over: Partial<IntentRecord> = {}): IntentRecord => ({
   summary: 'Round the primary button',
-  items: [{ id: 'I-1', kind: 'expected_visual_change', statement: 'Primary buttons become rounded', basis: 'title', source: 'title', quote: 'Primary buttons become rounded', routes: [], components: [], categories: [] }],
+  items: [
+    {
+      id: 'I-1',
+      kind: 'expected_visual_change',
+      statement: 'Primary buttons become rounded',
+      basis: 'title',
+      source: 'title',
+      quote: 'Primary buttons become rounded',
+      routes: [],
+      components: [],
+      categories: [],
+    },
+  ],
   affectedRoutes: [],
   affectedComponents: [],
   dataDependencies: 'undiscoverable',

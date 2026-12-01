@@ -23,12 +23,7 @@ function walk(dir: string, keep: (path: string) => boolean, out: string[] = []):
 
 const isMarkdown = (p: string) => p.endsWith('.md');
 /** Every document the user reads: the docs, the root README, the examples and the action's README. */
-const documents = [
-  join(root, 'README.md'),
-  ...walk(join(root, 'docs'), isMarkdown),
-  ...walk(join(root, 'examples'), isMarkdown),
-  join(root, 'apps', 'github-action', 'README.md'),
-].filter(existsSync);
+const documents = [join(root, 'README.md'), ...walk(join(root, 'docs'), isMarkdown), ...walk(join(root, 'examples'), isMarkdown), join(root, 'apps', 'github-action', 'README.md')].filter(existsSync);
 /** The documents this change owns; the design and research records are checked for links and secrets only. */
 const userDocs = documents.filter((p) => !/docs\/(design|research|security\/threat-model|gate-approval)/.test(relative(root, p)));
 const text = (p: string) => readFileSync(p, 'utf8');

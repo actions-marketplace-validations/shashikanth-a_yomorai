@@ -46,7 +46,12 @@ export class RepoAgent extends Agent<Env> {
 
   /** BROWSER-012: the repository's browser slots and warm sessions, in this object's storage. */
   private get slots(): BrowserSlots {
-    return (this.slotsBuilt ??= new BrowserSlots(sqlKv(this.ctx.storage.sql, 'yomorai_browsers'), { limit: browserLimitOf(this.env), leaseMs: 35 * 60_000, keepAliveMs: BROWSER_KEEP_ALIVE_MS, launchIntervalMs: launchIntervalOf(this.env) }));
+    return (this.slotsBuilt ??= new BrowserSlots(sqlKv(this.ctx.storage.sql, 'yomorai_browsers'), {
+      limit: browserLimitOf(this.env),
+      leaseMs: 35 * 60_000,
+      keepAliveMs: BROWSER_KEEP_ALIVE_MS,
+      launchIntervalMs: launchIntervalOf(this.env),
+    }));
   }
 
   private get core(): Core {
@@ -69,7 +74,12 @@ export class RepoAgent extends Agent<Env> {
   /** AUTHZ-008: one pre-capture per deployed commit (the instance id makes a second start a no-op). */
   async startPrecapture(input: { repository: string; installationId: string; sha: string; url: string; ref: string; defaultBranch: string }): Promise<void> {
     const id = 'pre-' + input.sha.slice(0, 20) + '-' + input.repository.replace(/[^A-Za-z0-9]+/g, '-').slice(0, 60);
-    const params: ReviewWorkflowParams = { reviewId: id, repository: input.repository, installationId: input.installationId, precapture: { sha: input.sha, url: input.url, ref: input.ref, defaultBranch: input.defaultBranch } };
+    const params: ReviewWorkflowParams = {
+      reviewId: id,
+      repository: input.repository,
+      installationId: input.installationId,
+      precapture: { sha: input.sha, url: input.url, ref: input.ref, defaultBranch: input.defaultBranch },
+    };
     await this.runWorkflow('REVIEW_WORKFLOW', params, { id, metadata: { repository: input.repository, precapture: true } });
   }
 
@@ -84,38 +94,94 @@ export class RepoAgent extends Agent<Env> {
   }
 
   /* RPC: configuration and reads */
-  configure(setup: RepoSetup) { return this.core.configure(setup); }
-  getReview(reviewId: string) { return this.core.getReview(reviewId); }
-  listReviews(prNumber?: number) { return this.core.listReviews(prNumber); }
-  currentReview(prNumber: number) { return this.core.currentReview(prNumber); }
-  getPr(prNumber: number) { return this.core.getPr(prNumber); }
-  minApproverPermission() { return this.core.minApproverPermission(); }
-  recordAudit(record: AuditInput) { return this.core.audit(record); }
+  configure(setup: RepoSetup) {
+    return this.core.configure(setup);
+  }
+  getReview(reviewId: string) {
+    return this.core.getReview(reviewId);
+  }
+  listReviews(prNumber?: number) {
+    return this.core.listReviews(prNumber);
+  }
+  currentReview(prNumber: number) {
+    return this.core.currentReview(prNumber);
+  }
+  getPr(prNumber: number) {
+    return this.core.getPr(prNumber);
+  }
+  minApproverPermission() {
+    return this.core.minApproverPermission();
+  }
+  recordAudit(record: AuditInput) {
+    return this.core.audit(record);
+  }
 
   /* RPC: the coordinator facade */
-  handlePullRequestEvent(event: PullRequestEvent) { return this.core.handlePullRequestEvent(event); }
-  approve(input: Parameters<Core['approve']>[0]) { return this.core.approve(input); }
-  revoke(input: Parameters<Core['revoke']>[0]) { return this.core.revoke(input); }
-  cancelReview(input: Parameters<Core['cancel']>[0]) { return this.core.cancel(input); }
-  requestReview(input: Parameters<Core['requestReview']>[0]) { return this.core.requestReview(input); }
-  resumeFromHumanAuth(reviewId: string, actor: string) { return this.core.resumeFromHumanAuth(reviewId, actor); }
-  startExecution(reviewId: string, options?: StartOptions) { return this.core.startExecution(reviewId, options); }
+  handlePullRequestEvent(event: PullRequestEvent) {
+    return this.core.handlePullRequestEvent(event);
+  }
+  approve(input: Parameters<Core['approve']>[0]) {
+    return this.core.approve(input);
+  }
+  revoke(input: Parameters<Core['revoke']>[0]) {
+    return this.core.revoke(input);
+  }
+  cancelReview(input: Parameters<Core['cancel']>[0]) {
+    return this.core.cancel(input);
+  }
+  requestReview(input: Parameters<Core['requestReview']>[0]) {
+    return this.core.requestReview(input);
+  }
+  resumeFromHumanAuth(reviewId: string, actor: string) {
+    return this.core.resumeFromHumanAuth(reviewId, actor);
+  }
+  startExecution(reviewId: string, options?: StartOptions) {
+    return this.core.startExecution(reviewId, options);
+  }
 
   /* RPC: browser slots and warm sessions (BROWSER-012) */
-  acquireBrowser(holder: string): SlotAnswer { return this.slots.acquire(holder, clock.now()); }
-  releaseBrowser(holder: string): void { this.slots.release(holder); }
-  takeSession(): string | null { return this.slots.takeSession(clock.now()); }
-  giveSession(sessionId: string): void { this.slots.giveSession(sessionId, clock.now()); }
-  dropSession(sessionId: string): void { this.slots.dropSession(sessionId); }
-  reserveLaunch(): number { return this.slots.reserveLaunch(clock.now()); }
+  acquireBrowser(holder: string): SlotAnswer {
+    return this.slots.acquire(holder, clock.now());
+  }
+  releaseBrowser(holder: string): void {
+    this.slots.release(holder);
+  }
+  takeSession(): string | null {
+    return this.slots.takeSession(clock.now());
+  }
+  giveSession(sessionId: string): void {
+    this.slots.giveSession(sessionId, clock.now());
+  }
+  dropSession(sessionId: string): void {
+    this.slots.dropSession(sessionId);
+  }
+  reserveLaunch(): number {
+    return this.slots.reserveLaunch(clock.now());
+  }
 
   /* RPC: the engine's coordinator port */
-  checkpoint(reviewId: string) { return this.core.checkpoint(reviewId); }
-  stageStarted(reviewId: string, stage: StageName) { return this.core.stageStarted(reviewId, stage); }
-  stageFinished(reviewId: string, stage: StageName, outcome: Parameters<Core['stageFinished']>[2]) { return this.core.stageFinished(reviewId, stage, outcome); }
-  failReview(reviewId: string, failure: { code: ErrorCode; message: string; stage: StageName | null }) { return this.core.fail(reviewId, failure); }
-  authorizePublication(reviewId: string, opts?: { interim?: boolean; enrichment?: boolean; conclusion?: 'success' | 'failure' | 'neutral' }) { return this.core.authorizePublication(reviewId, opts); }
-  completeReview(reviewId: string, opts?: { partial?: boolean }) { return this.core.complete(reviewId, opts); }
-  setPartial(reviewId: string) { return this.core.setPartial(reviewId); }
-  awaitHumanAuth(reviewId: string) { return this.core.awaitHumanAuth(reviewId); }
+  checkpoint(reviewId: string) {
+    return this.core.checkpoint(reviewId);
+  }
+  stageStarted(reviewId: string, stage: StageName) {
+    return this.core.stageStarted(reviewId, stage);
+  }
+  stageFinished(reviewId: string, stage: StageName, outcome: Parameters<Core['stageFinished']>[2]) {
+    return this.core.stageFinished(reviewId, stage, outcome);
+  }
+  failReview(reviewId: string, failure: { code: ErrorCode; message: string; stage: StageName | null }) {
+    return this.core.fail(reviewId, failure);
+  }
+  authorizePublication(reviewId: string, opts?: { interim?: boolean; enrichment?: boolean; conclusion?: 'success' | 'failure' | 'neutral' }) {
+    return this.core.authorizePublication(reviewId, opts);
+  }
+  completeReview(reviewId: string, opts?: { partial?: boolean }) {
+    return this.core.complete(reviewId, opts);
+  }
+  setPartial(reviewId: string) {
+    return this.core.setPartial(reviewId);
+  }
+  awaitHumanAuth(reviewId: string) {
+    return this.core.awaitHumanAuth(reviewId);
+  }
 }

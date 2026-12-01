@@ -30,17 +30,21 @@ export interface CacheKeyInput {
 export async function baselineCacheKey(k: CacheKeyInput): Promise<string> {
   const stepsHash = await sha256Hex(utf8(canonicalJson({ route: k.scenario.route, steps: k.scenario.steps, productionStopBefore: k.scenario.productionStopBefore })));
   const analysisHash = await sha256Hex(utf8(canonicalJson(k.analysis)));
-  return sha256Hex(utf8(canonicalJson({
-    v: 1,
-    repository: k.repository,
-    productionCommit: k.productionCommit,
-    stepsHash,
-    viewport: { name: k.scenario.viewport, profile: k.viewport },
-    browserVersion: k.browserVersion,
-    authProfile: k.authProfile,
-    analysisHash,
-    pass: k.pass,
-  })));
+  return sha256Hex(
+    utf8(
+      canonicalJson({
+        v: 1,
+        repository: k.repository,
+        productionCommit: k.productionCommit,
+        stepsHash,
+        viewport: { name: k.scenario.viewport, profile: k.viewport },
+        browserVersion: k.browserVersion,
+        authProfile: k.authProfile,
+        analysisHash,
+        pass: k.pass,
+      }),
+    ),
+  );
 }
 
 /** The commit production reports right now through its build identifier (DEPLOY-004), or null. */
@@ -56,8 +60,17 @@ export async function productionCommitNow(fetcher: typeof fetch, productionUrl: 
 }
 
 export type ReuseMiss =
-  | 'disabled' | 'no_production_commit' | 'not_found' | 'invalidated' | 'other_repository' | 'expired'
-  | 'production_deployed' | 'commit_unverifiable' | 'evidence_missing' | 'evidence_expired' | 'hash_mismatch';
+  | 'disabled'
+  | 'no_production_commit'
+  | 'not_found'
+  | 'invalidated'
+  | 'other_repository'
+  | 'expired'
+  | 'production_deployed'
+  | 'commit_unverifiable'
+  | 'evidence_missing'
+  | 'evidence_expired'
+  | 'hash_mismatch';
 
 export interface ReuseContext {
   store: Pick<MetadataStore, 'getBaselineCache' | 'invalidateBaselineCache' | 'getEvidence'>;

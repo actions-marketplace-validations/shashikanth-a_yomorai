@@ -1,8 +1,6 @@
 import { fromHex, timingSafeEqual, toHex, utf8, type Bytes } from './hash.ts';
 
-export type SignatureResult =
-  | { ok: true }
-  | { ok: false; reason: 'missing_signature' | 'malformed_signature' | 'signature_mismatch' | 'missing_secret' };
+export type SignatureResult = { ok: true } | { ok: false; reason: 'missing_signature' | 'malformed_signature' | 'signature_mismatch' | 'missing_secret' };
 
 async function hmac(secret: string, rawBody: Uint8Array | string): Promise<Uint8Array> {
   const key = await crypto.subtle.importKey('raw', utf8(secret) as Bytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -14,11 +12,7 @@ async function hmac(secret: string, rawBody: Uint8Array | string): Promise<Uint8
  * LIFE-009: verify a GitHub webhook delivery against X-Hub-Signature-256.
  * Must be called on the raw request body before it is parsed or acted on.
  */
-export async function verifyWebhookSignature(
-  secret: string,
-  rawBody: Uint8Array | string,
-  header: string | null | undefined,
-): Promise<SignatureResult> {
+export async function verifyWebhookSignature(secret: string, rawBody: Uint8Array | string, header: string | null | undefined): Promise<SignatureResult> {
   if (!secret) return { ok: false, reason: 'missing_secret' };
   if (!header) return { ok: false, reason: 'missing_signature' };
   const m = /^sha256=([0-9a-f]{64})$/i.exec(header.trim());

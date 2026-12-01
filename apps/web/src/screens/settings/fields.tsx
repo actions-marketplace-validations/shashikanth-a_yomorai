@@ -112,7 +112,15 @@ export function SelectField({ path, label, options, hint, allowUnset }: { path: 
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
-      <select id={id} className="select" value={v === undefined ? '' : String(v)} disabled={f.readOnly} aria-invalid={errs.length > 0} data-path={path} onChange={(e) => f.set(path, e.target.value === '' ? undefined : e.target.value)}>
+      <select
+        id={id}
+        className="select"
+        value={v === undefined ? '' : String(v)}
+        disabled={f.readOnly}
+        aria-invalid={errs.length > 0}
+        data-path={path}
+        onChange={(e) => f.set(path, e.target.value === '' ? undefined : e.target.value)}
+      >
         {allowUnset !== undefined && <option value="">{allowUnset}</option>}
         {options.map((o) => (
           <option key={o} value={o}>
@@ -136,12 +144,7 @@ export function MultiCheck({ path, label, options }: { path: string; label: stri
       <div className="btn-row">
         {options.map((o) => (
           <label key={o} className="check">
-            <input
-              type="checkbox"
-              checked={v.includes(o)}
-              disabled={f.readOnly}
-              onChange={(e) => f.set(path, e.target.checked ? [...v, o] : v.filter((x) => x !== o))}
-            />
+            <input type="checkbox" checked={v.includes(o)} disabled={f.readOnly} onChange={(e) => f.set(path, e.target.checked ? [...v, o] : v.filter((x) => x !== o))} />
             <span className="mono small">{o}</span>
           </label>
         ))}
@@ -178,11 +181,27 @@ export function StringList({ path, label, hint, placeholder, addLabel = 'Add' }:
                   aria-invalid={errs.length > 0}
                   aria-describedby={errs.length ? id + '-' + i : undefined}
                   data-path={p}
-                  onChange={(e) => f.set(path, v.map((x, j) => (j === i ? e.target.value : x)))}
+                  onChange={(e) =>
+                    f.set(
+                      path,
+                      v.map((x, j) => (j === i ? e.target.value : x)),
+                    )
+                  }
                 />
                 <FieldErrors id={id + '-' + i} list={errs} />
               </div>
-              <button type="button" className="btn small" disabled={f.readOnly} aria-label={'Remove ' + label + ' ' + (i + 1)} onClick={() => f.set(path, v.filter((_, j) => j !== i))}>
+              <button
+                type="button"
+                className="btn small"
+                disabled={f.readOnly}
+                aria-label={'Remove ' + label + ' ' + (i + 1)}
+                onClick={() =>
+                  f.set(
+                    path,
+                    v.filter((_, j) => j !== i),
+                  )
+                }
+              >
                 Remove
               </button>
             </div>
@@ -200,7 +219,21 @@ export function StringList({ path, label, hint, placeholder, addLabel = 'Add' }:
 }
 
 /** A list of small objects with the given text fields. */
-export function ObjectList({ path, label, fields, empty, addLabel = 'Add', make }: { path: string; label: string; fields: { key: string; label: string; mono?: boolean; options?: readonly string[]; type?: 'text' | 'checkbox' }[]; empty?: string; addLabel?: string; make: () => Record<string, unknown> }) {
+export function ObjectList({
+  path,
+  label,
+  fields,
+  empty,
+  addLabel = 'Add',
+  make,
+}: {
+  path: string;
+  label: string;
+  fields: { key: string; label: string; mono?: boolean; options?: readonly string[]; type?: 'text' | 'checkbox' }[];
+  empty?: string;
+  addLabel?: string;
+  make: () => Record<string, unknown>;
+}) {
   const f = useForm();
   const v = (f.get(path) as Record<string, unknown>[] | undefined) ?? [];
   return (
@@ -209,7 +242,11 @@ export function ObjectList({ path, label, fields, empty, addLabel = 'Add', make 
       <div className="rows">
         {v.length === 0 && <span className="muted small">{empty ?? 'None.'}</span>}
         {v.map((item, i) => {
-          const update = (k: string, val: unknown) => f.set(path, v.map((x, j) => (j === i ? { ...x, [k]: val } : x)));
+          const update = (k: string, val: unknown) =>
+            f.set(
+              path,
+              v.map((x, j) => (j === i ? { ...x, [k]: val } : x)),
+            );
           return (
             <div key={i} className="row-edit">
               <div className="row-fields">
@@ -258,7 +295,18 @@ export function ObjectList({ path, label, fields, empty, addLabel = 'Add', make 
                   </span>
                 ))}
               </div>
-              <button type="button" className="btn small" disabled={f.readOnly} aria-label={'Remove ' + label + ' ' + (i + 1)} onClick={() => f.set(path, v.filter((_, j) => j !== i))}>
+              <button
+                type="button"
+                className="btn small"
+                disabled={f.readOnly}
+                aria-label={'Remove ' + label + ' ' + (i + 1)}
+                onClick={() =>
+                  f.set(
+                    path,
+                    v.filter((_, j) => j !== i),
+                  )
+                }
+              >
                 Remove
               </button>
             </div>

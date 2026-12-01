@@ -192,7 +192,10 @@ export const TestExportRequest = z.strictObject({
   candidateIds: z.array(z.string()).min(1),
   mode: z.enum(['files', 'patch', 'pull_request']),
   /** For `pull_request`: the new branch to create. It must not exist. */
-  branch: z.string().regex(/^[A-Za-z0-9._/-]{1,100}$/).optional(),
+  branch: z
+    .string()
+    .regex(/^[A-Za-z0-9._/-]{1,100}$/)
+    .optional(),
   directory: z.string().default('tests/yomorai'),
 });
 export type TestExportRequest = z.infer<typeof TestExportRequest>;
@@ -242,7 +245,13 @@ export interface ApiTokenView {
   lastUsedAt: string | null;
   revokedAt: string | null;
 }
-export const CreateTokenRequest = z.strictObject({ name: z.string().min(1).max(80), scopes: z.array(z.enum(['read', 'review', 'approve'])).min(1).default(['read', 'review']) });
+export const CreateTokenRequest = z.strictObject({
+  name: z.string().min(1).max(80),
+  scopes: z
+    .array(z.enum(['read', 'review', 'approve']))
+    .min(1)
+    .default(['read', 'review']),
+});
 export interface CreateTokenResponse {
   token: ApiTokenView;
   /** Shown once. Only its hash is stored. */

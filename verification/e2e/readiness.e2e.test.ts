@@ -87,8 +87,23 @@ describe('second production pass', () => {
       const result = await browser.execute(visit('/idle', {}, { environment: 'production', capture, audits: { axe: true, focusOrder: capture === 'full' } }));
       const items: EvidenceItem[] = [];
       const persisted = await persistExecution({
-        result, provenance: { reviewId: 'rev-1', repository: 'acme/shop', prNumber: 1, commitSha: 'a'.repeat(40), deploymentId: 'd-1', route: '/idle', viewport: 'desktop-1440', pass: capture === 'full' ? 1 : 2, attempt: 1 },
-        blobs: new MemoryBlobStore(), store: { putEvidence: async (e) => void items.push(e) }, ids: new SequentialIds(), redactor: createRedactor([]), expiresAt: () => null,
+        result,
+        provenance: {
+          reviewId: 'rev-1',
+          repository: 'acme/shop',
+          prNumber: 1,
+          commitSha: 'a'.repeat(40),
+          deploymentId: 'd-1',
+          route: '/idle',
+          viewport: 'desktop-1440',
+          pass: capture === 'full' ? 1 : 2,
+          attempt: 1,
+        },
+        blobs: new MemoryBlobStore(),
+        store: { putEvidence: async (e) => void items.push(e) },
+        ids: new SequentialIds(),
+        redactor: createRedactor([]),
+        expiresAt: () => null,
       });
       return { kinds: new Set(items.map((e) => e.kind)), gaps: persisted.gaps };
     };

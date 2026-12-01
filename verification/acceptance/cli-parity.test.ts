@@ -44,7 +44,20 @@ describe('one engine, two hosts', () => {
     expect(cli.status, cli.reason ?? '').toBe('succeeded');
     const target = cli.review!.target;
     // The pull request as the CLI described it: no GitHub data, so title and author are unknown.
-    const pr: PullRequestInfo = { repository: target.repository, number: target.prNumber, title: '', body: '', labels: [], author: 'unknown', baseRef: 'unknown', baseSha: target.baseSha, headSha: target.headSha, isFork: false, isDraft: false, files: [] };
+    const pr: PullRequestInfo = {
+      repository: target.repository,
+      number: target.prNumber,
+      title: '',
+      body: '',
+      labels: [],
+      author: 'unknown',
+      baseRef: 'unknown',
+      baseSha: target.baseSha,
+      headSha: target.headSha,
+      isFork: false,
+      isDraft: false,
+      files: [],
+    };
     const replay = replayingProvider(recorder.name, recorder.recorded);
     const orchestrated = await reviewThroughOrchestrator({ config, pr, deployments, browser: replay, only: { routes: ['/products'], viewports: ['desktop-1440'] }, storage: 'node' });
     expect(orchestrated.outcome.status, orchestrated.outcome.reason).toBe('succeeded');

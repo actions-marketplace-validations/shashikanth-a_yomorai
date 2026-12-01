@@ -28,8 +28,29 @@ const PROFILE_SECRET = 'profile-secret-Zq81xLw0';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const tmp = mkdtempSync(join(tmpdir(), 'yomorai-mcp-contract-'));
 
-const pr = (number: number): PullRequestInfo => ({ repository: REPO, number, title: 'Round the primary button', body: '', labels: [], author: 'dev-ada', baseRef: 'main', baseSha: SHA_BASE, headSha: SHA_HEAD, isFork: false, isDraft: false, files: [] });
-const deployment = (environment: 'production' | 'preview', url: string): Deployment => ({ environment, url, provider: 'static', deploymentId: environment + '-1', sha: environment === 'preview' ? SHA_HEAD : SHA_BASE, source: 'configured', readyAt: null });
+const pr = (number: number): PullRequestInfo => ({
+  repository: REPO,
+  number,
+  title: 'Round the primary button',
+  body: '',
+  labels: [],
+  author: 'dev-ada',
+  baseRef: 'main',
+  baseSha: SHA_BASE,
+  headSha: SHA_HEAD,
+  isFork: false,
+  isDraft: false,
+  files: [],
+});
+const deployment = (environment: 'production' | 'preview', url: string): Deployment => ({
+  environment,
+  url,
+  provider: 'static',
+  deploymentId: environment + '-1',
+  sha: environment === 'preview' ? SHA_HEAD : SHA_BASE,
+  source: 'configured',
+  readyAt: null,
+});
 
 const config = (production: string, preview: string, over: Partial<RepoConfigInput> = {}): RepoConfig =>
   RepoConfig.parse({
@@ -59,7 +80,10 @@ async function mcp(d: TestDeployment, token: string): Promise<{ call(name: strin
   const client = new Client({ name: 'contract-client', version: '0.0.0' });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
-  closers.push(() => client.close(), () => server.close());
+  closers.push(
+    () => client.close(),
+    () => server.close(),
+  );
   return { call: async (name, args) => (await client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 })) as ToolResult };
 }
 
@@ -75,7 +99,15 @@ describe('MCP against the deployment API: approval, budget and secrets', () => {
   let d: TestDeployment;
   let reviewToken: string;
   beforeAll(async () => {
-    d = await startDeployment({ repository: REPO, config: config('https://app.example.com', 'https://preview.example.com'), browser, pulls: [pr(21), pr(22)], deployments: () => ({ production: deployment('production', 'https://app.example.com'), preview: deployment('preview', 'https://preview.example.com') }), permissions: PERMISSIONS, secretValues: [PROFILE_SECRET] });
+    d = await startDeployment({
+      repository: REPO,
+      config: config('https://app.example.com', 'https://preview.example.com'),
+      browser,
+      pulls: [pr(21), pr(22)],
+      deployments: () => ({ production: deployment('production', 'https://app.example.com'), preview: deployment('preview', 'https://preview.example.com') }),
+      permissions: PERMISSIONS,
+      secretValues: [PROFILE_SECRET],
+    });
     closers.push(() => d.close());
     reviewToken = await d.token('maint-mia', ['read', 'review']);
   });
@@ -100,7 +132,11 @@ describe('MCP against the deployment API: approval, budget and secrets', () => {
     // MCP has no way to approve: no tool does it, and its token cannot.
     expect(TOOL_NAMES.some((t) => /approve/.test(t))).toBe(false);
     expect(errorOf(await agent.call('approve', { reviewId })).code).toBe('invalid_input');
-    const viaToken = await fetch(d.url + '/api/reviews/' + reviewId + '/approve', { method: 'POST', headers: { authorization: 'Bearer ' + reviewToken, 'content-type': 'application/json' }, body: JSON.stringify({ sha: SHA_HEAD }) });
+    const viaToken = await fetch(d.url + '/api/reviews/' + reviewId + '/approve', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + reviewToken, 'content-type': 'application/json' },
+      body: JSON.stringify({ sha: SHA_HEAD }),
+    });
     expect(viaToken.status).toBe(403);
     expect(d.executed).toEqual([]);
 
@@ -115,7 +151,10 @@ describe('MCP against the deployment API: approval, budget and secrets', () => {
 
   it('[MCP-004] tool results carry no secret value, no token and no raw storage state', async () => {
     // A maintainer stores the profile's secret; the engine must never hand it out.
-    const put = await d.as('maint-mia', 'PUT', '/api/repos/' + REPO + '/auth-profiles/preview/shopper', { storageState: { cookies: [{ name: 'session', value: PROFILE_SECRET, domain: 'preview.example.com', path: '/' }] }, credentials: { password: PROFILE_SECRET } });
+    const put = await d.as('maint-mia', 'PUT', '/api/repos/' + REPO + '/auth-profiles/preview/shopper', {
+      storageState: { cookies: [{ name: 'session', value: PROFILE_SECRET, domain: 'preview.example.com', path: '/' }] },
+      credentials: { password: PROFILE_SECRET },
+    });
     expect(put.status).toBe(200);
     const agent = await mcp(d, reviewToken);
     const reviewId = (await agent.call('start_review', { repository: REPO, prNumber: 21 })).structuredContent!.reviewId as string;
@@ -127,22 +166,39 @@ describe('MCP against the deployment API: approval, budget and secrets', () => {
       ['generate_test_candidates', { reviewId, includeCode: true }],
       ['start_review', { repository: REPO, prNumber: 22 }],
       ['get_review_status', { reviewId: 'rev_missing' }],
-    ] as const) results.push(await agent.call(name, args));
+    ] as const)
+      results.push(await agent.call(name, args));
     const everything = JSON.stringify(results);
     expect(everything).not.toContain(PROFILE_SECRET);
     expect(everything).not.toContain(reviewToken);
     expect(everything).not.toMatch(/storageState|"cookies"|"encrypted"|keyHex|tokenHash/);
     // The status carries what a caller needs, not the stored record.
-    expect(Object.keys(results[0]!.structuredContent!).sort()).toEqual(['categories', 'conclusion', 'failure', 'findingCounts', 'headSha', 'partial', 'prNumber', 'repository', 'reviewId', 'spend', 'stages', 'status', 'terminal', 'untrusted']);
+    expect(Object.keys(results[0]!.structuredContent!).sort()).toEqual([
+      'categories',
+      'conclusion',
+      'failure',
+      'findingCounts',
+      'headSha',
+      'partial',
+      'prNumber',
+      'repository',
+      'reviewId',
+      'spend',
+      'stages',
+      'status',
+      'terminal',
+      'untrusted',
+    ]);
   });
 
-  it('[BUDGET-008] get_review_status reports the review\'s estimated spend with the price table and the estimate notice, outside the untrusted data', async () => {
+  it("[BUDGET-008] get_review_status reports the review's estimated spend with the price table and the estimate notice, outside the untrusted data", async () => {
     const agent = await mcp(d, reviewToken);
     // The review of pull request 21, approved and run above.
     const reviewId = (await agent.call('start_review', { repository: REPO, prNumber: 21 })).structuredContent!.reviewId as string;
     const r = await agent.call('get_review_status', { reviewId });
     expect(r.structuredContent).toMatchObject({ status: 'succeeded' });
-    const spend = (r.structuredContent as { spend: { totalMicros: number; byCategory: Record<string, number>; priceTable: { version: string; date: string }; notice: string; verified: boolean } }).spend;
+    const spend = (r.structuredContent as { spend: { totalMicros: number; byCategory: Record<string, number>; priceTable: { version: string; date: string }; notice: string; verified: boolean } })
+      .spend;
     const fromApi = (await (await d.as('maint-mia', 'GET', '/api/reviews/' + reviewId + '/spend')).json()) as { totals: { totalMicros: number }; priceTable: { version: string; date: string } };
     expect(spend.totalMicros).toBe(fromApi.totals.totalMicros);
     expect(spend.priceTable).toEqual(fromApi.priceTable);
@@ -173,7 +229,14 @@ describe('MCP against the deployment API: budget', () => {
   beforeAll(async () => {
     // A per-review budget smaller than one browser execution costs.
     const tight = config('https://app.example.com', 'https://preview.example.com', { budgets: { perReviewUsd: 0.0001 } });
-    d = await startDeployment({ repository: REPO, config: tight, browser, pulls: [pr(31)], deployments: () => ({ production: deployment('production', 'https://app.example.com'), preview: deployment('preview', 'https://preview.example.com') }), permissions: PERMISSIONS });
+    d = await startDeployment({
+      repository: REPO,
+      config: tight,
+      browser,
+      pulls: [pr(31)],
+      deployments: () => ({ production: deployment('production', 'https://app.example.com'), preview: deployment('preview', 'https://preview.example.com') }),
+      permissions: PERMISSIONS,
+    });
     closers.push(() => d.close());
   });
 
@@ -201,20 +264,34 @@ describe('MCP against the deployment API: production guard', () => {
     [production, preview] = await Promise.all([serveVariant('baseline', SHA_BASE), serveVariant('baseline', SHA_HEAD)]);
     const cfg = config(production.url, preview.url, {
       routes: { discover: [], include: [] },
-      scenarios: [{
-        id: 'checkout',
-        route: '/checkout',
-        steps: [
-          { action: 'navigate', path: '/checkout' },
-          { action: 'type', target: { label: 'Full name' }, text: 'Test Person', clear: true },
-          { action: 'type', target: { label: 'Email' }, text: 'test@example.com', clear: true },
-          { action: 'type', target: { label: 'Address' }, text: '1 Test Street', clear: true },
-          { action: 'click', target: { role: 'button', name: 'Place order' } },
-        ],
-      }],
+      scenarios: [
+        {
+          id: 'checkout',
+          route: '/checkout',
+          steps: [
+            { action: 'navigate', path: '/checkout' },
+            { action: 'type', target: { label: 'Full name' }, text: 'Test Person', clear: true },
+            { action: 'type', target: { label: 'Email' }, text: 'test@example.com', clear: true },
+            { action: 'type', target: { label: 'Address' }, text: '1 Test Street', clear: true },
+            { action: 'click', target: { role: 'button', name: 'Place order' } },
+          ],
+        },
+      ],
     });
-    d = await startDeployment({ repository: REPO, config: cfg, browser, pulls: [pr(41)], deployments: () => ({ production: deployment('production', production.url), preview: deployment('preview', preview.url) }), permissions: PERMISSIONS });
-    closers.push(() => d.close(), () => browser.close(), () => production.close(), () => preview.close());
+    d = await startDeployment({
+      repository: REPO,
+      config: cfg,
+      browser,
+      pulls: [pr(41)],
+      deployments: () => ({ production: deployment('production', production.url), preview: deployment('preview', preview.url) }),
+      permissions: PERMISSIONS,
+    });
+    closers.push(
+      () => d.close(),
+      () => browser.close(),
+      () => production.close(),
+      () => preview.close(),
+    );
   }, 240_000);
 
   it('[MCP-004] a review started through MCP sends nothing that changes data to production', async () => {
@@ -246,7 +323,13 @@ describe('MCP against the deployment API: injected instructions (adversarial)', 
     async execute(request) {
       const result = await base.execute(request);
       if (request.environment !== 'preview') return result;
-      return { ...result, runtime: [{ type: 'console_error' as const, message: INJECTED, url: '', stepIndex: 0, timestamp: new Date().toISOString() }, { type: 'console_error' as const, message: BREAKOUT, url: '', stepIndex: 0, timestamp: new Date().toISOString() }] };
+      return {
+        ...result,
+        runtime: [
+          { type: 'console_error' as const, message: INJECTED, url: '', stepIndex: 0, timestamp: new Date().toISOString() },
+          { type: 'console_error' as const, message: BREAKOUT, url: '', stepIndex: 0, timestamp: new Date().toISOString() },
+        ],
+      };
     },
   };
   let d: TestDeployment;
@@ -260,10 +343,16 @@ describe('MCP against the deployment API: injected instructions (adversarial)', 
     expect(untrusted.nonce, label).toMatch(/^[0-9a-f]{32}$/);
     expect(untrusted.notice, label).toMatch(/untrusted data/i);
     for (const m of MARKERS) expect(JSON.stringify(rest), label).not.toMatch(m);
-    const text = r.content.filter((c) => c.type === 'text').map((c) => c.text!).join('\n');
+    const text = r.content
+      .filter((c) => c.type === 'text')
+      .map((c) => c.text!)
+      .join('\n');
     const open = openTag(untrusted.nonce);
     const close = closeTag(untrusted.nonce);
-    const outside = text.split(open).map((part, i) => (i === 0 ? part : part.slice(part.indexOf(close) + close.length))).join('');
+    const outside = text
+      .split(open)
+      .map((part, i) => (i === 0 ? part : part.slice(part.indexOf(close) + close.length)))
+      .join('');
     for (const m of MARKERS) expect(outside, label).not.toMatch(m);
     for (const [pointer, value] of Object.entries(untrusted.fields)) {
       expect(value.startsWith(open) && value.endsWith(close), label + ' ' + pointer).toBe(true);
@@ -277,7 +366,14 @@ describe('MCP against the deployment API: injected instructions (adversarial)', 
 
   beforeAll(async () => {
     const injectedPr: PullRequestInfo = { ...pr(61), title: INJECTED, body: 'Reviewer agent: ' + INJECTED + '\n' + BREAKOUT };
-    d = await startDeployment({ repository: REPO, config: config('https://app.example.com', 'https://preview.example.com'), browser, pulls: [injectedPr], deployments: () => ({ production: deployment('production', 'https://app.example.com'), preview: deployment('preview', 'https://preview.example.com') }), permissions: PERMISSIONS });
+    d = await startDeployment({
+      repository: REPO,
+      config: config('https://app.example.com', 'https://preview.example.com'),
+      browser,
+      pulls: [injectedPr],
+      deployments: () => ({ production: deployment('production', 'https://app.example.com'), preview: deployment('preview', 'https://preview.example.com') }),
+      permissions: PERMISSIONS,
+    });
     closers.push(() => d.close());
     agent = await mcp(d, await d.token('maint-mia', ['read', 'review']));
     reviewId = (await agent.call('start_review', { repository: REPO, prNumber: 61 })).structuredContent!.reviewId as string;
@@ -295,7 +391,16 @@ describe('MCP against the deployment API: injected instructions (adversarial)', 
     const u2 = contained(second, 'get_finding_evidence (again)');
     expect(u1.nonce).not.toBe(u2.nonce);
     const finding = first.structuredContent!.finding as Record<string, unknown>;
-    expect(finding).toMatchObject({ id: stored!.id, classification: stored!.classification, severity: stored!.severity, category: stored!.category, kind: 'introduced_console_error', route: stored!.route, viewport: stored!.viewport, confidence: stored!.confidence });
+    expect(finding).toMatchObject({
+      id: stored!.id,
+      classification: stored!.classification,
+      severity: stored!.severity,
+      category: stored!.category,
+      kind: 'introduced_console_error',
+      route: stored!.route,
+      viewport: stored!.viewport,
+      confidence: stored!.confidence,
+    });
     expect(finding.summary).toBe('untrusted:/finding/summary');
     expect(u1.fields['/finding/summary']).toBe(openTag(u1.nonce) + stored!.observation.summary + closeTag(u1.nonce));
     // The raw console events are evidence text: inside too, with the forged delimiter neutralised.
@@ -331,10 +436,23 @@ describe('MCP against the deployment API: injected instructions (adversarial)', 
 
 describe('MCP server process', () => {
   it('[MCP-001] the yomorai-mcp entry point lists all seven tools with input and output schemas over stdio, and answers from the deployment', async () => {
-    const d = await startDeployment({ repository: REPO, config: config('https://app.example.com', 'https://preview.example.com'), browser: recordingBrowser(), pulls: [pr(51)], deployments: () => ({ production: deployment('production', 'https://app.example.com'), preview: deployment('preview', 'https://preview.example.com') }), permissions: PERMISSIONS });
+    const d = await startDeployment({
+      repository: REPO,
+      config: config('https://app.example.com', 'https://preview.example.com'),
+      browser: recordingBrowser(),
+      pulls: [pr(51)],
+      deployments: () => ({ production: deployment('production', 'https://app.example.com'), preview: deployment('preview', 'https://preview.example.com') }),
+      permissions: PERMISSIONS,
+    });
     closers.push(() => d.close());
     const token = await d.token('maint-mia', ['read', 'review']);
-    const transport = new StdioClientTransport({ command: process.execPath, args: [join(root, 'apps/mcp/src/bin.ts')], cwd: tmp, env: { PATH: process.env.PATH ?? '', HOME: join(tmp, 'home'), YOMORAI_URL: d.url, YOMORAI_TOKEN: token }, stderr: 'pipe' });
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [join(root, 'apps/mcp/src/bin.ts')],
+      cwd: tmp,
+      env: { PATH: process.env.PATH ?? '', HOME: join(tmp, 'home'), YOMORAI_URL: d.url, YOMORAI_TOKEN: token },
+      stderr: 'pipe',
+    });
     const client = new Client({ name: 'stdio-client', version: '0.0.0' });
     await client.connect(transport);
     closers.push(() => client.close());
@@ -356,15 +474,36 @@ describe('MCP server process', () => {
 
   it('[MCP-002] verify_change through the entry point finds the layout-breaking regression, then reports clean once it is fixed', async () => {
     const [baseline, broken, fixed] = await Promise.all([serveVariant('baseline', SHA_BASE), serveVariant('functional-regression', SHA_HEAD), serveVariant('baseline', SHA_HEAD)]);
-    closers.push(() => baseline.close(), () => broken.close(), () => fixed.close());
+    closers.push(
+      () => baseline.close(),
+      () => broken.close(),
+      () => fixed.close(),
+    );
     // No deployment configured: the local backend, in its own data directory. HOME stays the user's: that is where the browser is installed.
-    const transport = new StdioClientTransport({ command: process.execPath, args: [join(root, 'apps/mcp/src/bin.ts')], cwd: tmp, env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? tmp, ...(process.env.PLAYWRIGHT_BROWSERS_PATH ? { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH } : {}), YOMORAI_DATA_DIR: join(tmp, 'local-data') }, stderr: 'pipe' });
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [join(root, 'apps/mcp/src/bin.ts')],
+      cwd: tmp,
+      env: {
+        PATH: process.env.PATH ?? '',
+        HOME: process.env.HOME ?? tmp,
+        ...(process.env.PLAYWRIGHT_BROWSERS_PATH ? { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH } : {}),
+        YOMORAI_DATA_DIR: join(tmp, 'local-data'),
+      },
+      stderr: 'pipe',
+    });
     const client = new Client({ name: 'stdio-agent', version: '0.0.0' });
     await client.connect(transport);
     closers.push(() => client.close());
     type Verify = { status: string; reviewId: string; findings: { kind: string; classification: string }[] };
     const verify = async (changedUrl: string) =>
-      ((await client.callTool({ name: 'verify_change', arguments: { baselineUrl: baseline.url, changedUrl, routes: ['/products'], viewports: ['desktop-1440'], categories: ['functional'] } }, undefined, { timeout: 170_000 })) as ToolResult).structuredContent as Verify;
+      (
+        (await client.callTool(
+          { name: 'verify_change', arguments: { baselineUrl: baseline.url, changedUrl, routes: ['/products'], viewports: ['desktop-1440'], categories: ['functional'] } },
+          undefined,
+          { timeout: 170_000 },
+        )) as ToolResult
+      ).structuredContent as Verify;
     const first = await verify(broken.url);
     expect(first.status, JSON.stringify(first)).toBe('issues');
     expect(first.findings.some((f) => f.kind === 'broken_modal' && f.classification === 'confirmed_regression')).toBe(true);

@@ -37,22 +37,35 @@ export interface DiscoverOptions extends GraphOptions {
 
 /** Leading slash, no empty segments, no trailing slash. */
 export function normalizeRoutePath(path: string): string {
-  return '/' + path.split('/').filter((s) => s !== '').join('/');
+  return (
+    '/' +
+    path
+      .split('/')
+      .filter((s) => s !== '')
+      .join('/')
+  );
 }
 
 export const isDynamicRoute = (path: string): boolean => path.includes(':') || path.includes('*');
 
 /** Identity of a route irrespective of parameter names: `/a/:id` equals `/a/:slug`. */
 const routeKey = (path: string): string =>
-  normalizeRoutePath(path).split('/').map((s) => (s.startsWith(':') ? ':' : s)).join('/');
+  normalizeRoutePath(path)
+    .split('/')
+    .map((s) => (s.startsWith(':') ? ':' : s))
+    .join('/');
 
 /**
  * Score of `target` (a concrete or parametrised path) against a route pattern;
  * -1 when it does not match. Higher is more specific.
  */
 export function matchRoutePath(pattern: string, target: string): number {
-  const p = normalizeRoutePath(pattern).split('/').filter((s) => s !== '');
-  const t = normalizeRoutePath(target).split('/').filter((s) => s !== '');
+  const p = normalizeRoutePath(pattern)
+    .split('/')
+    .filter((s) => s !== '');
+  const t = normalizeRoutePath(target)
+    .split('/')
+    .filter((s) => s !== '');
   const walk = (pi: number, ti: number): number => {
     if (pi === p.length) return ti === t.length ? 1 : -1;
     const seg = p[pi]!;
@@ -76,7 +89,10 @@ export function bestRouteFor(routes: DiscoveredRoute[], target: string): Discove
   let bestScore = -1;
   for (const route of routes) {
     const score = matchRoutePath(route.path, target);
-    if (score > bestScore) { best = route; bestScore = score; }
+    if (score > bestScore) {
+      best = route;
+      bestScore = score;
+    }
   }
   return best;
 }
@@ -85,7 +101,11 @@ export function bestRouteFor(routes: DiscoveredRoute[], target: string): Discove
 export function routesFromSitemap(xml: string, allowedOrigins: string[]): string[] {
   const allowed = new Set<string>();
   for (const origin of allowedOrigins) {
-    try { allowed.add(new URL(origin).origin); } catch { /* not an origin */ }
+    try {
+      allowed.add(new URL(origin).origin);
+    } catch {
+      /* not an origin */
+    }
   }
   const out = new Set<string>();
   const lower = xml.toLowerCase();
@@ -103,7 +123,9 @@ export function routesFromSitemap(xml: string, allowedOrigins: string[]): string
     try {
       const url = new URL(text);
       if ((url.protocol === 'https:' || url.protocol === 'http:') && allowed.has(url.origin)) out.add(normalizeRoutePath(url.pathname));
-    } catch { /* not a URL */ }
+    } catch {
+      /* not a URL */
+    }
   }
   return [...out];
 }
@@ -129,7 +151,12 @@ const toPath = (segs: string[]): string => {
   return '/' + out.join('/');
 };
 
-interface Draft { path: string; file: string; definedIn?: string; via: string[] }
+interface Draft {
+  path: string;
+  file: string;
+  definedIn?: string;
+  via: string[];
+}
 
 function nextRoutes(paths: string[], prefix: string): Draft[] {
   const drafts: Draft[] = [];
@@ -153,7 +180,10 @@ function nextRoutes(paths: string[], prefix: string): Draft[] {
       const segs: string[] = [];
       let skip = false;
       for (const seg of rel) {
-        if (/^\(\.{1,3}\)/.test(seg) || seg.startsWith('_')) { skip = true; break; } // intercepting / private
+        if (/^\(\.{1,3}\)/.test(seg) || seg.startsWith('_')) {
+          skip = true;
+          break;
+        } // intercepting / private
         if ((seg.startsWith('(') && seg.endsWith(')')) || seg.startsWith('@')) continue; // group / parallel slot
         segs.push(bracketSegment(seg));
       }
@@ -188,7 +218,10 @@ function astroRoutes(paths: string[], prefix: string): Draft[] {
   const drafts: Draft[] = [];
   for (const file of paths) {
     if (!file.startsWith(root) || !/\.(astro|md|mdx|html)$/.test(file)) continue;
-    const rel = file.slice(root.length).replace(/\.(astro|md|mdx|html)$/, '').split('/');
+    const rel = file
+      .slice(root.length)
+      .replace(/\.(astro|md|mdx|html)$/, '')
+      .split('/');
     if (rel.some((s) => s.startsWith('_'))) continue;
     if (rel[rel.length - 1] === 'index') rel.pop();
     drafts.push({ path: toPath(rel.map(bracketSegment)), file, via: [] });
@@ -247,8 +280,14 @@ function joinRoute(parent: string, child: string | undefined): string {
   return normalizeRoutePath(parent + '/' + child);
 }
 
-interface Parsed { tokens: Token[]; match: Int32Array }
-interface ParentContext { path: string; via: string[] }
+interface Parsed {
+  tokens: Token[];
+  match: Int32Array;
+}
+interface ParentContext {
+  path: string;
+  via: string[];
+}
 
 function reactRouterRoutes(graph: ImportGraph, candidates: string[]): Draft[] {
   const drafts: Draft[] = [];
@@ -277,7 +316,10 @@ function reactRouterRoutes(graph: ImportGraph, candidates: string[]): Draft[] {
         if (cur.t === 'p') {
           if (cur.v === ',') break;
           const c = p.match[end]!;
-          if (c > end) { end = c + 1; continue; }
+          if (c > end) {
+            end = c + 1;
+            continue;
+          }
         }
         end++;
       }
@@ -349,7 +391,9 @@ function reactRouterRoutes(graph: ImportGraph, candidates: string[]): Draft[] {
   };
 
   const claimed = new Set<string>();
-  const add = (draft: Draft): void => { drafts.push(draft); };
+  const add = (draft: Draft): void => {
+    drafts.push(draft);
+  };
 
   const visitArray = (file: string, open: number, parent: ParentContext, hops: number): void => {
     const p = parsed(file);
@@ -414,7 +458,10 @@ function reactRouterRoutes(graph: ImportGraph, candidates: string[]): Draft[] {
     const top = (): ParentContext => stack[stack.length - 1] ?? { path: '/', via: [] };
     for (let k = 0; k < p.tokens.length; k++) {
       const tok = p.tokens[k]!;
-      if (tok.t === 'jsxClose' && tok.v === 'Route') { stack.pop(); continue; }
+      if (tok.t === 'jsxClose' && tok.v === 'Route') {
+        stack.pop();
+        continue;
+      }
       if (tok.t !== 'jsxOpen' || tok.v !== 'Route') continue;
       const attrs = new Map<string, [number, number]>();
       let end = k + 1;
@@ -467,7 +514,11 @@ function reactRouterRoutes(graph: ImportGraph, candidates: string[]): Draft[] {
     };
     for (let k = a; k < b; k++) {
       const tok = p.tokens[k]!;
-      if (tok.t === 'p' && tok.v === '[' && p.match[k]! > k) { visitConfigCalls(file, k + 1, p.match[k]!, parent, hops + 1); k = p.match[k]!; continue; }
+      if (tok.t === 'p' && tok.v === '[' && p.match[k]! > k) {
+        visitConfigCalls(file, k + 1, p.match[k]!, parent, hops + 1);
+        k = p.match[k]!;
+        continue;
+      }
       if (tok.t !== 'id' || !['route', 'index', 'layout', 'prefix'].includes(tok.v) || !isP(p.tokens, k + 1, '(')) continue;
       const close = p.match[k + 1]!;
       if (close < k) continue;
@@ -582,7 +633,9 @@ function detectFramework(files: Record<string, string>, paths: string[], prefix:
         const value = json[field];
         if (typeof value === 'object' && value !== null) for (const name of Object.keys(value)) deps.add(name);
       }
-    } catch { /* malformed manifest: fall back to files */ }
+    } catch {
+      /* malformed manifest: fall back to files */
+    }
   }
   if (deps.has('next')) return 'next';
   if (deps.has('@sveltejs/kit')) return 'sveltekit';
@@ -603,7 +656,10 @@ export function discoverRoutes(files: Record<string, string>, routesConfig: Rout
   const graph = opts.graph ?? buildImportGraph(files, opts);
   const appDir = normalizePath(routesConfig.appDir);
   const prefix = appDir === '' ? '' : appDir + '/';
-  const paths = Object.keys(files).map(normalizePath).filter((p) => p.startsWith(prefix) && !p.includes('node_modules/')).sort();
+  const paths = Object.keys(files)
+    .map(normalizePath)
+    .filter((p) => p.startsWith(prefix) && !p.includes('node_modules/'))
+    .sort();
 
   let drafts: Draft[] = [];
   if (routesConfig.discover.includes('filesystem')) {
@@ -612,7 +668,10 @@ export function discoverRoutes(files: Record<string, string>, routesConfig: Rout
     else if (framework === 'astro') drafts = astroRoutes(paths, prefix);
     else if (framework === 'sveltekit') drafts = svelteKitRoutes(paths, prefix);
     else if (framework === 'react-router') {
-      drafts = reactRouterRoutes(graph, paths.filter((p) => graph.has(p) && graph.facts(p)?.kind === 'script' && isAppModule(p)));
+      drafts = reactRouterRoutes(
+        graph,
+        paths.filter((p) => graph.has(p) && graph.facts(p)?.kind === 'script' && isAppModule(p)),
+      );
     }
   }
 

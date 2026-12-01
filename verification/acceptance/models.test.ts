@@ -67,14 +67,25 @@ const observationsIn = (text: string) => {
 };
 
 /** Answers intent with the fixture's stated intent and classifies every difference as `answer`. */
-const honest = (answer: string): Answer => (call, body) => {
-  if (call.task === 'intent') return ok(call.model, JSON.stringify(intent));
-  if (call.task === 'classify') {
-    const proposals = observationsIn(textOf(body)).map((o) => ({ observationId: o.id, classification: answer, severity: 'medium', confidence: 0.9, intentRef: null, explanation: 'The call to action changed colour and size.', recommendedAction: '', evidenceRefs: o.previewEvidence.slice(0, 1) }));
-    return ok(call.model, JSON.stringify({ proposals }));
-  }
-  return ok(call.model, '{}');
-};
+const honest =
+  (answer: string): Answer =>
+  (call, body) => {
+    if (call.task === 'intent') return ok(call.model, JSON.stringify(intent));
+    if (call.task === 'classify') {
+      const proposals = observationsIn(textOf(body)).map((o) => ({
+        observationId: o.id,
+        classification: answer,
+        severity: 'medium',
+        confidence: 0.9,
+        intentRef: null,
+        explanation: 'The call to action changed colour and size.',
+        recommendedAction: '',
+        evidenceRefs: o.previewEvidence.slice(0, 1),
+      }));
+      return ok(call.model, JSON.stringify({ proposals }));
+    }
+    return ok(call.model, '{}');
+  };
 
 function modelHost(answer: Answer) {
   const calls: Call[] = [];
@@ -112,7 +123,15 @@ async function review(models: Record<string, unknown>, answer: Answer): Promise<
     routes: { include: [{ path: '/', critical: true }] },
     defaultViewports: ['desktop-1440'],
     models,
-    budgets: { prices: { date: '2026-11-01', browserHourUsd: 0, perfRunnerHourUsd: 0, storageGbMonthUsd: 0, models: Object.fromEntries(['reasoner-a', 'reasoner-b', 'vision-gone'].map((m) => [m, { inputPerMTok: 2, outputPerMTok: 8 }])) } },
+    budgets: {
+      prices: {
+        date: '2026-11-01',
+        browserHourUsd: 0,
+        perfRunnerHourUsd: 0,
+        storageGbMonthUsd: 0,
+        models: Object.fromEntries(['reasoner-a', 'reasoner-b', 'vision-gone'].map((m) => [m, { inputPerMTok: 2, outputPerMTok: 8 }])),
+      },
+    },
   });
   let modelIo: Run['modelIo'] = [];
   let usage: Run['usage'] = [];
@@ -144,7 +163,10 @@ describe('models', () => {
   it('[MODEL-001] changing the configured reasoning model id changes the model every later review calls and records, with no code change', async () => {
     const a = await review({ reasoning: role('reasoner-a') }, honest('unintended_change'));
     const b = await review({ reasoning: role('reasoner-b') }, honest('unintended_change'));
-    for (const [run, id] of [[a, 'reasoner-a'], [b, 'reasoner-b']] as const) {
+    for (const [run, id] of [
+      [a, 'reasoner-a'],
+      [b, 'reasoner-b'],
+    ] as const) {
       expect(run.result.status).toBe('succeeded');
       expect(run.calls.length).toBeGreaterThan(0);
       // The configured endpoint, model and key: nothing hard-coded.

@@ -6,15 +6,25 @@ import axe from 'axe-core';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'dist');
-const provenance = JSON.parse(readFileSync(join(root, 'src', 'data', 'provenance.json'), 'utf8')) as { review: { id: string; baseSha: string; headSha: string; pr: { number: number; title: string } }; otherReviews: { reviewId: string; pr: { number: number; title: string } }[]; evidence: { file: string; sha256: string }[] };
+const provenance = JSON.parse(readFileSync(join(root, 'src', 'data', 'provenance.json'), 'utf8')) as {
+  review: { id: string; baseSha: string; headSha: string; pr: { number: number; title: string } };
+  otherReviews: { reviewId: string; pr: { number: number; title: string } }[];
+  evidence: { file: string; sha256: string }[];
+};
 const html = readFileSync(join(dist, 'index.html'), 'utf8');
 
-const sizes = [{ name: 'desktop', width: 1440, height: 900 }, { name: 'mobile', width: 390, height: 844 }] as const;
+const sizes = [
+  { name: 'desktop', width: 1440, height: 900 },
+  { name: 'mobile', width: 390, height: 844 },
+] as const;
 
 async function scrollThrough(page: Page) {
   await page.evaluate(async () => {
     const step = innerHeight * 0.8;
-    for (let y = 0; y < document.documentElement.scrollHeight; y += step) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 60)); }
+    for (let y = 0; y < document.documentElement.scrollHeight; y += step) {
+      scrollTo(0, y);
+      await new Promise((r) => setTimeout(r, 60));
+    }
   });
 }
 
@@ -68,7 +78,10 @@ test('[LAND-003] every review id, SHA and PR title on the page resolves to the p
   const shas = [provenance.review.baseSha, provenance.review.headSha];
   for (const m of text.matchAll(/\b[0-9a-f]{7,40}\b/g)) {
     if (/^\d+$/.test(m[0])) continue;
-    expect(shas.some((s) => s.startsWith(m[0])), m[0]).toBe(true);
+    expect(
+      shas.some((s) => s.startsWith(m[0])),
+      m[0],
+    ).toBe(true);
   }
   const titles = new Set([provenance.review.pr.title, ...provenance.otherReviews.map((r) => r.pr.title)]);
   for (const m of text.matchAll(/PR #(\d+) “([^”]+)”/g)) expect(titles.has(m[2]!), m[0]).toBe(true);
@@ -111,7 +124,7 @@ test.describe('set pieces by keyboard, with equivalents', () => {
     await expect(page.locator('.rail-item[data-plate="dom"]')).toHaveAttribute('data-on', 'true');
     const diff = page.locator('.diff-btn').first();
     await diff.focus();
-    await expect(page.locator('#readout')).toContainText(await diff.getAttribute('data-diff') ?? 'F-');
+    await expect(page.locator('#readout')).toContainText((await diff.getAttribute('data-diff')) ?? 'F-');
     await page.locator('.rail [data-view-toggle]').focus();
     await page.keyboard.press('Enter');
     await expect(page.locator('#capture-table table').first()).toBeVisible();
@@ -155,7 +168,7 @@ test.describe('set pieces by keyboard, with equivalents', () => {
     await pin.focus();
     await page.keyboard.press('Enter');
     await expect(pin).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator('[data-pin-detail]')).toContainText(await pin.getAttribute('data-pin-id') ?? 'F-');
+    await expect(page.locator('[data-pin-detail]')).toContainText((await pin.getAttribute('data-pin-id')) ?? 'F-');
   });
 
   test('[LAND-005] account boundary: the six steps are buttons, with a text path', async ({ page }) => {
@@ -175,10 +188,13 @@ test.describe('reduced motion', () => {
     test(`[LAND-005] at ${s.width}px nothing moves on scroll and every plate is present as a still`, async ({ page }) => {
       await page.setViewportSize(s);
       const scene: string[] = [];
-      page.on('request', (r) => { if (/scene\.[\w-]+\.js/.test(r.url())) scene.push(r.url()); });
+      page.on('request', (r) => {
+        if (/scene\.[\w-]+\.js/.test(r.url())) scene.push(r.url());
+      });
       await page.goto('/');
       await expect(page.locator('html')).toHaveAttribute('data-mode', 'stills');
-      const positions = async () => page.evaluate(() => [...document.querySelectorAll('.pin-btn, .rail-item, .reveal, .tag3d, .capture-stills img')].map((e) => getComputedStyle(e).transform + '|' + getComputedStyle(e).opacity));
+      const positions = async () =>
+        page.evaluate(() => [...document.querySelectorAll('.pin-btn, .rail-item, .reveal, .tag3d, .capture-stills img')].map((e) => getComputedStyle(e).transform + '|' + getComputedStyle(e).opacity));
       const a = await positions();
       await scrollThrough(page);
       const b = await positions();
@@ -187,13 +203,16 @@ test.describe('reduced motion', () => {
       expect(scene).toEqual([]);
       await expect(page.locator('.capture-stills figure')).toHaveCount(6);
       await expect(page.locator('.capture-stills figure img').first()).toBeVisible();
-      for (const name of ['Pixels', 'DOM', 'Accessibility tree', 'Performance', 'Where they disagree', 'Pinned']) await expect(page.locator('.capture-stills h3', { hasText: name }).first()).toBeAttached();
+      for (const name of ['Pixels', 'DOM', 'Accessibility tree', 'Performance', 'Where they disagree', 'Pinned'])
+        await expect(page.locator('.capture-stills h3', { hasText: name }).first()).toBeAttached();
       // The hero scan is still there, parked, with its findings lit.
       await expect(page.locator('.stag.on').first()).toBeVisible();
-      await expect(page.locator('.sbs figure')).toHaveCount(2, { timeout: 15_000 }).catch(async () => {
-        await page.locator('#compare').scrollIntoViewIfNeeded();
-        await expect(page.locator('.sbs figure')).toHaveCount(2);
-      });
+      await expect(page.locator('.sbs figure'))
+        .toHaveCount(2, { timeout: 15_000 })
+        .catch(async () => {
+          await page.locator('#compare').scrollIntoViewIfNeeded();
+          await expect(page.locator('.sbs figure')).toHaveCount(2);
+        });
     });
   }
 });
@@ -201,7 +220,10 @@ test.describe('reduced motion', () => {
 test('[LAND-004] no request leaves the origin and no cookie is set', async ({ page, baseURL }) => {
   const origin = new URL(baseURL!).origin;
   const foreign: string[] = [];
-  page.on('request', (r) => { const u = new URL(r.url()); if (!['data:', 'blob:'].includes(u.protocol) && u.origin !== origin) foreign.push(r.url()); });
+  page.on('request', (r) => {
+    const u = new URL(r.url());
+    if (!['data:', 'blob:'].includes(u.protocol) && u.origin !== origin) foreign.push(r.url());
+  });
   await page.goto('/');
   await scrollThrough(page);
   await page.waitForTimeout(1500);
@@ -219,13 +241,28 @@ for (const reduced of [false, true]) {
       await page.evaluate(() => scrollTo(0, 0));
       // Let one-shot settles (tray pins, line reveals) finish before measuring.
       // The hero sweep repeats forever and the depth animations follow the scroll: only finite, time-based ones must settle.
-      await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity || !(a.timeline instanceof DocumentTimeline)), null, { timeout: 10_000 });
+      await page.waitForFunction(
+        () => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity || !(a.timeline instanceof DocumentTimeline)),
+        null,
+        { timeout: 10_000 },
+      );
       // Lay out every chapter so axe measures real colours and sizes.
       await page.addStyleTag({ content: '.chapter { content-visibility: visible !important; }' });
       await page.addScriptTag({ content: axe.source });
-      const result = await page.evaluate(async () => (window as unknown as { axe: typeof axe }).axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] }));
+      const result = await page.evaluate(async () =>
+        (window as unknown as { axe: typeof axe }).axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] }),
+      );
       const bad = result.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
-      expect(bad.map((v) => `${v.id} (${v.impact}): ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(', ')}`), `${s.name}`).toEqual([]);
+      expect(
+        bad.map(
+          (v) =>
+            `${v.id} (${v.impact}): ${v.nodes
+              .slice(0, 3)
+              .map((n) => n.target.join(' '))
+              .join(', ')}`,
+        ),
+        `${s.name}`,
+      ).toEqual([]);
       await ctx.close();
     }
   });
@@ -233,12 +270,34 @@ for (const reduced of [false, true]) {
 
 test('[LAND-005] colour tokens meet the contrast ratios in the design table', () => {
   const css = readFileSync(join(root, 'src', 'styles', 'global.css'), 'utf8');
-  const token = (name: string) => { const m = new RegExp(`--${name}:\\s*(#[0-9A-Fa-f]{6})`).exec(css); expect(m, name).not.toBeNull(); return m![1]!; };
-  const lum = (hex: string) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!; };
-  const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05); };
-  const night = token('night'), raised = token('night-3');
+  const token = (name: string) => {
+    const m = new RegExp(`--${name}:\\s*(#[0-9A-Fa-f]{6})`).exec(css);
+    expect(m, name).not.toBeNull();
+    return m![1]!;
+  };
+  const lum = (hex: string) => {
+    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+  };
+  const ratio = (a: string, b: string) => {
+    const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+    return (x! + 0.05) / (y! + 0.05);
+  };
+  const night = token('night'),
+    raised = token('night-3');
   // Revision 2 table (docs/design/landing.md §R2.3): every text colour on the stage and on its most raised surface.
-  const pairs: [string, number][] = [['bone', 17.1], ['bone-muted', 7.95], ['faint', 5.3], ['signal', 5.93], ['intended', 11.97], ['caution', 10.72], ['ambient', 7.69], ['dom', 6.24], ['ax', 14.42], ['beam', 16.71]];
+  const pairs: [string, number][] = [
+    ['bone', 17.1],
+    ['bone-muted', 7.95],
+    ['faint', 5.3],
+    ['signal', 5.93],
+    ['intended', 11.97],
+    ['caution', 10.72],
+    ['ambient', 7.69],
+    ['dom', 6.24],
+    ['ax', 14.42],
+    ['beam', 16.71],
+  ];
   for (const [name, spec] of pairs) {
     const r = ratio(token(name), night);
     expect(r, name).toBeGreaterThanOrEqual(4.5);
@@ -255,7 +314,11 @@ test.describe('scenes', { tag: '@timing' }, () => {
     await expect(page.locator('html')).toHaveAttribute('data-gl', 'on', { timeout: 30_000 });
     expect(await page.locator('canvas#gl').count()).toBe(1);
     expect(await page.locator('canvas').count()).toBeLessThanOrEqual(10); // one WebGL canvas; the rest are 2D (hero scan layers, lens)
-    const renderer = String(await page.evaluate('(() => { const c = document.createElement("canvas").getContext("webgl2"); const d = c && c.getExtension("WEBGL_debug_renderer_info"); return d ? c.getParameter(d.UNMASKED_RENDERER_WEBGL) : "unknown"; })()'));
+    const renderer = String(
+      await page.evaluate(
+        '(() => { const c = document.createElement("canvas").getContext("webgl2"); const d = c && c.getExtension("WEBGL_debug_renderer_info"); return d ? c.getParameter(d.UNMASKED_RENDERER_WEBGL) : "unknown"; })()',
+      ),
+    );
     await page.evaluate('(() => { const el = document.querySelector("[data-pin]"); scrollTo(0, el.getBoundingClientRect().top + scrollY - 56 + 0.8 * (el.offsetHeight - innerHeight + 56)); })()');
     await page.waitForTimeout(1500);
     const box = (await page.locator('[data-stage="capture"]').boundingBox())!;
@@ -285,16 +348,23 @@ test.describe('scenes', { tag: '@timing' }, () => {
     const samples: { s: number; p: number; k: string; cam: string; top: number }[] = [];
     for (let i = 0; i < 10; i++) {
       const s = 0.03 + (0.94 * i) / 9;
-      await page.evaluate(`(() => { const el = document.querySelector("[data-pin]"); const hd = document.querySelector(".site-head").offsetHeight; const top = el.getBoundingClientRect().top + scrollY - hd; scrollTo(0, top + ${s} * (el.offsetHeight - (innerHeight - hd))); })()`);
+      await page.evaluate(
+        `(() => { const el = document.querySelector("[data-pin]"); const hd = document.querySelector(".site-head").offsetHeight; const top = el.getBoundingClientRect().top + scrollY - hd; scrollTo(0, top + ${s} * (el.offsetHeight - (innerHeight - hd))); })()`,
+      );
       await page.waitForTimeout(700);
-      samples.push(await page.evaluate(`(() => { const y = window.__yomorai; const c = y.capture.camera.position; return { s: ${s}, p: y.progress(), k: document.querySelector('.rail-item[data-on="true"]').dataset.key, cam: c.x.toFixed(3) + ',' + c.y.toFixed(3) + ',' + c.z.toFixed(3), top: document.querySelector('[data-stage="capture"]').getBoundingClientRect().top }; })()`) as { s: number; p: number; k: string; cam: string; top: number });
+      samples.push(
+        (await page.evaluate(
+          `(() => { const y = window.__yomorai; const c = y.capture.camera.position; return { s: ${s}, p: y.progress(), k: document.querySelector('.rail-item[data-on="true"]').dataset.key, cam: c.x.toFixed(3) + ',' + c.y.toFixed(3) + ',' + c.z.toFixed(3), top: document.querySelector('[data-stage="capture"]').getBoundingClientRect().top }; })()`,
+        )) as { s: number; p: number; k: string; cam: string; top: number },
+      );
     }
     test.info().annotations.push({ type: 'samples', description: samples.map((x) => `${x.s.toFixed(2)}→${x.p.toFixed(3)} ${x.k}`).join(' · ') });
     for (let i = 1; i < samples.length; i++) {
-      const a = samples[i - 1]!, b = samples[i]!;
+      const a = samples[i - 1]!,
+        b = samples[i]!;
       // Strictly increasing and proportional: each step of scroll advances the timeline by the same amount (±15% of the range).
       expect(b.p, `p at ${b.s}`).toBeGreaterThan(a.p);
-      expect(Math.abs((b.p - a.p) - (b.s - a.s)), `step ${a.s.toFixed(2)}→${b.s.toFixed(2)}`).toBeLessThan(0.15 * (b.s - a.s) + 0.01);
+      expect(Math.abs(b.p - a.p - (b.s - a.s)), `step ${a.s.toFixed(2)}→${b.s.toFixed(2)}`).toBeLessThan(0.15 * (b.s - a.s) + 0.01);
       // And the picture moves on every step: no plateau.
       expect(b.cam, `camera at ${b.s}`).not.toBe(a.cam);
       // While the stage itself stays pinned in place.
@@ -341,7 +411,10 @@ test.describe('scenes while scrolling', { tag: '@timing' }, () => {
     if (c) c.style.pointerEvents = pe;
     return { y: Math.round(scrollY), vis: !!vis, bad };
   })()`;
-  for (const v of [{ width: 1840, height: 1150 }, { width: 1280, height: 720 }]) {
+  for (const v of [
+    { width: 1840, height: 1150 },
+    { width: 1280, height: 720 },
+  ]) {
     test(`[LAND-005] no 3D stage overlaps another chapter while scrolling (${v.width}×${v.height})`, async ({ page }) => {
       test.setTimeout(240_000);
       await page.setViewportSize(v);
@@ -349,7 +422,8 @@ test.describe('scenes while scrolling', { tag: '@timing' }, () => {
       await expect(page.locator('html')).toHaveAttribute('data-mode', 'live');
       await page.mouse.move(v.width / 2, v.height / 2);
       const problems: string[] = [];
-      let drawn = 0, steps = 0;
+      let drawn = 0,
+        steps = 0;
       for (const dir of [1, -1]) {
         let still = 0;
         for (let i = 0; i < 2000 && still < 12; i++) {
@@ -357,7 +431,8 @@ test.describe('scenes while scrolling', { tag: '@timing' }, () => {
           await page.mouse.wheel(0, dir * 120);
           await page.waitForTimeout(16);
           const r = (await page.evaluate(check)) as { y: number; vis: boolean; bad: string[] };
-          steps++; if (r.vis) drawn++;
+          steps++;
+          if (r.vis) drawn++;
           for (const b of r.bad) problems.push(`y ${r.y}: ${b}`);
           still = Math.abs(r.y - before) < 1 ? still + 1 : 0;
         }

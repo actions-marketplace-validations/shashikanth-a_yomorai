@@ -4,8 +4,18 @@
  * then one composite pass with a vignette, drawn into the stage's canvas.
  */
 import {
-  BufferGeometry, Float32BufferAttribute, HalfFloatType, LinearFilter, Mesh, OrthographicCamera, Scene, ShaderMaterial, Vector2,
-  WebGLRenderTarget, type Camera, type WebGLRenderer,
+  BufferGeometry,
+  Float32BufferAttribute,
+  HalfFloatType,
+  LinearFilter,
+  Mesh,
+  OrthographicCamera,
+  Scene,
+  ShaderMaterial,
+  Vector2,
+  WebGLRenderTarget,
+  type Camera,
+  type WebGLRenderer,
 } from 'three';
 
 export const GLOW = 1;
@@ -17,7 +27,10 @@ const VS = 'varying vec2 vUv; void main(){ vUv = position.xy * 0.5 + 0.5; gl_Pos
 
 function pass(fragmentShader: string, uniforms: Record<string, { value: unknown }>): { scene: Scene; mat: ShaderMaterial } {
   const mat = new ShaderMaterial({ vertexShader: VS, fragmentShader, uniforms, depthTest: false, depthWrite: false });
-  const scene = new Scene(); const m = new Mesh(tri, mat); m.frustumCulled = false; scene.add(m);
+  const scene = new Scene();
+  const m = new Mesh(tri, mat);
+  m.frustumCulled = false;
+  scene.add(m);
   return { scene, mat };
 }
 
@@ -70,7 +83,8 @@ export class Post {
     if (this.size.x === w && this.size.y === h) return;
     this.size.set(w, h);
     this.main.setSize(w, h);
-    const hw = Math.max(1, Math.round(w / 2)), hh = Math.max(1, Math.round(h / 2));
+    const hw = Math.max(1, Math.round(w / 2)),
+      hh = Math.max(1, Math.round(h / 2));
     this.glowRT.setSize(hw, hh);
     for (const t of this.a) t.setSize(hw, hh);
   }
@@ -79,10 +93,14 @@ export class Post {
     const u = this.blur.mat.uniforms;
     let input = src;
     for (let i = 0; i < passes; i++) {
-      u.src!.value = input.texture; (u.dir!.value as Vector2).set(1 / pair[0]!.width, 0);
-      r.setRenderTarget(pair[0]!); r.render(this.blur.scene, quadCam);
-      u.src!.value = pair[0]!.texture; (u.dir!.value as Vector2).set(0, 1 / pair[0]!.height);
-      r.setRenderTarget(pair[1]!); r.render(this.blur.scene, quadCam);
+      u.src!.value = input.texture;
+      (u.dir!.value as Vector2).set(1 / pair[0]!.width, 0);
+      r.setRenderTarget(pair[0]!);
+      r.render(this.blur.scene, quadCam);
+      u.src!.value = pair[0]!.texture;
+      (u.dir!.value as Vector2).set(0, 1 / pair[0]!.height);
+      r.setRenderTarget(pair[1]!);
+      r.render(this.blur.scene, quadCam);
       input = pair[1]!;
     }
     return pair[1]!;
@@ -93,21 +111,33 @@ export class Post {
     const prevMask = camera.layers.mask;
     r.setScissorTest(false);
     // 1. The scene.
-    r.setRenderTarget(this.main); r.clear(); r.render(scene, camera);
+    r.setRenderTarget(this.main);
+    r.clear();
+    r.render(scene, camera);
     // 2. Only what glows, at half size.
     camera.layers.set(GLOW);
-    const bg = scene.background; scene.background = null;
-    r.setRenderTarget(this.glowRT); r.setClearColor(0x000000, 1); r.clear(); r.render(scene, camera);
+    const bg = scene.background;
+    scene.background = null;
+    r.setRenderTarget(this.glowRT);
+    r.setClearColor(0x000000, 1);
+    r.clear();
+    r.render(scene, camera);
     scene.background = bg;
     camera.layers.mask = prevMask;
     // 3. Two blur radii.
     const b1 = this.blurInto(r, this.glowRT, this.a, 1);
     // 4. Composite into the stage rectangle.
     const u = this.comp.mat.uniforms;
-    u.base!.value = this.main.texture; u.b1!.value = b1.texture;
-    u.strength!.value = this.strength; u.time!.value = time; u.grain!.value = this.grain; (u.res!.value as Vector2).set(vp.w, vp.h);
+    u.base!.value = this.main.texture;
+    u.b1!.value = b1.texture;
+    u.strength!.value = this.strength;
+    u.time!.value = time;
+    u.grain!.value = this.grain;
+    (u.res!.value as Vector2).set(vp.w, vp.h);
     r.setRenderTarget(null);
-    r.setViewport(vp.x, vp.y, vp.w, vp.h); r.setScissor(vp.x, vp.y, vp.w, vp.h); r.setScissorTest(true);
+    r.setViewport(vp.x, vp.y, vp.w, vp.h);
+    r.setScissor(vp.x, vp.y, vp.w, vp.h);
+    r.setScissorTest(true);
     r.render(this.comp.scene, quadCam);
   }
 }

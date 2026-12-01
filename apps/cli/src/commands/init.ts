@@ -95,17 +95,73 @@ export const SECRETS = [
 
 /** DEPLOYOPS-002: every step of a self-hosted installation, in order. */
 export function provisioningSteps(input: { name: string; workerUrl: string }): { manifest: ReturnType<typeof appManifest>; steps: ProvisionStep[] } {
-  const manifest = appManifest({ name: input.name, url: input.workerUrl, webhookUrl: input.workerUrl + '/webhooks/github', redirectUrl: input.workerUrl + '/auth/github/callback', variant: 'default', description: 'Reviews frontend pull requests by comparing the preview deployment with production.' });
+  const manifest = appManifest({
+    name: input.name,
+    url: input.workerUrl,
+    webhookUrl: input.workerUrl + '/webhooks/github',
+    redirectUrl: input.workerUrl + '/auth/github/callback',
+    variant: 'default',
+    description: 'Reviews frontend pull requests by comparing the preview deployment with production.',
+  });
   const wrangler = (args: string[]) => ({ program: 'wrangler', args, cwd: WORKER_DIR });
   const steps: ProvisionStep[] = [
-    { id: 'github-app', title: 'Create the GitHub App from the manifest', creates: true, command: null, note: 'Open https://github.com/settings/apps/new (or https://github.com/organizations/<org>/settings/apps/new) and submit the manifest written to .yomorai/github-app-manifest.json; GitHub returns the App ID, private key, webhook secret and OAuth client.' },
-    { id: 'd1', title: 'Create the D1 database', creates: true, command: wrangler(['d1', 'create', input.name]), note: 'Copy the printed database_id into the d1_databases binding in ' + WORKER_DIR + '/wrangler.jsonc.' },
-    { id: 'r2', title: 'Create the R2 bucket for evidence', creates: true, command: wrangler(['r2', 'bucket', 'create', input.name + '-evidence']), note: 'Evidence objects are content-addressed and write-once.' },
-    ...SECRETS.map(([name, what]): ProvisionStep => ({ id: 'secret-' + name.toLowerCase(), title: 'Set the secret ' + name, creates: true, command: wrangler(['secret', 'put', name]), note: 'Value: ' + what + '. wrangler asks for it; it is never written to a file or shown here.' })),
-    { id: 'model-secrets', title: 'Set model API keys, if models are configured', creates: true, command: null, note: 'For each model role in yomorai.config.yaml run `wrangler secret put <apiKeySecret>` in ' + WORKER_DIR + ' (for example DEEPSEEK_API_KEY). Workers AI needs no key: it uses the AI binding.' },
-    { id: 'migrations', title: 'Apply database migrations', creates: true, command: wrangler(['d1', 'migrations', 'apply', input.name, '--remote']), note: 'Migrations are ordered and forward-only; the Worker refuses to serve when the schema is behind.' },
-    { id: 'deploy', title: 'Deploy the Worker', creates: true, command: wrangler(['deploy']), note: 'Deploying also creates the bindings declared in wrangler.jsonc: Workflows, Durable Objects, Browser Run and Workers AI.' },
-    { id: 'doctor', title: 'Check the installation', creates: false, command: { program: 'yomorai', args: ['doctor', '--url', input.workerUrl], cwd: '.' }, note: 'Every check must pass before the first review.' },
+    {
+      id: 'github-app',
+      title: 'Create the GitHub App from the manifest',
+      creates: true,
+      command: null,
+      note: 'Open https://github.com/settings/apps/new (or https://github.com/organizations/<org>/settings/apps/new) and submit the manifest written to .yomorai/github-app-manifest.json; GitHub returns the App ID, private key, webhook secret and OAuth client.',
+    },
+    {
+      id: 'd1',
+      title: 'Create the D1 database',
+      creates: true,
+      command: wrangler(['d1', 'create', input.name]),
+      note: 'Copy the printed database_id into the d1_databases binding in ' + WORKER_DIR + '/wrangler.jsonc.',
+    },
+    {
+      id: 'r2',
+      title: 'Create the R2 bucket for evidence',
+      creates: true,
+      command: wrangler(['r2', 'bucket', 'create', input.name + '-evidence']),
+      note: 'Evidence objects are content-addressed and write-once.',
+    },
+    ...SECRETS.map(([name, what]): ProvisionStep => ({
+      id: 'secret-' + name.toLowerCase(),
+      title: 'Set the secret ' + name,
+      creates: true,
+      command: wrangler(['secret', 'put', name]),
+      note: 'Value: ' + what + '. wrangler asks for it; it is never written to a file or shown here.',
+    })),
+    {
+      id: 'model-secrets',
+      title: 'Set model API keys, if models are configured',
+      creates: true,
+      command: null,
+      note:
+        'For each model role in yomorai.config.yaml run `wrangler secret put <apiKeySecret>` in ' + WORKER_DIR + ' (for example DEEPSEEK_API_KEY). Workers AI needs no key: it uses the AI binding.',
+    },
+    {
+      id: 'migrations',
+      title: 'Apply database migrations',
+      creates: true,
+      command: wrangler(['d1', 'migrations', 'apply', input.name, '--remote']),
+      note: 'Migrations are ordered and forward-only; the Worker refuses to serve when the schema is behind.',
+    },
+    {
+      id: 'deploy',
+      title: 'Deploy the Worker',
+      creates: true,
+      command: wrangler(['deploy']),
+      note: 'Deploying also creates the bindings declared in wrangler.jsonc: Workflows, Durable Objects, Browser Run and Workers AI.',
+    },
+    {
+      id: 'doctor',
+      title: 'Check the installation',
+      creates: false,
+      command: { program: 'yomorai', args: ['doctor', '--url', input.workerUrl], cwd: '.' },
+      note: 'Every check must pass before the first review.',
+    },
   ];
   return { manifest, steps };
 }
@@ -170,7 +226,8 @@ export function registerInit(program: Command, ctx: Ctx): void {
       log('');
       log(flags.dryRun ? 'Dry run: these are the steps of a self-hosted installation. Nothing is executed.' : 'Self-hosted installation on Cloudflare:');
       if (!flags.dryRun) {
-        if (!flags.workerUrl) throw new YomoraiError('invalid_input', 'Pass --worker-url <url> (the public URL of the Worker) so the GitHub App manifest points at it. Use --dry-run to see the steps first.');
+        if (!flags.workerUrl)
+          throw new YomoraiError('invalid_input', 'Pass --worker-url <url> (the public URL of the Worker) so the GitHub App manifest points at it. Use --dry-run to see the steps first.');
         mkdirSync(dirname(manifestPath), { recursive: true });
         writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
         log('Wrote ' + manifestPath);

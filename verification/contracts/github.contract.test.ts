@@ -5,10 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { ManualClock } from '@yomorai/core';
-import {
-  CHECK_OUTPUT_MAX, COMMENT_BODY_MAX, FakeGitHub, appManifest, base64UrlEncode, createAppAuth, createGitHubClient, parseCommand,
-  parseWebhook, receiveWebhook,
-} from '@yomorai/github';
+import { CHECK_OUTPUT_MAX, COMMENT_BODY_MAX, FakeGitHub, appManifest, base64UrlEncode, createAppAuth, createGitHubClient, parseCommand, parseWebhook, receiveWebhook } from '@yomorai/github';
 import { YomoraiError } from '@yomorai/schemas';
 import { escapeMarkdown, signWebhookBody } from '@yomorai/security';
 import checkRun from './fixtures/github/check-run.json';
@@ -78,8 +75,7 @@ function fakeGitHub() {
       const [method, path] = spec.split(' ') as [string, string];
       routes.push({ test: (c) => c.method === method && c.path === path, handler: typeof handler === 'function' ? (handler as Handler) : () => json(handler) });
     },
-    count: (method: string, path?: string | RegExp) =>
-      calls.filter((c) => c.method === method && (path === undefined || (typeof path === 'string' ? c.path === path : path.test(c.path)))).length,
+    count: (method: string, path?: string | RegExp) => calls.filter((c) => c.method === method && (path === undefined || (typeof path === 'string' ? c.path === path : path.test(c.path)))).length,
   };
 }
 
@@ -123,11 +119,7 @@ function pkcs8ToPkcs1(pkcs8: Uint8Array): Uint8Array {
 }
 
 async function generateKeys() {
-  const pair = await crypto.subtle.generateKey(
-    { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
-    true,
-    ['sign', 'verify'],
-  );
+  const pair = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
   const pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', pair.privateKey));
   return { publicKey: pair.publicKey, pkcs8Pem: toPem('PRIVATE KEY', pkcs8), pkcs1Pem: toPem('RSA PRIVATE KEY', pkcs8ToPkcs1(pkcs8)) };
 }
@@ -201,7 +193,15 @@ describe('GitHub App authentication', () => {
     expect(bad.code).toBe('invalid_config');
     expect(bad.message + JSON.stringify(bad) + String(bad.cause ?? '')).not.toContain('c2VjcmV0');
 
-    const down = createAppAuth({ appId: 1, privateKeyPem: keys.pkcs8Pem, installationId: 1, clock, fetch: (async () => { throw new TypeError('socket hang up'); }) as typeof fetch });
+    const down = createAppAuth({
+      appId: 1,
+      privateKeyPem: keys.pkcs8Pem,
+      installationId: 1,
+      clock,
+      fetch: (async () => {
+        throw new TypeError('socket hang up');
+      }) as typeof fetch,
+    });
     expect(await rejection(down.getToken())).toMatchObject({ code: 'provider_unavailable', retryable: true });
   });
 });
@@ -213,12 +213,23 @@ describe('GitHub REST client', () => {
     gh.on('GET /repos/acme/shop/pulls/7/files', (c) =>
       new URL(c.url).searchParams.get('page') === '2'
         ? json(filesPage2)
-        : json(filesPage1, 200, { link: `<${API}/repos/acme/shop/pulls/7/files?per_page=100&page=2>; rel="next", <${API}/repos/acme/shop/pulls/7/files?per_page=100&page=2>; rel="last"` }));
+        : json(filesPage1, 200, { link: `<${API}/repos/acme/shop/pulls/7/files?per_page=100&page=2>; rel="next", <${API}/repos/acme/shop/pulls/7/files?per_page=100&page=2>; rel="last"` }),
+    );
     const pr = await client(gh).getPullRequest(REPO, 7);
 
     expect(pr).toMatchObject({
-      repository: REPO, number: 7, title: 'Round the primary button', author: 'dev-ada', baseRef: 'main', baseSha: SHA_A, headSha: SHA_B,
-      isFork: false, isDraft: false, labels: ['frontend', 'needs-review'], open: true, updatedAtMs: Date.parse('2026-11-30T09:30:00Z'),
+      repository: REPO,
+      number: 7,
+      title: 'Round the primary button',
+      author: 'dev-ada',
+      baseRef: 'main',
+      baseSha: SHA_A,
+      headSha: SHA_B,
+      isFork: false,
+      isDraft: false,
+      labels: ['frontend', 'needs-review'],
+      open: true,
+      updatedAtMs: Date.parse('2026-11-30T09:30:00Z'),
     });
     expect(pr.files.map((f) => [f.path, f.status])).toEqual([
       ['apps/web/src/components/Button.tsx', 'modified'],
@@ -266,7 +277,12 @@ describe('GitHub REST client', () => {
     gh.on('GET /repos/acme/shop', notFound);
     expect(await rejection(c.getRepository(REPO))).toMatchObject({ code: 'not_found', retryable: false });
 
-    const offline = createGitHubClient({ auth: staticAuth, fetch: (async () => { throw new TypeError('fetch failed'); }) as typeof fetch });
+    const offline = createGitHubClient({
+      auth: staticAuth,
+      fetch: (async () => {
+        throw new TypeError('fetch failed');
+      }) as typeof fetch,
+    });
     const net = await rejection(offline.getRepository(REPO));
     expect(net).toMatchObject({ code: 'provider_unavailable', retryable: true });
     expect(net.message + JSON.stringify(net)).not.toContain('ghs_test_token');
@@ -320,16 +336,24 @@ describe('GitHub REST client', () => {
     gh.on('GET /repos/acme/shop/deployments/880002/statuses', deploymentStatuses);
     gh.on('GET /repos/acme/shop/issues/7/comments', issueComments);
 
-    expect(await c.listDeployments(REPO, SHA_B)).toEqual([{
-      id: 880002, sha: SHA_B, environment: 'Preview', createdAt: '2026-11-30T09:31:00Z',
-      statuses: [
-        { state: 'success', environmentUrl: 'https://preview.example.com', createdAt: '2026-11-30T09:33:00Z' },
-        { state: 'in_progress', environmentUrl: null, createdAt: '2026-11-30T09:31:30Z' },
-      ],
-    }]);
+    expect(await c.listDeployments(REPO, SHA_B)).toEqual([
+      {
+        id: 880002,
+        sha: SHA_B,
+        environment: 'Preview',
+        createdAt: '2026-11-30T09:31:00Z',
+        statuses: [
+          { state: 'success', environmentUrl: 'https://preview.example.com', createdAt: '2026-11-30T09:33:00Z' },
+          { state: 'in_progress', environmentUrl: null, createdAt: '2026-11-30T09:31:30Z' },
+        ],
+      },
+    ]);
     expect(new URL(gh.calls[0]!.url).searchParams.get('sha')).toBe(SHA_B);
     const comments = await c.listComments(REPO, 7);
-    expect(comments.map((x) => [x.id, x.author, x.authorIsBot])).toEqual([[700001, 'dev-ada', false], [700002, 'cloudflare-workers-and-pages[bot]', true]]);
+    expect(comments.map((x) => [x.id, x.author, x.authorIsBot])).toEqual([
+      [700001, 'dev-ada', false],
+      [700002, 'cloudflare-workers-and-pages[bot]', true],
+    ]);
   });
 
   it('[GH-001] creates the check run, then updates the same one for the same external id', async () => {
@@ -344,8 +368,13 @@ describe('GitHub REST client', () => {
     });
     gh.on('PATCH /repos/acme/shop/check-runs/4400001', (call) => json({ ...checkRun, ...(call.body as object) }));
     const input = {
-      repository: REPO, headSha: SHA_B, name: 'Yomorai', externalId: 'rev_1', detailsUrl: 'https://yomorai.example.com/reviews/rev_1',
-      title: 'Review queued', summary: 'Waiting for the preview deployment.',
+      repository: REPO,
+      headSha: SHA_B,
+      name: 'Yomorai',
+      externalId: 'rev_1',
+      detailsUrl: 'https://yomorai.example.com/reviews/rev_1',
+      title: 'Review queued',
+      summary: 'Waiting for the preview deployment.',
     };
 
     expect(await c.upsertCheckRun({ ...input, status: 'queued' })).toBe(4400001);
@@ -376,8 +405,15 @@ describe('GitHub REST client', () => {
     gh.on('POST /repos/acme/shop/check-runs', checkRun);
     const action = (n: number) => ({ label: `Approve this commit now ${n}`, description: 'Approve the review of this exact commit SHA', identifier: `approve-${n}` });
     await client(gh).upsertCheckRun({
-      repository: REPO, headSha: SHA_B, name: 'Yomorai', externalId: 'rev_1', status: 'completed', conclusion: 'action_required',
-      title: 'Approval needed', summary: 'x'.repeat(CHECK_OUTPUT_MAX + 500), text: '```\n' + 'y'.repeat(CHECK_OUTPUT_MAX + 500),
+      repository: REPO,
+      headSha: SHA_B,
+      name: 'Yomorai',
+      externalId: 'rev_1',
+      status: 'completed',
+      conclusion: 'action_required',
+      title: 'Approval needed',
+      summary: 'x'.repeat(CHECK_OUTPUT_MAX + 500),
+      text: '```\n' + 'y'.repeat(CHECK_OUTPUT_MAX + 500),
       actions: [action(1), action(2), action(3), action(4)],
     });
     const sent = gh.calls.find((x) => x.method === 'POST')!.body as { output: { summary: string; text: string }; actions: { label: string; description: string; identifier: string }[] };
@@ -460,8 +496,15 @@ describe('GitHub REST client', () => {
     gh.on('POST /repos/acme/shop/git/refs', () => json({ ref: 'refs/heads/yomorai/tests-rev_1', object: { sha: SHA_C } }, 201));
     gh.on('POST /repos/acme/shop/pulls', () => json({ number: 12, html_url: 'https://github.com/acme/shop/pull/12' }, 201));
     const input = {
-      repository: REPO, baseBranch: 'main', newBranch: 'yomorai/tests-rev_1', title: 'Add regression tests', body: 'Exported candidates.',
-      files: [{ path: 'tests/checkout.spec.ts', content: 'test("a", () => {});\n' }, { path: 'tests/cart.spec.ts', content: 'test("b", () => {});\n' }],
+      repository: REPO,
+      baseBranch: 'main',
+      newBranch: 'yomorai/tests-rev_1',
+      title: 'Add regression tests',
+      body: 'Exported candidates.',
+      files: [
+        { path: 'tests/checkout.spec.ts', content: 'test("a", () => {});\n' },
+        { path: 'tests/cart.spec.ts', content: 'test("b", () => {});\n' },
+      ],
     };
 
     expect(await c.openPullRequestWithFiles(input)).toEqual({ number: 12, url: 'https://github.com/acme/shop/pull/12' });
@@ -503,7 +546,12 @@ describe('GitHub App manifest', () => {
     const input = { name: 'Yomorai', url: 'https://yomorai.example.com', webhookUrl: 'https://yomorai.example.com/webhooks/github' };
     const manifest = appManifest({ ...input, variant: 'default' });
     expect(manifest.default_permissions).toEqual({
-      checks: 'write', pull_requests: 'write', issues: 'write', contents: 'read', deployments: 'read', metadata: 'read',
+      checks: 'write',
+      pull_requests: 'write',
+      issues: 'write',
+      contents: 'read',
+      deployments: 'read',
+      metadata: 'read',
     });
     expect([...manifest.default_events].sort()).toEqual(['check_run', 'deployment_status', 'issue_comment', 'pull_request']);
     expect(manifest.hook_attributes).toEqual({ url: input.webhookUrl, active: true });
@@ -528,21 +576,28 @@ describe('webhook intake', () => {
 
   it('[LIFE-009] rejects a forged delivery with 401 before the body is parsed', async () => {
     const rawBody = JSON.stringify(hookPullRequest);
-    const forged = await receiveWebhook({ secret, rawBody, headers: new Headers({ 'x-github-event': 'pull_request', 'x-github-delivery': 'd-1', 'x-hub-signature-256': await signWebhookBody('another-secret', rawBody) }) });
+    const forged = await receiveWebhook({
+      secret,
+      rawBody,
+      headers: new Headers({ 'x-github-event': 'pull_request', 'x-github-delivery': 'd-1', 'x-hub-signature-256': await signWebhookBody('another-secret', rawBody) }),
+    });
     expect(forged).toEqual({ ok: false, status: 401, reason: 'signature_mismatch' });
     expect(await deliver('pull_request', hookPullRequest, { 'X-Hub-Signature-256': undefined })).toEqual({ ok: false, status: 401, reason: 'missing_signature' });
     expect(await deliver('pull_request', hookPullRequest, { 'X-Hub-Signature-256': 'sha1=abc' })).toEqual({ ok: false, status: 401, reason: 'malformed_signature' });
 
     // A body that is not JSON is still answered 401, not 400: the signature is checked before any parsing.
     const junk = '{"action": "opened", ';
-    expect(await receiveWebhook({ secret, rawBody: junk, headers: { 'x-github-event': 'pull_request', 'x-github-delivery': 'd-2', 'x-hub-signature-256': 'sha256=' + '0'.repeat(64) } }))
-      .toMatchObject({ status: 401 });
-    expect(await receiveWebhook({ secret, rawBody: junk, headers: { 'x-github-event': 'pull_request', 'x-github-delivery': 'd-2', 'x-hub-signature-256': await signWebhookBody(secret, junk) } }))
-      .toEqual({ ok: false, status: 400, reason: 'invalid_json' });
+    expect(await receiveWebhook({ secret, rawBody: junk, headers: { 'x-github-event': 'pull_request', 'x-github-delivery': 'd-2', 'x-hub-signature-256': 'sha256=' + '0'.repeat(64) } })).toMatchObject(
+      { status: 401 },
+    );
+    expect(
+      await receiveWebhook({ secret, rawBody: junk, headers: { 'x-github-event': 'pull_request', 'x-github-delivery': 'd-2', 'x-hub-signature-256': await signWebhookBody(secret, junk) } }),
+    ).toEqual({ ok: false, status: 400, reason: 'invalid_json' });
     // A tampered body no longer matches its signature.
     const signature = await signWebhookBody(secret, rawBody);
-    expect(await receiveWebhook({ secret, rawBody: rawBody.replace('dev-ada', 'maint-grace'), headers: { 'x-github-event': 'pull_request', 'x-github-delivery': 'd-3', 'x-hub-signature-256': signature } }))
-      .toMatchObject({ status: 401 });
+    expect(
+      await receiveWebhook({ secret, rawBody: rawBody.replace('dev-ada', 'maint-grace'), headers: { 'x-github-event': 'pull_request', 'x-github-delivery': 'd-3', 'x-hub-signature-256': signature } }),
+    ).toMatchObject({ status: 401 });
     expect(await receiveWebhook({ secret: '', rawBody, headers: { 'x-hub-signature-256': signature } })).toMatchObject({ status: 401, reason: 'missing_secret' });
   });
 
@@ -550,7 +605,11 @@ describe('webhook intake', () => {
     const ok = await deliver('pull_request', hookPullRequest);
     expect(ok).toMatchObject({ ok: true, status: 200, eventName: 'pull_request', deliveryId: 'd-1', event: { kind: 'pull_request' } });
     const bytes = new TextEncoder().encode(JSON.stringify(hookPullRequest));
-    const fromBytes = await receiveWebhook({ secret, rawBody: bytes, headers: { 'x-github-event': 'pull_request', 'x-github-delivery': 'd-9', 'x-hub-signature-256': await signWebhookBody(secret, bytes) } });
+    const fromBytes = await receiveWebhook({
+      secret,
+      rawBody: bytes,
+      headers: { 'x-github-event': 'pull_request', 'x-github-delivery': 'd-9', 'x-hub-signature-256': await signWebhookBody(secret, bytes) },
+    });
     expect(fromBytes).toMatchObject({ ok: true, deliveryId: 'd-9' });
     expect(await deliver('pull_request', hookPullRequest, { 'X-GitHub-Delivery': undefined })).toEqual({ ok: false, status: 400, reason: 'missing_event_headers' });
   });
@@ -558,9 +617,14 @@ describe('webhook intake', () => {
   it('[LIFE-010] turns pull_request deliveries into coordinator events with seq, labels, draft and fork state', () => {
     const opened = parseWebhook('pull_request', 'd-1', hookPullRequest);
     expect(opened).toEqual({
-      kind: 'pull_request', repository: REPO, installationId: 61000001, sender: 'dev-ada', open: true,
+      kind: 'pull_request',
+      repository: REPO,
+      installationId: 61000001,
+      sender: 'dev-ada',
+      open: true,
       event: {
-        deliveryId: 'd-1', action: 'opened',
+        deliveryId: 'd-1',
+        action: 'opened',
         pr: { number: 7, headSha: SHA_B, baseSha: SHA_A, baseRef: 'main', author: 'dev-ada', isFork: false, isDraft: false, labels: ['frontend'], seq: Date.parse('2026-11-30T09:00:00Z') },
       },
     });
@@ -575,15 +639,38 @@ describe('webhook intake', () => {
       expect(variant(action)).toMatchObject({ kind: 'pull_request', event: { action } });
     }
     // Scenario: draft PR — the draft flag reaches the trigger evaluation.
-    expect(variant('opened', (p) => { p.pull_request.draft = true; })).toMatchObject({ event: { pr: { isDraft: true } } });
-    expect(variant('synchronize', (p) => { p.pull_request.updated_at = '2026-11-30T09:10:00Z'; })).toMatchObject({ event: { pr: { seq: Date.parse('2026-11-30T09:10:00Z') } } });
-    expect(variant('opened', (p) => { p.pull_request.head.repo = { ...p.pull_request.head.repo, id: 9100, full_name: 'mallory/shop', fork: true }; }))
-      .toMatchObject({ event: { pr: { isFork: true } } });
-    expect(variant('opened', (p) => { (p.pull_request.head as { repo: unknown }).repo = null; })).toMatchObject({ event: { pr: { isFork: true } } });
+    expect(
+      variant('opened', (p) => {
+        p.pull_request.draft = true;
+      }),
+    ).toMatchObject({ event: { pr: { isDraft: true } } });
+    expect(
+      variant('synchronize', (p) => {
+        p.pull_request.updated_at = '2026-11-30T09:10:00Z';
+      }),
+    ).toMatchObject({ event: { pr: { seq: Date.parse('2026-11-30T09:10:00Z') } } });
+    expect(
+      variant('opened', (p) => {
+        p.pull_request.head.repo = { ...p.pull_request.head.repo, id: 9100, full_name: 'mallory/shop', fork: true };
+      }),
+    ).toMatchObject({ event: { pr: { isFork: true } } });
+    expect(
+      variant('opened', (p) => {
+        (p.pull_request.head as { repo: unknown }).repo = null;
+      }),
+    ).toMatchObject({ event: { pr: { isFork: true } } });
 
     expect(variant('assigned')).toEqual({ kind: 'ignored', reason: 'pull_request_action_not_handled' });
-    expect(variant('opened', (p) => { p.pull_request.head.sha = 'not-a-sha'; })).toEqual({ kind: 'ignored', reason: 'malformed_payload' });
-    expect(variant('opened', (p) => { p.pull_request.updated_at = 'yesterday'; })).toEqual({ kind: 'ignored', reason: 'malformed_payload' });
+    expect(
+      variant('opened', (p) => {
+        p.pull_request.head.sha = 'not-a-sha';
+      }),
+    ).toEqual({ kind: 'ignored', reason: 'malformed_payload' });
+    expect(
+      variant('opened', (p) => {
+        p.pull_request.updated_at = 'yesterday';
+      }),
+    ).toEqual({ kind: 'ignored', reason: 'malformed_payload' });
     expect(parseWebhook('pull_request', 'd-3', 'not an object')).toEqual({ kind: 'ignored', reason: 'malformed_payload' });
     expect(parseWebhook('push', 'd-4', { repository: { full_name: REPO } })).toEqual({ kind: 'ignored', reason: 'event_not_handled' });
   });
@@ -597,7 +684,15 @@ describe('webhook intake', () => {
 
   it('[AUTHZ-006] parses the approve command naming the SHA from a PR comment', () => {
     expect(parseWebhook('issue_comment', 'd-5', hookComment)).toEqual({
-      kind: 'command', repository: REPO, installationId: 61000001, deliveryId: 'd-5', prNumber: 7, command: 'approve', sha: SHA_B, actor: 'maint-grace', commentId: 700020,
+      kind: 'command',
+      repository: REPO,
+      installationId: 61000001,
+      deliveryId: 'd-5',
+      prNumber: 7,
+      command: 'approve',
+      sha: SHA_B,
+      actor: 'maint-grace',
+      commentId: 700020,
     });
     expect(comment('\n\n   /yomorai approve BBBBBBB  \r\nthanks!')).toMatchObject({ kind: 'command', command: 'approve', sha: 'bbbbbbb' });
     expect(comment('/yomorai revoke')).toMatchObject({ kind: 'command', command: 'revoke', sha: null });
@@ -627,18 +722,39 @@ describe('webhook intake', () => {
       `Looks good\n/yomorai approve ${SHA_B}`, // not the first non-blank line
       `> /yomorai approve ${SHA_B}`,
       '',
-    ]) expect(comment(body), body).toEqual(notCommand);
+    ])
+      expect(comment(body), body).toEqual(notCommand);
 
-    expect(comment(`/yomorai approve ${SHA_B}`, (p) => { p.comment.user = { ...p.comment.user, login: 'helper[bot]', type: 'Bot' }; })).toEqual({ kind: 'ignored', reason: 'comment_by_bot' });
-    expect(comment(`/yomorai approve ${SHA_B}`, (p) => { p.action = 'edited'; })).toEqual({ kind: 'ignored', reason: 'comment_action_not_handled' });
-    expect(comment(`/yomorai approve ${SHA_B}`, (p) => { delete (p.issue as { pull_request?: unknown }).pull_request; })).toEqual({ kind: 'ignored', reason: 'comment_not_on_pull_request' });
+    expect(
+      comment(`/yomorai approve ${SHA_B}`, (p) => {
+        p.comment.user = { ...p.comment.user, login: 'helper[bot]', type: 'Bot' };
+      }),
+    ).toEqual({ kind: 'ignored', reason: 'comment_by_bot' });
+    expect(
+      comment(`/yomorai approve ${SHA_B}`, (p) => {
+        p.action = 'edited';
+      }),
+    ).toEqual({ kind: 'ignored', reason: 'comment_action_not_handled' });
+    expect(
+      comment(`/yomorai approve ${SHA_B}`, (p) => {
+        delete (p.issue as { pull_request?: unknown }).pull_request;
+      }),
+    ).toEqual({ kind: 'ignored', reason: 'comment_not_on_pull_request' });
     expect(parseCommand('/yomorai\tapprove\t' + SHA_B)).toEqual({ command: 'approve', sha: SHA_B });
   });
 
   it('[AUTHZ-006] parses a check run action as an approval channel', () => {
     expect(parseWebhook('check_run', 'd-6', hookCheckRun)).toEqual({
-      kind: 'check_run_action', repository: REPO, installationId: 61000001, deliveryId: 'd-6', identifier: 'approve', headSha: SHA_B,
-      checkRunId: 4400001, externalId: 'rev_1', prNumbers: [7], actor: 'maint-grace',
+      kind: 'check_run_action',
+      repository: REPO,
+      installationId: 61000001,
+      deliveryId: 'd-6',
+      identifier: 'approve',
+      headSha: SHA_B,
+      checkRunId: 4400001,
+      externalId: 'rev_1',
+      prNumbers: [7],
+      actor: 'maint-grace',
     });
     expect(parseWebhook('check_run', 'd-6', { ...hookCheckRun, action: 'completed' })).toEqual({ kind: 'ignored', reason: 'check_run_action_not_handled' });
     expect(parseWebhook('check_run', 'd-6', { ...hookCheckRun, requested_action: {} })).toEqual({ kind: 'ignored', reason: 'malformed_payload' });
@@ -647,13 +763,25 @@ describe('webhook intake', () => {
   it('[DEPLOY-001] parses a deployment_status delivery with its SHA, state, environment URL and deployment id', () => {
     // Scenario: GitHub deployment status — success for the head SHA with an environment URL.
     expect(parseWebhook('deployment_status', 'd-7', hookDeploymentStatus)).toEqual({
-      kind: 'deployment_status', repository: REPO, installationId: 61000001, deliveryId: 'd-7', deploymentId: 880002, sha: SHA_B,
-      environment: 'Preview', state: 'success', environmentUrl: 'https://preview.example.com',
+      kind: 'deployment_status',
+      repository: REPO,
+      installationId: 61000001,
+      deliveryId: 'd-7',
+      deploymentId: 880002,
+      sha: SHA_B,
+      environment: 'Preview',
+      state: 'success',
+      environmentUrl: 'https://preview.example.com',
       // AUTHZ-008: the deployment's ref, for the pre-capture decision.
       ref: 'round-buttons',
     });
     expect(parseWebhook('installation', 'd-8', hookInstallation)).toEqual({
-      kind: 'installation', deliveryId: 'd-8', action: 'created', installationId: 61000001, account: 'acme', repositories: ['acme/shop', 'acme/docs'],
+      kind: 'installation',
+      deliveryId: 'd-8',
+      action: 'created',
+      installationId: 61000001,
+      account: 'acme',
+      repositories: ['acme/shop', 'acme/docs'],
     });
   });
 });
@@ -702,7 +830,11 @@ describe('comment enrichment after the verdict', () => {
     const verdict = sampleReport({ target, findings: [{ ...finding, assessment: null }], pendingDescriptions: true });
     await publish({ report: verdict, reviewId: verdict.reviewId, target, partial: verdict.partial });
     const description = 'The submit button is drawn underneath the promotional banner.';
-    const enriched = { ...verdict, pendingDescriptions: undefined, findings: [{ ...finding, assessment: { explanation: '', model: 'vision-model', promptVersion: 'visual-v1', visualDescription: description } }] };
+    const enriched = {
+      ...verdict,
+      pendingDescriptions: undefined,
+      findings: [{ ...finding, assessment: { explanation: '', model: 'vision-model', promptVersion: 'visual-v1', visualDescription: description } }],
+    };
     await publish({ report: enriched, reviewId: verdict.reviewId, target, partial: enriched.partial, enrichment: true });
     expect(github.calls.filter((c) => c === 'upsertCheckRun')).toHaveLength(1);
     expect(github.checkRuns).toHaveLength(1);
