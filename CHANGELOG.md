@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to this project. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/) (before 1.0, minor versions may change behaviour).
+
+## [Unreleased]
+
+## [0.0.1]
+
+First public release.
+
+- Review engine: production and the pull request's preview compared in real browsers (pixels, DOM, accessibility tree, behaviour, runtime errors, Lighthouse), every finding classified by a deterministic gate, evidence stored content-addressed and write-once.
+- Maintainer approval bound to the exact commit before anything runs; production is read-only by enforcement.
+- `npx yomorai`: the CLI, local reviews with local Chromium and SQLite; `npx yomorai mcp`: the MCP server for coding agents.
+- GitHub Action, and self-hosting on Cloudflare (Workers, Workflows, Durable Objects, Browser Run, D1, R2) with a dashboard.
+- Model profiles per call, a spend ledger with a dated price table, evaluation sets.
+- TLA+ models of the critical protocols, checked with TLC; requirements traced to tests; a release gate.
+
+Known limitations: [docs/status.md](docs/status.md).
+
+[Unreleased]: https://github.com/shashikanth-a/yomorai/compare/v0.0.1...HEAD
+[0.0.1]: https://github.com/shashikanth-a/yomorai/releases/tag/v0.0.1

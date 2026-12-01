@@ -1,0 +1,39 @@
+name: Bug report
+description: Something Yomorai did that it should not have, or did not do that it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems: do not open an issue; see SECURITY.md.
+        Remove tokens, cookies and private URLs from anything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, what you got. A finding ID or review ID helps.
+    validations: { required: true }
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: The command or workflow, the configuration (redacted), and the pages involved if they are public.
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `npx yomorai --version`, or the commit you run from.
+    validations: { required: true }
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it runs
+      options: [CLI, MCP server, GitHub Action, Cloudflare deployment, Dashboard]
+    validations: { required: true }
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Relevant output, with `--json` if you can. It is rendered as text.
+      render: text
