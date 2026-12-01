@@ -266,7 +266,7 @@ export function createMcpServer(o: McpServerOptions): Server {
     return value;
   };
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each handler's own result type is checked where `ok` is called.
+  // oxlint-disable-next-line typescript/no-explicit-any -- each handler's own result type is checked where `ok` is called.
   const handlers: { [K in ToolName]: (args: z.infer<(typeof TOOLS)[K]['input']>, progress: (message: string) => void) => Promise<Ok<any>> } = {
     async start_review(args) {
       for (const [name, value] of [['productionUrl', args.productionUrl], ['previewUrl', args.previewUrl]] as const) {

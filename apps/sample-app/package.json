@@ -10,7 +10,7 @@
     "build": "vite build",
     "serve": "node server/serve.mjs",
     "variant": "node scripts/build-variant.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsgo --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "react": "^19.3.1",

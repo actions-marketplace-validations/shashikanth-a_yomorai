@@ -76,7 +76,7 @@ export function stages(slots: number): Stage[] {
       run: [[bin('tsc'), '--noEmit', '-p', 'tsconfig.json'], [bin('turbo'), 'run', 'typecheck', '--concurrency=2', '--output-logs=errors-only']],
       typical: 60,
     },
-    { name: 'lint', what: 'eslint', slots: 1, run: [[bin('eslint'), '.']], typical: 12 },
+    { name: 'lint', what: 'oxlint', slots: 1, run: [[bin('oxlint'), '.']], typical: 1 },
     { name: 'boundaries', what: 'package import boundaries', slots: 1, run: [[process.execPath, 'scripts/check-boundaries.mjs']], typical: 2 },
     {
       name: 'traceability',
