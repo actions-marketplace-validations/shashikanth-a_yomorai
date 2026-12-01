@@ -248,7 +248,7 @@ test('[LAND-005] colour tokens meet the contrast ratios in the design table', ()
   for (const banned of [/#[89a-f][0-9a-f]00[89a-f][0-9a-f]\b/i, /purple|violet/i]) expect(css).not.toMatch(banned);
 });
 
-test.describe('scenes', () => {
+test.describe('scenes', { tag: '@timing' }, () => {
   test('[LAND-006] the shared WebGL canvas draws the capture scene and holds its frame rate', async ({ page }) => {
     await page.goto('/');
     await page.evaluate('(() => { const el = document.querySelector("[data-pin]"); scrollTo(0, el.getBoundingClientRect().top + scrollY - 56); })()');
@@ -306,7 +306,7 @@ test.describe('scenes', () => {
   });
 });
 
-test.describe('scenes while scrolling', () => {
+test.describe('scenes while scrolling', { tag: '@timing' }, () => {
   // Real wheel input, top to bottom and back, the way a reader scrolls: at every step the one WebGL canvas
   // may only be visible inside the chapter whose stage owns it, and never over another chapter's text.
   const check = `(() => {
@@ -372,7 +372,7 @@ test.describe('scenes while scrolling', () => {
   }
 });
 
-test('[LAND-006] Lighthouse mobile on the production build meets the budget (LCP ≤ 2.0 s, CLS ≤ 0.02, TBT ≤ 200 ms)', async ({ baseURL }) => {
+test('[LAND-006] Lighthouse mobile on the production build meets the budget (LCP ≤ 2.0 s, CLS ≤ 0.02, TBT ≤ 200 ms)', { tag: '@timing' }, async ({ baseURL }) => {
   test.setTimeout(180_000);
   const { measure, BUDGET } = await import('../scripts/lighthouse.ts');
   const r = await measure(baseURL!);

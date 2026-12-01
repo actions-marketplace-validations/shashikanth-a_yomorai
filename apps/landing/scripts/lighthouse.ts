@@ -5,7 +5,8 @@
  *
  *   pnpm --filter @yomorai/landing lighthouse
  */
-import { writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch } from 'chrome-launcher';
@@ -21,7 +22,18 @@ export async function measure(url?: string): Promise<PageResults> {
   // The real GPU where there is one (macOS: ANGLE on Metal), as the Playwright config does; a phone has a GPU.
   // LIGHTHOUSE_GL=swiftshader forces software GL.
   const gl = process.platform === 'darwin' && process.env.LIGHTHOUSE_GL !== 'swiftshader' ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
-  const chrome = await launch({ chromePath: chromium.executablePath(), chromeFlags: ['--headless=new', '--no-first-run', ...gl], logLevel: 'silent' });
+  // A profile under this process's temporary directory, so a test run can recognise this Chrome (verification/browser-scope.ts).
+  const userDataDir = mkdtempSync(join(tmpdir(), 'yomorai-lighthouse-'));
+  const chrome = await launch({ chromePath: chromium.executablePath(), chromeFlags: ['--headless=new', '--no-first-run', ...gl], userDataDir, logLevel: 'silent' });
+  // chrome-launcher starts Chrome detached (its own process group): stop the group however this process ends.
+  const stop = () => {
+    try {
+      process.kill(-chrome.pid, 'SIGKILL');
+    } catch {
+      // already gone
+    }
+  };
+  process.once('exit', stop);
   try {
     const run = await lighthouse((url ?? server!.url) + '/', { port: chrome.port, onlyCategories: ['performance'], output: 'json', logLevel: 'silent' });
     const a = run!.lhr.audits;
@@ -36,6 +48,9 @@ export async function measure(url?: string): Promise<PageResults> {
     };
   } finally {
     chrome.kill();
+    stop();
+    process.off('exit', stop);
+    rmSync(userDataDir, { recursive: true, force: true, maxRetries: 3 });
     await server?.close();
   }
 }

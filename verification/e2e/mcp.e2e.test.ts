@@ -125,10 +125,10 @@ describe('MCP server', () => {
     // The baseline was treated as production: nothing that changes data was sent to it.
     expect(baseline.requests().filter((r) => !['GET', 'HEAD', 'OPTIONS'].includes(r.method))).toEqual([]);
 
-    const after = (await call(local, 'verify_change', { baselineUrl: baseline.url, changedUrl: same.url, routes: [ROUTE], viewports: ['desktop-1440'] })).structuredContent as { status: string; reviewId: string; findings: Summary[] };
+    const after = (await call(local, 'verify_change', { baselineUrl: baseline.url, changedUrl: same.url, routes: [ROUTE], viewports: ['desktop-1440'] })).structuredContent as { status: string; reviewId: string; findings: Summary[]; incompleteReason: string | null; untrusted?: unknown };
     expect(after.findings.some((f) => f.kind === 'broken_modal')).toBe(false);
     expect(after.findings.filter((f) => f.classification === 'confirmed_regression' || f.classification === 'unintended_change')).toEqual([]);
-    expect(after.status).toBe('clean');
+    expect(after.status, JSON.stringify({ incompleteReason: after.incompleteReason, untrusted: after.untrusted })).toBe('clean');
     expect(after.reviewId).not.toBe(first.reviewId);
 
     // The review made by verify_change is readable through the other tools.

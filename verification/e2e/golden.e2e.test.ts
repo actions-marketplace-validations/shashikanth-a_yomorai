@@ -80,7 +80,7 @@ function check(report: ReviewReport, expected: Expected) {
 }
 
 // Each review has its own engine, store and pair of servers, so the reviews are
-// independent; they share only the browser provider. They run two at a time
+// independent; they share only the browser provider. They run four at a time
 // (maxConcurrency of the e2e project, VERIFY-014).
 describe.concurrent('golden evaluation of the sample application', () => {
   it('[CLASS-003, INTENT-001, VISUAL-003] an intended visual change is recognised as intended, with its intent reference', async () => {

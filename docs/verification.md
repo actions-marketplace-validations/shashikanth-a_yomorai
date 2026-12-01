@@ -122,6 +122,82 @@ pnpm verify:report         # writes verification/reports/verification.{md,json}
 pnpm verify:report --gate  # also exits 1 unless the release gate passes
 ```
 
+## Running everything: `pnpm verify`
+
+`pnpm verify` (`scripts/verify.ts`) produces, on one machine, the evidence the
+CI jobs produce, then the release report and the release gate:
+
+```sh
+pnpm verify                     # every stage, then the report and the gate
+pnpm verify --list              # the stages, their slots and what they check
+pnpm verify --only e2e,tlc      # some stages (and what they need)
+pnpm verify --skip mutations    # all but some
+pnpm verify --slots 6           # a smaller budget (default: the core count)
+```
+
+The stages (typecheck, lint, boundaries, traceability, the non-e2e test
+projects, the e2e project, the three Playwright suites, TLC and the named
+mutations) are independent and run at the same time within a budget of
+*slots*, about one busy core each. A stage sizes its own parallelism to the
+slots it is given (vitest and Playwright workers, TLC processes, concurrent
+mutants), so stages do not starve each other; the longest start first. The
+landing page's timing measurements (frame rate, scroll, Lighthouse) run last,
+when nothing else is running. Each stage writes its whole output to
+`verification/reports/logs/<stage>.log`; the console shows one line per stage
+start and end, a line a minute about what is still running, and the end of the
+log of a stage that fails. Old reports are removed first, so the release report
+reads only this run's evidence. The run ends with the release report
+(`verification.{md,json}`), the release gate, and a table of stage timings. It
+exits non-zero when any stage or the gate fails.
+
+**Browsers never outlive a run.** A run (`pnpm verify`, a vitest run, a
+Playwright suite, the mutation runner) gets a temporary directory of its own as
+`TMPDIR`; every Chromium it starts keeps its profile there, so it carries that
+directory on its command line (`verification/browser-scope.ts`). When the run
+ends, any such browser still alive, and every process below it, is killed and
+the run fails, naming them (`pnpm verify` reports it as the `browsers` stage).
+Lighthouse's Chrome, which chrome-launcher starts detached, is also stopped
+when the process that launched it exits for any reason, and a Chrome still
+starting when its run is stopped is stopped as soon as it is up.
+
+### What runs in parallel, and why it is safe
+
+- **Sample-application variants** are built once, before any test starts
+  (`verification/e2e/global-setup.ts`), into a cache addressed by the content
+  of every build input (`verification/e2e/variant-cache.ts`). Built files are
+  read-only; tests only serve them, on port 0. A test run that finds a variant
+  missing fails rather than building it.
+- **e2e files** run in parallel workers. Each file has its own servers
+  (port 0), temporary directories, in-memory databases and browser. The golden
+  reviews run four at a time within their file; each review has its own engine,
+  store and servers. `YOMORAI_E2E_WORKERS` overrides the worker count.
+- **The dashboard suite** starts one set of backends per Playwright worker
+  (`apps/web/tests/global-setup.ts`); a test reads the backends of its own
+  worker, so what a test changes (memory entries, a corrupted blob, a tampered
+  ledger, a started review) is seen only by later tests of that worker, as when
+  one worker ran the whole file. `YOMORAI_WEB_WORKERS` overrides the count.
+- **The landing suite** is a static site on one server, at a free port: its
+  tests run fully parallel, except those tagged `@timing`, which run afterwards
+  in a project of their own, one at a time.
+- **TLC** runs several configurations at once, largest first (by the state
+  counts of the previous report); `tlc.json` lists them in the same order as
+  before. `TLC_JOBS` and `TLC_WORKERS` set processes and threads per process.
+- **Mutants** run concurrently, each in its own copy of the repository, and a
+  mutant starts as soon as its own tests have passed unmutated;
+  `mutations.json` lists them in catalogue order.
+
+Measured on a 10-core Mac (2026-12-01, on a shared, often heavily loaded
+machine, so treat these as indicative): e2e 608 s one file at a time, 227 s
+with 2 workers, 194 s with 4, 185 s with 6 and 193 s with 8, where 6 and 8
+also starved timed assertions; four workers is the default, and five
+consecutive runs at four passed in 135–179 s. Dashboard suite 110 s on one
+worker, 70–75 s on three. Landing suite 77 s, 59–71 s (its 16 untimed tests
+take 11 s on four workers; the timing tests take about 48 s alone). TLC 493 s
+one run at a time, 338 s with three or five processes, bounded by isolation's
+`MC.cfg`; fixing two threads per process instead took 606 s. Named mutations
+213 s one at a time, 98 s at three, 65 s at five with the shared variant
+cache; every run gave the same results in the same order.
+
 ## CI
 
 `.github/workflows/ci.yml` runs typecheck, lint and boundary checks,

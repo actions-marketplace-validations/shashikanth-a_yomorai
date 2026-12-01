@@ -6,6 +6,7 @@ import { defineConfig, devices } from '@playwright/test';
 // between workers; the tests run fully parallel on two workers (VERIFY-014).
 export default defineConfig({
   testDir: './e2e',
+  globalSetup: '../../verification/playwright-browser-setup.ts',
   outputDir: './test-results',
   fullyParallel: true,
   workers: 2,

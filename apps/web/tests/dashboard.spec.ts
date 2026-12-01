@@ -3,13 +3,14 @@ import { createRequire } from 'node:module';
 import { test as base, expect, type Page } from '@playwright/test';
 import type { AuditRecord, CreateTokenResponse, Finding, FindingDetail, MeResponse, MemoryEntry, NoiseCandidate, Page as ApiPage, RepoSettings, ReviewDetail, ReviewSummary, SpendView, StartReviewResponse, TestCandidate, UsageResponse } from '@yomorai/schemas';
 import type { BackendInfo, BackendManifest } from './backend.ts';
-import { MANIFEST } from './global-setup.ts';
+import { manifestPath } from './global-setup.ts';
 
 /**
  * The dashboard against real backends. Every number on screen is compared
  * with what the API returned for the same review; nothing here is a fixture.
  */
-const manifest = (): BackendManifest => JSON.parse(readFileSync(MANIFEST, 'utf8')) as BackendManifest;
+/** The backends of this worker's slot (tests/global-setup.ts). */
+const manifest = (): BackendManifest => JSON.parse(readFileSync(manifestPath(base.info().parallelIndex), 'utf8')) as BackendManifest;
 type Name = keyof BackendManifest['backends'];
 const be = (name: Name): BackendInfo => manifest().backends[name];
 const R = '/larkspur/shop';
@@ -63,10 +64,10 @@ const test = base.extend<{ offOrigin: string[] }>({
   offOrigin: [
     async ({ page }, use) => {
       const seen: string[] = [];
+      const origins = Object.values(manifest().backends).map((b) => new URL(b.url).origin);
       page.on('request', (r) => {
         const u = r.url();
         if (u.startsWith('data:') || u.startsWith('blob:')) return;
-        const origins = Object.values(manifest().backends).map((b) => new URL(b.url).origin);
         if (!origins.includes(new URL(u).origin)) seen.push(u);
       });
       await use(seen);
