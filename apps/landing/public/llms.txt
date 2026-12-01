@@ -1,0 +1,22 @@
+# Yomorai
+
+> Open-source, self-hosted, intent-aware frontend pull-request review. Yomorai opens production and a pull request's preview deployment in real browsers, compares pixels, DOM, accessibility, behaviour, runtime errors and Lighthouse metrics, and classifies every difference as an intended change, a confirmed regression, an unintended change, an environmental difference or inconclusive. A deterministic gate, not a model, decides each classification. MIT licence.
+
+## Install
+
+- CLI: `npx playwright install chromium` once, then `npx yomorai review --production <url> --preview <url>`. Exit code 0 clean, 1 regressions, 2 input error, 3 incomplete. `--json` for machine-readable output.
+- MCP server for coding agents: `{"mcpServers": {"yomorai": {"command": "npx", "args": ["-y", "yomorai", "mcp"]}}}`. Tools include `verify_change` (compare a baseline and a changed build) and `get_finding_evidence`.
+- On every pull request: the GitHub Action, or self-hosting on Cloudflare with `npx yomorai init --cloudflare`.
+
+## Docs
+
+- [README](https://github.com/shashikanth-a/yomorai#readme)
+- [Quick start](https://github.com/shashikanth-a/yomorai/blob/main/docs/quick-start.md)
+- [CLI reference](https://github.com/shashikanth-a/yomorai/blob/main/docs/cli.md)
+- [MCP server](https://github.com/shashikanth-a/yomorai/blob/main/docs/mcp.md)
+- [Configuration](https://github.com/shashikanth-a/yomorai/blob/main/docs/configuration.md)
+- [GitHub Action](https://github.com/shashikanth-a/yomorai/blob/main/docs/github-action.md)
+- [Self-hosting on Cloudflare](https://github.com/shashikanth-a/yomorai/blob/main/docs/self-hosting.md)
+- [Security model](https://github.com/shashikanth-a/yomorai/blob/main/docs/security.md)
+- [Status and known limitations](https://github.com/shashikanth-a/yomorai/blob/main/docs/status.md)
+- [Contributing for coding agents (AGENTS.md)](https://github.com/shashikanth-a/yomorai/blob/main/AGENTS.md)

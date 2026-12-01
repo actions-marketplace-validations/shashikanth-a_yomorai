@@ -395,7 +395,8 @@ export const selfReview = optional<{
   lighthouse?: Record<string, number>;
 }>(join(root, 'src', 'data', 'self-review.json'));
 export const pageResults = optional<{ commit?: string; date: string; lcpMs: number; cls: number; tbtMs: number; performance: number; source: string }>(join(root, 'src', 'data', 'lighthouse.json'));
-export const repoUrl = (import.meta.env.PUBLIC_REPO_URL as string | undefined) || null;
+/** The public repository; PUBLIC_REPO_URL overrides it (a fork's own site). */
+export const repoUrl: string = (import.meta.env.PUBLIC_REPO_URL as string | undefined) || 'https://github.com/shashikanth-a/yomorai';
 export const examplePrUrl = (import.meta.env.PUBLIC_EXAMPLE_PR_URL as string | undefined) || null;
 
 export const STILLS = ['cap-start', 'cap-pixels', 'cap-dom', 'cap-a11y', 'cap-perf', 'cap-disagree', 'cap-pinned', 'boundary'] as const;

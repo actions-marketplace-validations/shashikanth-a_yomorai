@@ -1,11 +1,8 @@
 {
-  // Static-assets deployment: `pnpm --filter @yomorai/landing build && wrangler deploy` from this directory.
+  // Cloudflare Pages project (yomorai.pages.dev): `pnpm --filter @yomorai/landing deploy`, which builds and runs
+  // `wrangler pages deploy`. Static files only.
   "$schema": "../../node_modules/wrangler/config-schema.json",
-  "name": "yomorai-landing",
+  "name": "yomorai",
   "compatibility_date": "2026-11-01",
-  "assets": {
-    "directory": "./dist",
-    "not_found_handling": "404-page",
-    "html_handling": "auto-trailing-slash"
-  }
+  "pages_build_output_dir": "./dist"
 }

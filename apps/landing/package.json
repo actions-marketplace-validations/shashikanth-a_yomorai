@@ -12,7 +12,8 @@
     "evidence": "tsx --tsconfig ../../tsconfig.json scripts/build-evidence.ts && tsx scripts/derive.ts && astro build && tsx scripts/render-stills.ts && astro build",
     "stills": "astro build && tsx scripts/render-stills.ts && astro build",
     "test": "astro build && playwright test",
-    "lighthouse": "tsx scripts/lighthouse.ts"
+    "lighthouse": "tsx scripts/lighthouse.ts",
+    "deploy": "astro build && wrangler pages deploy --branch main"
   },
   "dependencies": {
     "@astrojs/preact": "^6.1.6",

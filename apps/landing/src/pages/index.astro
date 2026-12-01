@@ -23,7 +23,10 @@ const chapters = [
   { id: 'classify', n: '04', label: 'Classify' }, { id: 'report', n: '05', label: 'Report' },
   { id: 'yours', n: '06', label: 'Yours' }, { id: 'proven', n: '07', label: 'Proven' }, { id: 'start', n: '08', label: 'Start' },
 ];
-const docs = { home: '/docs/', quick: '/docs/quick-start/', cloudflare: '/docs/self-hosting/cloudflare/', cli: '/docs/cli/', mcp: '/docs/mcp/', threat: '/docs/security/threat-model/', verify: '/docs/verification/', security: '/docs/security/' };
+// The documentation is the Markdown in the repository's docs/ folder, read on GitHub.
+const doc = (path: string) => `${repoUrl}/blob/main/docs/${path}`;
+const docs = { home: `${repoUrl}/tree/main/docs`, quick: doc('quick-start.md'), cloudflare: doc('self-hosting.md'), cli: doc('cli.md'), mcp: doc('mcp.md'), threat: doc('security/threat-model.md'), verify: doc('verification.md'), security: doc('security.md') };
+const mcpConfig = JSON.stringify({ mcpServers: { yomorai: { command: 'npx', args: ['-y', 'yomorai', 'mcp'] } } }, null, 2);
 const tone = (c: Classification) => CLASS[c].tone;
 
 // ---- Hero: the scan
@@ -213,7 +216,7 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
         </div>
         <div class="head-nav">
           <a class="wide" href={docs.home}>Docs</a>
-          {repoUrl && <a class="wide" href={repoUrl}>GitHub</a>}
+          <a class="wide" href={repoUrl}>GitHub</a>
           {selfReview && <button class="wide btn small ghost" type="button" aria-pressed="false" data-evidence-toggle>Evidence Mode</button>}
           <a class="btn small primary" href="#start">Self-host it</a>
           <button class="menu-btn" type="button" aria-haspopup="dialog" data-menu-open>Menu</button>
@@ -227,7 +230,7 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
           {chapters.map((c) => <a href={'#' + c.id} data-menu-link>{c.label}<span>{c.n}</span></a>)}
           <a href="#start">Self-host it<span>→</span></a>
           <a href={docs.home}>Docs<span>→</span></a>
-          {repoUrl && <a href={repoUrl}>GitHub<span>→</span></a>}
+          <a href={repoUrl}>GitHub<span>→</span></a>
         </nav>
       </div>
     </dialog>
@@ -668,13 +671,19 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
             <div class="term" role="group" aria-label="Quick start commands">
               <header><span>Quick start</span><span>shell</span></header>
               <ol>
-                <li><code>yomorai init</code><button class="copy" type="button" data-copy="yomorai init">Copy</button></li>
-                <li><code>yomorai doctor</code><button class="copy" type="button" data-copy="yomorai doctor">Copy</button></li>
-                <li class="out"><code>doctor: all checks passed</code></li>
-                <li><code>yomorai review --production https://app.example.com --preview https://pr-{pr.number}.example.dev</code><button class="copy" type="button" data-copy={`yomorai review --production https://app.example.com --preview https://pr-${pr.number}.example.dev`}>Copy</button></li>
+                <li><code>npx playwright install chromium</code><button class="copy" type="button" data-copy="npx playwright install chromium">Copy</button></li>
+                <li><code>npx yomorai review <span class="nw">--production</span> https://app.example.com <span class="nw">--preview</span> https://pr-{pr.number}.example.dev</code><button class="copy" type="button" data-copy={`npx yomorai review --production https://app.example.com --preview https://pr-${pr.number}.example.dev`}>Copy</button></li>
+                <li class="out"><code>exit 1: confirmed regressions found</code></li>
+                <li><code>npx yomorai init</code><button class="copy" type="button" data-copy="npx yomorai init">Copy</button></li>
               </ol>
             </div>
-            <p class="start-say"><b>init</b> writes a configuration for your repository. <b>doctor</b> checks the browser, storage and any model credentials before you spend anything. <b>review</b> compares two URLs and prints the findings; <b>serve</b> opens the dashboard on what it stored.<br /><br /><a class="link" href={docs.quick}>Quick start guide</a></p>
+            <div class="term agents" role="group" aria-label="MCP configuration for coding agents">
+              <header><span>Coding agents · MCP configuration</span><span>json</span></header>
+              <ol>
+                <li class="cfg"><code>{mcpConfig}</code><button class="copy" type="button" data-copy={mcpConfig}>Copy</button></li>
+              </ol>
+            </div>
+            <p class="start-say">Node 26 and a Chromium: that is all. <b>review</b> compares two URLs, local or deployed, and prints the findings with an exit code your CI can use; <b>init</b> writes a configuration for your repository; <b>serve</b> opens the dashboard on what it stored. Coding agents get the same reviews over MCP: add the MCP configuration to theirs, and they can check what their change did to the page, fix it, and check again.<br /><br /><a class="link" href={docs.quick}>Quick start guide</a> · <a class="link" href={repoUrl}>Source on GitHub</a></p>
             <div class="doors">
               <a class="door" href={docs.cloudflare}><h3>Self-host on Cloudflare</h3><p>Worker, Workflows, a per-repository Agent, Browser Run, D1 and R2 in your account, behind your own GitHub App.</p><span class="go">Deployment guide →</span></a>
               <a class="door" href={docs.cli}><h3>Run it locally with the CLI</h3><p>The same engine in one process. Nothing to deploy, nothing leaves the machine unless you configure a model.</p><span class="go">CLI reference →</span></a>
@@ -701,7 +710,7 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
           <nav aria-label="Footer">
             <h2>Project</h2>
             <ul>
-              {repoUrl && <li><a href={repoUrl}>Repository</a></li>}
+              <li><a href={repoUrl}>Repository</a></li>
               <li><a href={docs.home}>Documentation</a></li>
               <li><a href={docs.security}>Security policy</a></li>
               <li><a href={docs.threat}>Threat model</a></li>

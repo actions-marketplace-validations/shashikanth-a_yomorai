@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
@@ -6,6 +6,7 @@ import axe from 'axe-core';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'dist');
+const repoRoot = join(root, '..', '..');
 const provenance = JSON.parse(readFileSync(join(root, 'src', 'data', 'provenance.json'), 'utf8')) as {
   review: { id: string; baseSha: string; headSha: string; pr: { number: number; title: string } };
   otherReviews: { reviewId: string; pr: { number: number; title: string } }[];
@@ -61,11 +62,17 @@ test('[LAND-001] the page covers the required content', async ({ page }) => {
     ['security and privacy model', /Approval is bound to the exact commit.*Production is read-only by enforcement.*Credentials never reach a model or a log/],
     ['bring your own infrastructure', /There is no Yomorai server\. There is nothing to sign up for\./],
     ['open source', /MIT/],
-    ['quick start', /yomorai init.*yomorai doctor.*yomorai review --production/],
+    ['quick start', /npx playwright install chromium.*npx yomorai review --production.*npx yomorai init/],
+    ['agents', /"command": "npx",\s*"args": \[\s*"-y",\s*"yomorai",\s*"mcp"\s*\]/],
     ['install CTA', /Self-host on Cloudflare.*Run it locally with the CLI/],
   ];
   for (const [what, re] of must) expect(text, what).toMatch(re);
-  await expect(page.locator('a[href^="/docs/"]').first()).toBeVisible();
+  // Every documentation link opens a file that exists in the repository.
+  const repo = 'https://github.com/shashikanth-a/yomorai';
+  const docLinks = await page.locator(`a[href^="${repo}/blob/main/"], a[href^="${repo}/tree/main/"]`).evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href));
+  expect(docLinks.length).toBeGreaterThan(5);
+  for (const href of docLinks) expect(existsSync(join(repoRoot, href.replace(/^.*\/(blob|tree)\/main\//, ''))), href).toBe(true);
+  await expect(page.locator(`header a[href="${repo}"]`).first()).toBeAttached();
   expect(await page.locator('#start details').count()).toBeGreaterThanOrEqual(6);
   await expect(page.locator('#report .md h3').first()).toBeAttached();
 });

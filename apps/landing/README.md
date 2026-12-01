@@ -37,7 +37,7 @@ Model proposals come from the repository's authored evaluation fixtures (`fixtur
 
 ### Optional inputs
 
-- `PUBLIC_REPO_URL`, `PUBLIC_EXAMPLE_PR_URL` (build-time env). The GitHub links and “Open this PR on GitHub” render only when set.
+- `PUBLIC_REPO_URL` (build-time env) replaces the repository the GitHub and documentation links point to (default `https://github.com/shashikanth-a/yomorai`). `PUBLIC_EXAMPLE_PR_URL`: “Open this PR on GitHub” renders only when set.
 - `src/data/self-review.json`. Evidence Mode (a review of this site, overlaid on the page) is rendered only when this file exists. It is absent by default and is never filled with invented findings.
 - `src/data/lighthouse.json`. The footer's “this page's own results” is shown only when present.
 - `verification/reports/verification.json` and `tlc.json`. The PROVEN chapter shows only what these files contain. Regenerate them with `bash formal/run-tlc.sh` and `tsx verification/traceability/report.ts`.
@@ -59,4 +59,4 @@ Native scroll only. Pinning is `position: sticky` and the scene follows the scro
 
 ## Deploy
 
-`wrangler.jsonc` serves `dist/` as static assets on Cloudflare: `pnpm --filter @yomorai/landing build && wrangler deploy` from this directory.
+`wrangler.jsonc` is the Cloudflare Pages project `yomorai` (yomorai.pages.dev): `pnpm --filter @yomorai/landing deploy` builds and runs `wrangler pages deploy`.
