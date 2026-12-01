@@ -7,7 +7,7 @@ Requirement: VERIFY-008. Task: 1.11.
 | Approved by | Repository owner |
 | Date | 2026-11-30 |
 | Form of approval | Instruction to begin implementation, given after reviewing the gate summary and the two design specifications |
-| Approved commit | `92c1eb1ede6891f6f43c8616c742935bb9cc4357` |
+| Approved commit | `a361733665a0ff94e3368e880dab1b769afc0b22` |
 
 Artifacts covered, all at the approved commit:
 
