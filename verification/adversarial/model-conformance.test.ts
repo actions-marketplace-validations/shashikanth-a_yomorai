@@ -55,7 +55,7 @@ describe('conformance suite under attack', () => {
     const samples = fc.sample(sequences, { numRuns: 2000, seed: 7 });
     for (const s of samples) for (const f of features(s)) counts[f]++;
     for (const [f, n] of Object.entries(counts)) expect(n, `${f} in ${samples.length} sequences`).toBeGreaterThan(samples.length * 0.05);
-  });
+  }, 30_000); // 2,000 generated sequences: about 1 s idle, several under a loaded CI runner
 
   it('[VERIFY-004] a coordinator that forgets delivery ids is caught by a redelivered event', () => {
     const shrunk = counterexample((h) => {

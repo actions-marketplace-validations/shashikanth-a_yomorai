@@ -39,3 +39,4 @@ apps/worker/wrangler.deploy.jsonc
 
 # Generated at Worker build time
 apps/worker/src/generated/
+tsconfig.tsbuildinfo

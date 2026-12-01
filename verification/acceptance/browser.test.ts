@@ -158,7 +158,7 @@ afterAll(async () => {
   await api?.close();
   await engine?.close();
   await Promise.all([app, control].filter(Boolean).map((s) => new Promise((r) => s.server.close(r))));
-});
+}, 30_000); // closing browsers can take more than the 10 s default under load
 
 /* --------------------------------------------------------------- helpers */
 

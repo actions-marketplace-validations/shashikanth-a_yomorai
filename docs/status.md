@@ -8,8 +8,8 @@ verification report shows the release gate **passing** (all 70 critical
 requirements verified); some non-critical requirements of the speed groups
 are partially verified ([Verification](verification.md)). The typical review
 (3 routes × 2 viewports, sample application, fixture models) takes about
-32 s locally. On Cloudflare (Workers Paid, live models) the same review takes
-about 2.5 minutes (a re-push about 2, one route under 1.5); see
+25 s locally, and the whole verification run (`pnpm verify`) about 12 minutes. On Cloudflare (Workers Paid, live models) the same review has its
+verdict in 90–100 s (a re-push 67–72 s, one route 69–76 s); see
 [Verified on Cloudflare](#verified-on-cloudflare).
 
 ## Implemented and tested locally
@@ -68,6 +68,9 @@ re-push, and are **not** met):
 | Typical, re-push, after (3 runs) | 96–151 | 44–51 | 29–80 | 12–14 | $0.09–0.10 |
 | One route, one viewport, before | 119 | 42 | 52 | 11 | $0.04 |
 | One route, one viewport, after (3 runs) | 78–84 | 41–44 | 18–25 | 6–11 | $0.03 |
+| Typical, fresh, verdict before vision (3 runs) | 90–100 to verdict, 104–114 to final comment | — | off the verdict path | 16–22 | $0.10–0.11 |
+| Typical, re-push, verdict before vision (3 runs) | 67–72 to verdict | — | off the verdict path | — | $0.095–0.10 |
+| One route, verdict before vision (3 runs) | 69–76 to verdict | — | off the verdict path | — | $0.03 |
 
 "After" runs each scenario batch in its own Durable Object, with the batches
 sized to fill up to six browsers, bounds screenshot memory per isolate (no

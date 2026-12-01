@@ -198,6 +198,12 @@ one run at a time, 338 s with three or five processes, bounded by isolation's
 213 s one at a time, 98 s at three, 65 s at five with the shared variant
 cache; every run gave the same results in the same order.
 
+The whole of `pnpm verify` took about 28 minutes with every stage run one after
+another, and 12m22s in parallel with the release gate passing (2026-12-01, load
+about 20 at the start). TLC starts once the unit and e2e stages are done and
+holds six slots: run beside them, even at the lowest priority, its threads
+starved timed tests and hooks, and a run took 14m43s and failed.
+
 ## CI
 
 `.github/workflows/ci.yml` runs typecheck, lint and boundary checks,

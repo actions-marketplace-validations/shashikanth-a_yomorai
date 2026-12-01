@@ -98,8 +98,7 @@ async function world(previewDiscovery: DiscoverySource[], sites: Record<string, 
     return runReview(engine.deps, { reviewId: r.id, traceId: r.traceId, target: r.target, pr, config, isFork: false, files: {} });
   };
   const audit = async () => {
-    // Audit writes from discovery are not awaited by the stage; let them land.
-    await new Promise((r) => setTimeout(r, 20));
+    // The discovery stage writes its audit records before it settles (no waiting here).
     return (await engine.store.listAudit({ repository: REPO, limit: 200 })).map((a) => ({ action: a.action, reason: a.reason, subject: a.target.subject, outcome: a.outcome }));
   };
   return { engine, github, browser, fetched, slept: () => slept, reviewId: () => reviewId, run, audit };

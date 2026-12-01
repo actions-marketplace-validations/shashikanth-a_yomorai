@@ -129,12 +129,13 @@ export function stages(slots: number): Stage[] {
     {
       name: 'tlc',
       what: 'TLC: every model and planted bug',
-      // Pure throughput: at the lowest priority, TLC uses the cores the other stages leave idle and takes
-      // none from them (running at normal priority, its threads starved the timed tests and hooks).
-      // The largest model decides how long it takes (formal/run-tlc.sh), so every process may use every core.
-      slots: 1,
-      env: () => ({ TLC_JOBS: '3', TLC_WORKERS: String(slots) }),
-      run: [['nice', '-n', '19', 'bash', 'formal/run-tlc.sh']],
+      // TLC runs after the browser-heavy test stages and holds the cores it really uses. Beside them, even at the
+      // lowest priority, its threads starved the timed tests and hooks (a whole run took 14m43s, TLC alone 13m53s).
+      // The largest model decides how long it takes (formal/run-tlc.sh): its liveness check is single-threaded.
+      slots: share(6),
+      after: ['tests', 'e2e'],
+      env: (n) => ({ TLC_JOBS: '3', TLC_WORKERS: String(n) }),
+      run: [['bash', 'formal/run-tlc.sh']],
       typical: 360,
     },
     {

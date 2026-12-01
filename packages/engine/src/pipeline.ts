@@ -1080,6 +1080,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     const s1 = await runStage<DeploymentsResult>(host, reviewId, 'discover_deployments', async () => {
       if (input.deployments) return { ...input.deployments, baseline: input.deployments.production.sha === null ? 'unknown' : input.deployments.production.sha === target.baseSha ? 'matches_base' : 'differs_from_base' };
       if (!deps.github) throw new YomoraiError('invalid_config', 'Deployment discovery needs GitHub access; pass the production and preview URLs instead.');
+      // DEPLOY-002: every rejection is audited, and the stage settles only once those records are written.
+      const audits: Promise<unknown>[] = [];
       const find = (environment: Environment) =>
         discoverDeployment(
           { repository: target.repository, prNumber: target.prNumber, headSha: target.headSha, baseSha: target.baseSha, environment, config: config.environments[environment], github: deps.github!, secrets: deps.secrets, fetch: deps.fetch },
@@ -1088,10 +1090,19 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
             sleep: deps.sleep,
             ...(deps.deploymentProviders ? { providers: deps.deploymentProviders } : {}),
             onRejected: (candidate, reason) =>
-              void deps.store.appendAudit({ actor: { type: 'system', id: 'discovery' }, action: 'deployment_url_rejected', target: { repository: target.repository, prNumber: target.prNumber, sha: target.headSha, reviewId, subject: redactor.redact(candidate.url).slice(0, 200) }, outcome: 'denied', reason: String(reason) }),
+              void audits.push(deps.store.appendAudit({ actor: { type: 'system', id: 'discovery' }, action: 'deployment_url_rejected', target: { repository: target.repository, prNumber: target.prNumber, sha: target.headSha, reviewId, subject: redactor.redact(candidate.url).slice(0, 200) }, outcome: 'denied', reason: String(reason) })),
           },
         );
-      const [preview, production] = [await find('preview'), await find('production')];
+      let found: [Awaited<ReturnType<typeof find>>, Awaited<ReturnType<typeof find>>] | undefined;
+      try {
+        found = [await find('preview'), await find('production')];
+      } finally {
+        const written = await Promise.allSettled(audits);
+        const failed = written.find((w): w is PromiseRejectedResult => w.status === 'rejected');
+        // A discovery failure is the error that matters; otherwise an unwritten audit record fails the stage.
+        if (failed && found) throw failed.reason;
+      }
+      const [preview, production] = found!;
       const result: DeploymentsResult = { preview: preview.deployment, production: production.deployment, baseline: production.baseline ?? 'unknown' };
       await deps.store.saveDeployments(reviewId, [result.production, result.preview]);
       return result;
