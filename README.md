@@ -11,11 +11,11 @@ not a model, has the final word on that classification. It is open source
 (MIT) and self-hosted: it runs on your machine or in your own Cloudflare
 account, and there is no Yomorai-operated service.
 
-> **Status: v0.0.1, early.** The local engine and CLI work today and are
-> covered by tests. The Cloudflare deployment is implemented but its runtime
-> pieces (Workflows, Durable Objects, Browser Run, the container) have not yet
-> been exercised end to end in a Cloudflare account. Read
-> [Status and known limitations](docs/status.md) before relying on it.
+> **Status: v0.0.1, early.** The local engine, the CLI and the MCP server are
+> covered by tests. The Cloudflare deployment has run reviews end to end on a
+> Workers Paid account; the GitHub side of that deployment (webhooks, check
+> runs, comments) has not. Read [Status and known limitations](docs/status.md)
+> before relying on it.
 
 ## How a review works
 
@@ -35,41 +35,61 @@ account, and there is no Yomorai-operated service.
 7. One check run and one comment are published for that commit, never for a
    stale one. Evidence is stored content-addressed and write-once.
 
-## Quick start (from a clone, on your machine)
+## Install
+
+Requires Node 26 or newer.
+
+```sh
+npx playwright install chromium     # once: the browser reviews run in
+npx yomorai review --production https://www.example.com --preview https://preview.example.com --routes /,/pricing
+echo $?   # 0 clean, 1 regressions found, 2 configuration or input error, 3 incomplete
+```
+
+Local servers work too (`http://localhost:4173`). With `GITHUB_TOKEN` set,
+`--pr 42 --repo owner/name` reads the pull request so intended changes can be
+told from regressions. `npx yomorai init` writes a starter configuration;
+[`docs/quick-start.md`](docs/quick-start.md) walks through it and the output,
+and [`docs/cli.md`](docs/cli.md) lists every command.
+
+### For coding agents (MCP)
+
+Add Yomorai to your agent's MCP configuration (Claude Code, Cursor, VS Code and
+others use this shape):
+
+```json
+{
+  "mcpServers": {
+    "yomorai": { "command": "npx", "args": ["-y", "yomorai", "mcp"] }
+  }
+}
+```
+
+The agent serves a baseline and a changed build and calls `verify_change` to
+see what its change did to the page, then fixes and calls it again. Tools and
+safety: [`docs/mcp.md`](docs/mcp.md). Agents working *on* this repository:
+[`AGENTS.md`](AGENTS.md).
+
+### On every pull request
+
+- **GitHub Action:** runs a review in your CI against your preview deployment
+  ([`docs/github-action.md`](docs/github-action.md)).
+- **Self-hosted on Cloudflare:** a GitHub App, reviews on Workers, Durable
+  Objects and Browser Run, a dashboard; `npx yomorai init --cloudflare` walks
+  through the installation ([`docs/self-hosting.md`](docs/self-hosting.md)).
+
+### From a clone (contributors)
 
 Requires Node 26 and pnpm 10.
 
 ```sh
-git clone <this repository> yomorai && cd yomorai
+git clone https://github.com/shashikanth-a/yomorai && cd yomorai
 pnpm install
 pnpm exec playwright install chromium
-
-# 1. Review a bundled sample-application variant against its baseline.
-#    It builds both, serves them locally and runs a full review (about 15 s here).
-pnpm tsx scripts/review-variant.ts functional-regression
+pnpm tsx scripts/review-variant.ts functional-regression   # a full review of a bundled sample variant, about 15 s
+pnpm verify                                                # everything CI checks, about 7 minutes
 ```
 
-The last command printed, on our machine:
-
-```
-functional-regression succeeded  14.0s
-conclusion failure partial false [] cost 0.00035
-...
-  2x functional | broken_modal | /products | confirmed_regression | high |
-...
-expected [{"category":"functional","kinds":["broken_modal"],"route":"/products","classification":"confirmed_regression"}]
-prod mutating 0
-```
-
-Then review your own two URLs (`https`, or `http` on localhost):
-
-```sh
-node apps/cli/src/bin.ts review --production https://www.example.com --preview https://preview.example.com --routes /,/pricing
-echo $?   # 0 clean, 1 regressions found, 2 configuration or input error, 3 incomplete
-```
-
-[`docs/quick-start.md`](docs/quick-start.md) walks through this, the
-configuration file and the output.
+[`CONTRIBUTING.md`](CONTRIBUTING.md) covers the rest.
 
 ## What runs where
 

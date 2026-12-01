@@ -5,10 +5,10 @@ deployment (local Chromium, SQLite and an evidence folder), or drives a
 deployment's API with `--remote`. Source: `apps/cli/src/commands/`.
 
 ```sh
-node apps/cli/src/bin.ts <command> [flags]     # from a clone; there is no published package yet
+npx yomorai <command> [flags]                  # or, from a clone: node apps/cli/src/bin.ts
 ```
 
-Below, `yomorai` stands for that command. Every command accepts `--help` and
+Below, `yomorai` stands for either. Every command accepts `--help` and
 `--json`. Human-readable output goes to stdout, progress and diagnostics to
 stderr. With `--json`, an error is printed as
 `{ "error": { "code", "message", "retryable" } }` (codes: [Troubleshooting](troubleshooting.md)).

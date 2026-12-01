@@ -106,13 +106,15 @@ failures go to stderr, not to the client.
 {
   "mcpServers": {
     "yomorai": {
-      "command": "node",
-      "args": ["/absolute/path/to/yomorai/apps/mcp/src/bin.ts"],
+      "command": "npx",
+      "args": ["-y", "yomorai", "mcp"],
       "cwd": "/absolute/path/to/your/project"
     }
   }
 }
 ```
+
+From a clone, use `"command": "node", "args": ["/absolute/path/to/yomorai/apps/mcp/src/bin.ts"]`.
 
 Add `"env": { "YOMORAI_URL": "...", "YOMORAI_TOKEN": "..." }` for the remote
 backend; keep the token out of shared files.
