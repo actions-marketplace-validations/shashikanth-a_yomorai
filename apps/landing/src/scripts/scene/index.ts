@@ -109,6 +109,7 @@ export async function start(): Promise<void> {
   if (!canvas) return;
   const narrowMQ = matchMedia('(max-width: 699px)');
   if (!canvas.getContext('webgl2', { antialias: false, alpha: true })) throw new Error('WebGL2 is not available');
+  // A software rasteriser is turned away earlier, before this module is loaded (boot.ts, softwareGl).
   const renderer = new WebGLRenderer({ canvas, antialias: false, alpha: true, powerPreference: 'high-performance' });
   const dpr = Math.min(devicePixelRatio || 1, narrowMQ.matches ? 1.5 : 2);
   renderer.setPixelRatio(dpr);
