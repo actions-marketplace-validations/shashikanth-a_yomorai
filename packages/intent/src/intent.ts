@@ -281,6 +281,7 @@ export function buildIntentRecord(input: BuildIntentInput): IntentRecord {
     items,
     affectedRoutes,
     affectedComponents: impact.affectedComponents,
+    ...(impact.changeScope ? { changeScope: impact.changeScope } : {}),
     dataDependencies: impact.dataDependencies,
     navigation: impact.navigation,
     uncertainty: { level, reasons, openQuestions },

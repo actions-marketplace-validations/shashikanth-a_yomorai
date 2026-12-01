@@ -95,7 +95,7 @@ describe('Browser Run sessions', { timeout: 60_000 }, () => {
     expect(failed).toMatchObject({ code: 'browser_unavailable', retryable: true });
   });
 
-  it('[BROWSER-011, BROWSER-006] a warm session is reconnected for the next provider, which still gives every execution its own context; a session that disconnected is dropped', async () => {
+  it('[BROWSER-011, BROWSER-006, BROWSER-012, BROWSER-016] a warm session is reconnected for the next provider, which still gives every execution its own context; a session that disconnected is dropped', async () => {
     // Acquire starts a "session" (a local browser); connect attaches to it; closing a connected browser only disconnects.
     const sessions = new Map<string, Browser>();
     const contexts: number[] = [];
@@ -116,8 +116,9 @@ describe('Browser Run sessions', { timeout: 60_000 }, () => {
         return { sessionId: id };
       }) as never,
       connect: connect as never,
-      sessions: { take: async () => warm.shift() ?? null, give: async (id) => void warm.push(id), drop: async (id) => void dropped.push(id) },
+      sessions: { take: async () => warm.shift() ?? null, give: async (id) => void warm.push(id), drop: async (id) => void dropped.push(id), launchTurn: async () => (turns.push(Date.now()), 50) },
     });
+    const turns: number[] = [];
     try {
       const first = make();
       await first.execute(visit());
@@ -139,6 +140,8 @@ describe('Browser Run sessions', { timeout: 60_000 }, () => {
       await third.close();
       expect(dropped).toEqual(['s1']);
       expect(acquired).toBe(2);
+      // BROWSER-012: a launch turn was asked for before each new session, never for a reconnected one.
+      expect(turns).toHaveLength(2);
     } finally {
       await Promise.all([...sessions.values()].map((b) => b.close().catch(() => {})));
     }

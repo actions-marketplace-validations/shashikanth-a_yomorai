@@ -8,10 +8,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, type Browser, type BrowserContext } from 'playwright';
-import { createPlaywrightProvider, persistExecution, type ExecutionProvenance } from '@yomorai/browser';
+import { createEvidenceSink, createPlaywrightProvider, persistExecution, type ExecutionProvenance } from '@yomorai/browser';
 import { SequentialIds, type BrowserProvider, type ExecutionRequest, type ExecutionResult } from '@yomorai/core';
 import { BUILTIN_VIEWPORTS, RepoConfig, YomoraiError, type EvidenceItem, type Scenario, type ScenarioStep } from '@yomorai/schemas';
 import { createRedactor } from '@yomorai/security';
+import { viewportProfiles } from '@yomorai/scenarios';
 import { axeSource, localChromiumProvider } from '../../packages/adapters-node/src/browser.ts';
 import { createLocalEngine, type LocalEngine } from '../../packages/adapters-node/src/local.ts';
 import { startLocalServer, type LocalServer } from '../../packages/adapters-node/src/server.ts';
@@ -228,21 +229,30 @@ describe('providers', () => {
 });
 
 describe('viewports and determinism', () => {
-  it('[BROWSER-002] mobile-390 runs both environments at 390x844, DPR 3, with touch and a mobile user agent', async () => {
+  it('[BROWSER-002, BROWSER-014] mobile-390 runs both environments at 390x844, DPR 2, with touch and a mobile user agent', async () => {
     const s = scenario('device', '/device', [], { viewport: 'mobile-390' });
     for (const env of ['production', 'preview'] as const) {
       const r = await provider.execute(request(env, s));
       const d = pageJson<{ w: number; h: number; dpr: number; touch: number; ontouch: boolean; ua: string }>(r, 'device');
-      expect({ env, w: d.w, h: d.h, dpr: d.dpr }).toEqual({ env, w: 390, h: 844, dpr: 3 });
+      expect({ env, w: d.w, h: d.h, dpr: d.dpr }).toEqual({ env, w: 390, h: 844, dpr: 2 });
       expect(d.touch).toBeGreaterThan(0);
       expect(d.ontouch).toBe(true);
       expect(d.ua).toMatch(/Mobile/);
-      // The screenshot is 390 CSS pixels at three device pixels each.
-      expect(Buffer.from(r.checkpoints.at(-1)!.screenshot!).readUInt32BE(16)).toBe(390 * 3);
+      // The screenshot is 390 CSS pixels at two device pixels each.
+      expect(Buffer.from(r.checkpoints.at(-1)!.screenshot!).readUInt32BE(16)).toBe(390 * 2);
     }
     const desktop = await provider.execute(request('preview', scenario('device-desktop', '/device')));
     expect(pageJson<{ w: number; dpr: number; touch: number }>(desktop, 'device')).toMatchObject({ w: 1440, dpr: 1, touch: 0 });
   }, 90_000);
+
+  it('[BROWSER-014] a configured profile replaces the built-in ratio: mobile-390 at DPR 3', async () => {
+    const config3 = RepoConfig.parse({ version: 1, environments: config.environments, viewports: { 'mobile-390': { ...BUILTIN_VIEWPORTS['mobile-390']!, deviceScaleFactor: 3 } } });
+    const profile = viewportProfiles(config3)['mobile-390']!;
+    expect(profile.deviceScaleFactor).toBe(3);
+    const r = await provider.execute(request('preview', scenario('device-3', '/device', [], { viewport: 'mobile-390' }), { viewport: profile }));
+    expect(pageJson<{ dpr: number }>(r, 'device').dpr).toBe(3);
+    expect(Buffer.from(r.checkpoints.at(-1)!.screenshot!).readUInt32BE(16)).toBe(390 * 3);
+  }, 60_000);
 
   it('[BROWSER-003] a page with a CSS animation and transition is captured with motion disabled, reduced motion, UTC and en-US, identically in both environments', async () => {
     const shots: Buffer[] = [];
@@ -275,6 +285,30 @@ describe('evidence', () => {
     expect(runtime.events.some((e) => e.type === 'http_error' && e.url?.endsWith('/missing'))).toBe(true);
     const timing = JSON.parse(Buffer.from(s.blobMap.get(s.stored.find((i) => i.kind === 'resource_timing')!.sha256)!).toString()) as { entries: unknown[] };
     expect(timing.entries.length).toBeGreaterThan(0);
+  }, 60_000);
+
+  it('[BROWSER-015] each checkpoint\'s screenshot and DOM snapshot are stored as soon as captured; the result carries their ids, not their bytes', async () => {
+    const s = memoryStores();
+    const ids = new SequentialIds();
+    const streaming = createEvidenceSink({ provenance: provenance(), ...s, ids, redactor: createRedactor(), expiresAt: () => null, environment: 'preview', scenarioId: 'home-streamed', executionId: 'ex-streamed', now: () => new Date().toISOString() });
+    // What has been stored when each step starts: the checkpoint before it is already there.
+    const storedWhen: string[][] = [];
+    const sink = { put: async (item: Parameters<typeof streaming.sink.put>[0]) => { await streaming.sink.put(item); storedWhen.push(s.stored.map((i) => i.metadata.checkpoint + ':' + i.kind)); } };
+    const r = await provider.execute(request('preview', scenario('home-streamed', '/', [{ action: 'checkpoint', name: 'landed' }, { action: 'navigate', path: '/missing' }]), { sink }));
+    for (const cp of r.checkpoints) {
+      expect(cp.screenshot, cp.name).toBeNull();
+      expect(cp.dom, cp.name).toBeNull();
+      expect(cp.streamed).toEqual(['screenshot', 'dom_snapshot']);
+    }
+    expect(storedWhen.map((x) => x.at(-1))).toEqual(['landed:screenshot', 'landed:dom_snapshot', 'final:screenshot', 'final:dom_snapshot']);
+    const out = await persistExecution({ result: r, provenance: provenance(), ...s, ids, redactor: createRedactor(), expiresAt: () => null, streamed: streaming.written });
+    expect(out.gaps).toEqual([]);
+    for (const k of ['landed:screenshot', 'landed:dom_snapshot', 'final:screenshot', 'final:dom_snapshot', 'landed:ax_tree', 'final:step_outcomes']) expect(out.index[k], k).toBeDefined();
+    // Same provenance and hashing as any other item; the bytes counted once.
+    const shot = s.stored.find((i) => i.metadata.checkpoint === 'landed' && i.kind === 'screenshot')!;
+    expect(shot.metadata).toMatchObject({ executionId: 'ex-streamed', scenarioId: 'home-streamed', browserProvider: r.browserProvider, browserVersion: r.browserVersion, deploymentId: 'dep-42' });
+    expect(out.bytes).toBe(s.stored.reduce((n, i) => n + i.bytes, 0));
+    expect(new Set(out.items.map((i) => i.id)).size).toBe(out.items.length);
   }, 60_000);
 
   it('[BROWSER-004] a kind that cannot be captured is recorded as missing with a reason', async () => {

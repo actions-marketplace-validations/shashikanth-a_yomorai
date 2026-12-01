@@ -23,11 +23,13 @@ describe('screenshots redacted before vision calls (adversarial)', () => {
     expect(vision.sentText()).not.toContain(TOKEN);
   });
 
-  it('[MODEL-008] an image whose sensitive regions cannot be determined is not sent: image_not_redactable', async () => {
+  it('[MODEL-008, VISUAL-008] an image whose sensitive regions cannot be determined is not sent: image_not_redactable, reported as a note that does not change the verdict', async () => {
     const vision = new ScriptedModel('vision', [describeEverything]);
     const outcome = await reviewWithToken(vision, { truncatedDom: true });
     expect(outcome.status, outcome.reason).toBe('succeeded');
     expect(vision.requests).toHaveLength(0);
-    expect(outcome.report!.partialReasons.join(' ')).toContain('image_not_redactable');
+    // VISUAL-008: the description is enrichment only, so what it could not do is a note, not a partial reason.
+    expect((outcome.report!.notes ?? []).join(' ')).toContain('image_not_redactable');
+    expect(outcome.report!.partialReasons.join(' ')).not.toContain('image_not_redactable');
   });
 });

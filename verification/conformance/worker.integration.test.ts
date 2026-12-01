@@ -29,7 +29,7 @@ import { LedgerCore } from '../../apps/worker/src/ledger-core.ts';
 import { RepoCore, type RepoSetup } from '../../apps/worker/src/repo-core.ts';
 import { collectSourceFiles, loadPrepared, permanentlyFailing, plannedScenarios, prepareReview, probeDeployments, runPrepared, runPreparedBatch, runPreparedUntil, type EnginePorts } from '../../apps/worker/src/review-run.ts';
 import { BATCH_SIZE, chunk, runReviewSteps, type ReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
-import { BrowserSlots, browserLimitOf } from '../../apps/worker/src/browser-slots.ts';
+import { BrowserSlots, browserLimitOf, launchIntervalOf } from '../../apps/worker/src/browser-slots.ts';
 import { openSession, sealSession } from '../../apps/worker/src/session.ts';
 import { handleWebhook, type WebhookContext, type WebhookResponse } from '../../apps/worker/src/webhook.ts';
 import { parseSelfTestRequest, parseUnifiedDiff, SELFTEST_OWNER, selfTestReviewStatus, SelfTestError, startSelfTestReview, type SelfTestDeps } from '../../apps/worker/src/selftest-review.ts';
@@ -959,6 +959,9 @@ describe('worker: browser slots of a repository', () => {
   it('[BROWSER-012] two reviews of one repository never hold more browsers than its limit, and waiting reviews are served in order', async () => {
     expect(browserLimitOf({ BROWSERS_PER_REPOSITORY: '3', BROWSER_ACCOUNT_LIMIT: '200' })).toBe(3);
     expect(browserLimitOf({ BROWSERS_PER_REPOSITORY: '8', BROWSER_ACCOUNT_LIMIT: '3' })).toBe(3);
+    // BROWSER-016: the measured default, never above the account's concurrency (3 when it is not stated).
+    expect(browserLimitOf({ BROWSER_ACCOUNT_LIMIT: '200' })).toBe(12);
+    expect(browserLimitOf({})).toBe(3);
     const disk = new Map<string, string>();
     const slots = new BrowserSlots(memoryKv(disk), { limit: 3, leaseMs: 60_000, keepAliveMs: 600_000 });
     let held = 0;
@@ -1148,5 +1151,96 @@ describe('worker: operator self-test review', () => {
     // A review of a connected repository is never served by the self-test route.
     const review = await opened(w);
     expect(await selfTestReviewStatus({ store: w.store, agent: () => w.agent }, review.id)).toBeNull();
+  });
+});
+
+describe('worker: staggered browser launches', () => {
+  it('[BROWSER-012, BROWSER-016] new browsers of a repository are launched at least the configured interval apart, in the order asked', () => {
+    expect(launchIntervalOf({})).toBe(400);
+    expect(launchIntervalOf({ BROWSER_LAUNCH_INTERVAL_MS: '500' })).toBe(500);
+    const slots = new BrowserSlots(memoryKv(new Map()), { limit: 12, leaseMs: 60_000, keepAliveMs: 600_000, launchIntervalMs: 400 });
+    // Twelve batches asking at the same moment: turns at 0, 400, 800, ... ms, so at most 2.5 launches a second.
+    const waits = Array.from({ length: 12 }, () => slots.reserveLaunch(1000));
+    expect(waits).toEqual(Array.from({ length: 12 }, (_, i) => i * 400));
+    // Asked later than the last turn: no wait.
+    expect(slots.reserveLaunch(1000 + 12 * 400 + 5000)).toBe(0);
+  });
+});
+
+describe('worker: visual description beside classification', () => {
+  it('[LIFE-013, LIFE-015, VISUAL-008] the description step runs beside classification; the verdict step does not wait for it, and one final step adds the descriptions', async () => {
+    const s = stepRuntime();
+    const order: string[] = [];
+    let release!: () => void;
+    const described = new Promise<void>((resolve) => (release = resolve));
+    let publishes = 0;
+    const r: ReviewSteps = {
+      probeDeployments: async () => ({ ready: true }),
+      runUntil: async (stage) => {
+        order.push(stage);
+        if (stage === 'publish') {
+          publishes++;
+          // The verdict went out with descriptions pending: release them now; the next publish edits once.
+          if (publishes === 1) {
+            release();
+            return { status: 'paused' };
+          }
+          return { status: 'succeeded' };
+        }
+        return { status: 'paused' };
+      },
+      runVision: async () => {
+        order.push('vision:start');
+        await described;
+        order.push('vision:end');
+        return { status: 'paused' };
+      },
+      planned: async () => ({ scenarios: [], maxScenarios: 25, maxDerivedPerRoute: 2 }),
+      runBatch: async () => ({ derived: {} }),
+      chooseDerived: () => [],
+      now: () => 0,
+    };
+    const outcome = await runReviewSteps(s.runtime, r);
+    expect(outcome.status).toBe('succeeded');
+    // Classification, tests, report and the verdict all ran before the description step finished.
+    expect(order.indexOf('vision:start')).toBeLessThan(order.indexOf('classify'));
+    expect(order.indexOf('publish')).toBeLessThan(order.indexOf('vision:end'));
+    expect(order.filter((x) => x === 'describe_visual')).toEqual([]);
+    const names = [...s.memory.keys()];
+    expect(names).toContain('stage:describe_visual');
+    expect(names.indexOf('stage:publish')).toBeLessThan(names.indexOf('stage:publish:enrich'));
+    expect(publishes).toBe(2);
+  });
+});
+
+describe('worker: wide fan-out', () => {
+  it('[BROWSER-016, LIFE-013] with a browser limit as large as the wave, every scenario runs in its own batch step, all at once', async () => {
+    const s = stepRuntime();
+    const sc = (id: string) => ({ id }) as unknown as Parameters<ReviewSteps['runBatch']>[1][number];
+    const planned = ['a', 'b', 'c', 'd', 'e', 'f'].map(sc);
+    const derived = Array.from({ length: 12 }, (_, i) => sc('d' + i));
+    const sizes: Record<string, number> = {};
+    let inFlight = 0;
+    let peak = 0;
+    const r: ReviewSteps = {
+      probeDeployments: async () => ({ ready: true }),
+      runUntil: async (stage) => ({ status: stage === 'publish' ? 'succeeded' : 'paused' }),
+      planned: async () => ({ scenarios: planned, maxScenarios: 25, maxDerivedPerRoute: 2 }),
+      runBatch: async (name, list) => {
+        sizes[name] = list.length;
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight--;
+        return { derived: name.startsWith('w1') ? { [list[0]!.id]: [] } : {} };
+      },
+      chooseDerived: () => derived,
+      now: () => 0,
+      maxParallelBatches: 12,
+    };
+    expect((await runReviewSteps(s.runtime, r)).status).toBe('succeeded');
+    expect(Object.entries(sizes).filter(([n]) => n.startsWith('w1')).map(([, n]) => n)).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(Object.entries(sizes).filter(([n]) => n.startsWith('w2')).map(([, n]) => n)).toEqual(Array.from({ length: 12 }, () => 1));
+    expect(peak).toBe(12);
   });
 });

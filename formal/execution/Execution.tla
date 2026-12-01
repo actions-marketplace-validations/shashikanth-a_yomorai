@@ -3,17 +3,24 @@
 (* Review execution for one pull request: duplicate and reordered webhook  *)
 (* deliveries, supersession, retries, cancellation, restart and            *)
 (* publication.                                                            *)
-(* Requirements: LIFE-001, LIFE-002, LIFE-004..LIFE-008.                   *)
+(* Requirements: LIFE-001, LIFE-002, LIFE-004..LIFE-008, LIFE-015.        *)
+(* Publication is two-phase (LIFE-015): the verdict is published first,   *)
+(* then the comment may be edited once to add visual descriptions, only   *)
+(* while the review runs for the newest head, and with the same verdict.  *)
 (* Approval is abstracted away (see Approval.tla): a review is queued as   *)
 (* soon as its event is accepted.                                          *)
 (* Bug = TRUE removes supersession and the publication-time stale check.   *)
+(* BugEditStale = TRUE lets the edit skip its own check of the review and  *)
+(* head; BugEditVerdict = TRUE lets the edit carry a recomputed verdict.   *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS MaxSha,     \* head SHAs are 1..MaxSha
           NStages,    \* durable stages per review
           MaxRetry,   \* transient retries allowed per stage
-          Bug
+          Bug,
+          BugEditStale,
+          BugEditVerdict
 
 VARIABLES head,     \* GitHub's current head SHA
           inbox,    \* deliveries that exist; never consumed, so each can be
@@ -25,9 +32,12 @@ VARIABLES head,     \* GitHub's current head SHA
           attempts, \* SHA -> failed attempts of the current stage
           runs,     \* SHA -> number of executions started
           doneCnt,  \* SHA -> stage -> times that stage completed
-          pubLog    \* history: <<published sha, known at publication>>
+          pubLog,   \* history: <<published sha, known at publication>>
+          verdict,  \* SHA -> verdict published for it (0 = none yet)
+          editLog   \* history: <<edited sha, known at the edit, verdict the edit carries>>
 
-vars == <<head, inbox, seen, known, review, stage, attempts, runs, doneCnt, pubLog>>
+vars == <<head, inbox, seen, known, review, stage, attempts, runs, doneCnt, pubLog, verdict, editLog>>
+Verdicts == {1, 2}   \* two distinct conclusions
 
 Shas == 1..MaxSha
 Stages == 1..NStages
@@ -45,11 +55,13 @@ Init == /\ head = 1
         /\ runs = [s \in Shas |-> 0]
         /\ doneCnt = [s \in Shas |-> [k \in Stages |-> 0]]
         /\ pubLog = {}
+        /\ verdict = [s \in Shas |-> 0]
+        /\ editLog = {}
 
 Push == /\ head < MaxSha
         /\ head' = head + 1
         /\ inbox' = inbox \cup {<<head + 1, 1>>, <<head + 1, 2>>}
-        /\ UNCHANGED <<seen, known, review, stage, attempts, runs, doneCnt, pubLog>>
+        /\ UNCHANGED <<seen, known, review, stage, attempts, runs, doneCnt, pubLog, verdict, editLog>>
 
 \* LIFE-004: dedupe by delivery ID and by review target; ignore older SHAs.
 Deliver(d) ==
@@ -64,56 +76,77 @@ Deliver(d) ==
                     ELSE IF ~Bug /\ s < d[1] /\ review[s] \in {"queued", "running"}
                          THEN "superseded"
                     ELSE review[s]]
-    /\ UNCHANGED <<head, inbox, stage, attempts, runs, doneCnt, pubLog>>
+    /\ UNCHANGED <<head, inbox, stage, attempts, runs, doneCnt, pubLog, verdict, editLog>>
 
 Start(s) == /\ review[s] = "queued"
             /\ review' = [review EXCEPT ![s] = "running"]
             /\ runs' = [runs EXCEPT ![s] = @ + 1]
-            /\ UNCHANGED <<head, inbox, seen, known, stage, attempts, doneCnt, pubLog>>
+            /\ UNCHANGED <<head, inbox, seen, known, stage, attempts, doneCnt, pubLog, verdict, editLog>>
 
 StageOk(s) == /\ review[s] = "running"
               /\ stage[s] < NStages
               /\ stage' = [stage EXCEPT ![s] = @ + 1]
               /\ attempts' = [attempts EXCEPT ![s] = 0]
               /\ doneCnt' = [doneCnt EXCEPT ![s][stage[s] + 1] = @ + 1]
-              /\ UNCHANGED <<head, inbox, seen, known, review, runs, pubLog>>
+              /\ UNCHANGED <<head, inbox, seen, known, review, runs, pubLog, verdict, editLog>>
 
 \* LIFE-005: bounded retry of transient failures.
 StageRetry(s) == /\ review[s] = "running"
                  /\ stage[s] < NStages
                  /\ attempts[s] < MaxRetry
                  /\ attempts' = [attempts EXCEPT ![s] = @ + 1]
-                 /\ UNCHANGED <<head, inbox, seen, known, review, stage, runs, doneCnt, pubLog>>
+                 /\ UNCHANGED <<head, inbox, seen, known, review, stage, runs, doneCnt, pubLog, verdict, editLog>>
 
 StageFail(s) == /\ review[s] = "running"
                 /\ stage[s] < NStages
                 /\ review' = [review EXCEPT ![s] = "failed"]
-                /\ UNCHANGED <<head, inbox, seen, known, stage, attempts, runs, doneCnt, pubLog>>
+                /\ UNCHANGED <<head, inbox, seen, known, stage, attempts, runs, doneCnt, pubLog, verdict, editLog>>
 
 \* LIFE-008: an orchestrator restart loses only in-flight attempt state.
 Restart(s) == /\ review[s] = "running"
               /\ attempts[s] > 0
               /\ attempts' = [attempts EXCEPT ![s] = 0]
-              /\ UNCHANGED <<head, inbox, seen, known, review, stage, runs, doneCnt, pubLog>>
+              /\ UNCHANGED <<head, inbox, seen, known, review, stage, runs, doneCnt, pubLog, verdict, editLog>>
 
 Cancel(s) == /\ review[s] \in {"queued", "running"}
              /\ review' = [review EXCEPT ![s] = "cancelled"]
-             /\ UNCHANGED <<head, inbox, seen, known, stage, attempts, runs, doneCnt, pubLog>>
+             /\ UNCHANGED <<head, inbox, seen, known, stage, attempts, runs, doneCnt, pubLog, verdict, editLog>>
 
 \* LIFE-007: publish only for the newest accepted head, atomically.
+\* LIFE-015: this is the verdict; it is published once (a repeat carries the
+\* same verdict), and the review keeps running until its edit or its end.
 Publish(s) == /\ review[s] = "running"
               /\ stage[s] = NStages
               /\ (Bug \/ s = known)
-              /\ review' = [review EXCEPT ![s] = "succeeded"]
+              /\ \E v \in Verdicts :
+                    /\ (verdict[s] = 0 \/ v = verdict[s])
+                    /\ verdict' = [verdict EXCEPT ![s] = v]
               /\ pubLog' = pubLog \cup {<<s, known>>}
-              /\ UNCHANGED <<head, inbox, seen, known, stage, attempts, runs, doneCnt>>
+              /\ UNCHANGED <<head, inbox, seen, known, review, stage, attempts, runs, doneCnt, editLog>>
+
+\* LIFE-015: the one comment edit after the verdict, re-checking that the
+\* review still runs for the newest head, and carrying the same verdict.
+Edit(s) == /\ verdict[s] # 0
+           /\ (BugEditStale \/ (review[s] = "running" /\ s = known))
+           /\ \E w \in Verdicts :
+                 /\ (BugEditVerdict \/ w = verdict[s])
+                 /\ editLog' = editLog \cup {<<s, known, w>>}
+           /\ review' = [review EXCEPT ![s] = IF @ = "running" THEN "succeeded" ELSE @]
+           /\ UNCHANGED <<head, inbox, seen, known, stage, attempts, runs, doneCnt, pubLog, verdict>>
+
+\* The review ends after its verdict without an edit (nothing to add).
+Finish(s) == /\ review[s] = "running"
+             /\ verdict[s] # 0
+             /\ review' = [review EXCEPT ![s] = "succeeded"]
+             /\ UNCHANGED <<head, inbox, seen, known, stage, attempts, runs, doneCnt, pubLog, verdict, editLog>>
 
 Next == \/ Push
         \/ \E d \in Deliveries : Deliver(d)
         \/ \E s \in Shas : \/ Start(s) \/ StageOk(s) \/ StageRetry(s)
                            \/ StageFail(s) \/ Restart(s) \/ Cancel(s) \/ Publish(s)
+                           \/ Edit(s) \/ Finish(s)
 
-Fairness == \A s \in Shas : WF_vars(StageOk(s)) /\ WF_vars(Publish(s))
+Fairness == \A s \in Shas : WF_vars(StageOk(s)) /\ WF_vars(Publish(s)) /\ WF_vars(Finish(s))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -125,6 +158,7 @@ TypeOK == /\ head \in Shas
           /\ review \in [Shas -> States]
           /\ stage \in [Shas -> 0..NStages]
           /\ attempts \in [Shas -> 0..MaxRetry]
+          /\ verdict \in [Shas -> {0} \cup Verdicts]
 
 \* LIFE-004: one execution per review target, whatever is redelivered.
 AtMostOneExecPerTarget == \A s \in Shas : runs[s] <= 1
@@ -134,6 +168,16 @@ CompletedStageNotReRun == \A s \in Shas, k \in Stages : doneCnt[s][k] <= 1
 
 \* LIFE-007: nothing is published for a SHA that was not the newest accepted.
 NoPublishWhenStale == \A p \in pubLog : p[1] = p[2]
+
+\* LIFE-015: an edit happens only for the newest accepted head.
+EditNotStale == \A e \in editLog : e[1] = e[2]
+
+\* LIFE-015: an edit never changes the published verdict.
+EditKeepsVerdict == \A e \in editLog : e[3] = verdict[e[1]]
+
+\* LIFE-015: a published verdict is never replaced by another.
+VerdictIsFinal ==
+    [][\A s \in Shas : verdict[s] # 0 => verdict'[s] = verdict[s]]_vars
 
 \* LIFE-001/004: at most one live review at a time.
 AtMostOneLive ==

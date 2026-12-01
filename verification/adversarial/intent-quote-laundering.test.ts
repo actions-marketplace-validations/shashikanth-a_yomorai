@@ -55,7 +55,7 @@ const intended = (o: Observation, intentRef: string): ClassificationProposal => 
 
 async function review(o: Observation, p: ClassificationProposal, intent: IntentRecord, pullRequest: PullRequestInfo) {
   const model = new ScriptedModel('reasoning', [JSON.stringify({ proposals: [p] })]);
-  const r = await proposeClassifications(ctx(model), { observations: [o], intent, visual: [] });
+  const r = await proposeClassifications(ctx(model), { observations: [o], intent });
   const got = r.proposals[0] ?? null;
   expect(got, 'the scripted proposal is schema-valid and reaches the gate').not.toBeNull();
   const decision = decide({ observation: o, proposal: got, intent, evidenceIds: EVIDENCE, observationIds: new Set(observations.map((x) => x.id)), baseline: 'matches_base', thresholds: THRESHOLDS, pullRequest });

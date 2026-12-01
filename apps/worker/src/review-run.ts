@@ -278,6 +278,13 @@ export async function runPreparedPerformance(p: EnginePorts, inputs: BlobStore, 
   return { status: outcome.status, ...(outcome.reason ? { reason: outcome.reason } : {}) };
 }
 
+/** VISUAL-008: the visual description step, beside classification; the verdict does not wait for it. */
+export async function runPreparedVision(p: EnginePorts, inputs: BlobStore, inputKey: string): Promise<{ status: ReviewOutcome['status']; reason?: string }> {
+  const input = withPlan(p, await loadPrepared(inputs, inputKey));
+  const outcome = await runReview(await engineDeps(p, input.config), input, { vision: true });
+  return { status: outcome.status, ...(outcome.reason ? { reason: outcome.reason } : {}) };
+}
+
 /** The scenarios the plan stage chose, read back through the engine (the stage is not run again). */
 export async function plannedScenarios(p: EnginePorts, inputs: BlobStore, inputKey: string): Promise<{ scenarios: Scenario[]; config: RepoConfig }> {
   const input = withPlan(p, await loadPrepared(inputs, inputKey));

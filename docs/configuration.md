@@ -197,7 +197,7 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | `viewports.<name>` | object |  | One viewport profile. |
 | `viewports.<name>.width` | integer 240–3840 | required | Width in CSS pixels. |
 | `viewports.<name>.height` | integer 240–3840 | required | Height in CSS pixels. |
-| `viewports.<name>.deviceScaleFactor` | number 1–4 | `1` | Device pixel ratio. |
+| `viewports.<name>.deviceScaleFactor` | number 1–4 | `1` | Device pixel ratio. A profile named like a built-in one replaces it, for example `mobile-390` at 3 (built in: 2). See [concepts](concepts.md#device-pixel-ratio). |
 | `viewports.<name>.isMobile` | boolean | `false` | Emulate a mobile device (meta viewport, mobile layout). |
 | `viewports.<name>.hasTouch` | boolean | `false` | Emulate touch input. |
 | `viewports.<name>.userAgent` | string |  | User-agent string. Omitted: the browser's own. |
@@ -335,6 +335,7 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | `budgets.limits.maxPerformanceRoutes` | integer 0–50 | `3` | Routes measured with Lighthouse: the first ones in `routes.include` with `performance: true`. `0` turns performance measurement off. |
 | `budgets.limits.maxDurationMinutes` | integer 1–240 | `30` | A review still running after this time is cancelled with `duration_limit`. |
 | `budgets.limits.maxDerivedPerRoute` | integer 0–10 | `2` | Scenarios derived from controls discovered on a page, per route and viewport, taken in turn from forms, controls, selects and links. The rest is listed as not run with reason `per_route_limit`. |
+| `budgets.limits.deriveOn` | `"all_routes"` \| `"changed_routes"` | `"all_routes"` | Where interaction scenarios derived from a page (forms, dialogs, filters, links) run. `all_routes` (default): on every planned route. `changed_routes` (opt-in, faster): only on routes with a changed file in their import graph, and on every route when a change is global (global CSS, design tokens, configuration, manifests, lockfiles, build configuration, routing, shared state, the application shell) or cannot be placed. The other routes still get their load scenario; the interaction scenarios not run are listed as `route_not_changed` with the reason, and the report says which routes were limited. See [concepts](concepts.md#interaction-scenarios-and-changed-routes). |
 | `budgets.limits.maxConcurrentExecutions` | integer 1–16 |  | Browser executions of one review in flight at once, each in its own context. Unset, the host decides: 4 locally, 2 on CI runners. 1 runs them one after another. |
 | `budgets.prices` | object |  | Prices that replace the built-in, dated price table's entries they name (in micro-dollars, rounded up per entry). A model with no price is never called (`unpriced_operation`). Omitted: the built-in table and its date are used. |
 | `budgets.prices.date` | date | required | Date the prices were checked (`YYYY-MM-DD`). Shown with every cost. |
@@ -391,7 +392,7 @@ How a step finds its element. Exactly one form per target.
 |---|---|---|---|---|---|
 | `desktop-1440` | 1440 | 900 | 1 | no | no |
 | `laptop-1280` | 1280 | 800 | 1 | no | no |
-| `mobile-390` | 390 | 844 | 3 | yes | yes |
+| `mobile-390` | 390 | 844 | 2 | yes | yes |
 
 <!-- END GENERATED: config-reference -->
 

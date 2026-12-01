@@ -310,6 +310,21 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
         } catch (error) {
           miss('screenshot', error);
         }
+        // BROWSER-015: both leave this process's memory as soon as they are stored.
+        if (req.sink) {
+          const sink = req.sink;
+          const meta = { checkpoint: cp.name, browserProvider: o.name, browserVersion: b.version() };
+          if (cp.screenshot) {
+            await sink.put({ ...meta, kind: 'screenshot', data: cp.screenshot, ...(cp.screenshotNote ? { note: cp.screenshotNote } : {}) });
+            cp.screenshot = null;
+            (cp.streamed ??= []).push('screenshot');
+          }
+          if (cp.dom) {
+            await sink.put({ ...meta, kind: 'dom_snapshot', data: cp.dom, ...(cp.dom.truncated ? { note: 'snapshot truncated at the node limit' } : {}) });
+            cp.dom = null;
+            (cp.streamed ??= []).push('dom_snapshot');
+          }
+        }
         // BROWSER-013: the second production pass captures only what self-variance compares.
         if (variance) return void checkpoints.push(cp);
         try {

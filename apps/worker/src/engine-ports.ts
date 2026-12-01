@@ -32,6 +32,7 @@ export interface AgentRpc {
   takeSession(): Promise<string | null>;
   giveSession(sessionId: string): Promise<void>;
   dropSession(sessionId: string): Promise<void>;
+  reserveLaunch(): Promise<number>;
 }
 
 export interface LedgerRpc extends LedgerPort {
@@ -62,7 +63,7 @@ export function enginePorts(c: PortsContext, holder: string): { ports: EnginePor
     launch: launch as never,
     acquire: acquire as never,
     connect: connect as never,
-    sessions: { take: () => agent.takeSession(), give: (id) => agent.giveSession(id), drop: (id) => agent.dropSession(id) },
+    sessions: { take: () => agent.takeSession(), give: (id) => agent.giveSession(id), drop: (id) => agent.dropSession(id), launchTurn: () => agent.reserveLaunch() },
     axeSource,
     pixelmatchSource,
     keepAliveMs: BROWSER_KEEP_ALIVE_MS,

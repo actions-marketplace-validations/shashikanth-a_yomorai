@@ -23,3 +23,18 @@ ID LIFE-014. Permanent failures (invalid configuration, missing authorization, s
 #### Scenario: Retried batch
 - **WHEN** a classification batch step is retried after a crash
 - **THEN** its budget reservation and model I/O record use the same operation key as the first attempt
+
+### Requirement: Verdict first, descriptions once
+ID LIFE-015 (critical). The verdict (check-run conclusion, every finding's classification and severity) SHALL be published without waiting for visual descriptions (VISUAL-008). Afterwards the PR comment MAY be edited at most once to add them, only while the review is running, its head SHA is still the PR's current head and it is authorized (LIFE-007). The edit SHALL carry the authorized verdict's conclusion, the coordinator SHALL refuse any other, and the check run SHALL NOT be edited.
+
+#### Scenario: Descriptions arrive after the verdict
+- **WHEN** the verdict was published and the vision calls finish 30 s later with the head unchanged
+- **THEN** the comment is edited once to add the descriptions, and the check run keeps the conclusion it was given
+
+#### Scenario: Push before the edit
+- **WHEN** a new commit is pushed after the verdict was published and before the descriptions are ready
+- **THEN** the review is superseded, the comment is not edited, and the published check run on the old head keeps its conclusion
+
+#### Scenario: An edit that would change the verdict
+- **WHEN** an edit is requested whose conclusion differs from the authorized verdict
+- **THEN** the coordinator refuses it with `verdict_changed` and nothing is edited

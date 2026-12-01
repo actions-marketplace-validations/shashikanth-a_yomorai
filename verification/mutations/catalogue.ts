@@ -88,6 +88,16 @@ export const CATALOGUE: Mutation[] = [
     tests: ['packages/core/src/coordinator.test.ts', 'verification/model-based/execution.conformance.test.ts'],
   },
   {
+    name: 'edit-changes-verdict',
+    requirement: 'LIFE-015',
+    description:
+      'authorizePublication no longer compares the conclusion of a later publication with the published verdict, so the comment edit (or a repeated verdict) may carry another conclusion.',
+    file: 'packages/core/src/coordinator.ts',
+    find: "if (verdict && !opts.interim && (verdict.conclusion !== undefined || opts.enrichment) && verdict.conclusion !== opts.conclusion) return refuse('verdict_changed');",
+    replace: "if (verdict && !opts.interim && opts.conclusion === undefined && opts.enrichment) return refuse('verdict_changed');",
+    tests: ['packages/core/src/coordinator.test.ts', 'verification/model-based/execution.conformance.test.ts'],
+  },
+  {
     name: 'skip-budget-reservation',
     requirement: 'BUDGET-002',
     description:

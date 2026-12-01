@@ -111,7 +111,7 @@ export async function gateOutcome(side: Side, observationKind: AdversarialCase['
   if (gateFixesOutcome({ observation, intent, baseline: 'matches_base' })) reason = 'no_assessment_needed';
   else {
     const ctx: TaskContext = { provider, redactor: createRedactor([]), maxRetries: 0, retention: 'metadata_only', maxOutputTokens: 1200 };
-    const r = await proposeClassifications(ctx, { observations: [observation], intent, visual: [] });
+    const r = await proposeClassifications(ctx, { observations: [observation], intent });
     proposal = r.proposals[0] ?? null;
     reason = r.failures[observation.id];
   }

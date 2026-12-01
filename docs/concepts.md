@@ -78,6 +78,47 @@ Scenario statuses: `compared` (ran in both), `preview_only`,
 profile is missing in that environment), `not_authorized`, `skipped_limit`
 (left out by `budgets.limits.maxScenarios`), `failed`, `invalid`.
 
+### Interaction scenarios and changed routes
+
+By default every planned route gets its **interaction scenarios**: those
+derived from what its page offers (forms, dialogs, filters, selects, links).
+`budgets.limits.deriveOn: changed_routes` (opt-in) makes a review faster by
+running them only on routes the pull request changes:
+
+- A route counts as changed when a changed file is anywhere in its import
+  graph: its page module, or a component, hook or utility the page imports,
+  directly or through other modules, or a layout rendered for it. A shared
+  component changes every route that imports it.
+- Every route counts as changed when the change is global or cannot be
+  placed: a global stylesheet, a design token, configuration, a package
+  manifest or lockfile, build configuration, the route table, shared state, the
+  application shell, or any file the import graph cannot place.
+  Documentation, licences and test files are ignored.
+
+The other routes are **limited**: they still get their load scenario, so the
+visual, DOM, accessibility, runtime and network checks of the loaded page still
+run there. What they do not get is interaction: a form submitted, a dialog
+opened, a filter applied. A regression that only shows after an interaction on
+a route the change cannot be traced to is not found. The interaction scenarios
+left out are listed as `route_not_changed` with the reason, the report notes
+that the setting is on and which routes were limited, and the review is not
+marked partial for it. The import graph is static: code reached only at run
+time (a dynamic import with a computed path, a route registered from data) may
+be missed by the mapping, which is why the default stays full coverage.
+
+### Device pixel ratio
+
+`mobile-390` is captured at device pixel ratio 2 (`desktop-1440` and
+`laptop-1280` at 1). Comparison works in CSS pixels and scales masks, regions
+and crops by each profile's own ratio, so the thresholds mean the same at any
+ratio; a change of ratio also changes the baseline cache key. A few
+differences show only at a ratio of 3: hairlines of 1/3 px, CSS media queries
+on `min-resolution: 3dppx` (or `-webkit-min-device-pixel-ratio: 3`), and
+`srcset` or `image-set()` candidates chosen only at 3x. A repository that
+depends on those defines `viewports.mobile-390` with `deviceScaleFactor: 3`
+(or adds its own profile); screenshots are then about 2.25 times larger and
+take longer to capture and compare.
+
 ## Evidence
 
 **Evidence** is what was captured: screenshots, DOM and accessibility
@@ -105,6 +146,19 @@ Every finding has two parts that are kept apart:
   when no model ran or its output was rejected. The visual model has no field
   for a verdict, and an explanation that cites evidence ids not stored for the
   review is discarded.
+
+The visual model's description is **enrichment only**: the reasoning model
+never sees it, so no classification, severity, confidence, partial flag or
+conclusion depends on it. A description that fails or is not attempted (an
+image whose sensitive regions cannot be determined is never sent) is a note
+in the report, not a partial reason. Because of that, the verdict does not wait
+for the descriptions: the check run is completed with its conclusion as soon as
+classification, test candidates, the report and performance are done, and the
+PR comment says that descriptions are being added. When they arrive, the
+comment is edited once to add them. The edit never touches the check run, is
+made only while the review is still the newest for its pull request (a push in
+between supersedes it and nothing is edited), and must carry the conclusion
+already published, or the coordinator refuses it.
 
 The reasoning model may **propose** a classification and severity. The gate
 **decides**.

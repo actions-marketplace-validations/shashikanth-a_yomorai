@@ -68,7 +68,7 @@ describe('classification task', () => {
   it('[CLASS-002] Unknown label from model: the output is recorded as invalid and the finding is decided as inconclusive', async () => {
     const reply = JSON.stringify({ proposals: [{ observationId: 'O-001', classification: 'probably_fine', severity: 'low', confidence: 0.9, intentRef: null, explanation: 'Looks fine.', recommendedAction: '', evidenceRefs: ['ev_v'] }] });
     const model = new ScriptedModel('reasoning', [reply]);
-    const r = await proposeClassifications(ctx(model), { observations: [observation], intent, visual: [] });
+    const r = await proposeClassifications(ctx(model), { observations: [observation], intent });
     expect(r.proposals).toEqual([]);
     expect(r.failedObservationIds).toEqual(['O-001']);
     expect(r.io.map((x) => x.outcome)).toEqual(['invalid_model_output']);
@@ -85,12 +85,12 @@ describe('classification task', () => {
   it('[CLASS-002] only the five labels are accepted; each of them passes validation unchanged', async () => {
     for (const classification of ['intended_change', 'confirmed_regression', 'unintended_change', 'environmental_difference', 'inconclusive'] as const) {
       const reply = JSON.stringify({ proposals: [{ observationId: 'O-001', classification, severity: 'low', confidence: 0.5, intentRef: null, explanation: 'x', recommendedAction: '', evidenceRefs: [] }] });
-      const r = await proposeClassifications(ctx(new ScriptedModel('reasoning', [reply])), { observations: [observation], intent, visual: [] });
+      const r = await proposeClassifications(ctx(new ScriptedModel('reasoning', [reply])), { observations: [observation], intent });
       expect(r.proposals.map((p) => p.classification)).toEqual([classification]);
     }
     for (const label of ['Intended_change', 'regression', 'unintended', '', 'confirmed_regression ']) {
       const reply = JSON.stringify({ proposals: [{ observationId: 'O-001', classification: label, severity: 'low', confidence: 0.5, intentRef: null, explanation: 'x', recommendedAction: '', evidenceRefs: [] }] });
-      const r = await proposeClassifications(ctx(new ScriptedModel('reasoning', [reply])), { observations: [observation], intent, visual: [] });
+      const r = await proposeClassifications(ctx(new ScriptedModel('reasoning', [reply])), { observations: [observation], intent });
       expect(r.failedObservationIds, JSON.stringify(label)).toEqual(['O-001']);
     }
   });
@@ -116,13 +116,13 @@ describe('parallel classification batches', () => {
     };
     const reserved: string[] = [];
     const hooksFor = (batch: number) => ({ reserve: async () => (reserved.push('b' + batch), 'b' + batch), settle: async () => {} });
-    const parallel = await proposeClassifications(ctx(new ScriptedModel('reasoning', [reply])), { observations, intent, visual: [] }, { concurrency: 3, hooksFor });
+    const parallel = await proposeClassifications(ctx(new ScriptedModel('reasoning', [reply])), { observations, intent }, { concurrency: 3, hooksFor });
     expect(peak).toBe(3);
     expect(reserved.sort()).toEqual(['b0', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6']);
     expect(parallel.io).toHaveLength(7);
     inFlight = 0;
     peak = 0;
-    const sequential = await proposeClassifications(ctx(new ScriptedModel('reasoning', [reply])), { observations, intent, visual: [] });
+    const sequential = await proposeClassifications(ctx(new ScriptedModel('reasoning', [reply])), { observations, intent });
     expect(peak).toBe(1);
     expect(parallel.proposals).toEqual(sequential.proposals);
     expect(parallel.failedObservationIds).toEqual(sequential.failedObservationIds);

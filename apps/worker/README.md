@@ -49,7 +49,8 @@ Set in `wrangler.jsonc` under `vars`. None of them is secret.
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Full OTLP/HTTP traces URL of any OpenTelemetry backend. |
 | `YOMORAI_PROFILE_KEY_VERSION` | Label stored with each encrypted authentication profile. Change it when you rotate the key. |
 | `BROWSER_ACCOUNT_LIMIT` | The account's Browser Run concurrency (Workers Paid: 200, Free: 3). Default 3. |
-| `BROWSERS_PER_REPOSITORY` | Remote browsers one repository may hold at once, never above `BROWSER_ACCOUNT_LIMIT`. Default 2. A review fans its scenario batches out up to this many at once; on Workers Paid 4 to 6 shortens a typical review. Browser Run bills concurrent browsers above 10 (monthly average) separately. |
+| `BROWSERS_PER_REPOSITORY` | Remote browsers one repository may hold at once, never above `BROWSER_ACCOUNT_LIMIT`. Default 12 (measured on Workers Paid; with the Free plan's limit of 3, 3). A review fans its scenario batches out up to this many at once, down to one scenario per browser (BROWSER-016); on Workers Paid 12 lets the second wave of a typical review (12 interaction scenarios) run all at once. Browser time is billed per browser-hour, and Browser Run bills concurrent browsers above 10 (monthly average) separately. |
+| `BROWSER_LAUNCH_INTERVAL_MS` | Least time between two new browser launches of one repository, so a wide fan-out stays under Browser Run's 3 new browsers per second. Default 400. Warm sessions are reconnected without a launch. |
 | `CONTEXTS_PER_BROWSER` | Contexts per remote browser, at most 8. Default 4. |
 
 ## Secrets

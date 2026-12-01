@@ -46,6 +46,8 @@ export interface SelfTestReviewRequest {
    */
   visualModel?: string;
   buildIdPath?: string;
+  /** SCEN-011: where interaction scenarios run (default `all_routes`, the repository default). */
+  deriveOn?: 'all_routes' | 'changed_routes';
 }
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; message: string };
@@ -115,6 +117,7 @@ export function parseSelfTestRequest(body: unknown): Parsed<SelfTestReviewReques
   if (body.name !== undefined && !(typeof body.name === 'string' && NAME.test(body.name))) return bad('name must be 1 to 40 lower-case letters, digits or hyphens.');
   if (body.visualModel !== undefined && !(typeof body.visualModel === 'string' && documentedFacts(body.visualModel).imageInput === true)) return bad('visualModel must be a documented Workers AI model with image input.');
   if (body.buildIdPath !== undefined && !(typeof body.buildIdPath === 'string' && body.buildIdPath.startsWith('/'))) return bad('buildIdPath must start with "/".');
+  if (body.deriveOn !== undefined && body.deriveOn !== 'all_routes' && body.deriveOn !== 'changed_routes') return bad('deriveOn must be all_routes or changed_routes.');
   const source = body.source;
   if (source !== undefined && !(isObject(source) && Object.values(source).every((v) => typeof v === 'string'))) return bad('source must map paths to file contents.');
   const files = pr.files !== undefined ? (pr.files as ChangedFile[]) : typeof pr.diff === 'string' ? parseUnifiedDiff(pr.diff) : [];
@@ -139,6 +142,7 @@ export function parseSelfTestRequest(body: unknown): Parsed<SelfTestReviewReques
       ...(body.name !== undefined ? { name: body.name as string } : {}),
       ...(body.buildIdPath !== undefined ? { buildIdPath: body.buildIdPath as string } : {}),
       ...(body.visualModel !== undefined ? { visualModel: body.visualModel as string } : {}),
+      ...(body.deriveOn !== undefined ? { deriveOn: body.deriveOn as 'all_routes' | 'changed_routes' } : {}),
     },
   };
 }
@@ -192,7 +196,7 @@ async function servedCommit(deps: SelfTestDeps, origin: string, path: string): P
 }
 
 /** The configuration a self-test review runs with: static deployments, the requested routes as critical routes. */
-export function selfTestConfig(r: Pick<SelfTestReviewRequest, 'production' | 'preview' | 'routes' | 'viewports' | 'buildIdPath' | 'visualModel'>): RepoConfig {
+export function selfTestConfig(r: Pick<SelfTestReviewRequest, 'production' | 'preview' | 'routes' | 'viewports' | 'buildIdPath' | 'visualModel' | 'deriveOn'>): RepoConfig {
   const readiness = { buildIdPath: r.buildIdPath ?? '/build-id' };
   return RepoConfig.parse({
     version: 1,
@@ -202,6 +206,7 @@ export function selfTestConfig(r: Pick<SelfTestReviewRequest, 'production' | 'pr
     },
     routes: { include: (r.routes ?? ['/']).map((path) => ({ path, critical: true })) },
     defaultViewports: r.viewports ?? ['desktop-1440'],
+    ...(r.deriveOn ? { budgets: { limits: { deriveOn: r.deriveOn } } } : {}),
     ...(r.visualModel ? { models: { visual: { provider: 'workers-ai', model: r.visualModel }, reasoning: PLAN_DEFAULTS.paid.reasoning, judge: PLAN_DEFAULTS.paid.judge } } : {}),
   });
 }
@@ -249,9 +254,20 @@ export async function startSelfTestReview(deps: SelfTestDeps, r: SelfTestReviewR
 
 const ms = (a: string | null, b: string | null) => (a && b ? Date.parse(b) - Date.parse(a) : null);
 
+async function publicationTimes(store: Pick<MetadataStore, 'getPart'>, reviewId: string, createdAt: string) {
+  const at = async (key: string) => ((await store.getPart?.(reviewId, 'publish', key))?.value as { at?: string; pending?: boolean } | undefined) ?? null;
+  const [interim, verdict, enriched] = [await at('interim'), await at('verdict'), await at('enriched')];
+  return {
+    interimMs: interim?.at ? ms(createdAt, interim.at) : null,
+    verdictMs: verdict?.at ? ms(createdAt, verdict.at) : null,
+    descriptionsPendingAtVerdict: verdict?.pending ?? null,
+    enrichedMs: enriched?.at ? ms(createdAt, enriched.at) : null,
+  };
+}
+
 /** What GET /healthz/review/<id> answers: state and stage timings, findings, spend and every model call. */
 export async function selfTestReviewStatus(
-  deps: { store: Pick<MetadataStore, 'getReview' | 'getReport' | 'listSpend' | 'verifySpend'>; agent(repository: string): Pick<SelfTestAgent, 'getReview'> },
+  deps: { store: Pick<MetadataStore, 'getReview' | 'getReport' | 'listSpend' | 'verifySpend' | 'getPart'>; agent(repository: string): Pick<SelfTestAgent, 'getReview'> },
   reviewId: string,
 ): Promise<Record<string, unknown> | null> {
   const mirrored = await deps.store.getReview(reviewId);
@@ -269,6 +285,8 @@ export async function selfTestReviewStatus(
     createdAt: review.createdAt,
     updatedAt: review.updatedAt,
     wallMs: ms(review.createdAt, review.updatedAt),
+    // LIFE-015: when the verdict (check run conclusion) went out, and when the comment edit added the descriptions.
+    publications: await publicationTimes(deps.store, reviewId, review.createdAt),
     stages: review.stages.map((s) => ({ stage: s.stage, status: s.status, attempts: s.attempts, startedAt: s.startedAt, endedAt: s.endedAt, ms: ms(s.startedAt, s.endedAt), message: s.message })),
     report: report && {
       conclusion: report.conclusion,

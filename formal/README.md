@@ -19,7 +19,9 @@ The script downloads `tla2tools.jar` v1.8.0 (checksum-pinned) and needs Java 11 
 | Model | `MC.cfg` | Distinct states | `MC_bug.cfg` counterexample |
 |---|---|---|---|
 | approval | pass | 65 | `ApprovalsOnlyForHead` violated |
-| execution | pass | 160,041 | `AtMostOneLive` violated |
+| execution | pass | 427,035 | `AtMostOneLive` violated |
+| execution (`MC_bug_edit_stale.cfg`) | — | — | `EditNotStale` violated |
+| execution (`MC_bug_edit_verdict.cfg`) | — | — | `EditKeepsVerdict` violated |
 | budget | pass | 23,900 | `WithinBudget` violated |
 | isolation | pass | 868,608 | `ContextDestroyedOnEnd` violated |
 | classification | pass | 944,640 | `IncomparableNoPerfVerdict` violated |
@@ -45,17 +47,17 @@ Requirements: AUTHZ-001, AUTHZ-002, AUTHZ-003, AUTHZ-004, AUTHZ-007.
 
 ## execution/Execution.tla
 
-Requirements: LIFE-001, LIFE-002, LIFE-004, LIFE-005, LIFE-006, LIFE-007, LIFE-008.
+Requirements: LIFE-001, LIFE-002, LIFE-004, LIFE-005, LIFE-006, LIFE-007, LIFE-008, LIFE-015.
 
-- **State:** `head`, `inbox` (deliveries, never consumed, so duplicates and reordering are free), `seen`, `known` (newest accepted head), per-SHA `review`, `stage`, `attempts`, `runs`, `doneCnt`, and history `pubLog`.
-- **Actions:** `Push`, `Deliver(d)`, `Start`, `StageOk`, `StageRetry`, `StageFail`, `Restart`, `Cancel`, `Publish`.
-- **Invariants:** `AtMostOneExecPerTarget`, `CompletedStageNotReRun`, `NoPublishWhenStale`, `AtMostOneLive`.
-- **Action properties:** `TerminalIsFinal`, `NoStageAfterCancel`.
-- **Liveness:** `RunningEventuallyTerminal` (weak fairness on `StageOk` and `Publish` per SHA).
-- **Bounds:** 3 SHAs, 2 deliveries per SHA, 2 stages, 1 retry.
+- **State:** `head`, `inbox` (deliveries, never consumed, so duplicates and reordering are free), `seen`, `known` (newest accepted head), per-SHA `review`, `stage`, `attempts`, `runs`, `doneCnt`, `verdict` (the conclusion published, 0 before), and histories `pubLog` and `editLog` (the comment edits, with the head known and the conclusion each carried).
+- **Actions:** `Push`, `Deliver(d)`, `Start`, `StageOk`, `StageRetry`, `StageFail`, `Restart`, `Cancel`, `Publish` (the verdict; a repeat carries the same verdict, and the review keeps running), `Edit` (the one comment edit that adds visual descriptions, then the review ends), `Finish` (the review ends after its verdict without an edit).
+- **Invariants:** `AtMostOneExecPerTarget`, `CompletedStageNotReRun`, `NoPublishWhenStale`, `AtMostOneLive`, `EditNotStale` (an edit only for the newest accepted head), `EditKeepsVerdict` (an edit carries the published verdict).
+- **Action properties:** `TerminalIsFinal`, `NoStageAfterCancel`, `VerdictIsFinal` (a published verdict is never replaced).
+- **Liveness:** `RunningEventuallyTerminal` (weak fairness on `StageOk`, `Publish` and `Finish` per SHA).
+- **Bounds:** 3 SHAs, 2 deliveries per SHA, 2 stages, 1 retry, 2 verdicts.
 - **Assumptions:** deliveries are processed one at a time (single-writer per repository); a stage's completion is recorded atomically with its effect.
-- **Abstraction limits:** approval is abstracted away (see `approval`); staleness is judged against the newest head the orchestrator has *accepted* (`known`), not GitHub's true head — a push whose webhook has not yet arrived cannot be seen, which is the residual window recorded in the threat model; one pull request; the 14 real stages are represented by 2.
-- **Bug variant:** newer deliveries do not supersede older reviews and `Publish` does not check staleness.
+- **Abstraction limits:** approval is abstracted away (see `approval`); staleness is judged against the newest head the orchestrator has *accepted* (`known`), not GitHub's true head — a push whose webhook has not yet arrived cannot be seen, which is the residual window recorded in the threat model; one pull request; the 14 real stages are represented by 2; the conclusion is an abstract value (what the descriptions add is not modelled, because the classifier never sees them, VISUAL-008).
+- **Bug variants:** `MC_bug.cfg`: newer deliveries do not supersede older reviews and `Publish` does not check staleness (violates `AtMostOneLive`/`NoPublishWhenStale`). `MC_bug_edit_stale.cfg`: the edit does not re-check that the review still runs for the newest head (violates `EditNotStale`). `MC_bug_edit_verdict.cfg`: the edit carries a recomputed conclusion (violates `EditKeepsVerdict`).
 
 ## budget/Budget.tla
 

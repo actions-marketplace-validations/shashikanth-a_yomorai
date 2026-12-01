@@ -263,6 +263,19 @@ export interface CapturedCheckpoint {
   missing: { kind: EvidenceKind; reason: string }[];
   /** BROWSER-010: the readiness signal the capture followed, when a wait preceded it. */
   readiness?: Readiness;
+  /** BROWSER-015: kinds handed to the request's `sink` as soon as they were captured; their bytes are not here. */
+  streamed?: StreamedKind[];
+}
+
+/** BROWSER-015: evidence kinds an executor streams to the evidence store as soon as it captures them. */
+export type StreamedKind = 'screenshot' | 'dom_snapshot';
+
+/**
+ * BROWSER-015: receives each checkpoint's screenshot and DOM snapshot as soon as they are captured, so that an
+ * execution holds at most one checkpoint's images in memory. The executor drops them once `put` returns.
+ */
+export interface CheckpointSink {
+  put(item: { checkpoint: string; kind: StreamedKind; data: Uint8Array | DomSnapshot; note?: string; browserProvider: string; browserVersion: string }): Promise<void>;
 }
 
 export type Readiness = 'app_signal' | 'network_idle' | 'timeout' | 'quiet_window';
@@ -322,6 +335,8 @@ export interface ExecutionRequest {
    * a screenshot and a DOM snapshot per checkpoint; no accessibility tree, audit, focus walk or timing.
    */
   capture?: 'full' | 'variance';
+  /** BROWSER-015: where screenshots and DOM snapshots go as soon as they are captured. Without it they are returned. */
+  sink?: CheckpointSink;
   signal?: AbortSignal;
   span?: Span;
 }

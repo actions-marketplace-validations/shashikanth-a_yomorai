@@ -67,12 +67,12 @@ describe('evidence capture', () => {
     expect(r.browserSeconds).toBeGreaterThan(0);
   }, 60_000);
 
-  it('[BROWSER-002] applies the mobile profile: viewport, scale, touch and user agent', async () => {
+  it('[BROWSER-002, BROWSER-014] applies the mobile profile: viewport, scale, touch and user agent', async () => {
     const r = await provider.execute(request(prev, 'preview', scenario('home-mobile', '/', [], { viewport: 'mobile-390' })));
     const cp = r.checkpoints[0]!;
     expect(cp.dom!.viewport).toEqual({ width: 390, height: 844 });
-    // 390 CSS pixels at device scale factor 3.
-    expect(Buffer.from(cp.screenshot!).readUInt32BE(16)).toBe(390 * 3);
+    // 390 CSS pixels at device scale factor 2 (BROWSER-014).
+    expect(Buffer.from(cp.screenshot!).readUInt32BE(16)).toBe(390 * 2);
   }, 60_000);
 
   it('[BROWSER-003] two captures of the same page have identical geometry', async () => {

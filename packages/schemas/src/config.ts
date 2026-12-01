@@ -267,9 +267,15 @@ export const BudgetConfig = z.object({
     maxDurationMinutes: z.number().int().min(1).max(240).default(30),
     /** SCEN-010: scenarios derived from discovered controls per route and viewport. */
     maxDerivedPerRoute: z.number().int().min(0).max(10).default(2),
+    /**
+     * SCEN-011: where derived (interaction) scenarios run. `all_routes` (default): on every planned route.
+     * `changed_routes` (opt-in): only on routes with a changed file in their import graph, or on every route
+     * when the change is global or cannot be placed; the others are listed as `route_not_changed`.
+     */
+    deriveOn: z.enum(['all_routes', 'changed_routes']).default('all_routes'),
     /** BROWSER-009: browser executions in flight at once. Unset: the host's default (4 locally, 2 on CI runners). */
     maxConcurrentExecutions: z.number().int().min(1).max(16).optional(),
-  }).default({ maxScenarios: 25, maxViewports: 2, maxPerformanceRoutes: 3, maxDurationMinutes: 30, maxDerivedPerRoute: 2 }),
+  }).default({ maxScenarios: 25, maxViewports: 2, maxPerformanceRoutes: 3, maxDurationMinutes: 30, maxDerivedPerRoute: 2, deriveOn: 'all_routes' }),
   prices: PriceTable.optional(),
 });
 

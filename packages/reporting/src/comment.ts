@@ -91,6 +91,14 @@ function partialSection(report: ReviewReport, caps: Caps): string {
   return lines.join('\n');
 }
 
+/** GH-005, VISUAL-008: descriptions still being added, and notes that do not affect the verdict. */
+function notesSection(report: ReviewReport, caps: Caps): string {
+  const lines: string[] = [];
+  if (report.pendingDescriptions) lines.push('> ◌ AI visual descriptions are being added to this comment. They describe what changed on screen and do not affect the verdict above.');
+  for (const n of capped(report.notes ?? [], Math.max(caps.list, 3), (x) => md(x, caps.text), 'notes')) lines.push('> Note: ' + n);
+  return lines.join('\n');
+}
+
 function intentSection(report: ReviewReport, caps: Caps): string {
   const intent = report.intent;
   const lines = ['### What this PR intends', ''];
@@ -285,7 +293,7 @@ function compose(report: ReviewReport, opts: CommentOptions, mode: Mode, limit: 
     const primaryBlocks = view.primary.map((f) => findingBlock(f, report, opts, caps));
     const secondaryBlocks = view.secondary.map((f) => collapsedBlock(f, caps));
     const fixedBefore = mode === 'comment'
-      ? [headerSection(report), verdictSection(report, view), partialSection(report, caps), intentSection(report, caps)]
+      ? [headerSection(report), verdictSection(report, view), partialSection(report, caps), notesSection(report, caps), intentSection(report, caps)]
       : [];
     const fixedAfter = [gapsSection(report, caps), scenariosSection(view, caps), performanceSection(report, caps), factsSection(report, view), ...(mode === 'comment' ? [footerSection(report, opts)] : [])];
     const assemble = (p: number, s: number): string =>

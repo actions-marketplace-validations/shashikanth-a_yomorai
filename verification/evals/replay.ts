@@ -94,7 +94,7 @@ export async function runReplay(set: CapturedVariant[], provider: ModelProvider,
       if (!group.length) continue;
       const ctx: TaskContext = { provider, redactor: createRedactor([]), maxRetries: 1, retention: 'metadata_only', maxOutputTokens: 2000, ...(profile ? { profile } : {}) };
       const t0 = Date.now();
-      const r = await proposeClassifications(ctx, { observations: group, intent, visual: [] });
+      const r = await proposeClassifications(ctx, { observations: group, intent });
       latencies.push(Date.now() - t0);
       for (const io of r.io) {
         calls++;

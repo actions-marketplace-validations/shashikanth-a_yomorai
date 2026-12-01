@@ -22,11 +22,11 @@ const sequences = fc.array(action, { maxLength: 90, size: 'max' });
 const stalePublication = (h: Harness): void => {
   const c = h.c as unknown as { state: CoordinatorState; authorizePublication: Coordinator['authorizePublication'] };
   const real = c.authorizePublication.bind(c);
-  c.authorizePublication = (id: string) => {
+  c.authorizePublication = (id: string, opts?: Parameters<Coordinator['authorizePublication']>[1]) => {
     const review = c.state.reviews[id];
-    if (review?.state !== 'superseded' || review.stages.some((st) => st.stage !== 'publish' && st.status !== 'succeeded')) return real(id);
+    if (review?.state !== 'superseded' || review.stages.some((st) => st.stage !== 'publish' && st.status !== 'succeeded')) return real(id, opts);
     const pr = c.state.prs[String(review.target.prNumber)]!;
-    c.state.publications.push({ reviewId: id, sha: review.target.headSha, headAtPublication: pr.headSha, at: new Date(0).toISOString() });
+    c.state.publications.push({ reviewId: id, sha: review.target.headSha, headAtPublication: pr.headSha, at: new Date(0).toISOString(), ...(opts?.conclusion ? { conclusion: opts.conclusion } : {}), ...(opts?.enrichment ? { enrichment: true } : {}) });
     return { ok: true, sha: review.target.headSha };
   };
 };

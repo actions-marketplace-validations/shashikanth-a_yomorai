@@ -11,7 +11,7 @@
 import type { AffectedRoute, ChangedFile, IntentRecord } from '@yomorai/schemas';
 import { cssPatchChanges } from './css.ts';
 import type { DiscoveredRoute } from './routes.ts';
-import { bestRouteFor } from './routes.ts';
+import { bestRouteFor, matchRoutePath } from './routes.ts';
 import type { ImportGraph } from './source-graph.ts';
 import { isAppModule, isStylePath, normalizePath } from './source-graph.ts';
 
@@ -45,6 +45,22 @@ export interface ImpactAnalysis {
   unresolvedDataModules: string[];
   /** Number of changed files that belong to the application (not docs, tests, config). */
   appFilesChanged: number;
+  /**
+   * SCEN-011: routes with a changed file in their transitive import graph; `allRoutes` says why every route
+   * counts as changed (a global, configuration or unplaceable change), or is null.
+   */
+  changeScope?: { allRoutes: string | null; routes: string[] };
+}
+
+/** Shared application state (stores, contexts): conservatively, a change there changes every route. */
+const STATE_STORE = /(^|\/)(stores?|state|redux|contexts?)(\/|\.)/i;
+/** Files that never reach the running application: documentation, licences, tests and stories. */
+export function isInertFile(path: string): boolean {
+  const base = path.slice(path.lastIndexOf('/') + 1);
+  if (/\.(md|mdx|markdown|txt|rst|adoc)$/i.test(base) || /^(LICENSE|LICENCE|NOTICE|AUTHORS|CODEOWNERS|CHANGELOG)(\.|$)/i.test(base)) return true;
+  if (/\.(test|spec|stories|story|bench|e2e)\.[a-z]+$/.test(base)) return true;
+  const dirs = '/' + path.slice(0, path.lastIndexOf('/') + 1);
+  return ['/docs/', '/__tests__/', '/__mocks__/', '/e2e/', '/cypress/', '/test/', '/tests/', '/.storybook/'].some((d) => dirs.includes(d));
 }
 
 const GLOBAL_STYLESHEET = 'global stylesheet';
@@ -280,8 +296,48 @@ export function analyzeImpact(input: ImpactInput): ImpactAnalysis {
     }
   }
 
+  // ---- change scope (SCEN-011) ------------------------------------------------------------
+  // Conservative: a route counts as changed when a changed file is anywhere in its transitive import graph
+  // (its own module, or a layout rendered for it); anything global or that the mapping cannot place
+  // changes every route. Only routes no changed file can reach are left out.
+  const scopeRoutes = new Set<string>();
+  let allRoutes: string | null = null;
+  const everywhere = (reason: string) => void (allRoutes ??= reason);
+  for (const change of changed) {
+    const path = normalizePath(change.path);
+    if (!isAppModule(path) && !isStylePath(path)) {
+      if (!isInertFile(path)) everywhere('the pull request changes ' + path + ', a file outside the application modules (configuration, manifest, build or other) that may affect every route');
+      continue;
+    }
+    if (!graph.has(path)) {
+      everywhere('the pull request changes ' + path + ', which the import graph cannot place');
+      continue;
+    }
+    if (tables.has(path)) {
+      everywhere('the pull request changes the route table ' + path);
+      continue;
+    }
+    if (STATE_STORE.test(path)) {
+      everywhere('the pull request changes ' + path + ', which looks like shared application state');
+      continue;
+    }
+    if (isStylePath(path) && change.patch !== undefined && cssPatchChanges(change.patch).tokens.length > 0) {
+      everywhere('the pull request changes design tokens in ' + path);
+      continue;
+    }
+    const parent = reverse(path, false);
+    const reachedHere = routes.filter((r) => (r.file !== null && parent.has(r.file) && (r.file === path || !tables.has(r.file))) || (r.via ?? []).some((f) => parent.has(f)));
+    // Imported by a route table outside every route's own modules: part of the shell around every route.
+    const shell = !owners.has(path) && [...tables].some((t) => reverse(path, true).has(t));
+    if (shell) everywhere('the pull request changes ' + path + ', part of the application shell rendered around every route');
+    else if (reachedHere.length === 0) everywhere('the pull request changes ' + path + ', which no route can be traced to');
+    else if (routes.length > 1 && reachedHere.length === routes.length && isStylePath(path)) everywhere('the pull request changes the global stylesheet ' + path);
+    else for (const r of reachedHere) scopeRoutes.add(r.path);
+  }
+
   const byKey = <T>(key: (v: T) => string) => (a: T, b: T): number => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
   return {
+    changeScope: { allRoutes, routes: [...scopeRoutes].sort() },
     affectedComponents: [...components.values()].sort(byKey((c) => c.file)),
     affectedRoutes: [...affected.values()].sort(byKey((r) => r.path)),
     dataDependencies: dataDependencies.length === 0 && unresolvedModules.size > 0 ? 'undiscoverable' : dataDependencies,
@@ -290,4 +346,15 @@ export function analyzeImpact(input: ImpactInput): ImpactAnalysis {
     unresolvedDataModules: [...unresolvedModules].sort(),
     appFilesChanged,
   };
+}
+
+/**
+ * SCEN-011: why a route's own source does not count as changed, or null when it does. Derived from the
+ * recorded impact (`sourceChanged` and the kept justification).
+ */
+export function routeNotChangedReason(path: string, scope: { allRoutes: string | null; routes: string[] } | undefined): string | null {
+  // Without a recorded scope (an older record) nothing is known to be unchanged.
+  if (!scope || scope.allRoutes) return null;
+  if (scope.routes.some((r) => r === path || ((r.includes(':') || r.includes('*')) && matchRoutePath(r, path) >= 0))) return null;
+  return 'no file the pull request changes is in this route\'s import graph';
 }

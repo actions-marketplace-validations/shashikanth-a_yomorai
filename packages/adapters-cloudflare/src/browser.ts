@@ -23,6 +23,8 @@ export interface WarmSessions {
   take(): Promise<string | null>;
   give(sessionId: string): Promise<void>;
   drop(sessionId: string): Promise<void>;
+  /** BROWSER-012: milliseconds to wait before launching a new browser, so launches stay under the account's rate. */
+  launchTurn?(): Promise<number>;
 }
 
 export interface LaunchRetry {
@@ -130,6 +132,9 @@ export function browserRunProvider(binding: BrowserRunBindingLike, opts: Browser
         await opts.sessions?.drop(warm);
       }
     }
+    // A wide fan-out starts its new browsers staggered (3 launches per second per account on Workers Paid).
+    const wait = (await opts.sessions?.launchTurn?.()) ?? 0;
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
     const { sessionId } = await opts.acquire(binding as never, keepAlive);
     try {
       return watch(await opts.connect(binding as never, sessionId), sessionId);

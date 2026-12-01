@@ -15,7 +15,8 @@ import { completeJson, type CallHooks, type CallTarget, type CompleteJsonOptions
  * What happens to the output is decided by deterministic code elsewhere.
  */
 
-export const PROMPT_VERSIONS = { intent: 'intent-v3', visual: 'visual-v1', classify: 'classify-v1' } as const;
+/** `classify-v2`: the classifier no longer receives visual descriptions (VISUAL-008). */
+export const PROMPT_VERSIONS = { intent: 'intent-v3', visual: 'visual-v1', classify: 'classify-v2' } as const;
 
 export interface TaskContext {
   provider: ModelProvider;
@@ -191,7 +192,12 @@ export async function describeVisual(ctx: TaskContext, items: VisualItem[]): Pro
 
 /* --------------------------------------------------------------- classify */
 
-export function classifyRequest(input: { observations: Observation[]; intent: IntentRecord; visual: VisualDescription[] }, maxOutputTokens: number): ModelRequest {
+/**
+ * VISUAL-008: the classifier sees the deterministic observation (kind, summary, measured facts, selector,
+ * region, evidence ids) and the intent, and nothing the vision model produced, so a verdict never waits for
+ * or depends on a visual description.
+ */
+export function classifyRequest(input: { observations: Observation[]; intent: IntentRecord }, maxOutputTokens: number): ModelRequest {
   const task = [
     'TASK: for each observed difference between production and the pull request preview, propose how it relates to the stated intent.',
     'Return a JSON object: {"proposals": [{"observationId": string, "classification": "intended_change"|"confirmed_regression"|"unintended_change"|"environmental_difference"|"inconclusive", "severity": "critical"|"high"|"medium"|"low"|"info", "confidence": number between 0 and 1, "intentRef": string|null, "explanation": string, "recommendedAction": string, "evidenceRefs": string[]}]}.',
@@ -202,11 +208,7 @@ export function classifyRequest(input: { observations: Observation[]; intent: In
     '- Your proposal is checked against the recorded evidence by fixed rules; it cannot override them.',
     '- One proposal per observation, explanation of at most two sentences.',
   ].join('\n');
-  const descriptions = new Map(input.visual.map((v) => [v.observationId, v]));
-  const observations = input.observations.map((o) => ({
-    ...projectObservation(o),
-    visualDescription: descriptions.get(o.id)?.description ?? null,
-  }));
+  const observations = input.observations.map((o) => projectObservation(o));
   return {
     system: system(task),
     messages: [
@@ -228,7 +230,7 @@ export const CLASSIFY_BATCH = 12;
 
 export async function proposeClassifications(
   ctx: TaskContext,
-  input: { observations: Observation[]; intent: IntentRecord; visual: VisualDescription[] },
+  input: { observations: Observation[]; intent: IntentRecord },
   opts: {
     /** MODEL-007: batches in flight at once (default 1, one after another). */
     concurrency?: number;

@@ -27,3 +27,14 @@ ID VISUAL-007. Only visual differences the DOM snapshots do not explain SHALL go
 #### Scenario: Overlay and pixel-only differences
 - **WHEN** a review has an overlay and two pixel differences with no matched element
 - **THEN** three vision calls are made, at most the role's bound at once, one difference each
+
+### Requirement: Vision enriches, never decides
+ID VISUAL-008. Classification proposals and the gate (CLASS-003) SHALL NOT receive any output of the vision model; the classifier sees the deterministic observation, its evidence references and the intent only. Visual description SHALL run beside classification, off the path to the verdict, and its outcome SHALL NOT change any classification, severity, confidence, the partial flag or the conclusion; a failed or skipped description is reported as a note.
+
+#### Scenario: Vision slower than classification
+- **WHEN** classification finishes while two vision calls are still running
+- **THEN** the verdict is published without waiting for them, and the descriptions are attached afterwards (LIFE-015)
+
+#### Scenario: Vision fails
+- **WHEN** every vision call fails with `model_unavailable`
+- **THEN** the findings, the partial flag and the conclusion are those the review would have had with the descriptions, and the report carries a note that visual differences were not described

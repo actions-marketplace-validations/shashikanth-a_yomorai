@@ -22,7 +22,7 @@ const base: CacheKeyInput = {
 };
 
 describe('production-baseline cache key', () => {
-  it('[STORE-006] is stable for identical inputs and changes with every component of the key', async () => {
+  it('[STORE-006, BROWSER-014] is stable for identical inputs and changes with every component of the key, the device pixel ratio included', async () => {
     const key = await baselineCacheKey(base);
     expect(key).toMatch(/^[0-9a-f]{64}$/);
     expect(await baselineCacheKey({ ...base })).toBe(key);

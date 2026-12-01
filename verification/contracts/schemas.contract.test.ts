@@ -98,7 +98,7 @@ describe('configuration validation', () => {
   it('[BROWSER-002] ships the three documented viewport profiles', () => {
     expect(BUILTIN_VIEWPORTS['desktop-1440']).toMatchObject({ width: 1440, height: 900, deviceScaleFactor: 1 });
     expect(BUILTIN_VIEWPORTS['laptop-1280']).toMatchObject({ width: 1280, height: 800, deviceScaleFactor: 1 });
-    expect(BUILTIN_VIEWPORTS['mobile-390']).toMatchObject({ width: 390, height: 844, deviceScaleFactor: 3, hasTouch: true, isMobile: true });
+    expect(BUILTIN_VIEWPORTS['mobile-390']).toMatchObject({ width: 390, height: 844, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
     expect(BUILTIN_VIEWPORTS['mobile-390']!.userAgent).toContain('Mobile');
     expect(issues(sampleConfig({ viewports: { wide: { width: 1920, height: 1080 } }, defaultViewports: ['wide'] }))).toEqual([]);
     expect(issues(sampleConfig({ defaultViewports: ['tablet-9000'] }))[0]).toContain('unknown viewport profile');

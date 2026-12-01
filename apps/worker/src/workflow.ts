@@ -7,7 +7,7 @@ import { publishReviewCheck } from './checks.ts';
 import type { Env } from './env.ts';
 import { clock, githubOf, inputsOf, loggerOf, secretsOf, storeOf } from './platform.ts';
 import type { RepoAgent, ReviewWorkflowParams } from './repo-agent.ts';
-import { loadPrepared, plannedScenarios, prepareReview, probeDeployments, runPreparedBatch, runPreparedPerformance, runPreparedUntil, type EnginePorts, type Prepared } from './review-run.ts';
+import { loadPrepared, plannedScenarios, prepareReview, probeDeployments, runPreparedBatch, runPreparedPerformance, runPreparedUntil, runPreparedVision, type EnginePorts, type Prepared } from './review-run.ts';
 import { runReviewSteps, type StepRuntime } from './review-steps.ts';
 import { browserLimitOf } from './browser-slots.ts';
 import { withEnginePorts, type AgentRpc, type LedgerRpc, type PortsContext } from './engine-ports.ts';
@@ -108,6 +108,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
         probeDeployments: () => probeDeployments({ github, secrets: secretsOf(env), fetch: (input, init) => fetch(input, init), clock }, inputs, inputKey, startedAt),
         runUntil: (stage) => withPorts('stage:' + stage, (ports) => runPreparedUntil(ports, inputs, inputKey, stage)),
         runPerformance: () => withPorts('stage:measure_performance', (ports) => runPreparedPerformance(ports, inputs, inputKey)),
+        runVision: () => withPorts('stage:describe_visual', (ports) => runPreparedVision(ports, inputs, inputKey)),
         planned: () => withPorts('plan', async (ports) => {
           const { scenarios, config } = await plannedScenarios(ports, inputs, inputKey);
           return { scenarios, maxScenarios: config.budgets.limits.maxScenarios, maxDerivedPerRoute: config.budgets.limits.maxDerivedPerRoute };

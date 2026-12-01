@@ -29,7 +29,10 @@ export function recordingProvider(inner: BrowserProvider): BrowserProvider & { r
     name: inner.name,
     recorded,
     async execute(request) {
-      const result = await inner.execute(request);
+      // Recorded whole: the screenshots and DOM snapshots stay in the result instead of being streamed
+      // (BROWSER-015), so that a replay gives the second engine the same evidence.
+      const { sink: _sink, ...whole } = request;
+      const result = await inner.execute(whole);
       recorded.set(keyOf(request), [...(recorded.get(keyOf(request)) ?? []), structuredClone(result)]);
       return result;
     },

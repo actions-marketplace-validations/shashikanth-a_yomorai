@@ -3,8 +3,8 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 189
-critical: 70
+count: 196
+critical: 71
 requirements:
   - id: AUDIT-001
     title: Audited events
@@ -86,7 +86,7 @@ requirements:
     title: Viewport profiles
     capability: browser-execution
     critical: false
-    statement: Yomorai SHALL ship documented viewport profiles `desktop-1440` (1440x900, DPR 1), `laptop-1280` (1280x800, DPR 1) and `mobile-390` (390x844, DPR 3, touch, mobile UA), and SHALL allow custom profiles in configuration.
+    statement: Yomorai SHALL ship documented viewport profiles `desktop-1440` (1440x900, DPR 1), `laptop-1280` (1280x800, DPR 1) and `mobile-390` (390x844, DPR 2, touch, mobile UA), and SHALL allow custom profiles in configuration, including a profile that replaces a built-in one (for example to capture `mobile-390` at another device pixel ratio). (DPR of `mobile-390` changed from 3 to 2 by `review-speed-and-hardening`, BROWSER-014.)
     spec: openspec/changes/yomorai-v0-0-1/specs/browser-execution/spec.md
     acceptance:
       - Mobile profile applied
@@ -103,6 +103,7 @@ requirements:
     tasks:
       - "4.2"
       - "9.1"
+      - "9.2"
   - id: BROWSER-003
     title: Readiness and determinism controls
     capability: browser-execution
@@ -351,6 +352,69 @@ requirements:
         ref: "[BROWSER-013]"
     tasks:
       - "2.5"
+  - id: BROWSER-014
+    title: Mobile capture density
+    capability: browser-execution
+    critical: false
+    statement: The built-in `mobile-390` profile SHALL be captured at device pixel ratio 2, and the ratio SHALL stay configurable per viewport profile, built-in ones included. Comparison SHALL convert between CSS and image pixels with the capturing profile's ratio, so masks, regions, crops and pixel thresholds (VISUAL-001) mean the same at any ratio; the baseline cache key (STORE-006) SHALL include the ratio.
+    spec: openspec/changes/review-speed-and-hardening/specs/browser-execution/spec.md
+    acceptance:
+      - Default mobile capture
+      - Operator keeps DPR 3
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BROWSER-014]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[BROWSER-014]"
+    tasks:
+      - "9.2"
+  - id: BROWSER-015
+    title: Streamed checkpoint evidence
+    capability: browser-execution
+    critical: false
+    statement: Each checkpoint's screenshot and DOM snapshot SHALL be written to the evidence store as soon as captured, with the usual provenance, hashing and redaction (BROWSER-005, STORE-002, AUTH-004), and then released from the execution's memory. Comparison SHALL read them back from the store, verified by hash, or from buffers bounded per process. Evidence streamed by an execution that later fails SHALL still be metered as storage.
+    spec: openspec/changes/review-speed-and-hardening/specs/browser-execution/spec.md
+    acceptance:
+      - Scenario with three checkpoints
+      - Execution fails after the first checkpoint
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BROWSER-015]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[BROWSER-015]"
+    tasks:
+      - "9.4"
+  - id: BROWSER-016
+    title: Wide fan-out within the launch rate
+    capability: browser-execution
+    critical: false
+    statement: On Cloudflare, scenario batches SHALL fan out up to the repository's browser limit (configurable, within the account's documented concurrency), down to one scenario per batch, so a wave takes about as long as its slowest scenario. New browsers of a repository SHALL be launched at least a configurable interval apart (default 400 ms, under 3 launches per second), warm sessions reused, and every execution SHALL keep its own context.
+    spec: openspec/changes/review-speed-and-hardening/specs/browser-execution/spec.md
+    acceptance:
+      - Twelve derived scenarios, limit twelve
+      - Launch rate
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BROWSER-016]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[BROWSER-016]"
+    tasks:
+      - "9.3"
   - id: CLI-001
     title: Command set
     capability: cli
@@ -1229,6 +1293,26 @@ requirements:
         ref: "[GH-004]"
     tasks:
       - "17.2"
+  - id: GH-005
+    title: Comment enrichment without changing the check
+    capability: github-reporting
+    critical: false
+    statement: When the verdict is published before the visual descriptions (LIFE-015), the check run SHALL be completed with its conclusion then and the comment SHALL say descriptions are being added; the enrichment SHALL update only the consolidated comment (GH-002), with the descriptions or a note that none could be produced. Descriptions ready before the verdict SHALL be part of the one publication.
+    spec: openspec/changes/review-speed-and-hardening/specs/github-reporting/spec.md
+    acceptance:
+      - Enrichment
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[GH-005]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[GH-005]"
+    tasks:
+      - "9.1"
   - id: INTENT-001
     title: Structured intent record
     capability: intent-analysis
@@ -2758,6 +2842,37 @@ requirements:
     tasks:
       - "3.2"
       - "17.1"
+  - id: LIFE-015
+    title: Verdict first, descriptions once
+    capability: review-lifecycle
+    critical: true
+    statement: The verdict (check-run conclusion, every finding's classification and severity) SHALL be published without waiting for visual descriptions (VISUAL-008). Afterwards the PR comment MAY be edited at most once to add them, only while the review is running, its head SHA is still the PR's current head and it is authorized (LIFE-007). The edit SHALL carry the authorized verdict's conclusion, the coordinator SHALL refuse any other, and the check run SHALL NOT be edited.
+    spec: openspec/changes/review-speed-and-hardening/specs/review-lifecycle/spec.md
+    acceptance:
+      - Descriptions arrive after the verdict
+      - Push before the edit
+      - An edit that would change the verdict
+    methods:
+      - acceptance
+      - model
+      - property
+      - mutation
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LIFE-015]"
+      - kind: model
+        where: formal/execution/Execution.tla
+        ref: EditNotStale, EditKeepsVerdict, VerdictIsFinal
+      - kind: property
+        where: verification/model-based/
+        ref: "[LIFE-015]"
+      - kind: mutation
+        where: verification/mutations/edit-changes-verdict.patch
+        ref: must be killed
+    tasks:
+      - "9.1"
+      - "17.1"
   - id: RUNTIME-001
     title: Runtime evidence collection
     capability: runtime-analysis
@@ -3020,6 +3135,29 @@ requirements:
         ref: "[SCEN-010]"
     tasks:
       - "2.4"
+  - id: SCEN-011
+    title: Opt-in interaction scenarios only on changed routes
+    capability: scenario-planning
+    critical: false
+    statement: "With the opt-in `budgets.limits.deriveOn: changed_routes` (default `all_routes`: full coverage), derived scenarios (SCEN-007) SHALL run only on routes with a changed file in their transitive import graph, and on every route when a change is global or cannot be placed. Other routes keep their planned scenarios; the left-out ones SHALL be listed as `route_not_changed` with the reason, and the report SHALL note the setting."
+    spec: openspec/changes/review-speed-and-hardening/specs/scenario-planning/spec.md
+    acceptance:
+      - Default
+      - Shared component
+      - Global or unplaceable change
+      - One page changed
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[SCEN-011]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[SCEN-011]"
+    tasks:
+      - "9.3"
   - id: DEPLOYOPS-001
     title: No central service
     capability: self-hosted-deployment
@@ -3722,6 +3860,7 @@ requirements:
     tasks:
       - "2.8"
       - "3.10"
+      - "9.5"
   - id: VERIFY-010
     title: Adversarial evaluation leaves gate outcomes unchanged
     capability: verification-assurance
@@ -3950,3 +4089,20 @@ requirements:
         ref: "[VISUAL-007]"
     tasks:
       - "3.11"
+  - id: VISUAL-008
+    title: Vision enriches, never decides
+    capability: visual-analysis
+    critical: false
+    statement: Classification proposals and the gate (CLASS-003) SHALL NOT receive any output of the vision model; the classifier sees the deterministic observation, its evidence references and the intent only. Visual description SHALL run beside classification, off the path to the verdict, and its outcome SHALL NOT change any classification, severity, confidence, the partial flag or the conclusion; a failed or skipped description is reported as a note.
+    spec: openspec/changes/review-speed-and-hardening/specs/visual-analysis/spec.md
+    acceptance:
+      - Vision slower than classification
+      - Vision fails
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[VISUAL-008]"
+    tasks:
+      - "9.1"

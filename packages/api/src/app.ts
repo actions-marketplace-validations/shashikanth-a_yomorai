@@ -923,7 +923,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
       byMeter: summary.byMeter.map((m) => ({ ...m, unitPriceUsd: unitPrice(prices, m.meter as Meter, m.subject) })),
       byReview: reviews,
       budgets: rows,
-      limits: budgets?.limits ?? { maxScenarios: 0, maxViewports: 0, maxPerformanceRoutes: 0, maxDurationMinutes: 0, maxDerivedPerRoute: 0 },
+      limits: budgets?.limits ?? { maxScenarios: 0, maxViewports: 0, maxPerformanceRoutes: 0, maxDurationMinutes: 0, maxDerivedPerRoute: 0, deriveOn: 'all_routes' as const },
     };
     return c.json(response);
   });

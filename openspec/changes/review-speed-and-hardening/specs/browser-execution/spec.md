@@ -52,3 +52,37 @@ ID BROWSER-013. The second production pass used for self-variance (CLASS-010) SH
 #### Scenario: Pass two evidence
 - **WHEN** production pass 2 of a scenario completes
 - **THEN** its evidence contains screenshots and DOM snapshots and no accessibility or timing evidence, and self-variance is still computed
+
+### Requirement: Mobile capture density
+ID BROWSER-014. The built-in `mobile-390` profile SHALL be captured at device pixel ratio 2, and the ratio SHALL stay configurable per viewport profile, built-in ones included. Comparison SHALL convert between CSS and image pixels with the capturing profile's ratio, so masks, regions, crops and pixel thresholds (VISUAL-001) mean the same at any ratio; the baseline cache key (STORE-006) SHALL include the ratio.
+
+#### Scenario: Default mobile capture
+- **WHEN** a scenario runs with the built-in `mobile-390` profile
+- **THEN** both environments capture 390x844 CSS pixels at DPR 2, and the screenshots are 780 image pixels wide
+
+#### Scenario: Operator keeps DPR 3
+- **WHEN** the configuration defines `viewports.mobile-390` with `deviceScaleFactor: 3`
+- **THEN** that profile is used for both environments, its ratio is recorded in the cache key, and regions and crops are scaled by 3
+
+### Requirement: Streamed checkpoint evidence
+ID BROWSER-015. Each checkpoint's screenshot and DOM snapshot SHALL be written to the evidence store as soon as captured, with the usual provenance, hashing and redaction (BROWSER-005, STORE-002, AUTH-004), and then released from the execution's memory. Comparison SHALL read them back from the store, verified by hash, or from buffers bounded per process. Evidence streamed by an execution that later fails SHALL still be metered as storage.
+
+#### Scenario: Scenario with three checkpoints
+- **WHEN** an execution captures checkpoints `filled`, `submitted` and `final`
+- **THEN** each checkpoint's screenshot and DOM snapshot are stored before the next step runs, and the execution result carries their evidence ids, not their bytes
+
+#### Scenario: Execution fails after the first checkpoint
+- **WHEN** an execution stores the first checkpoint and then fails
+- **THEN** the stored items keep their provenance and retention, and their bytes are recorded in the spend ledger as storage
+
+### Requirement: Wide fan-out within the launch rate
+ID BROWSER-016. On Cloudflare, scenario batches SHALL fan out up to the repository's browser limit (configurable, within the account's documented concurrency), down to one scenario per batch, so a wave takes about as long as its slowest scenario. New browsers of a repository SHALL be launched at least a configurable interval apart (default 400 ms, under 3 launches per second), warm sessions reused, and every execution SHALL keep its own context.
+
+#### Scenario: Twelve derived scenarios, limit twelve
+- **WHEN** a wave has 12 scenarios and the repository may hold 12 browsers
+- **THEN** 12 batch steps of one scenario each run at once, and their new browsers are launched 400 ms apart
+
+#### Scenario: Launch rate
+- **WHEN** 12 batches of one repository ask to launch a browser at the same moment
+- **THEN** the launches are spaced at least the interval apart, in the order asked, and a 429 answer is still retried after its `Retry-After`
+

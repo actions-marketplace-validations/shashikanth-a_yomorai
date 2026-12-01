@@ -51,7 +51,7 @@ binding.
 | D1 schema, R2 write-once evidence, Browser Run with the accessibility engine | `GET /healthz/deep` passes |
 | `RepoAgent`, `LedgerObject` and `BatchRunner` Durable Objects, their RPC, the review state machine and the budget ledger | every review created, approved, run and settled through them; every scenario batch run in its own `BatchRunner` |
 | `ReviewWorkflow`: one step per stage and per batch, batch steps overlapping, retries | 28 steps per typical review, up to 6 batch steps at once; failed batch attempts retried and resumed |
-| Browser Run through `@cloudflare/playwright`, the production guard, in-browser pixel comparison | every review; up to 6 browsers per repository at once (`BROWSERS_PER_REPOSITORY`) |
+| Browser Run through `@cloudflare/playwright`, the production guard, in-browser pixel comparison | every review; up to `BROWSERS_PER_REPOSITORY` browsers per repository at once (12 on the measured Workers Paid deployment), launched at most 2.5 per second |
 | Production-baseline cache | a re-push with the same production commit reuses production's captures (40 of 48 production screenshots) |
 | Spend ledger | model, browser and storage cost per review, hash chain verified |
 | Workers AI default models (`glm-5.3`, `qwen3.8-27b`, `deepseek-v4.1-flash-1017`, `gemma-4-26b-a4b-it`) | every documented reasoning effort accepted, `json_schema` valid on the first try, a 32-token limit honoured; image input accepted except by `glm-5.3` |

@@ -16,6 +16,8 @@ import type { Scenario, StageName } from '@yomorai/schemas';
  * - Performance measurement runs in its own step beside the browser work (PERF-006). When the other
  *   stages are done first, the report is published with performance pending, and a final publication
  *   step updates it once the measurement step has finished.
+ * - Visual description runs in its own step beside classification (VISUAL-008): the verdict is published
+ *   without it, and a last publication step adds the descriptions to the comment once (LIFE-015).
  * - Step names are deterministic, every step's timeout is at most 30 minutes, and permanent failures
  *   (invalid configuration, missing authorization, a stale review) are not retried.
  */
@@ -43,6 +45,11 @@ export interface ReviewSteps {
    * measurement runs as an ordinary stage between comparison and visual description.
    */
   runPerformance?(): Promise<StageRun>;
+  /**
+   * VISUAL-008: run the visual description on its own, once the comparison is done. Without it the
+   * description runs as an ordinary stage between comparison and classification.
+   */
+  runVision?(): Promise<StageRun>;
   /** The scenarios the plan stage chose (after it has run). */
   planned(): Promise<{ scenarios: Scenario[]; maxScenarios: number; maxDerivedPerRoute: number }>;
   /** Run one batch: previews, production passes and comparisons of `scenarios`; visits report what they found. */
@@ -67,6 +74,7 @@ const BATCH_RETRIES: StepConfig['retries'] = { limit: 3, delay: '15 seconds', ba
 /** Engine stages in order; the browser stages are preceded by their batch steps. */
 const BEFORE_BROWSER: StageName[] = ['analyze_intent', 'plan_scenarios'];
 const AFTER_BROWSER: StageName[] = ['execute_preview', 'execute_production', 'compare', 'measure_performance', 'describe_visual', 'classify', 'generate_tests', 'report', 'publish'];
+const VISION_RETRIES: StepConfig['retries'] = STAGE_RETRIES;
 
 export const chunk = <T>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 
@@ -114,16 +122,32 @@ export async function runReviewSteps(step: StepRuntime, r: ReviewSteps): Promise
   if (derived.length) await batch('w2', derived);
 
   let last: StageRun = { status: 'paused' };
+  let vision: Promise<StageRun> | null = null;
   for (const name of AFTER_BROWSER) {
     if (name === 'measure_performance' && perf) continue;
+    if (name === 'describe_visual' && r.runVision) {
+      // VISUAL-008: beside classification; awaited only after the verdict is published.
+      vision = step.do('stage:describe_visual', { retries: VISION_RETRIES, timeout: STEP_TIMEOUT }, () => r.runVision!());
+      vision.catch(() => {});
+      continue;
+    }
     last = await stage(name);
-    if (stopped(last)) return last;
+    if (stopped(last)) {
+      await vision?.catch(() => {});
+      return last;
+    }
   }
   if (perf) {
     const measured = await perf;
     if (measured.status === 'stopped' || measured.status === 'failed') return measured;
     // `publish` paused: the report went out with performance pending; now it is updated with the results.
     if (last.status === 'paused') last = await step.do('stage:publish:final', { retries: STAGE_RETRIES, timeout: STEP_TIMEOUT }, () => r.runUntil('publish'));
+  }
+  if (vision) {
+    const described = await vision;
+    if (described.status === 'stopped' || described.status === 'failed') return last.status === 'paused' ? described : last;
+    // `publish` paused: the verdict went out with descriptions pending; one edit of the comment adds them.
+    if (last.status === 'paused') last = await step.do('stage:publish:enrich', { retries: STAGE_RETRIES, timeout: STEP_TIMEOUT }, () => r.runUntil('publish'));
   }
   return last;
 }

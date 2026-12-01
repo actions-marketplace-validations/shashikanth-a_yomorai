@@ -57,7 +57,8 @@ export interface CoordinatorState {
   /** Delivery ids already processed, with the outcome returned for them. */
   deliveries: Record<string, { at: number; outcome: string }>;
   /** History of publication permits: the SHA published and the PR head at that moment. */
-  publications: { reviewId: string; sha: string; headAtPublication: string; at: string; interim?: boolean }[];
+  /** `conclusion`: the verdict a final publication carried; `enrichment`: the comment edit after it (LIFE-015). */
+  publications: { reviewId: string; sha: string; headAtPublication: string; at: string; interim?: boolean; enrichment?: boolean; conclusion?: 'success' | 'failure' | 'neutral' }[];
   /** Transitions that were refused (LIFE-002). */
   rejectedTransitions: { reviewId: string; from: ReviewState; to: ReviewState; at: string; why: string }[];
 }
@@ -121,6 +122,16 @@ export const emptyState = (repository: string, isOrgRepo: boolean): CoordinatorS
   publications: [],
   rejectedTransitions: [],
 });
+
+/** What a publication is (LIFE-007, PERF-006, LIFE-015). */
+export interface PublicationPermitOptions {
+  /** Results so far while performance is measured; no conclusion. */
+  interim?: boolean;
+  /** The one comment edit after the verdict that adds visual descriptions. */
+  enrichment?: boolean;
+  /** The conclusion published (a verdict) or carried (an edit). */
+  conclusion?: 'success' | 'failure' | 'neutral';
+}
 
 export class Coordinator {
   private state: CoordinatorState;
@@ -568,7 +579,7 @@ export class Coordinator {
    * request's current head. The permit is recorded; only then may the
    * orchestrator call GitHub.
    */
-  authorizePublication(reviewId: string, opts: { interim?: boolean } = {}): { ok: true; sha: string } | { ok: false; reason: string } {
+  authorizePublication(reviewId: string, opts: PublicationPermitOptions = {}): { ok: true; sha: string } | { ok: false; reason: string } {
     const review = this.state.reviews[reviewId];
     if (!review) return { ok: false, reason: 'not_found' };
     const refuse = (reason: string) => {
@@ -583,8 +594,11 @@ export class Coordinator {
     };
     if (review.state !== 'running') return refuse('review_' + review.state);
     // CLASS-007: nothing is published as a result unless every earlier stage ran or was explicitly skipped.
-    // PERF-006: an interim publication may precede the end of performance measurement, and only that.
-    const waiting = (st: Review['stages'][number]) => opts.interim === true && st.stage === 'measure_performance' && (st.status === 'running' || st.status === 'pending');
+    // PERF-006: an interim publication may precede the end of performance measurement. VISUAL-008, LIFE-015:
+    // the verdict does not depend on visual descriptions, so it may precede their end; the edit that adds them may not.
+    const unfinished = (st: Review['stages'][number]) => st.status === 'running' || st.status === 'pending';
+    const waiting = (st: Review['stages'][number]) =>
+      (opts.interim === true && st.stage === 'measure_performance' && unfinished(st)) || (opts.enrichment !== true && st.stage === 'describe_visual' && unfinished(st));
     if (review.stages.some((st) => st.stage !== 'publish' && st.status !== 'succeeded' && st.status !== 'skipped' && !waiting(st))) return refuse('stages_incomplete');
     const pr = this.state.prs[String(review.target.prNumber)]!;
     if (pr.headSha !== review.target.headSha) {
@@ -598,13 +612,21 @@ export class Coordinator {
       this.changed();
       return refuse('not_authorized');
     }
-    this.state.publications.push({ reviewId, sha: review.target.headSha, headAtPublication: pr.headSha, at: iso(this.clock.now()), ...(opts.interim ? { interim: true } : {}) });
+    // LIFE-015: an edit follows a published verdict, and nothing published after a verdict (the edit, or the
+    // verdict again on a retried step) carries another conclusion.
+    const verdict = this.state.publications.find((p) => p.reviewId === reviewId && !p.interim && !p.enrichment);
+    if (opts.enrichment && !verdict) return refuse('no_verdict');
+    if (verdict && !opts.interim && (verdict.conclusion !== undefined || opts.enrichment) && verdict.conclusion !== opts.conclusion) return refuse('verdict_changed');
+    this.state.publications.push({
+      reviewId, sha: review.target.headSha, headAtPublication: pr.headSha, at: iso(this.clock.now()),
+      ...(opts.interim ? { interim: true } : {}), ...(opts.enrichment ? { enrichment: true } : {}), ...(opts.conclusion && !opts.interim ? { conclusion: opts.conclusion } : {}),
+    });
     this.audit({
       actor: { type: 'system', id: 'orchestrator' },
       action: 'result_published',
       target: { repository: this.state.repository, prNumber: review.target.prNumber, sha: review.target.headSha, reviewId },
       outcome: 'success',
-      reason: opts.interim ? 'interim_publication_authorized' : 'publication_authorized',
+      reason: opts.interim ? 'interim_publication_authorized' : opts.enrichment ? 'enrichment_authorized' : 'publication_authorized',
     });
     this.changed();
     return { ok: true, sha: review.target.headSha };

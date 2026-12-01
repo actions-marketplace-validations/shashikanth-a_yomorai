@@ -24,6 +24,12 @@ export interface SlotOptions {
   leaseMs: number;
   /** Keep-alive of a warm session: idle longer than this, the service has closed it. */
   keepAliveMs: number;
+  /**
+   * BROWSER-012: least time between two new browser launches of the repository, so that a wide fan-out
+   * starts its browsers staggered, under the account's launch rate (3 new browsers per second on Workers
+   * Paid). Default 400 ms.
+   */
+  launchIntervalMs?: number;
 }
 
 export type SlotAnswer = { granted: true } | { granted: false; position: number };
@@ -35,6 +41,7 @@ const SLOT = 'slot:';
 const WAIT = 'wait:';
 const SESSION = 'session:';
 const SEQ = 'wait-seq';
+const NEXT_LAUNCH = 'launch-next';
 
 export class BrowserSlots {
   constructor(private readonly kv: SyncKv, private readonly opts: SlotOptions) {
@@ -88,6 +95,17 @@ export class BrowserSlots {
     return { granted: false, position: position + 1 };
   }
 
+  /**
+   * BROWSER-012: a turn to launch a new browser. Returns how long to wait before launching; turns are
+   * handed out at least `launchIntervalMs` apart, in the order they are asked for.
+   */
+  reserveLaunch(now: number): number {
+    const interval = this.opts.launchIntervalMs ?? 400;
+    const next = Math.max(now, Number(this.kv.get(NEXT_LAUNCH) ?? '0'));
+    this.kv.put(NEXT_LAUNCH, String(next + interval));
+    return next - now;
+  }
+
   release(holder: string): void {
     this.kv.delete(SLOT + holder);
     for (const [key, value] of this.kv.list(WAIT)) if ((JSON.parse(value) as Place).holder === holder) this.kv.delete(key);
@@ -121,10 +139,18 @@ export class BrowserSlots {
   }
 }
 
-/** BROWSER-012: the per-repository browser limit, clamped to the account's documented concurrency. */
+/** Measured on Workers Paid (2026-12-01): 12 lets a typical review's 12 interaction scenarios run at once (BROWSER-016). */
+export const DEFAULT_BROWSERS_PER_REPOSITORY = 12;
+
+/** BROWSER-012: the per-repository browser limit, clamped to the account's documented concurrency (Free plan: 3). */
 export function browserLimitOf(env: { BROWSERS_PER_REPOSITORY?: string; BROWSER_ACCOUNT_LIMIT?: string }): number {
   const account = positive(env.BROWSER_ACCOUNT_LIMIT) ?? 3;
-  return Math.min(positive(env.BROWSERS_PER_REPOSITORY) ?? 2, account);
+  return Math.min(positive(env.BROWSERS_PER_REPOSITORY) ?? DEFAULT_BROWSERS_PER_REPOSITORY, account);
+}
+
+/** BROWSER-012: least time between two new browser launches of one repository (`BROWSER_LAUNCH_INTERVAL_MS`). */
+export function launchIntervalOf(env: { BROWSER_LAUNCH_INTERVAL_MS?: string }): number {
+  return Math.min(positive(env.BROWSER_LAUNCH_INTERVAL_MS) ?? 400, 10_000);
 }
 
 export function contextsPerBrowserOf(env: { CONTEXTS_PER_BROWSER?: string }): number {

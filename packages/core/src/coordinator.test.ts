@@ -298,6 +298,44 @@ describe('cancellation, supersession and publication', () => {
     expect(h.c.snapshot().publications).toEqual([expect.objectContaining({ reviewId: id, sha: sha(1), headAtPublication: sha(1) })]);
   });
 
+  it('[LIFE-015, VISUAL-008] the verdict may go out while visual description still runs; the one edit needs it finished, the same conclusion and the current head', () => {
+    const { h, id } = running();
+    for (const stage of STAGES) if (stage !== 'publish' && stage !== 'describe_visual') { h.c.stageStarted(id, stage); h.c.stageFinished(id, stage, { status: 'succeeded' }); }
+    h.c.stageStarted(id, 'describe_visual');
+    // No edit before a verdict.
+    expect(h.c.authorizePublication(id, { enrichment: true, conclusion: 'failure' })).toEqual({ ok: false, reason: 'stages_incomplete' });
+    expect(h.c.authorizePublication(id, { conclusion: 'failure' })).toEqual({ ok: true, sha: sha(1) });
+    // The verdict is not published again with another conclusion.
+    expect(h.c.authorizePublication(id, { conclusion: 'success' })).toEqual({ ok: false, reason: 'verdict_changed' });
+    // The edit waits for the descriptions.
+    expect(h.c.authorizePublication(id, { enrichment: true, conclusion: 'failure' })).toEqual({ ok: false, reason: 'stages_incomplete' });
+    h.c.stageFinished(id, 'describe_visual', { status: 'succeeded' });
+    expect(h.c.authorizePublication(id, { enrichment: true, conclusion: 'success' })).toEqual({ ok: false, reason: 'verdict_changed' });
+    expect(h.c.authorizePublication(id, { enrichment: true })).toEqual({ ok: false, reason: 'verdict_changed' });
+    expect(h.c.authorizePublication(id, { enrichment: true, conclusion: 'failure' })).toEqual({ ok: true, sha: sha(1) });
+    expect(h.c.complete(id)).toEqual({ ok: true });
+    expect(h.c.snapshot().publications.map((p) => [p.conclusion, p.enrichment ?? false])).toEqual([['failure', false], ['failure', true]]);
+    expect(h.audit.filter((a) => a.action === 'result_published').map((a) => a.reason)).toEqual(['publication_authorized', 'enrichment_authorized']);
+  });
+
+  it('[LIFE-015] after the verdict, a push supersedes the review and the comment is not edited', () => {
+    const { h, id } = running();
+    finishStages(h.c, id);
+    expect(h.c.authorizePublication(id, { conclusion: 'success' }).ok).toBe(true);
+    h.deliver('d2', 'synchronize', h.pr(7, 2));
+    expect(h.c.getReview(id)!.state).toBe('superseded');
+    expect(h.c.authorizePublication(id, { enrichment: true, conclusion: 'success' })).toEqual({ ok: false, reason: 'review_superseded' });
+    expect(h.c.snapshot().publications.filter((p) => p.enrichment)).toEqual([]);
+  });
+
+  it('[LIFE-015] an edit without a published verdict is refused', () => {
+    const { h, id } = running();
+    finishStages(h.c, id);
+    expect(h.c.authorizePublication(id, { enrichment: true, conclusion: 'success' })).toEqual({ ok: false, reason: 'no_verdict' });
+    expect(h.c.authorizePublication(id, { interim: true }).ok).toBe(true);
+    expect(h.c.authorizePublication(id, { enrichment: true, conclusion: 'success' })).toEqual({ ok: false, reason: 'no_verdict' });
+  });
+
   it('[LIFE-007] a result for a head that has moved is never published', () => {
     const { h, id } = running();
     h.deliver('d2', 'synchronize', h.pr(7, 2));

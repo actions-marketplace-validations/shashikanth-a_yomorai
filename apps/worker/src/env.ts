@@ -29,8 +29,10 @@ export interface Env {
   YOMORAI_PROFILE_KEY_VERSION?: string;
   /** MODEL-015: the account plan whose default models apply to repositories that configure none (free or paid). */
   YOMORAI_PLAN?: string;
-  /** BROWSER-012: remote browsers one repository may hold at once (default 2). */
+  /** BROWSER-012, BROWSER-016: remote browsers one repository may hold at once (default 12, within BROWSER_ACCOUNT_LIMIT). */
   BROWSERS_PER_REPOSITORY?: string;
+  /** BROWSER-012: least milliseconds between two new browser launches of one repository (default 400). */
+  BROWSER_LAUNCH_INTERVAL_MS?: string;
   /** The account's documented Browser Run concurrency (Free 3, Paid 200); the per-repository limit never exceeds it. */
   BROWSER_ACCOUNT_LIMIT?: string;
   /** Contexts per remote browser (BROWSER-009, default 4). */

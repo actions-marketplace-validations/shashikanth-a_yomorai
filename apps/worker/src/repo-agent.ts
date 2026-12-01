@@ -1,7 +1,7 @@
 import { Agent } from 'agents';
 import { randomIds, type PullRequestEvent } from '@yomorai/core';
 import type { AuditInput, ErrorCode, StageName } from '@yomorai/schemas';
-import { browserLimitOf, BrowserSlots, type SlotAnswer } from './browser-slots.ts';
+import { browserLimitOf, BrowserSlots, launchIntervalOf, type SlotAnswer } from './browser-slots.ts';
 import type { Env } from './env.ts';
 import { sqlKv } from './kv.ts';
 import { clock, loggerOf, storeOf } from './platform.ts';
@@ -46,7 +46,7 @@ export class RepoAgent extends Agent<Env> {
 
   /** BROWSER-012: the repository's browser slots and warm sessions, in this object's storage. */
   private get slots(): BrowserSlots {
-    return (this.slotsBuilt ??= new BrowserSlots(sqlKv(this.ctx.storage.sql, 'yomorai_browsers'), { limit: browserLimitOf(this.env), leaseMs: 35 * 60_000, keepAliveMs: BROWSER_KEEP_ALIVE_MS }));
+    return (this.slotsBuilt ??= new BrowserSlots(sqlKv(this.ctx.storage.sql, 'yomorai_browsers'), { limit: browserLimitOf(this.env), leaseMs: 35 * 60_000, keepAliveMs: BROWSER_KEEP_ALIVE_MS, launchIntervalMs: launchIntervalOf(this.env) }));
   }
 
   private get core(): Core {
@@ -107,13 +107,14 @@ export class RepoAgent extends Agent<Env> {
   takeSession(): string | null { return this.slots.takeSession(clock.now()); }
   giveSession(sessionId: string): void { this.slots.giveSession(sessionId, clock.now()); }
   dropSession(sessionId: string): void { this.slots.dropSession(sessionId); }
+  reserveLaunch(): number { return this.slots.reserveLaunch(clock.now()); }
 
   /* RPC: the engine's coordinator port */
   checkpoint(reviewId: string) { return this.core.checkpoint(reviewId); }
   stageStarted(reviewId: string, stage: StageName) { return this.core.stageStarted(reviewId, stage); }
   stageFinished(reviewId: string, stage: StageName, outcome: Parameters<Core['stageFinished']>[2]) { return this.core.stageFinished(reviewId, stage, outcome); }
   failReview(reviewId: string, failure: { code: ErrorCode; message: string; stage: StageName | null }) { return this.core.fail(reviewId, failure); }
-  authorizePublication(reviewId: string, opts?: { interim?: boolean }) { return this.core.authorizePublication(reviewId, opts); }
+  authorizePublication(reviewId: string, opts?: { interim?: boolean; enrichment?: boolean; conclusion?: 'success' | 'failure' | 'neutral' }) { return this.core.authorizePublication(reviewId, opts); }
   completeReview(reviewId: string, opts?: { partial?: boolean }) { return this.core.complete(reviewId, opts); }
   setPartial(reviewId: string) { return this.core.setPartial(reviewId); }
   awaitHumanAuth(reviewId: string) { return this.core.awaitHumanAuth(reviewId); }

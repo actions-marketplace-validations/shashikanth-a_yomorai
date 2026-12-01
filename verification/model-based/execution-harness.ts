@@ -21,8 +21,12 @@ import {
  *   StageFail     stageStarted + stageFinished(failed) + fail
  *   Restart       nothing: only in-flight attempt state is lost
  *   Cancel        cancel
- *   Publish       authorizePublication + complete
+ *   Publish(v)    authorizePublication with conclusion v (the verdict, LIFE-015)
+ *   Edit(v)       authorizePublication as the enrichment carrying conclusion v + complete
+ *   Finish        complete (a verdict without an edit)
  */
+const CONCLUSION = { 1: 'success', 2: 'failure' } as const;
+const VERDICT_OF: Record<string, number> = { success: 1, failure: 2 };
 
 const WORK = STAGES.filter((s) => s !== 'publish');
 export const K: ExecutionConstants = { maxSha: 4, nStages: WORK.length, maxRetry: 2 };
@@ -32,7 +36,8 @@ const idx = (s: string) => parseInt(s.slice(0, 2), 16);
 const shaArb = fc.oneof({ weight: 5, arbitrary: fc.constant(0) }, { weight: 1, arbitrary: fc.integer({ min: 1, max: K.maxSha }) });
 const deliverSha = fc.integer({ min: 1, max: K.maxSha });
 export const resolve = (a: ExecutionAction, known: number): ExecutionAction => (a.type !== 'push' && a.type !== 'deliver' && a.sha === 0 ? { ...a, sha: known || 1 } : a);
-const on = (type: Exclude<ExecutionAction['type'], 'push' | 'deliver'>, weight: number) => ({ weight, arbitrary: shaArb.map((s) => ({ type, sha: s }) as ExecutionAction) });
+const on = (type: Exclude<ExecutionAction['type'], 'push' | 'deliver' | 'publish' | 'edit'>, weight: number) => ({ weight, arbitrary: shaArb.map((s) => ({ type, sha: s }) as ExecutionAction) });
+const withVerdict = (type: 'publish' | 'edit', weight: number) => ({ weight, arbitrary: fc.tuple(shaArb, fc.oneof({ weight: 4, arbitrary: fc.constant(1 as const) }, { weight: 1, arbitrary: fc.constant(2 as const) })).map(([s, v]) => ({ type, sha: s, v }) as ExecutionAction) });
 
 export const action: fc.Arbitrary<ExecutionAction> = fc.oneof(
   { weight: 3, arbitrary: fc.constant<ExecutionAction>({ type: 'push' }) },
@@ -43,10 +48,12 @@ export const action: fc.Arbitrary<ExecutionAction> = fc.oneof(
   on('stageFail', 1),
   on('restart', 1),
   on('cancel', 1),
-  on('publish', 6),
+  withVerdict('publish', 6),
+  withVerdict('edit', 4),
+  on('finish', 2),
 );
 
-type Compared = Pick<ExecutionState, 'known' | 'review' | 'stage' | 'runs' | 'pubLog'>;
+type Compared = Pick<ExecutionState, 'known' | 'review' | 'stage' | 'runs' | 'pubLog' | 'verdict' | 'editLog'>;
 
 function abstract(h: Harness): Compared {
   const shas = Array.from({ length: K.maxSha }, (_, i) => i + 1);
@@ -56,7 +63,10 @@ function abstract(h: Harness): Compared {
   const review: Record<number, ExecReview> = {};
   const stage: Record<number, number> = {};
   const runs: Record<number, number> = {};
+  const verdict: Record<number, number> = {};
   for (const s of shas) {
+    const first = snapshot.publications.find((p) => p.sha === sha(s) && !p.interim && !p.enrichment);
+    verdict[s] = first?.conclusion ? VERDICT_OF[first.conclusion]! : 0;
     const r = reviews.find((x) => x.target.headSha === sha(s));
     review[s] = !r ? 'none' : ((r.state === 'pending_approval' ? 'queued' : r.state) as ExecReview);
     stage[s] = r ? r.stages.filter((st) => st.stage !== 'publish' && st.status === 'succeeded').length : 0;
@@ -67,11 +77,13 @@ function abstract(h: Harness): Compared {
     review,
     stage,
     runs,
-    pubLog: snapshot.publications.map((p) => idx(p.sha) + ':' + idx(p.headAtPublication)).sort(),
+    pubLog: [...new Set(snapshot.publications.filter((p) => !p.enrichment).map((p) => idx(p.sha) + ':' + idx(p.headAtPublication)))].sort(),
+    verdict,
+    editLog: [...new Set(snapshot.publications.filter((p) => p.enrichment).map((p) => idx(p.sha) + ':' + idx(p.headAtPublication) + ':' + VERDICT_OF[p.conclusion ?? '']))].sort(),
   };
 }
 
-const project = (s: ExecutionState): Compared => ({ known: s.known, review: s.review, stage: s.stage, runs: s.runs, pubLog: s.pubLog });
+const project = (s: ExecutionState): Compared => ({ known: s.known, review: s.review, stage: s.stage, runs: s.runs, pubLog: [...s.pubLog].sort(), verdict: s.verdict, editLog: [...s.editLog].sort() });
 
 /**
  * Applies `actions` to the model and to a fresh coordinator (after `plant`, if
@@ -142,8 +154,22 @@ export function run(actions: ExecutionAction[], plant?: (h: Harness) => void): v
             expect(enabled).toBe(false);
             break;
           }
-          expect(h.c.authorizePublication(id).ok, 'publish').toBe(enabled);
+          expect(h.c.authorizePublication(id, { conclusion: CONCLUSION[a.v] }).ok, 'publish').toBe(enabled);
+          break;
+        case 'edit':
+          if (!id) {
+            expect(enabled).toBe(false);
+            break;
+          }
+          expect(h.c.authorizePublication(id, { enrichment: true, conclusion: CONCLUSION[a.v] }).ok, 'edit').toBe(enabled);
           if (enabled) expect(h.c.complete(id).ok).toBe(true);
+          break;
+        case 'finish':
+          if (!id) {
+            expect(enabled).toBe(false);
+            break;
+          }
+          expect(h.c.complete(id).ok, 'finish').toBe(enabled);
           break;
       }
     }
@@ -156,6 +182,8 @@ export function run(actions: ExecutionAction[], plant?: (h: Harness) => void): v
     expect(executionInvariants.AtMostOneExecPerTarget!(asModel), 'AtMostOneExecPerTarget').toBe(true);
     expect(executionInvariants.NoPublishWhenStale!(asModel), 'NoPublishWhenStale').toBe(true);
     expect(executionInvariants.AtMostOneLive!(asModel), 'AtMostOneLive').toBe(true);
+    expect(executionInvariants.EditNotStale!(asModel), 'EditNotStale').toBe(true);
+    expect(executionInvariants.EditKeepsVerdict!(asModel), 'EditKeepsVerdict').toBe(true);
     expect([...completions.values()].every((n) => n <= 1), 'CompletedStageNotReRun').toBe(true);
     for (const s of Object.keys(before.review).map(Number)) {
       if (EXEC_TERMINAL.includes(before.review[s]!)) expect(impl.review[s], 'TerminalIsFinal').toBe(before.review[s]);

@@ -160,7 +160,7 @@ describe('models', () => {
     }
   }, 120_000);
 
-  it('[MODEL-002] a visual model the provider no longer has fails as model_unavailable, nothing is substituted, and the deterministic visual results are still reported', async () => {
+  it('[MODEL-002, VISUAL-008] a visual model the provider no longer has fails as model_unavailable, nothing is substituted, and the deterministic visual results are still reported', async () => {
     const run = await review({ visual: role('vision-gone'), reasoning: role('reasoner-a') }, (call, body) =>
       call.task === 'visual' ? Response.json({ error: { message: 'model not found: vision-gone' } }, { status: 404 }) : honest('unintended_change')(call, body),
     );
@@ -168,10 +168,11 @@ describe('models', () => {
     const visualCalls = run.calls.filter((c) => c.task === 'visual');
     expect(visualCalls.length).toBeGreaterThan(0);
     expect(new Set(visualCalls.map((c) => c.model))).toEqual(new Set(['vision-gone']));
-    // The stage says why, and the review is not presented as complete.
+    // The report says why. VISUAL-008: descriptions only enrich the findings, so their absence is a note and
+    // does not change the verdict (the partial flag included).
     expect(run.result.review!.stages.find((s) => s.stage === 'describe_visual')?.status).toBe('succeeded');
-    expect(JSON.stringify(run.result.report)).toContain('visual differences were not described by a model: model_unavailable');
-    expect(run.result.report!.partial).toBe(true);
+    expect((run.result.report!.notes ?? []).join(' ')).toContain('visual differences were not described by a model: model_unavailable');
+    expect(run.result.report!.partialReasons.join(' ')).not.toContain('not described');
     const visual = run.result.findings.filter((f) => f.category === 'visual');
     expect(visual.length).toBeGreaterThan(0);
     for (const f of visual) {

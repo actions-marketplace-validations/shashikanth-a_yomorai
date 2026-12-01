@@ -187,7 +187,7 @@ export function limitDerived(derived: Scenario[], max: number): { kept: Scenario
 }
 
 /** Whether an omitted scenario makes a review partial: left out by the limit, yes; left out by scoping (SCEN-010), no. */
-export const countsAsPartial = (s: Pick<Scenario, 'status'>): boolean => s.status !== 'not_affected' && s.status !== 'per_route_limit';
+export const countsAsPartial = (s: Pick<Scenario, 'status'>): boolean => s.status !== 'not_affected' && s.status !== 'per_route_limit' && s.status !== 'route_not_changed';
 
 /** Merge scenarios that are the same steps on the same route and viewport, keeping every source. */
 export function dedupe(scenarios: Scenario[]): Scenario[] {

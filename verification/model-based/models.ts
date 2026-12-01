@@ -92,12 +92,16 @@ export interface ExecutionState {
   runs: Record<number, number>;
   doneCnt: Record<number, number[]>;
   pubLog: string[]; // "sha:knownAtPublication"
+  /** LIFE-015: verdict published per SHA (0 = none yet), and the comment edits "sha:knownAtEdit:verdict". */
+  verdict: Record<number, number>;
+  editLog: string[];
 }
 
 export type ExecutionAction =
   | { type: 'push' }
   | { type: 'deliver'; sha: number; k: 1 | 2 }
-  | { type: 'start' | 'stageOk' | 'stageRetry' | 'stageFail' | 'restart' | 'cancel' | 'publish'; sha: number };
+  | { type: 'start' | 'stageOk' | 'stageRetry' | 'stageFail' | 'restart' | 'cancel' | 'finish'; sha: number }
+  | { type: 'publish' | 'edit'; sha: number; v: 1 | 2 };
 
 export function executionInit(k: ExecutionConstants): ExecutionState {
   const shas = Array.from({ length: k.maxSha }, (_, i) => i + 1);
@@ -113,6 +117,8 @@ export function executionInit(k: ExecutionConstants): ExecutionState {
     runs: rec(() => 0),
     doneCnt: rec(() => Array.from({ length: k.nStages }, () => 0)),
     pubLog: [],
+    verdict: rec(() => 0),
+    editLog: [],
   };
 }
 
@@ -166,8 +172,18 @@ export function executionStep(k: ExecutionConstants, s: ExecutionState, a: Execu
       return n;
     case 'publish':
       if (s.review[a.sha] !== 'running' || s.stage[a.sha] !== k.nStages || a.sha !== s.known) return null;
-      n.review[a.sha] = 'succeeded';
+      if (s.verdict[a.sha] !== 0 && s.verdict[a.sha] !== a.v) return null;
+      n.verdict[a.sha] = a.v;
       n.pubLog = uniq([...s.pubLog, a.sha + ':' + s.known]);
+      return n;
+    case 'edit':
+      if (s.verdict[a.sha] === 0 || s.review[a.sha] !== 'running' || a.sha !== s.known || a.v !== s.verdict[a.sha]) return null;
+      n.editLog = uniq([...s.editLog, a.sha + ':' + s.known + ':' + a.v]);
+      n.review[a.sha] = 'succeeded';
+      return n;
+    case 'finish':
+      if (s.review[a.sha] !== 'running' || s.verdict[a.sha] === 0) return null;
+      n.review[a.sha] = 'succeeded';
       return n;
   }
 }
@@ -177,6 +193,8 @@ export const executionInvariants: Record<string, (s: ExecutionState) => boolean>
   CompletedStageNotReRun: (s) => Object.values(s.doneCnt).every((c) => c.every((x) => x <= 1)),
   NoPublishWhenStale: (s) => s.pubLog.every((p) => p.split(':')[0] === p.split(':')[1]),
   AtMostOneLive: (s) => Object.values(s.review).filter((r) => r === 'queued' || r === 'running').length <= 1,
+  EditNotStale: (s) => s.editLog.every((e) => e.split(':')[0] === e.split(':')[1]),
+  EditKeepsVerdict: (s) => s.editLog.every((e) => Number(e.split(':')[2]) === s.verdict[Number(e.split(':')[0])]),
 };
 
 /* ----------------------------------------------------- formal/budget/Budget.tla */

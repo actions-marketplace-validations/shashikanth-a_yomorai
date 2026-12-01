@@ -7,8 +7,12 @@ import type { Logger, Metrics, ScoreExporter, Tracer } from '@yomorai/telemetry'
 
 /** The coordinator as the engine uses it; calls may cross a process boundary. */
 export interface EngineCoordinator extends CoordinatorPort {
-  /** `interim`: the report is published while performance measurement still runs (PERF-006); the review is not complete. */
-  authorizePublication(reviewId: string, opts?: { interim?: boolean }): Promise<{ ok: true; sha: string } | { ok: false; reason: string }>;
+  /**
+   * `interim`: the report is published while performance measurement still runs (PERF-006); the review is not complete.
+   * `conclusion`: the verdict being published. `enrichment`: the one comment edit after the verdict (LIFE-015),
+   * granted only for the verdict's own conclusion.
+   */
+  authorizePublication(reviewId: string, opts?: PublicationOptions): Promise<{ ok: true; sha: string } | { ok: false; reason: string }>;
   complete(reviewId: string, opts?: { partial?: boolean }): Promise<OpResult>;
   setPartial(reviewId: string): Promise<void>;
   awaitHumanAuth(reviewId: string): Promise<OpResult>;
@@ -36,8 +40,17 @@ export interface AuthResolver {
 /**
  * `interim`: published while performance measurement is still running (PERF-006). The same check run and
  * comment are updated by the final publication; an interim publication never concludes the check.
+ * `enrichment`: after the verdict, only the comment is updated, to add visual descriptions (LIFE-015, GH-005);
+ * the check run is not touched.
  */
-export type Publisher = (input: { report: ReviewReport; reviewId: string; target: ReviewTarget; partial: boolean; interim?: boolean; spend?: SpendView }) => Promise<void>;
+/** What a publication is (LIFE-015). */
+export interface PublicationOptions {
+  interim?: boolean;
+  enrichment?: boolean;
+  conclusion?: 'success' | 'failure' | 'neutral';
+}
+
+export type Publisher = (input: { report: ReviewReport; reviewId: string; target: ReviewTarget; partial: boolean; interim?: boolean; enrichment?: boolean; spend?: SpendView }) => Promise<void>;
 
 export interface EngineDeps {
   store: MetadataStore;

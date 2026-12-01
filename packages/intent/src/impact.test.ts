@@ -318,3 +318,32 @@ describe('navigation', () => {
     ]);
   });
 });
+
+describe('change scope for interaction scenarios (SCEN-011, opt-in)', () => {
+  const scope = (changed: ChangedFile[]) => run(app, changed).changeScope!;
+
+  it('[SCEN-011] a shared component counts as a change of every route that imports it, transitively', () => {
+    expect(scope([change('src/components/Price.tsx')])).toEqual({ allRoutes: null, routes: ['/', '/products', '/products/:id'] });
+    expect(scope([change('src/components/Button.tsx')])).toEqual({ allRoutes: null, routes: ['/cart', '/products', '/products/:id'] });
+    // A wrapper changes the routes it wraps, through their import graph.
+    expect(scope([change('src/auth/session.ts')]).routes).toEqual(['/account']);
+  });
+
+  it('[SCEN-011] a change of one page changes only that route', () => {
+    expect(scope([change('src/pages/About.tsx')])).toEqual({ allRoutes: null, routes: ['/about'] });
+    expect(scope([change('src/pages/Cart.tsx'), change('README.md'), change('src/components/Price.test.tsx')])).toEqual({ allRoutes: null, routes: ['/cart'] });
+  });
+
+  it('[SCEN-011] global, configuration, routing, shell and unplaceable changes count as a change of every route', () => {
+    const all = (changed: ChangedFile[]) => scope(changed).allRoutes;
+    expect(all([change('src/styles/global.css', { patch: '@@ -1 +1 @@\n-body { background: var(--color-page); }\n+body { background: #fafafa; }' })])).toMatch(/global stylesheet src\/styles\/global\.css/);
+    expect(all([change('src/styles/tokens.css', { patch: '@@ -2 +2 @@\n-  --radius-button: 4px;\n+  --radius-button: 999px;' })])).toMatch(/design tokens/);
+    expect(all([change('package.json')])).toMatch(/outside the application modules/);
+    expect(all([change('pnpm-lock.yaml')])).toMatch(/outside the application modules/);
+    expect(all([change('vite.config.ts')])).toMatch(/outside the application modules/);
+    expect(all([change('src/App.tsx')])).toMatch(/route table/);
+    expect(all([change('src/components/Nav.tsx')])).toMatch(/shell|every route/);
+    expect(all([change('src/store/cart.ts')])).toMatch(/cannot place|shared application state/);
+    expect(all([change('src/lib/unused.ts', { status: 'added' })])).toMatch(/cannot place/);
+  });
+});

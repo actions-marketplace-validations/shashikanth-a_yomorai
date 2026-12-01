@@ -81,6 +81,12 @@ In priority order:
    - More than one Playwright worker where tests are independent.
    - Cached builds and browsers.
 
+10. **Round 3 (approved by the owner after the Cloudflare measurement of 2026-12-01):**
+   - `mobile-390` at device pixel ratio 2 instead of 3 (BROWSER-002 changed, BROWSER-014), configurable per profile.
+   - The verdict no longer waits for visual descriptions: the classifier never sees them, the check run is concluded as soon as classification is done, and the comment is edited once to add them (VISUAL-008, LIFE-015, GH-005).
+   - Opt-in: interaction scenarios only on routes the pull request changes, with a conservative mapping; full coverage stays the default (SCEN-011). Wide fan-out of browser work under the launch rate instead (BROWSER-016).
+   - Screenshots and DOM snapshots are streamed to the evidence store as they are captured (BROWSER-015).
+
 No existing requirement is weakened. Requirements are only added. The gate now rejects some intent references it used to accept, which fails closed: those findings become `unintended_change` or `confirmed_regression` instead of `intended_change`.
 
 **BREAKING (stored data, compatible):** intent items gain `source` and `quote`. Records stored before this change parse with `source: model` and `quote: null`, and those items can no longer justify a change. The intent prompt version becomes `intent-v2`.

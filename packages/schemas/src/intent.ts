@@ -60,6 +60,11 @@ export const IntentRecord = z.strictObject({
   items: z.array(IntentItem),
   affectedRoutes: z.array(AffectedRoute),
   affectedComponents: z.array(AffectedComponent),
+  /**
+   * SCEN-011: the routes the pull request changes: those with a changed file in their transitive import
+   * graph, or every route (`allRoutes` says why) for a global, configuration or unplaceable change.
+   */
+  changeScope: z.strictObject({ allRoutes: z.string().nullable(), routes: z.array(z.string()) }).optional(),
   /** `undiscoverable` when endpoints cannot be resolved statically (INTENT-006). */
   dataDependencies: z.union([z.array(DataDependency), z.literal('undiscoverable')]),
   navigation: z.array(z.strictObject({ from: z.string(), to: z.string() })).default([]),

@@ -7,7 +7,7 @@ import type { IdGenerator } from '@yomorai/core';
 import type { Scenario, ScenarioStep, StepOutcomes, Target, TestCandidate, ViewportProfile } from '@yomorai/schemas';
 import { generatePlaywrightCode } from './codegen.ts';
 
-const NOT_ELIGIBLE: ReadonlySet<string> = new Set(['failed', 'invalid', 'not_authorized', 'precondition_unavailable', 'skipped_limit', 'not_affected', 'per_route_limit']);
+const NOT_ELIGIBLE: ReadonlySet<string> = new Set(['failed', 'invalid', 'not_authorized', 'precondition_unavailable', 'skipped_limit', 'not_affected', 'per_route_limit', 'route_not_changed']);
 
 export interface CandidateInput {
   scenario: Scenario;

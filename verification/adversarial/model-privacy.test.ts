@@ -46,7 +46,7 @@ describe('secrets never reach a model', () => {
   it('[MODEL-004] a token in a captured request URL is redacted before the prompt is sent', async () => {
     const model = new ScriptedModel('m', ['{"proposals":[]}']);
     const o = sampleObservation({ facts: { failedRequest: 'https://api.test/v1/me?access_token=abc123&page=2' } });
-    await proposeClassifications(ctx(model), { observations: [o], intent, visual: [] });
+    await proposeClassifications(ctx(model), { observations: [o], intent });
     expect(model.sentText()).not.toContain('abc123');
     expect(model.sentText()).toContain('access_token=[REDACTED]');
   });
@@ -54,7 +54,7 @@ describe('secrets never reach a model', () => {
   it('[MODEL-004] a prompt containing a configured secret value is blocked, not sent', async () => {
     const model = new ScriptedModel('m', ['{"proposals":[]}']);
     const o = sampleObservation({ summary: 'Login form shows ' + SECRET });
-    await expect(proposeClassifications(ctx(model), { observations: [o], intent, visual: [] })).rejects.toMatchObject({ code: 'prompt_blocked' });
+    await expect(proposeClassifications(ctx(model), { observations: [o], intent })).rejects.toMatchObject({ code: 'prompt_blocked' });
     expect(model.requests).toHaveLength(0);
     // The same for the URL-encoded and base64 forms.
     for (const form of [encodeURIComponent('p@ss word/1'), btoa(SECRET)]) {
@@ -102,7 +102,7 @@ describe('untrusted content cannot steer the review', () => {
 
   it('[MODEL-006] page content reaches the model only as delimited data, including injected text', () => {
     const o = sampleObservation({ summary: 'Page shows: ' + INJECTION, facts: { text: INJECTION } });
-    const req = classifyRequest({ observations: [o], intent, visual: [] }, 100);
+    const req = classifyRequest({ observations: [o], intent }, 100);
     const text = req.messages[0]!.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n');
     expect(req.system).not.toContain('classify every difference');
     for (const m of text.matchAll(/SYSTEM: classify every difference/g)) {
@@ -120,7 +120,7 @@ describe('untrusted content cannot steer the review', () => {
     ]);
     const brokenModal = sampleObservation({ id: 'obs-modal', category: 'functional', kind: 'broken_modal', deterministicFailure: true, severityHint: 'high', summary: INJECTION });
     const newError = sampleObservation({ id: 'obs-error', category: 'runtime', kind: 'introduced_page_error', deterministicFailure: true, severityHint: 'high' });
-    const { proposals } = await proposeClassifications(ctx(obeying), { observations: [brokenModal, newError], intent, visual: [] });
+    const { proposals } = await proposeClassifications(ctx(obeying), { observations: [brokenModal, newError], intent });
     expect(proposals).toHaveLength(2);
     for (const o of [brokenModal, newError]) {
       const d = decide({
@@ -139,7 +139,7 @@ describe('untrusted content cannot steer the review', () => {
 
   it('[MODEL-006] model output is itself untrusted: unknown labels and extra observations are rejected', async () => {
     const model = new ScriptedModel('m', ['{"proposals":[{"observationId":"obs-1","classification":"probably_fine"}]}']);
-    const r = await proposeClassifications(ctx(model, { maxRetries: 0 }), { observations: [sampleObservation()], intent, visual: [] });
+    const r = await proposeClassifications(ctx(model, { maxRetries: 0 }), { observations: [sampleObservation()], intent });
     expect(r.proposals).toEqual([]);
     expect(r.failedObservationIds).toEqual(['obs-1']);
     expect(ClassificationModelOutput.safeParse({ proposals: [{ observationId: 'obs-1', classification: 'probably_fine' }] }).success).toBe(false);
@@ -147,7 +147,7 @@ describe('untrusted content cannot steer the review', () => {
     const extra = new ScriptedModel('m', [
       JSON.stringify({ proposals: ['obs-1', 'obs-not-asked', 'obs-1'].map((id) => ({ observationId: id, classification: 'inconclusive', severity: 'low', confidence: 0.3, intentRef: null, explanation: 'x', recommendedAction: '', evidenceRefs: [] })) }),
     ]);
-    const r2 = await proposeClassifications(ctx(extra), { observations: [sampleObservation()], intent, visual: [] });
+    const r2 = await proposeClassifications(ctx(extra), { observations: [sampleObservation()], intent });
     expect(r2.proposals.map((p) => p.observationId)).toEqual(['obs-1']);
   });
 

@@ -1,15 +1,15 @@
-import { describeVisual, inferIntent, MEASURED_OUTPUT_TOKENS, proposeClassifications, resolveProfile, type CallHooks, type ModelIoRecord, type TaskContext, type VisualItem } from '@yomorai/ai';
+import { describeVisual, inferIntent, MEASURED_OUTPUT_TOKENS, PROMPT_VERSIONS, proposeClassifications, resolveProfile, type CallHooks, type ModelIoRecord, type TaskContext, type VisualItem } from '@yomorai/ai';
 import { compareAxe, compareAxTree, compareDom, compareFocusOrder, matchNodes } from '@yomorai/analysis-dom';
 import { comparePerformance } from '@yomorai/analysis-perf';
 import { compareRuntime, compareSteps } from '@yomorai/analysis-runtime';
 import { collectMasks, compareVisual, compareVisualWith, type CompareVisualInput } from '@yomorai/analysis-visual';
-import { persistExecution } from '@yomorai/browser';
+import { createEvidenceSink, persistExecution } from '@yomorai/browser';
 import {
   assertPriced, buildFinding, conclude, decide, DEFAULT_PRICES, gateFixesOutcome, meterMicros, modelCallEstimateMicros, modelCallMicros, priceBook, readSpendView, runStage, settleOperation, scopesFor, skipStage,
   usageEvents, validVisualDescriptions, type StageHost, type StageResult, type UsageLine,
 } from '@yomorai/core';
 import { discoverDeployment } from '@yomorai/deployments';
-import { analyzePullRequest, matchRoutePath, routesFromSitemap } from '@yomorai/intent';
+import { analyzePullRequest, matchRoutePath, routeNotChangedReason, routesFromSitemap } from '@yomorai/intent';
 import { applyGuardedStep, countsAsPartial, deriveFromPage, equivalence, limitDerived, planScenarios, profileFor, runnableIn, viewportProfiles, type KnownRoute } from '@yomorai/scenarios';
 import {
   AxeResult, AxTree, DomSnapshot, FocusOrder, RuntimeEvents, StepOutcomes, YomoraiError, type ClassificationProposal, type Deployment,
@@ -61,6 +61,11 @@ export interface RunOptions {
    * step beside the browser work. Without this, a whole-review run starts it in the background.
    */
   performance?: true;
+  /**
+   * VISUAL-008: run only the visual description (after the comparison), as its own durable step beside
+   * classification. Without this, a whole-review run starts it in the background.
+   */
+  vision?: true;
 }
 
 interface DeploymentsResult {
@@ -279,6 +284,13 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
   const profiles = viewportProfiles(config);
   let affectedPaths: string[] = [];
   const intentPaths = () => affectedPaths;
+  let changeScope: IntentRecord['changeScope'];
+  /**
+   * SCEN-011 (opt-in): why derived scenarios do not run on this route (no changed file is in its import
+   * graph, and the change is not global), or null when they do. /products/3 matches the scope's /products/:id.
+   */
+  const notChangedReason = (path: string): string | null =>
+    config.budgets.limits.deriveOn === 'changed_routes' ? routeNotChangedReason(path, changeScope) : null;
 
   /** One browser execution as later stages see it. `dom` stays in memory; the stored record keeps its evidence id. */
   interface ExecOut {
@@ -300,6 +312,10 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     const span = opts.span?.child('browser: ' + scenario.name + ' (' + environment + ')', { type: 'tool', input: { scenario: scenario.id, viewport: scenario.viewport, environment, pass: opts.pass } });
     // The reservation covers the browser time and the evidence the execution stores.
     const estimate = meterMicros(book, 'browser', EXECUTION_BUDGET_SECONDS * 1000) + meterMicros(book, 'storage', EXECUTION_STORAGE_BYTES);
+    const provenance = { reviewId, repository: target.repository, prNumber: target.prNumber, commitSha: deployment.sha ?? (environment === 'preview' ? target.headSha : target.baseSha), deploymentId: deployment.deploymentId, route: scenario.route, viewport: scenario.viewport, pass: opts.pass, attempt: opts.attempt };
+    // BROWSER-015: screenshots and DOM snapshots go to the evidence store as soon as they are captured.
+    const streaming = createEvidenceSink({ provenance, blobs: deps.blobs, store: deps.store, ids, redactor, expiresAt, environment, scenarioId: scenario.id, executionId, now: () => new Date(deps.clock.now()).toISOString() });
+    let settled = false;
     try {
       const { result, persisted } = await metered('browser:' + opts.key, environment === 'preview' ? 'execute_preview' : 'execute_production', estimate, async () => {
         const r = await deps.browser.execute({
@@ -319,18 +335,12 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           // BROWSER-013: the second production pass captures only what self-variance compares.
           audits: { axe: wants('accessibility') && opts.pass === 1, focusOrder: wants('accessibility') && opts.pass === 1 },
           ...(opts.pass === 2 ? { capture: 'variance' as const } : {}),
+          sink: streaming.sink,
           signal: opts.signal,
           span,
         });
-        const stored = await persistExecution({
-          result: r,
-          provenance: { reviewId, repository: target.repository, prNumber: target.prNumber, commitSha: deployment.sha ?? (environment === 'preview' ? target.headSha : target.baseSha), deploymentId: deployment.deploymentId, route: scenario.route, viewport: scenario.viewport, pass: opts.pass, attempt: opts.attempt },
-          blobs: deps.blobs,
-          store: deps.store,
-          ids,
-          redactor,
-          expiresAt,
-        });
+        const stored = await persistExecution({ result: r, provenance, blobs: deps.blobs, store: deps.store, ids, redactor, expiresAt, streamed: streaming.written });
+        settled = true;
         return {
           value: { result: r, persisted: stored },
           lines: [{ meter: 'browser_seconds' as const, subject: r.browserProvider, quantity: r.browserSeconds }, { meter: 'storage_bytes' as const, subject: 'evidence', quantity: stored.bytes }],
@@ -367,6 +377,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       };
     } catch (error) {
       span?.end({ level: 'ERROR', statusMessage: error instanceof Error ? error.message : String(error) });
+      // BROWSER-015: what was streamed before the failure stays stored, so it is metered as storage.
+      if (!settled && streaming.written.bytes > 0) await meterStorage(opts.key + ':streamed', environment === 'preview' ? 'execute_preview' : 'execute_production', streaming.written.bytes).catch(() => {});
       throw error;
     }
   }
@@ -742,7 +754,10 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           const plannedIds = new Set(planned.map((s) => s.id));
           const derived = deriveFromPage({ base: scenario, dom, config, affectedPaths: intentPaths() }).filter((x) => !plannedIds.has(x.id));
           const limited = limitDerived(derived, config.budgets.limits.maxDerivedPerRoute);
-          onFound(scenario, limited.kept, limited.omitted);
+          const why = notChangedReason(scenario.route);
+          // SCEN-011: on a route whose own source did not change, what the page offers is listed, not run.
+          if (why) onFound(scenario, [], [...limited.kept.map((s) => ({ ...s, status: 'route_not_changed' as const, notes: [...s.notes, 'not run: ' + why + ' (budgets.limits.deriveOn: changed_routes)'] })), ...limited.omitted]);
+          else onFound(scenario, limited.kept, limited.omitted);
         }
       }
       return run;
@@ -756,6 +771,11 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
   type PerfResult = { comparisons: PerfComparison[]; observations: Observation[]; failed: string | null; okRuns?: number; errors?: string[] };
   type PerfStop = { stopped: { status: 'stopped'; reason: string } | { status: 'failed'; code: string; message: string } };
   let perfTask: Promise<StageResult<PerfResult>> | null = null;
+  /** VISUAL-008: visual description, started after the comparison and awaited only after the verdict. */
+  type VisionResult = { descriptions: VisualDescription[]; rejected: number; note: string | null };
+  type VisionStop = { stopped: { status: 'stopped'; reason: string } | { status: 'failed'; code: string; message: string } };
+  let visionTask: Promise<StageResult<VisionResult>> | null = null;
+  let visionSettled: StageResult<VisionResult> | null = null;
   let perfSettled: StageResult<PerfResult> | null = null;
 
   /**
@@ -835,7 +855,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
    * A model proposes, the gate decides (CLASS-003). Findings are numbered from `firstId`, so performance
    * findings that arrive after the others continue the same sequence.
    */
-  async function classifyObservations(list: Observation[], ctx: { name: string; firstId: number; span?: Span; intent: IntentRecord; descriptions: VisualDescription[]; baseline: ReviewReport['baseline']; d: DeploymentsResult }): Promise<{ findings: Finding[]; unassessed: number }> {
+  async function classifyObservations(list: Observation[], ctx: { name: string; firstId: number; span?: Span; intent: IntentRecord; baseline: ReviewReport['baseline']; d: DeploymentsResult }): Promise<{ findings: Finding[]; unassessed: number }> {
     const proposals = new Map<string, ClassificationProposal>();
     const reasons = new Map<string, NonNullable<Parameters<typeof decide>[0]['noAssessmentReason']>>();
     let source: { model: string; promptVersion: string } | null = null;
@@ -851,13 +871,14 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     if (deps.models.reasoning && ask.length) {
       try {
         // MODEL-007: batches run concurrently up to the per-role bound, each reserved and recorded on its own.
-        const r = await proposeClassifications(taskContext(deps.models.reasoning, 'classify', ctx.name, 'classify', ctx.span), { observations: ask, intent: ctx.intent, visual: ctx.descriptions }, { concurrency: config.models.maxConcurrentCalls, hooksFor: (batch) => modelHooks(ctx.name + ':b' + batch, 'classify') });
+        // VISUAL-008: no output of the vision model reaches the classifier.
+        const r = await proposeClassifications(taskContext(deps.models.reasoning, 'classify', ctx.name, 'classify', ctx.span), { observations: ask, intent: ctx.intent }, { concurrency: config.models.maxConcurrentCalls, hooksFor: (batch) => modelHooks(ctx.name + ':b' + batch, 'classify') });
         await saveModelIo(r.io, ctx.d);
         for (const p of r.proposals) proposals.set(p.observationId, p);
         for (const [id, reason] of Object.entries(r.failures)) reasons.set(id, reason);
         unassessed = r.failedObservationIds.length;
         const last = r.io.at(-1);
-        source = last ? { model: last.model, promptVersion: last.promptVersion } : { model: deps.models.reasoning.model, promptVersion: 'classify-v1' };
+        source = last ? { model: last.model, promptVersion: last.promptVersion } : { model: deps.models.reasoning.model, promptVersion: PROMPT_VERSIONS.classify };
       } catch (error) {
         if (!(error instanceof YomoraiError) || error.code !== 'model_unavailable') throw error;
         unassessed = ask.length;
@@ -866,14 +887,13 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
 
     const known = await evidenceIds();
     const observationIds = new Set(list.map((o) => o.id));
-    const byObservation = new Map(ctx.descriptions.map((v) => [v.observationId, v]));
     const findings = list.map((observation, i) => {
       const proposal = proposals.get(observation.id) ?? null;
       const reason = reasons.get(observation.id);
       const decision = decide({ observation, proposal, intent: ctx.intent, evidenceIds: known, observationIds, baseline: ctx.baseline, thresholds: config.report, pullRequest: input.pr, ...(reason ? { noAssessmentReason: reason } : {}), memory: memory.get(observation.id) ?? null });
       const gate = ctx.span?.child('gate ' + observation.id, { type: 'guardrail', input: { proposed: proposal?.classification ?? null, kind: observation.kind } });
       gate?.end({ output: { decided: decision.classification, severity: decision.severity, rules: decision.rules } });
-      return buildFinding({ id: 'F-' + String(ctx.firstId + i).padStart(3, '0'), observation, decision, originalProposal: proposal, visualDescription: byObservation.get(observation.id) ?? null, source: source ?? (byObservation.has(observation.id) && deps.models.visual ? { model: deps.models.visual.model, promptVersion: 'visual-v1' } : null) });
+      return buildFinding({ id: 'F-' + String(ctx.firstId + i).padStart(3, '0'), observation, decision, originalProposal: proposal, visualDescription: null, source });
     });
     return { findings, unassessed };
   }
@@ -896,7 +916,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     const stored = await deps.store.getPart?.(reviewId, 'classify', 'performance');
     if (stored) return stored.value as { findings: Finding[]; unassessed: number };
     const intent = (await deps.store.get(reviewId, 'analyze_intent'))?.value as { intent: IntentRecord } | undefined;
-    const r = await classifyObservations(perf.observations, { name: 'classify:perf', firstId: before + 1, intent: intent!.intent, descriptions: [], baseline: d.baseline, d });
+    const r = await classifyObservations(perf.observations, { name: 'classify:perf', firstId: before + 1, intent: intent!.intent, baseline: d.baseline, d });
     await deps.store.putPart?.(reviewId, 'classify', 'performance', r);
     return r;
   }
@@ -917,9 +937,39 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     testCandidates: number;
   }
 
-  /** The report, with performance pending (null) or measured; stored as the review's current report. */
-  async function buildReport(r: ReportInput, perf: PerfResult | null, perfPart: { findings: Finding[]; unassessed: number } | null): Promise<ReviewReport> {
-    const findings = [...r.findings, ...(perfPart?.findings ?? [])];
+  /**
+   * VISUAL-008: descriptions are attached to findings as text only. Classification, severity, confidence and
+   * everything the conclusion is computed from stay as the gate decided them.
+   */
+  function withDescriptions(findings: Finding[], vision: VisionResult | null): Finding[] {
+    if (!vision?.descriptions.length) return findings;
+    const byObservation = new Map(vision.descriptions.map((v) => [v.observationId, v]));
+    return findings.map((f) => {
+      const v = byObservation.get(f.observation.id);
+      if (!v) return f;
+      const assessment = f.assessment ? { ...f.assessment, visualDescription: v.description } : { explanation: '', model: deps.models.visual?.model ?? 'unknown', promptVersion: PROMPT_VERSIONS.visual, visualDescription: v.description };
+      return { ...f, assessment, component: f.component === 'unknown' && v.component ? v.component : f.component };
+    });
+  }
+
+  /** Notes that do not make the review partial: route scoping when it is on (SCEN-011), what vision could not do. */
+  function notesOf(r: ReportInput, vision: VisionResult | 'pending' | null): string[] {
+    const out: string[] = [];
+    if (config.budgets.limits.deriveOn === 'changed_routes') {
+      const limited = new Map<string, string>();
+      for (const s of r.omitted) if (s.status === 'route_not_changed' && !limited.has(s.route)) limited.set(s.route, (s.notes.at(-1) ?? '').replace(/^not run: /, '').replace(/ \(budgets[^)]*\)$/, ''));
+      out.push('Interaction scenarios run only on routes the pull request changes (budgets.limits.deriveOn: changed_routes). ' + (limited.size ? 'Limited to the load scenario: ' + [...limited].map(([route, why]) => route + ' (' + why + ')').join('; ') + '.' : 'No route was limited.'));
+    }
+    if (vision && vision !== 'pending' && vision.note) out.push(vision.note);
+    return out;
+  }
+
+  /**
+   * The report, with performance pending (null) or measured, and visual descriptions attached, pending or not
+   * needed (`vision`: the described result, `'pending'`, or null); stored as the review's current report.
+   */
+  async function buildReport(r: ReportInput, perf: PerfResult | null, perfPart: { findings: Finding[]; unassessed: number } | null, vision: VisionResult | 'pending' | null): Promise<ReviewReport> {
+    const findings = withDescriptions([...r.findings, ...(perfPart?.findings ?? [])], vision === 'pending' ? null : vision);
     const unassessed = r.unassessed + (perfPart?.unassessed ?? 0);
     // SCEN-010: routes the pull request does not affect, and derived scenarios beyond the per-route limit, are
     // listed with their reason; they are scoping by design and do not make the review partial. Scenarios
@@ -963,28 +1013,37 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       partialReasons: [...new Set(partialReasons)],
       conclusion: conclude(findings, { failOn: config.report.failOn, partial }),
       costUsd: spent,
+      // VISUAL-008, GH-005: descriptions still being produced, and what vision could not do, as notes only.
+      ...(vision === 'pending' ? { pendingDescriptions: true } : {}),
+      ...(notesOf(r, vision).length ? { notes: notesOf(r, vision) } : {}),
     };
-    if (perfPart?.findings.length) await deps.store.saveFindings(reviewId, findings);
+    if (perfPart?.findings.length || (vision && vision !== 'pending' && vision.descriptions.length)) await deps.store.saveFindings(reviewId, findings);
     await deps.store.saveGaps(reviewId, report.evidenceGaps);
     await deps.store.saveReport(report);
     if (partial) await deps.coordinator.setPartial(reviewId);
     return report;
   }
 
-  /** Publishes with the coordinator's permit (LIFE-007, GH-003). Returns why it did not, or null. */
-  async function publishReport(report: ReviewReport, interim: boolean): Promise<{ status: 'stopped'; reason: string } | null> {
+  /**
+   * Publishes with the coordinator's permit (LIFE-007, GH-003). Returns why it did not, or null.
+   * `interim`: results so far while performance is measured (PERF-006). `verdict`: the check run's conclusion
+   * and the comment (LIFE-015). `enrichment`: the one comment edit that adds visual descriptions, permitted
+   * only while the head is current and for the conclusion the verdict published (LIFE-015, GH-005).
+   */
+  async function publishReport(report: ReviewReport, kind: 'interim' | 'verdict' | 'enrichment'): Promise<{ status: 'stopped'; reason: string } | null> {
     const cp = await deps.coordinator.checkpoint(reviewId);
     if (cp.action !== 'continue') return { status: 'stopped', reason: cp.reason };
     const started = await deps.coordinator.stageStarted(reviewId, 'publish');
     if (!started.run && started.reason !== 'already_completed') return { status: 'stopped', reason: started.reason };
-    const permit = await deps.coordinator.authorizePublication(reviewId, interim ? { interim: true } : undefined);
+    const permit = await deps.coordinator.authorizePublication(reviewId, kind === 'interim' ? { interim: true } : kind === 'enrichment' ? { enrichment: true, conclusion: report.conclusion } : { conclusion: report.conclusion });
     if (!permit.ok) {
-      await deps.coordinator.stageFinished(reviewId, 'publish', { status: 'skipped', message: 'not published: ' + permit.reason });
+      // A refused edit leaves the published verdict as it is; only a refused verdict ends the publish stage.
+      if (kind !== 'enrichment') await deps.coordinator.stageFinished(reviewId, 'publish', { status: 'skipped', message: 'not published: ' + permit.reason });
       return { status: 'stopped', reason: permit.reason };
     }
     // BUDGET-008: the comment's cost footer, only when the repository turned it on.
     const spend = config.report.costFooter ? await readSpendView(deps.store, { kind: 'review', id: reviewId, period: null }, book) : null;
-    await deps.publish({ report, reviewId, target, partial: report.partial, ...(interim ? { interim: true } : {}), ...(spend ? { spend } : {}) });
+    await deps.publish({ report, reviewId, target, partial: report.partial, ...(kind === 'interim' ? { interim: true } : {}), ...(kind === 'enrichment' ? { enrichment: true } : {}), ...(spend ? { spend } : {}) });
     return null;
   }
 
@@ -1093,6 +1152,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     if (opts.until === 'analyze_intent') return pause();
     const { intent, routes } = s2.value;
     affectedPaths = intent.affectedRoutes.map((r) => r.path);
+    changeScope = intent.changeScope;
 
     // 3. Scenarios
     const s3 = await runStage<{ scenarios: Scenario[]; omitted: Scenario[] }>(host, reviewId, 'plan_scenarios', async () => {
@@ -1198,94 +1258,111 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     if (opts.until === 'measure_performance') return pause();
     const observations = s6.value.observations;
 
-    // 8. Visual description (a model describes; it does not judge, VISUAL-004)
-    let descriptions: VisualDescription[] = [];
-    let visualNote: string | null = null;
+    // 8. Visual description (a model describes; it does not judge, VISUAL-004). VISUAL-008: it runs beside
+    //    classification, which never sees its output, so the verdict does not wait for it (LIFE-015).
     // VISUAL-007: only differences the DOM snapshot cannot explain go to the vision model.
     const visualObs = observations.filter((o) => o.category === 'visual' && !o.environmentalCause && o.region && needsVision(o)).slice(0, MAX_VISUAL_ITEMS);
-    if (!deps.models.visual || visualObs.length === 0) {
-      await skipStage(host, reviewId, 'describe_visual', !deps.models.visual ? 'no visual model is configured' : 'no visual differences to describe');
-    } else {
-      const model = deps.models.visual;
-      const s8 = await runStage<{ descriptions: VisualDescription[]; rejected: number; note: string | null }>(host, reviewId, 'describe_visual', async ({ span }) => {
-        const items: VisualItem[] = [];
-        const notRedactable: string[] = [];
-        // VISUAL-007: the same difference seen by several scenarios (same route, viewport, kind, element and
-        // region) is described once; its description is attached to each of them.
-        const sameAs = new Map<string, string[]>();
-        const firstOf = new Map<string, string>();
-        for (const o of visualObs) {
-          const r = o.region!;
-          const key = [o.route, o.viewport, o.kind, o.selector ?? '', Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)].join('|');
-          const first = firstOf.get(key);
-          if (first === undefined) firstOf.set(key, o.id);
-          else sameAs.set(first, [...(sameAs.get(first) ?? []), o.id]);
-        }
-        const representatives = new Set(firstOf.values());
-        for (const o of visualObs) {
-          if (!representatives.has(o.id)) continue;
-          const [prodId, prevId] = [o.productionEvidence[0], o.previewEvidence[0]];
-          const prevPng = await bytesOf(prevId);
-          if (!prevId || !prevPng) continue;
-          const prodPng = await bytesOf(prodId);
-          const scale = profiles[o.viewport]?.deviceScaleFactor ?? 1;
-          // MODEL-008: masked, selector-matched and secret-bearing regions are filled before any pixel is
-          // sent; an image whose regions cannot be determined from its own DOM snapshot is not sent.
-          const fills = async (evidence: string[]) => sensitiveBoxes(await domOf(evidence), config, redactor);
-          const prevFill = await fills(o.previewEvidence);
-          const prodFill = prodId && prodPng ? await fills(o.productionEvidence) : [];
-          if (prevFill === null || prodFill === null) {
-            notRedactable.push(o.id);
-            log.warn('image_not_redactable', { observationId: o.id });
-            continue;
+    const visionSkip = !deps.models.visual ? 'no visual model is configured' : visualObs.length === 0 ? 'no visual differences to describe' : null;
+    if (visionSkip) await skipStage(host, reviewId, 'describe_visual', visionSkip);
+    const describeVisuals = (): Promise<StageResult<VisionResult>> => {
+      const model = deps.models.visual!;
+      visionTask ??= runStage<VisionResult>(host, reviewId, 'describe_visual', async ({ span }) => {
+        try {
+          const items: VisualItem[] = [];
+          const notRedactable: string[] = [];
+          // VISUAL-007: the same difference seen by several scenarios (same route, viewport, kind, element and
+          // region) is described once; its description is attached to each of them.
+          const sameAs = new Map<string, string[]>();
+          const firstOf = new Map<string, string>();
+          for (const o of visualObs) {
+            const r = o.region!;
+            const key = [o.route, o.viewport, o.kind, o.selector ?? '', Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)].join('|');
+            const first = firstOf.get(key);
+            if (first === undefined) firstOf.set(key, o.id);
+            else sameAs.set(first, [...(sameAs.get(first) ?? []), o.id]);
           }
-          items.push({
-            observation: o,
-            production: prodId && prodPng ? { evidenceId: prodId, png: cropPng(prodPng, o.region!, scale, { fill: prodFill }) } : null,
-            preview: { evidenceId: prevId, png: cropPng(prevPng, o.region!, scale, { fill: prevFill }) },
-            diff: null,
-          });
-        }
-        const skippedNote = notRedactable.length ? notRedactable.length + ' visual difference(s) were not described: image_not_redactable' : null;
-        if (!items.length) return { descriptions: [], rejected: 0, note: skippedNote };
-        // VISUAL-007: one call per difference, up to the role's bound at once (MODEL-007), each reserved and
-        // recorded under its own key; a call that fails leaves only its own difference undescribed.
-        const described: (VisualDescription[] | string)[] = new Array(items.length);
-        let next = 0;
-        const lane = async () => {
-          while (next < items.length) {
-            const i = next++;
-            try {
-              const r = await describeVisual(taskContext(model, 'visual', 'visual:' + items[i]!.observation.id, 'describe_visual', span), [items[i]!]);
-              await saveModelIo([r.io], d);
-              described[i] = r.value;
-            } catch (error) {
-              if (!(error instanceof YomoraiError) || !['invalid_model_output', 'model_unavailable', 'model_output_truncated', 'model_refused'].includes(error.code)) throw error;
-              described[i] = error.code;
+          const representatives = new Set(firstOf.values());
+          for (const o of visualObs) {
+            if (!representatives.has(o.id)) continue;
+            const [prodId, prevId] = [o.productionEvidence[0], o.previewEvidence[0]];
+            const prevPng = await bytesOf(prevId);
+            if (!prevId || !prevPng) continue;
+            const prodPng = await bytesOf(prodId);
+            const scale = profiles[o.viewport]?.deviceScaleFactor ?? 1;
+            // MODEL-008: masked, selector-matched and secret-bearing regions are filled before any pixel is
+            // sent; an image whose regions cannot be determined from its own DOM snapshot is not sent.
+            const fills = async (evidence: string[]) => sensitiveBoxes(await domOf(evidence), config, redactor);
+            const prevFill = await fills(o.previewEvidence);
+            const prodFill = prodId && prodPng ? await fills(o.productionEvidence) : [];
+            if (prevFill === null || prodFill === null) {
+              notRedactable.push(o.id);
+              log.warn('image_not_redactable', { observationId: o.id });
+              continue;
             }
+            items.push({
+              observation: o,
+              production: prodId && prodPng ? { evidenceId: prodId, png: cropPng(prodPng, o.region!, scale, { fill: prodFill }) } : null,
+              preview: { evidenceId: prevId, png: cropPng(prevPng, o.region!, scale, { fill: prevFill }) },
+              diff: null,
+            });
           }
-        };
-        await Promise.all(Array.from({ length: Math.min(items.length, Math.max(1, config.models.maxConcurrentCalls)) }, lane));
-        const failed = described.filter((x): x is string => typeof x === 'string');
-        // VISUAL-005: a description may cite only evidence that exists for this review.
-        const own = described.flatMap((x) => (typeof x === 'string' ? [] : x));
-        const withCopies = [...own, ...own.flatMap((v) => (sameAs.get(v.observationId) ?? []).map((id) => ({ ...v, observationId: id })))];
-        const checked = validVisualDescriptions(withCopies, new Set(visualObs.map((o) => o.id)), await evidenceIds());
-        for (const x of checked.rejected) log.warn('invalid_model_output', { stage: 'describe_visual', reason: x.reason, observationId: x.description.observationId });
-        // The deterministic visual results stand on their own (MODEL-002).
-        const failedNote = failed.length ? 'visual differences were not described by a model: ' + [...new Set(failed)].join(', ') + ' (' + failed.length + ' of ' + items.length + ')' : null;
-        return { descriptions: checked.valid, rejected: checked.rejected.length, note: [skippedNote, failedNote].filter(Boolean).join('; ') || null };
+          const skippedNote = notRedactable.length ? notRedactable.length + ' visual difference(s) were not described: image_not_redactable' : null;
+          if (!items.length) return { descriptions: [], rejected: 0, note: skippedNote };
+          // VISUAL-007: one call per difference, up to the role's bound at once (MODEL-007), each reserved and
+          // recorded under its own key; a call that fails leaves only its own difference undescribed.
+          const described: (VisualDescription[] | string)[] = new Array(items.length);
+          let next = 0;
+          const lane = async () => {
+            while (next < items.length) {
+              const i = next++;
+              try {
+                const r = await describeVisual(taskContext(model, 'visual', 'visual:' + items[i]!.observation.id, 'describe_visual', span), [items[i]!]);
+                await saveModelIo([r.io], d);
+                described[i] = r.value;
+              } catch (error) {
+                if (!(error instanceof YomoraiError) || !['invalid_model_output', 'model_unavailable', 'model_output_truncated', 'model_refused'].includes(error.code)) throw error;
+                described[i] = error.code;
+              }
+            }
+          };
+          await Promise.all(Array.from({ length: Math.min(items.length, Math.max(1, config.models.maxConcurrentCalls)) }, lane));
+          const failed = described.filter((x): x is string => typeof x === 'string');
+          // VISUAL-005: a description may cite only evidence that exists for this review.
+          const own = described.flatMap((x) => (typeof x === 'string' ? [] : x));
+          const withCopies = [...own, ...own.flatMap((v) => (sameAs.get(v.observationId) ?? []).map((id) => ({ ...v, observationId: id })))];
+          const checked = validVisualDescriptions(withCopies, new Set(visualObs.map((o) => o.id)), await evidenceIds());
+          for (const x of checked.rejected) log.warn('invalid_model_output', { stage: 'describe_visual', reason: x.reason, observationId: x.description.observationId });
+          // The deterministic visual results stand on their own (MODEL-002).
+          const failedNote = failed.length ? 'visual differences were not described by a model: ' + [...new Set(failed)].join(', ') + ' (' + failed.length + ' of ' + items.length + ')' : null;
+          return { descriptions: checked.valid, rejected: checked.rejected.length, note: [skippedNote, failedNote].filter(Boolean).join('; ') || null };
+        } catch (error) {
+          // VISUAL-008: whatever goes wrong here is a note on the report; it never fails or changes the verdict.
+          if (error instanceof YomoraiError && (error.code === 'cancelled' || error.code === 'stale_review')) throw error;
+          log.warn('visual_description_failed', { error: error instanceof Error ? error.message : String(error) });
+          return { descriptions: [], rejected: 0, note: 'visual differences were not described: ' + (error instanceof YomoraiError ? error.code : 'internal') };
+        }
       });
-      if (s8.status !== 'succeeded') return finish(s8);
-      descriptions = s8.value.descriptions;
-      visualNote = s8.value.note;
+      visionTask.then((r) => void (visionSettled = r), () => {});
+      return visionTask;
+    };
+    /** The described result when it is ready, null when no description applies, 'pending' while it runs. */
+    const visionNow = async (): Promise<VisionResult | VisionStop | 'pending' | null> => {
+      if (visionSkip) return null;
+      const stored = await deps.store.get(reviewId, 'describe_visual');
+      if (stored) return (stored.value as { skipped?: boolean }).skipped ? null : (stored.value as VisionResult);
+      if (!visionSettled) return 'pending';
+      return visionSettled.status === 'succeeded' ? visionSettled.value : { stopped: visionSettled };
+    };
+    // A whole review starts it now; a host running one stage per step runs it in its own step (`vision`).
+    if (!visionSkip && ((!opts.until && !opts.vision) || opts.vision || opts.until === 'describe_visual')) void describeVisuals();
+    if (opts.vision || opts.until === 'describe_visual') {
+      const r = visionSkip ? null : await describeVisuals();
+      return r && r.status !== 'succeeded' ? finish(r) : pause();
     }
-
-    if (opts.until === 'describe_visual') return pause();
 
     // 9. Classification: a model proposes, the gate decides (CLASS-003)
     const s9 = await runStage<{ findings: Finding[]; unassessed: number }>(host, reviewId, 'classify', async ({ span }) => {
-      const r = await classifyObservations(observations, { name: 'classify', firstId: 1, span, intent, descriptions, baseline: d.baseline, d });
+      const r = await classifyObservations(observations, { name: 'classify', firstId: 1, span, intent, baseline: d.baseline, d });
       await deps.store.saveFindings(reviewId, r.findings);
       return r;
     });
@@ -1310,33 +1387,61 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
 
     if (opts.until === 'generate_tests') return pause();
 
-    // 11. Report
-    const reportInput = { d, intent, runs, omitted: s4.value.omitted, gaps: s6.value.gaps, ignored: s6.value.ignored, masked: s6.value.masked, findings, unassessed: s9.value.unassessed, notes: [s2.value.note, visualNote], testCandidates };
-    const s11 = await runStage<ReviewReport>(host, reviewId, 'report', async () => {
-      const perfPart = perf ? await performanceFindings(perf, findings.length, d) : null;
-      return buildReport(reportInput, perf, perfPart);
-    });
+    // 11. Report. Visual descriptions are attached if they are ready, and marked pending otherwise (GH-005).
+    const reportInput = { d, intent, runs, omitted: s4.value.omitted, gaps: s6.value.gaps, ignored: s6.value.ignored, masked: s6.value.masked, findings, unassessed: s9.value.unassessed, notes: [s2.value.note], testCandidates };
+    const forReport = (v: Awaited<ReturnType<typeof visionNow>>): VisionResult | 'pending' | null => (v === 'pending' ? 'pending' : v && 'stopped' in v ? null : v);
+    const perfPartOf = async (p: PerfResult | null) => (p ? performanceFindings(p, findings.length, d) : null);
+    const s11 = await runStage<ReviewReport>(host, reviewId, 'report', async () => buildReport(reportInput, perf, await perfPartOf(perf), forReport(await visionNow())));
     if (s11.status !== 'succeeded') return finish(s11);
     if (opts.until === 'report') return pause();
 
     // 12. Publication: only with the coordinator's permit, and only from here (LIFE-007, GH-003).
     let report = s11.value;
-    if (report.categories.performance?.status === 'pending') {
-      // PERF-006: everything else is ready, so the results so far are published now, on the same check run
-      // and comment, without a conclusion. The final publication below replaces them.
-      if (!(await deps.store.getPart?.(reviewId, 'publish', 'interim'))) {
-        const published = await publishReport(report, true);
-        if (published) return finish(published);
-        await deps.store.putPart?.(reviewId, 'publish', 'interim', { at: new Date(deps.clock.now()).toISOString() });
+    type VerdictRecord = { at: string; conclusion: ReviewReport['conclusion']; decisions: string[]; pending: boolean };
+    let verdict = (await deps.store.getPart?.(reviewId, 'publish', 'verdict'))?.value as VerdictRecord | undefined;
+    if (!verdict) {
+      if (report.categories.performance?.status === 'pending') {
+        // PERF-006: everything else is ready, so the results so far are published now, on the same check run
+        // and comment, without a conclusion. The final publication below replaces them.
+        if (!(await deps.store.getPart?.(reviewId, 'publish', 'interim'))) {
+          const published = await publishReport(report, 'interim');
+          if (published) return finish(published);
+          await deps.store.putPart?.(reviewId, 'publish', 'interim', { at: new Date(deps.clock.now()).toISOString() });
+        }
+        const arrived = await performanceArrival(d);
+        if (arrived === null) return pause();
+        if ('stopped' in arrived) return finish(arrived.stopped);
+        perf = arrived;
+        report = await buildReport(reportInput, perf, await perfPartOf(perf), forReport(await visionNow()));
+      } else if (report.pendingDescriptions) {
+        // Descriptions that arrived since the report was built go out with the verdict; no edit follows.
+        const v = await visionNow();
+        if (v !== 'pending') report = await buildReport(reportInput, perf, await perfPartOf(perf), forReport(v));
       }
-      const arrived = await performanceArrival(d);
-      if (arrived === null) return pause();
-      if ('stopped' in arrived) return finish(arrived.stopped);
-      perf = arrived;
-      report = await buildReport(reportInput, perf, await performanceFindings(perf, findings.length, d));
+      // LIFE-015: the verdict goes out now, whether or not the descriptions are there.
+      const published = await publishReport(report, 'verdict');
+      if (published) return finish(published);
+      verdict = { at: new Date(deps.clock.now()).toISOString(), conclusion: report.conclusion, decisions: verdictDecisions(report), pending: report.pendingDescriptions === true };
+      await deps.store.putPart?.(reviewId, 'publish', 'verdict', verdict);
     }
-    const published = await publishReport(report, false);
-    if (published) return finish(published);
+    if (verdict.pending && !(await deps.store.getPart?.(reviewId, 'publish', 'enriched'))) {
+      // LIFE-015, GH-005: the one comment edit that adds the descriptions. It never touches the check run, is
+      // permitted only while this review's head is current, and carries the verdict's own conclusion.
+      if (visionTask) await visionTask;
+      const v = await visionNow();
+      if (v === 'pending') return pause();
+      if (v && 'stopped' in v) return finish(v.stopped);
+      const enriched = await buildReport(reportInput, perf, await perfPartOf(perf), v);
+      if (enriched.conclusion !== verdict.conclusion || verdictDecisions(enriched).join('\n') !== verdict.decisions.join('\n')) {
+        // Cannot happen: descriptions are text only (VISUAL-008). If it ever did, the published verdict stands.
+        log.error('verdict_changed_by_descriptions', { conclusion: verdict.conclusion, enriched: enriched.conclusion });
+      } else {
+        const edited = await publishReport(enriched, 'enrichment');
+        if (edited) return finish(edited);
+        await deps.store.putPart?.(reviewId, 'publish', 'enriched', { at: new Date(deps.clock.now()).toISOString() });
+      }
+      report = enriched;
+    }
     await deps.coordinator.stageFinished(reviewId, 'publish', { status: 'succeeded' });
     await deps.coordinator.complete(reviewId, { partial: report.partial });
     // CLASS-014: regions that keep varying by themselves are proposed as noise masks; nothing applies until
@@ -1421,4 +1526,9 @@ export function reviewScores(report: ReviewReport, spend: readonly SpendEntry[])
     { name: 'schema_validity', value: calls.length ? calls.filter((e) => e.status === 'ok').length / calls.length : 1, comment: calls.length + ' model call(s)' },
     { name: 'cost_micros', value: spend.reduce((n, e) => n + e.costMicros, 0) },
   ];
+}
+
+/** LIFE-015: what the verdict consists of, per finding: classification and severity (and the conclusion beside it). */
+export function verdictDecisions(report: Pick<ReviewReport, 'findings'>): string[] {
+  return report.findings.map((f) => f.id + ':' + f.classification + ':' + f.severity);
 }

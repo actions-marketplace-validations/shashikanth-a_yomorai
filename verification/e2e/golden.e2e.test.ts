@@ -88,7 +88,7 @@ describe.concurrent('golden evaluation of the sample application', () => {
     check(report, expected);
     const radius = report.findings.find((f) => f.observation.kind === 'border_radius_change')!;
     expect(radius.observation.summary).toContain('999px');
-    expect(radius.assessment).toMatchObject({ model: 'fixture-reasoning-model', promptVersion: 'classify-v1' });
+    expect(radius.assessment).toMatchObject({ model: 'fixture-reasoning-model', promptVersion: 'classify-v2' });
     expect(report.intent!.items.some((i) => i.id === radius.intentRef && i.statement.includes('pill-shaped'))).toBe(true);
     expect(r.production.requests().filter((x) => x.method !== 'GET')).toEqual([]);
   });

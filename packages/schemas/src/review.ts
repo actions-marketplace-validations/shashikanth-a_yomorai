@@ -148,5 +148,9 @@ export const ReviewReport = z.strictObject({
   partialReasons: z.array(z.string()).default([]),
   conclusion: z.enum(['success', 'failure', 'neutral']),
   costUsd: z.number().nullable(),
+  /** GH-005, LIFE-015: the verdict went out before the visual descriptions; one comment edit adds them. */
+  pendingDescriptions: z.boolean().optional(),
+  /** Informational notes that do not make the review partial, such as what vision could not describe (VISUAL-008). */
+  notes: z.array(z.string()).optional(),
 });
 export type ReviewReport = z.infer<typeof ReviewReport>;

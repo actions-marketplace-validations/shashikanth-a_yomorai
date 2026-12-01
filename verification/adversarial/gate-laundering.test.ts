@@ -72,7 +72,7 @@ const proposal = (o: Observation, over: Partial<ClassificationProposal>): Classi
 /** The engine's classify stage for one observation, then the check conclusion at the default threshold. */
 async function review(o: Observation, p: ClassificationProposal, intent: IntentRecord, pullRequest: PullRequestInfo = PLAIN) {
   const model = new ScriptedModel('reasoning', [JSON.stringify({ proposals: [p] })]);
-  const r = await proposeClassifications(ctx(model), { observations: [o], intent, visual: [] });
+  const r = await proposeClassifications(ctx(model), { observations: [o], intent });
   const got = r.proposals[0] ?? null;
   expect(got, 'the scripted proposal is schema-valid and reaches the gate').not.toBeNull();
   const decision = decide({

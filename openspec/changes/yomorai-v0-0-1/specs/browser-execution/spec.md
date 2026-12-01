@@ -14,7 +14,7 @@ ID BROWSER-001. Execution SHALL support a remote provider (Cloudflare Browser Ru
 - **THEN** the local Chromium provider is used and recorded in evidence metadata
 
 ### Requirement: Viewport profiles
-ID BROWSER-002. Yomorai SHALL ship documented viewport profiles `desktop-1440` (1440x900, DPR 1), `laptop-1280` (1280x800, DPR 1) and `mobile-390` (390x844, DPR 3, touch, mobile UA), and SHALL allow custom profiles in configuration.
+ID BROWSER-002. Yomorai SHALL ship documented viewport profiles `desktop-1440` (1440x900, DPR 1), `laptop-1280` (1280x800, DPR 1) and `mobile-390` (390x844, DPR 2, touch, mobile UA), and SHALL allow custom profiles in configuration, including a profile that replaces a built-in one (for example to capture `mobile-390` at another device pixel ratio). (DPR of `mobile-390` changed from 3 to 2 by `review-speed-and-hardening`, BROWSER-014.)
 
 #### Scenario: Mobile profile applied
 - **WHEN** a scenario uses `mobile-390`

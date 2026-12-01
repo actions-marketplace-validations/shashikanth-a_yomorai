@@ -66,7 +66,7 @@ const proposal = (o: Observation, over: Partial<ClassificationProposal>): Classi
 /** Runs the model task and the gate for one observation, as the engine's classify stage does. */
 async function classify(o: Observation, p: ClassificationProposal) {
   const model = new ScriptedModel('reasoning', [JSON.stringify({ proposals: [p] })]);
-  const r = await proposeClassifications(ctx(model), { observations: [o], intent, visual: [] });
+  const r = await proposeClassifications(ctx(model), { observations: [o], intent });
   const got = r.proposals[0] ?? null;
   const decision = decide({
     observation: o, proposal: got, intent, evidenceIds: mine, observationIds: new Set(observations.map((x) => x.id)), baseline: 'matches_base',

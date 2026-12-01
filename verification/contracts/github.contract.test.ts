@@ -690,3 +690,26 @@ describe('FakeGitHub', () => {
     expect(gh.openedPullRequests).toHaveLength(1);
   });
 });
+
+describe('comment enrichment after the verdict', () => {
+  it('[GH-005, LIFE-015] the verdict completes the check run and says descriptions are coming; the enrichment updates only the comment, in place', async () => {
+    const { publisher } = await import('@yomorai/reporting');
+    const { sampleReport, sampleFinding } = await import('../../packages/reporting/src/testing.ts');
+    const github = new FakeGitHub();
+    const publish = publisher(github);
+    const target = { repository: 'acme/shop', prNumber: 7, baseSha: 'a'.repeat(40), headSha: 'b'.repeat(40) };
+    const finding = sampleFinding();
+    const verdict = sampleReport({ target, findings: [{ ...finding, assessment: null }], pendingDescriptions: true });
+    await publish({ report: verdict, reviewId: verdict.reviewId, target, partial: verdict.partial });
+    const description = 'The submit button is drawn underneath the promotional banner.';
+    const enriched = { ...verdict, pendingDescriptions: undefined, findings: [{ ...finding, assessment: { explanation: '', model: 'vision-model', promptVersion: 'visual-v1', visualDescription: description } }] };
+    await publish({ report: enriched, reviewId: verdict.reviewId, target, partial: enriched.partial, enrichment: true });
+    expect(github.calls.filter((c) => c === 'upsertCheckRun')).toHaveLength(1);
+    expect(github.checkRuns).toHaveLength(1);
+    expect(github.checkRuns[0]).toMatchObject({ status: 'completed' });
+    const comments = await github.listComments('acme/shop', 7);
+    expect(comments).toHaveLength(1);
+    expect(comments[0]!.body).toContain(description);
+    expect(comments[0]!.body).not.toContain('AI visual descriptions are being added');
+  });
+});

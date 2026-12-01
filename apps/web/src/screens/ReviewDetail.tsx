@@ -221,6 +221,7 @@ const SCEN_STATUS: Record<Scenario['status'], string> = {
   skipped_limit: 'skipped: limit',
   not_affected: 'not affected',
   per_route_limit: 'skipped: per-route limit',
+  route_not_changed: 'skipped: route not changed',
   failed: 'failed',
   invalid: 'invalid',
 };

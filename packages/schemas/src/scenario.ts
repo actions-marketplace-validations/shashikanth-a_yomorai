@@ -48,14 +48,14 @@ export const ViewportProfile = z.strictObject({
 });
 export type ViewportProfile = z.infer<typeof ViewportProfile>;
 
-/** BROWSER-002: the documented built-in profiles. */
+/** BROWSER-002, BROWSER-014: the documented built-in profiles (`mobile-390` at DPR 2; a configured profile of the same name replaces it). */
 export const BUILTIN_VIEWPORTS: Record<string, ViewportProfile> = {
   'desktop-1440': { width: 1440, height: 900, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
   'laptop-1280': { width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
   'mobile-390': {
     width: 390,
     height: 844,
-    deviceScaleFactor: 3,
+    deviceScaleFactor: 2,
     isMobile: true,
     hasTouch: true,
     userAgent:
@@ -87,6 +87,8 @@ export const ScenarioStatus = z.enum([
   'not_affected',
   /** SCEN-010: a derived scenario beyond `maxDerivedPerRoute` for its route and viewport. */
   'per_route_limit',
+  /** SCEN-011: a derived scenario on a route whose own source the pull request does not change. */
+  'route_not_changed',
   'failed',
   'invalid',
 ]);

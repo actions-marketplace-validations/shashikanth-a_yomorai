@@ -23,8 +23,11 @@ export interface PublisherOptions {
 
 /** A `Publisher` that upserts the check run on the reviewed SHA and the single comment on the pull request. */
 export function publisher(github: GitHubPort, opts: PublisherOptions = {}): Publisher {
-  return async ({ report, reviewId, target, partial, interim, spend }) => {
+  return async ({ report, reviewId, target, partial, interim, enrichment, spend }) => {
     const links: LinkOptions = { dashboardUrl: opts.dashboardUrl ?? null, reviewUrl: opts.reviewUrlFor?.(reviewId) ?? null };
+    const comment = () => github.upsertComment(target.repository, target.prNumber, COMMENT_MARKER, renderComment(partial && !report.partial ? { ...report, partial: true } : report, { ...links, ...(spend ? { spend } : {}) }));
+    // LIFE-015, GH-005: the edit after the verdict adds visual descriptions to the comment and never touches the check run.
+    if (enrichment) return void (await comment());
     // PERF-006: an interim publication shows the results so far on the same check run, without a conclusion.
     const check = renderCheck(report, { state: interim ? 'running' : 'succeeded', partial }, { ...links, ...(interim ? { interim: true } : {}) });
     const detailsUrl = reviewLink(reviewId, links);
@@ -42,6 +45,6 @@ export function publisher(github: GitHubPort, opts: PublisherOptions = {}): Publ
       ...(detailsUrl ? { detailsUrl } : {}),
     });
     // BUDGET-008: the cost footer only when the repository turned it on (the engine passes `spend` then).
-    await github.upsertComment(target.repository, target.prNumber, COMMENT_MARKER, renderComment(partial && !report.partial ? { ...report, partial: true } : report, { ...links, ...(spend ? { spend } : {}) }));
+    await comment();
   };
 }
