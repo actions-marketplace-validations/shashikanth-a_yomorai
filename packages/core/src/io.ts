@@ -27,9 +27,11 @@ import type {
   Permission,
   PullRequestInfo,
   RepoConfig,
+  ReportSummary,
   ResourceTiming,
   Review,
   ReviewReport,
+  ReviewState,
   RuntimeEvent,
   Scenario,
   StepOutcomes,
@@ -52,7 +54,15 @@ export interface BlobStore {
   /** Returns the bytes exactly as stored, or null. Does not verify; use readVerified for that. */
   get(sha256: string): Promise<Uint8Array | null>;
   has(sha256: string): Promise<boolean>;
+  /**
+   * STORE-008: whether the object exists, without reading it. `sha256` is the hash of the stored bytes as the store
+   * itself attests it (R2 checks a SHA-256 given at upload against the bytes and keeps it), or null when the store
+   * keeps no such attestation and only a read can tell. Null when the object does not exist.
+   */
+  head?(sha256: string): Promise<{ bytes: number; sha256: string | null } | null>;
   delete(sha256: string): Promise<void>;
+  /** Delete several objects with as few calls to the backing store as it allows. */
+  deleteMany?(sha256s: readonly string[]): Promise<void>;
 }
 
 export interface Page<T> {
@@ -75,7 +85,22 @@ export interface SpendFilter {
   opId?: string;
   /** YYYY-MM or YYYY-MM-DD */
   period?: string;
+  /** Only entries after this ledger sequence number: the cursor for paging through entries. */
+  afterSeq?: number;
   limit?: number;
+}
+
+/** BUDGET-010: spend totals computed by the database over every matching entry, never over a page of them. */
+export interface SpendSummary {
+  totalMicros: number;
+  entries: number;
+  byCategory: Record<string, number>;
+  byModel: Record<string, number>;
+  byStage: Record<string, number>;
+  byDay: Record<string, number>;
+  byMonth: Record<string, number>;
+  /** The price tables the entries were priced with, in the order the ledger first used them. */
+  priceTableVersions: string[];
 }
 
 export interface StoredAuthProfile {
@@ -108,7 +133,10 @@ export interface MetadataStore extends StageResultStore {
 
   saveReview(review: Review): Promise<void>;
   getReview(reviewId: string): Promise<Review | null>;
-  listReviews(filter: { repository: string; prNumber?: number; limit?: number; cursor?: string | null }): Promise<Page<Review>>;
+  /** Newest first. `state` is applied by the query, before the page is cut (DASH-012). */
+  listReviews(filter: { repository: string; prNumber?: number; state?: ReviewState; limit?: number; cursor?: string | null }): Promise<Page<Review>>;
+  /** The pull-request number of each review that exists, in one query per hundred ids (DASH-012). */
+  reviewPrNumbers(reviewIds: readonly string[]): Promise<Map<string, number>>;
 
   /** Write-once per id (STORE-003): a second put with the same id and different content rejects. */
   putEvidence(item: EvidenceItem): Promise<void>;
@@ -118,8 +146,12 @@ export interface MetadataStore extends StageResultStore {
   listExpiredEvidence(nowIso: string, limit: number): Promise<EvidenceItem[]>;
   /** Mark evidence as expired after its blob was deleted; the row stays so findings can show `evidence_expired`. */
   markEvidenceExpired(evidenceId: string, atIso: string): Promise<void>;
+  /** Mark several rows at once (STORE-009); rows already marked keep their first date. */
+  markEvidenceExpiredMany(evidenceIds: readonly string[], atIso: string): Promise<void>;
   /** True if any unexpired evidence row still references this blob. */
   blobReferenced(sha256: string): Promise<boolean>;
+  /** The blobs among these that unexpired evidence still references, in one query per chunk (STORE-009). */
+  referencedBlobs(sha256s: readonly string[]): Promise<Set<string>>;
 
   saveDeployments(reviewId: string, deployments: Deployment[]): Promise<void>;
   saveIntent(reviewId: string, intent: IntentRecord): Promise<void>;
@@ -129,11 +161,21 @@ export interface MetadataStore extends StageResultStore {
   listFindings(reviewId: string): Promise<Finding[]>;
   saveReport(report: ReviewReport): Promise<void>;
   getReport(reviewId: string): Promise<ReviewReport | null>;
+  /**
+   * STORE-007: the summaries of the reports of these reviews, in one read; a review without a report is absent.
+   * At most 100 ids per call.
+   */
+  getReportSummaries(reviewIds: readonly string[]): Promise<Map<string, ReportSummary>>;
 
   saveTestCandidates(candidates: TestCandidate[]): Promise<void>;
   getTestCandidate(id: string): Promise<TestCandidate | null>;
   listTestCandidates(filter: { reviewId?: string; repository?: string }): Promise<TestCandidate[]>;
   updateTestCandidate(id: string, patch: Pick<TestCandidate, 'state' | 'decidedBy' | 'decidedAt'>): Promise<void>;
+  /**
+   * TESTGEN-004, AUDIT-006: record a decision only if the candidate is still in state `from`, atomically with
+   * its audit record. False, with nothing written and nothing audited, when another decision got there first.
+   */
+  decideTestCandidate(id: string, from: TestCandidate['state'], patch: Pick<TestCandidate, 'state' | 'decidedBy' | 'decidedAt'>, audit: AuditInput): Promise<boolean>;
 
   appendUsage(events: UsageEvent[], repository: string): Promise<void>;
   usageSummary(repository: string, month: string): Promise<UsageSummary>;
@@ -144,22 +186,29 @@ export interface MetadataStore extends StageResultStore {
   /** Verify the whole chain; reports the first break. */
   verifyAudit(): Promise<{ ok: true; records: number } | { ok: false; brokenAtSeq: number; reason: string }>;
 
-  saveConfig(repository: string, version: string, config: RepoConfig, author: string): Promise<void>;
+  /**
+   * AUDIT-006: where a write below takes an `audit` record, the record is appended in the same transaction as
+   * the write; both take effect or neither does.
+   */
+  saveConfig(repository: string, version: string, config: RepoConfig, author: string, audit?: AuditInput): Promise<void>;
   getConfig(repository: string, version?: string): Promise<{ version: string; config: RepoConfig; author: string; savedAt: string } | null>;
 
-  putAuthProfile(profile: StoredAuthProfile): Promise<void>;
+  putAuthProfile(profile: StoredAuthProfile, audit?: AuditInput): Promise<void>;
   getAuthProfile(repository: string, environment: Environment, profileId: string): Promise<StoredAuthProfile | null>;
   listAuthProfiles(repository: string): Promise<Omit<StoredAuthProfile, 'encrypted'>[]>;
 
-  putApiToken(token: ApiTokenRecord): Promise<void>;
+  putApiToken(token: ApiTokenRecord, audit?: AuditInput): Promise<void>;
   findApiToken(tokenHash: string): Promise<ApiTokenRecord | null>;
   listApiTokens(repository: string): Promise<ApiTokenRecord[]>;
-  revokeApiToken(id: string, atIso: string): Promise<void>;
+  /** `audit` is appended only by the call that revokes the token. */
+  revokeApiToken(id: string, atIso: string, audit?: AuditInput): Promise<void>;
   touchApiToken(id: string, atIso: string): Promise<void>;
 
   /** BUDGET-006: append priced entries to the hash-chained spend ledger, in order, atomically. */
   appendSpend(entries: SpendEntryInput[]): Promise<SpendEntry[]>;
   listSpend(filter: SpendFilter): Promise<SpendEntry[]>;
+  /** BUDGET-010: totals over every entry the filter matches (`limit` and `afterSeq` do not apply). */
+  spendSummary(filter: Omit<SpendFilter, 'limit' | 'afterSeq'>): Promise<SpendSummary>;
   /** BUDGET-006: recompute the ledger chain; reports the first changed, removed or inserted entry. */
   verifySpend(): Promise<{ ok: true; entries: number } | { ok: false; brokenAtSeq: number; reason: string }>;
 
@@ -167,7 +216,9 @@ export interface MetadataStore extends StageResultStore {
   putBaselineCache(entry: BaselineCacheEntry): Promise<void>;
   getBaselineCache(key: string): Promise<BaselineCacheEntry | null>;
   invalidateBaselineCache(filter: { key?: string; repository?: string; productionCommitNot?: string; originReviewId?: string }, reason: string): Promise<number>;
-  deleteBaselineCache(repository: string): Promise<number>;
+  deleteBaselineCache(repository: string | readonly string[]): Promise<number>;
+  /** Remove entries that expired or were invalidated before this time; they can never be reused (STORE-006). */
+  pruneBaselineCache(beforeIso: string): Promise<number>;
 
   /** CLASS-014: maintainer-created memory and proposed noise masks. */
   putMemoryEntry(entry: MemoryEntry): Promise<void>;
@@ -178,11 +229,23 @@ export interface MetadataStore extends StageResultStore {
 
   /** Settings the deployment holds per repository (AUTHZ-008). */
   getRepoSettings(repository: string): Promise<RepoSettings>;
-  putRepoSettings(repository: string, settings: RepoSettings): Promise<void>;
+  putRepoSettings(repository: string, settings: RepoSettings, audit?: AuditInput): Promise<void>;
 
   /** Opaque host state (coordinator and ledger snapshots for hosts without their own durable storage). */
   getState(key: string): Promise<string | null>;
   putState(key: string, value: string): Promise<void>;
+  /** Several keys in one query per chunk; absent keys are left out. */
+  getStates(keys: readonly string[]): Promise<Map<string, string>>;
+  /** Several values in one transaction. */
+  putStates(entries: readonly (readonly [string, string])[]): Promise<void>;
+  /**
+   * LIFE-020: write only if the key is free, or holds `reclaim.value` written before `reclaim.before`. True
+   * when this call wrote it; of concurrent claims exactly one wins.
+   */
+  claimState(key: string, value: string, reclaim?: { value: string; before: string }): Promise<boolean>;
+  deleteState(key: string): Promise<void>;
+  /** LIFE-020: remove up to `limit` entries under `prefix` last written before `before`; returns how many. */
+  pruneState(prefix: string, before: string, limit: number): Promise<number>;
 }
 
 /** Secrets the deployment holds. Values are never logged, stored in evidence, or sent to a model. */

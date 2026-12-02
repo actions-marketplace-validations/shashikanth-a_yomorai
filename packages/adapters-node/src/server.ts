@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { userInfo } from 'node:os';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { serve } from '@hono/node-server';
-import { createApi, reviewEvents, ReviewEventHub, type ApiHost, type ApiOptions, type CoordinatorFacade, type Identity } from '@yomorai/api';
+import { createApi, reviewEvents, ReviewEventHub, startReviewResponse, type ApiHost, type ApiOptions, type CoordinatorFacade, type Identity } from '@yomorai/api';
 import { iso, type PullRequestSnapshot } from '@yomorai/core';
 import {
   TERMINAL_STATES,
@@ -19,7 +19,7 @@ import {
   type TestExportResponse,
 } from '@yomorai/schemas';
 import { exportCandidates } from '@yomorai/testgen';
-import { readLocalSource, type LocalEngine } from './local.ts';
+import { readLocalSources, type LocalEngine } from './local.ts';
 
 /**
  * The HTTP API on this machine, over a `LocalEngine` (`yomorai serve`). It
@@ -141,6 +141,7 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
     cancel: async (input) => engine.coordinator.cancel(input),
     requestReview: async (input) => engine.coordinator.requestReview(input),
     resumeFromHumanAuth: async (id, who) => engine.coordinator.resumeFromHumanAuth(id, who),
+    retitle: async (pr, title) => void engine.coordinator.backfillTitle(pr, title),
   };
   const only = (name: string): void => {
     if (name !== repository) throw new YomoraiError('not_found', 'This server serves ' + repository + ' only.');
@@ -239,6 +240,7 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
       baseSha: pr.baseSha,
       baseRef: pr.baseRef,
       author: pr.author,
+      ...(pr.title ? { title: pr.title } : {}),
       isFork: pr.isFork,
       isDraft: pr.isDraft,
       labels: pr.labels,
@@ -267,7 +269,7 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
         });
       running.set(reviewId, run);
     }
-    return { reviewId, created: requested.created, state: engine.coordinator.getReview(reviewId)!.state };
+    return startReviewResponse(requested, pr.headSha, engine.coordinator.getReview(reviewId)!.state);
   }
 
   /** Files and patches come straight from the approved candidates; a pull request needs the engine's GitHub client. */
@@ -349,9 +351,9 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
     },
     repositoryInfo: async () => ({ isOrgRepo: engine.coordinator.snapshot().isOrgRepo, defaultBranch: null }),
     loadConfig: (name) => (name === repository || archived.includes(name) ? engine.store.getConfig(name) : Promise.resolve(null)),
-    async saveConfig(name, loaded, author) {
+    async saveConfig(name, loaded, author, audit) {
       only(name);
-      await engine.store.saveConfig(repository, loaded.version, loaded.config, author);
+      await engine.store.saveConfig(repository, loaded.version, loaded.config, author, audit);
       engine.coordinator.setPolicy({ triggers: loaded.config.triggers, trust: loaded.config.trust }, loaded.version);
     },
     exportTests,
@@ -360,7 +362,11 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
       return keyHex ? { keyHex, keyVersion: (await engine.deps.secrets.get('YOMORAI_PROFILE_KEY_VERSION')) ?? 'v1' } : null;
     },
     pullRequest: (name, prNumber) => (name === repository ? pullRequestFor(prNumber) : Promise.resolve(null)),
-    reviewSource: (review) => readLocalSource(engine.store, review.id),
+    reviewSources: (reviews) =>
+      readLocalSources(
+        engine.store,
+        reviews.map((r) => r.id),
+      ),
   };
 
   const api = createApi(host, o.api);

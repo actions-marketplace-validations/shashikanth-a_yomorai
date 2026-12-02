@@ -3,14 +3,14 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 223
-critical: 80
+count: 241
+critical: 85
 requirements:
   - id: AUDIT-001
     title: Audited events
     capability: audit-logging
     critical: true
-    statement: Yomorai SHALL write an audit record for approval granted, denied and revoked; execution started, completed and failed; cancellation; publication; credential access (profile load, decrypt); configuration change; blocked navigation and blocked production requests; and test-candidate approval and export.
+    statement: Yomorai SHALL write an audit record for approval granted, denied (within the bounds of AUDIT-007) and revoked; execution started, completed and failed; cancellation; publication; credential access (profile load, decrypt); configuration change; blocked navigation and blocked production requests; and test-candidate approval and export.
     spec: openspec/changes/yomorai-v0-0-1/specs/audit-logging/spec.md
     acceptance:
       - Credential load audited
@@ -62,6 +62,97 @@ requirements:
         ref: "[AUDIT-003]"
     tasks:
       - "10.4"
+  - id: AUDIT-004
+    title: Unauthenticated deliveries leave no audit record
+    capability: audit-logging
+    critical: true
+    statement: A webhook delivery that fails signature verification SHALL NOT append to the audit log or write any other stored state. It SHALL be logged without its body or signature, with the delivery id reduced to at most 64 letters, digits and hyphens, and counted per minute; individual log lines SHALL be bounded per minute, with a summary of each minute's count.
+    spec: openspec/changes/audit-hardening/specs/audit-logging/spec.md
+    acceptance:
+      - Flood of forged deliveries
+    methods:
+      - acceptance
+      - adversarial
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[AUDIT-004]"
+      - kind: adversarial
+        where: verification/adversarial/
+        ref: "[AUDIT-004]"
+    tasks:
+      - "1.1"
+      - "3.1"
+      - "3.3"
+      - "4.6"
+  - id: AUDIT-005
+    title: Verifying the whole log
+    capability: audit-logging
+    critical: false
+    statement: "`GET /api/audit/verify` SHALL be answered only at the maintainer level on at least one repository the deployment serves: a signed-in person whose live permission reaches the approver threshold there (at most fifty repositories checked), or an API token of that repository with the `approve` scope; anyone else SHALL get 403 without the log being read. A verification result SHALL be reused for ten minutes by every caller, and the answer SHALL state when the log was walked."
+    spec: openspec/changes/audit-hardening/specs/audit-logging/spec.md
+    acceptance:
+      - Reader asks to verify
+      - A reader of many repositories
+      - Repeated verification
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[AUDIT-005]"
+    tasks:
+      - "2.1"
+      - "3.2"
+      - "3.3"
+      - "4.4"
+  - id: AUDIT-006
+    title: A change and its audit record are one transaction
+    capability: audit-logging
+    critical: true
+    statement: A change that is audited when it succeeds (an API token created or revoked, a configuration saved, an authentication profile secret stored, the pre-capture setting changed, a test candidate decided) SHALL be written in the same transaction as its audit record. A test-candidate decision SHALL apply only if the candidate is still in the state it was decided from. Expired evidence SHALL be recorded before its blobs are deleted or its rows marked.
+    spec: openspec/changes/audit-hardening/specs/audit-logging/spec.md
+    acceptance:
+      - Audit log unavailable
+      - Retention run interrupted
+      - The same configuration saved twice at once
+      - Two decisions at once
+    methods:
+      - acceptance
+      - adversarial
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[AUDIT-006]"
+      - kind: adversarial
+        where: verification/adversarial/
+        ref: "[AUDIT-006]"
+    tasks:
+      - "2.2"
+      - "2.3"
+      - "2.4"
+      - "3.1"
+      - "3.2"
+      - "3.3"
+      - "4.2"
+      - "4.3"
+  - id: AUDIT-007
+    title: Refusals audited within bounds
+    capability: audit-logging
+    critical: false
+    statement: A refused approval, or a refused request from GitHub for a review, by a person whose live repository permission is below `write` SHALL NOT be audited; it SHALL be logged with individual lines bounded per minute and a summary of each minute's count. A refusal of a person with `write` or more SHALL be audited at most once per person, pull request and head SHA.
+    spec: openspec/changes/audit-hardening/specs/audit-logging/spec.md
+    acceptance:
+      - Refusals of people outside the repository
+      - A collaborator refused repeatedly
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[AUDIT-007]"
+    tasks:
+      - "4.1"
   - id: BROWSER-001
     title: Browser providers
     capability: browser-execution
@@ -881,7 +972,7 @@ requirements:
     title: Content-addressed integrity
     capability: evidence-storage
     critical: true
-    statement: Each evidence object SHALL be stored under its SHA-256 content hash, and every finding SHALL reference evidence by hash; when evidence is read for display or reporting, its hash SHALL be verified, and mismatches SHALL mark dependent findings `evidence_integrity_failed`.
+    statement: Each evidence object SHALL be stored under its SHA-256 content hash, and every finding SHALL reference evidence by hash; when evidence content is read for display, reporting or export, its hash SHALL be verified, and mismatches SHALL mark dependent findings `evidence_integrity_failed`. Statuses in evidence listings MAY come from the hash the object store attests (STORE-008).
     spec: openspec/changes/yomorai-v0-0-1/specs/evidence-storage/spec.md
     acceptance:
       - Tampered screenshot
@@ -896,6 +987,7 @@ requirements:
         where: verification/contracts/, verification/conformance/
         ref: "[STORE-002]"
     tasks:
+      - "2.1"
       - "10.2"
       - "21.4"
   - id: STORE-003
@@ -989,7 +1081,80 @@ requirements:
         where: verification/model-based/
         ref: "[STORE-006]"
     tasks:
+      - "1.2"
+      - "1.4"
+      - "2.4"
+      - "3.1"
       - "3.5"
+  - id: STORE-007
+    title: Report summaries stored with the report
+    capability: evidence-storage
+    critical: false
+    statement: When a review report is stored, its summary SHALL be stored by the same statement. The summary holds the conclusion, finding counts by classification, evidence completeness and cost, and comes from the one function that derives it. The summaries of a page of reviews SHALL be readable in one query. A report whose stored summary is missing or was made from another generation of the report SHALL be summarized from the report itself, and that summary SHALL be stored for later reads.
+    spec: openspec/changes/dashboard-list-speed/specs/evidence-storage/spec.md
+    acceptance:
+      - Report saved
+      - Report stored before summaries
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[STORE-007]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[STORE-007]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.3"
+      - "3.1"
+      - "3.3"
+      - "4.2"
+  - id: STORE-008
+    title: Evidence status without reading the bytes
+    capability: evidence-storage
+    critical: true
+    statement: "Evidence uploaded to R2 SHALL carry its SHA-256, which R2 checks and keeps. Evidence statuses in listings and details SHALL come from object metadata: `missing` when absent, `verified` when the attested hash equals the recorded hash, `integrity_failed` otherwise; where no hash is attested the object SHALL be read and hashed. Serving content and exporting SHALL always read and verify the bytes (STORE-002)."
+    spec: openspec/changes/api-storage-efficiency/specs/evidence-storage/spec.md
+    acceptance:
+      - Finding with many screenshots
+      - Object replaced in the bucket
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[STORE-008]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[STORE-008]"
+    tasks:
+      - "1.1"
+      - "2.1"
+  - id: STORE-009
+    title: Retention within platform limits
+    capability: evidence-storage
+    critical: false
+    statement: A retention run SHALL use one query per chunk of rows or hashes, as few object-store delete calls as the store allows, one transaction to mark rows and one audit record per repository, deleting blobs before marking rows. A Worker run SHALL bound its rows and repositories to stay well under the subrequests allowed per invocation and leave the rest for the next run.
+    spec: openspec/changes/api-storage-efficiency/specs/evidence-storage/spec.md
+    acceptance:
+      - Large backlog
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[STORE-009]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[STORE-009]"
+    tasks:
+      - "1.2"
+      - "1.4"
   - id: CLASS-001
     title: Finding structure
     capability: finding-classification
@@ -1672,6 +1837,45 @@ requirements:
       - "8.5"
       - "8.6"
       - "8.7"
+  - id: GH-010
+    title: Buttons on the check
+    capability: github-reporting
+    critical: false
+    statement: The completed check of a finished review SHALL carry a **Run again** button, and a commit no trigger reviewed SHALL get one neutral "Not reviewed yet" check with a **Run review** button. A press, or GitHub's Re-run of Yomorai's check run or check suite, SHALL be a request for a review of that check's commit by whoever pressed it (AUTHZ-010). A refused Run review SHALL be explained on its check. The App manifest SHALL subscribe to `check_suite`.
+    spec: openspec/changes/rerun/specs/github-reporting/spec.md
+    acceptance:
+      - Run again
+      - A commit no trigger reviewed
+      - Pressed without permission
+      - GitHub's Re-run
+      - The not-reviewed check is retired
+      - A fork's not-reviewed check
+      - The earlier check after a re-run
+      - A configuration the deployment cannot run
+      - Re-run of the configuration check
+      - Repeated refusals
+      - An older commit
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[GH-010]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[GH-010]"
+    tasks:
+      - "2.1"
+      - "2.2"
+      - "2.3"
+      - "2.4"
+      - "4.1"
+      - "4.2"
+      - "5.2"
+      - "5.3"
+      - "5.4"
+      - "5.5"
   - id: INTENT-001
     title: Structured intent record
     capability: intent-analysis
@@ -2710,7 +2914,7 @@ requirements:
     title: Approval channels
     capability: review-authorization
     critical: false
-    statement: Maintainers SHALL be able to approve via a PR comment command naming the SHA (`/yomorai approve <sha>`), a GitHub check run action, the dashboard or the CLI; all channels SHALL apply the same validation.
+    statement: Maintainers SHALL be able to approve via a PR comment command naming the SHA (`/yomorai approve <sha>`), a GitHub check run action, the dashboard or the CLI, and by requesting a review of the head (AUTHZ-010); all channels SHALL apply the same validation.
     spec: openspec/changes/yomorai-v0-0-1/specs/review-authorization/spec.md
     acceptance:
       - Dashboard approval
@@ -2721,6 +2925,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[AUTHZ-006]"
     tasks:
+      - "1.1"
       - "6.3"
       - "17.2"
   - id: AUTHZ-007
@@ -2806,6 +3011,47 @@ requirements:
       - "1.4"
       - "1.5"
       - "1.6"
+  - id: AUTHZ-010
+    title: A maintainer's request for a review is their approval
+    capability: review-authorization
+    critical: true
+    statement: A request for a review of a pull request's head by a person who may approve it (AUTHZ-004 threshold, read live, and the self-approval and fork rules of `/yomorai approve`) SHALL be an approval of that exact head SHA, recorded with its channel and audited, and the review SHALL start. Anyone else's request SHALL wait for approval when made from the dashboard or the API, and SHALL be refused, explained once and create nothing when made from GitHub.
+    spec: openspec/changes/rerun/specs/review-authorization/spec.md
+    acceptance:
+      - A maintainer re-runs from the dashboard
+      - A collaborator re-runs from the dashboard
+      - "`/yomorai review` by a maintainer"
+      - "`/yomorai review` by a collaborator"
+      - The author re-runs their own pull request
+      - An API token
+      - A fork when forks are not reviewed
+      - A fork's pull request
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[AUTHZ-010]"
+      - kind: model
+        where: formal/approval/Approval.tla
+        ref: ApproverHadPermission, ExecOnlyByPermittedApproval, ExecImpliesApprovedSha
+      - kind: property
+        where: verification/model-based/
+        ref: "[AUTHZ-010]"
+    tasks:
+      - "1.1"
+      - "1.3"
+      - "1.4"
+      - "1.5"
+      - "1.6"
+      - "2.3"
+      - "2.4"
+      - "4.1"
+      - "4.2"
+      - "5.1"
+      - "5.5"
   - id: DASH-001
     title: Access control
     capability: review-dashboard
@@ -2991,11 +3237,87 @@ requirements:
       - "1.10"
       - "21.1"
       - "21.4"
+  - id: DASH-010
+    title: Re-run says what happened
+    capability: review-dashboard
+    critical: false
+    statement: "After Re-run, the dashboard SHALL say what the request did: the review started, it waits for a maintainer's approval (and why), or a review of the head is already running. When the request created or found a review other than the one shown, the dashboard SHALL open that review. It SHALL never do nothing silently."
+    spec: openspec/changes/rerun/specs/review-dashboard/spec.md
+    acceptance:
+      - Re-run by a maintainer
+      - Re-run by a collaborator
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DASH-010]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[DASH-010]"
+    tasks:
+      - "3.1"
+      - "3.2"
+      - "4.2"
+  - id: DASH-011
+    title: Lists load with bounded reads
+    capability: review-dashboard
+    critical: false
+    statement: Listing a page of reviews SHALL take as many store reads as listing one, and SHALL ask GitHub only for titles not stored, once per pull request and for at most ten a request, storing each title read. `/api/repos` and `/api/me` SHALL read repositories at most six at a time. Every API response SHALL carry a `Server-Timing` header counting its store and GitHub calls, naming no repository, user or value. Lists SHALL show the values of the reports they summarize.
+    spec: openspec/changes/dashboard-list-speed/specs/review-dashboard/spec.md
+    acceptance:
+      - Twenty-five reviews with stored titles
+      - Reviews stored without titles
+      - Many repositories
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DASH-011]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[DASH-011]"
+    tasks:
+      - "2.1"
+      - "2.2"
+      - "2.3"
+      - "2.4"
+      - "3.1"
+      - "3.2"
+      - "4.1"
+      - "4.3"
+  - id: DASH-012
+    title: Bounded work per API request
+    capability: review-dashboard
+    critical: false
+    statement: "API work SHALL be bounded by the page answered, not the stored data: a user's repositories' installations SHALL be read and recorded in one query and one transaction per chunk; usage SHALL read its reviews' pull-request numbers in one query per chunk; the review list SHALL filter by state before the page is cut; the schema version SHALL not be read again once found current; a token's last use SHALL be written at most hourly."
+    spec: openspec/changes/api-storage-efficiency/specs/review-dashboard/spec.md
+    acceptance:
+      - Filtered review list
+      - A token in steady use
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DASH-012]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[DASH-012]"
+    tasks:
+      - "1.2"
+      - "1.3"
+      - "2.2"
+      - "2.4"
   - id: LIFE-001
     title: Review is bound to an immutable target
     capability: review-lifecycle
     critical: true
-    statement: Every review SHALL be identified by repository, PR number, base SHA and head SHA, and these values SHALL NOT change after the review is created. A new head SHA SHALL create a new review.
+    statement: Every review SHALL be identified by repository, PR number, base SHA and head SHA, and these values SHALL NOT change after the review is created. A new head SHA SHALL create a new review; a re-run of a finished review creates another review of the same target (LIFE-019).
     spec: openspec/changes/yomorai-v0-0-1/specs/review-lifecycle/spec.md
     acceptance:
       - New commit creates a new review
@@ -3014,6 +3336,7 @@ requirements:
         where: verification/model-based/
         ref: "[LIFE-001]"
     tasks:
+      - "1.1"
       - "6.1"
       - "17.1"
   - id: LIFE-002
@@ -3082,6 +3405,8 @@ requirements:
         where: verification/model-based/
         ref: "[LIFE-004]"
     tasks:
+      - "1.2"
+      - "5.5"
       - "6.2"
       - "17.1"
   - id: LIFE-005
@@ -3194,10 +3519,11 @@ requirements:
     title: Authenticated webhook intake
     capability: review-lifecycle
     critical: true
-    statement: Every GitHub webhook delivery SHALL be verified against the configured webhook secret using the `X-Hub-Signature-256` HMAC with constant-time comparison before any processing; deliveries with a missing or invalid signature SHALL be rejected with 401, cause no state change, and be audited.
+    statement: "Every GitHub webhook delivery SHALL be verified against the configured webhook secret using the `X-Hub-Signature-256` HMAC with constant-time comparison before any processing; deliveries with a missing or invalid signature SHALL be rejected with 401, cause no state change, and be logged (not audited: AUDIT-004)."
     spec: openspec/changes/yomorai-v0-0-1/specs/review-lifecycle/spec.md
     acceptance:
       - Forged delivery
+      - Forged delivery while a migration is pending
     methods:
       - acceptance
       - mutation
@@ -3213,17 +3539,20 @@ requirements:
         where: verification/adversarial/
         ref: "[LIFE-009]"
     tasks:
+      - "1.1"
+      - "4.6"
       - "6.2"
       - "17.1"
   - id: LIFE-010
     title: Review triggers
     capability: review-lifecycle
     critical: false
-    statement: A review SHALL be created when a PR is opened, reopened, marked ready for review or receives a new head commit, and when a maintainer issues `/yomorai review`. Repositories SHALL be able to restrict triggers by base branch, changed-path globs, labels and draft state; a PR that matches no trigger SHALL get no review and no check.
+    statement: A review SHALL be created when a PR is opened, reopened, marked ready for review or receives a new head commit, and when someone who may approve issues `/yomorai review` (AUTHZ-010). Repositories SHALL be able to restrict triggers by base branch, changed-path globs, labels and draft state; a PR that matches no trigger SHALL get no review, only the neutral "Not reviewed yet" check of GH-010.
     spec: openspec/changes/yomorai-v0-0-1/specs/review-lifecycle/spec.md
     acceptance:
       - Path filter excludes PR
       - Draft PR
+      - "`/yomorai review` by someone who may not approve"
     methods:
       - acceptance
     artifacts:
@@ -3231,6 +3560,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[LIFE-010]"
     tasks:
+      - "1.1"
       - "6.2"
       - "17.1"
   - id: LIFE-011
@@ -3337,6 +3667,140 @@ requirements:
         ref: must be killed
     tasks:
       - "9.1"
+      - "17.1"
+  - id: LIFE-016
+    title: Trace sampling per review
+    capability: review-lifecycle
+    critical: false
+    statement: "`LANGFUSE_SAMPLE_RATE` (0 to 1, default 1) SHALL set the share of reviews exported; the others SHALL send no span and no score. The decision SHALL be a deterministic function of the review's trace id, so one review's spans and scores are all sent or all dropped in every invocation, and SHALL apply to Langfuse, OTLP and score export alike. An invalid value SHALL be treated as 1 and reported. `doctor` and the deployment SHALL show the effective rate."
+    spec: openspec/changes/trace-limits/specs/review-lifecycle/spec.md
+    acceptance:
+      - Half of the reviews
+      - Invalid rate
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LIFE-016]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "2.1"
+      - "2.2"
+      - "3.1"
+      - "3.2"
+      - "3.3"
+      - "17.1"
+  - id: LIFE-017
+    title: Trace content level
+    capability: review-lifecycle
+    critical: false
+    statement: "`YOMORAI_TRACE_CONTENT` SHALL select what a trace carries: `full` (default) the redacted observations of LIFE-012; `metadata` only allowlisted fields (timings, model ids and parameters, token counts, cost, verdicts, labels, error codes) holding numbers or identifiers, under fixed-vocabulary span names, with no prompt, reply, page or pull-request text and no score comment. An unknown value SHALL be treated as `metadata` and reported. `doctor` and the deployment SHALL show the level."
+    spec: openspec/changes/trace-limits/specs/review-lifecycle/spec.md
+    acceptance:
+      - Metadata only
+      - Text in an allowlisted field
+      - Scenario names and routes
+      - Unknown level
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LIFE-017]"
+    tasks:
+      - "1.1"
+      - "1.3"
+      - "2.1"
+      - "2.2"
+      - "3.1"
+      - "3.2"
+      - "3.3"
+      - "4.1"
+      - "17.1"
+  - id: LIFE-018
+    title: Trace export off
+    capability: review-lifecycle
+    critical: false
+    statement: When `YOMORAI_TRACE_CONTENT` is `none`, nothing SHALL be exported, neither spans nor scores, whatever destination is configured, and `doctor` and the deployment SHALL say that export is off.
+    spec: openspec/changes/trace-limits/specs/review-lifecycle/spec.md
+    acceptance:
+      - Keys kept, export off
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LIFE-018]"
+    tasks:
+      - "1.4"
+      - "2.1"
+      - "2.2"
+      - "3.1"
+      - "3.2"
+      - "3.3"
+      - "17.1"
+  - id: LIFE-019
+    title: A finished review can be run again
+    capability: review-lifecycle
+    critical: true
+    statement: A request for a review of a pull request's head SHALL return the head's live review when one exists, never creating a second live review for a target. When the head's newest review has finished, the request SHALL create a new review of the same target with trigger `rerun`, keeping the finished one as history. The newest review of a target SHALL be its current review everywhere. A request whose delivery id was already handled SHALL change nothing.
+    spec: openspec/changes/rerun/specs/review-lifecycle/spec.md
+    acceptance:
+      - What finished means
+      - The current review
+      - Re-run of a finished review
+      - A review is already live
+      - Two clicks
+      - Redelivered Re-run
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LIFE-019]"
+      - kind: model
+        where: formal/approval/Approval.tla
+        ref: ExecOnlyByPermittedApproval, ApprovalsOnlyForHead, NoExecOnStaleApproval
+      - kind: property
+        where: verification/model-based/
+        ref: "[LIFE-019]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.4"
+      - "1.5"
+      - "1.6"
+      - "2.3"
+      - "2.4"
+      - "4.1"
+      - "4.2"
+      - "5.5"
+      - "17.1"
+  - id: LIFE-020
+    title: Comment-edit deliveries handled once and forgotten
+    capability: review-lifecycle
+    critical: false
+    statement: A comment-edit delivery SHALL be claimed atomically before it is handled, so that of concurrent copies exactly one is handled and the others are answered as duplicates. A handling failure SHALL release the claim, and a claim older than ten minutes whose handling never finished SHALL be taken over by a redelivery. Delivery records SHALL be removed by the scheduled run once older than seven days, and not-reviewed check records once older than thirty days, in bounded batches.
+    spec: openspec/changes/audit-hardening/specs/review-lifecycle/spec.md
+    acceptance:
+      - Two copies at once
+      - Old delivery records
+      - Old not-reviewed check records
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LIFE-020]"
+    tasks:
+      - "1.2"
+      - "1.3"
+      - "3.2"
+      - "4.5"
       - "17.1"
   - id: RUNTIME-001
     title: Runtime evidence collection
@@ -4382,6 +4846,23 @@ requirements:
         ref: "[BUDGET-009]"
     tasks:
       - "8.5"
+  - id: BUDGET-010
+    title: Spend totals over the whole ledger
+    capability: usage-budget
+    critical: false
+    statement: Spend totals, by category, model, stage, day and month, and the price tables named, SHALL be computed by the database over every ledger entry in scope, however many there are; listing entries SHALL be paged and SHALL NOT bound a total.
+    spec: openspec/changes/api-storage-efficiency/specs/usage-budget/spec.md
+    acceptance:
+      - A busy installation
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BUDGET-010]"
+    tasks:
+      - "1.2"
+      - "2.3"
   - id: VERIFY-001
     title: Requirements registry
     capability: verification-assurance

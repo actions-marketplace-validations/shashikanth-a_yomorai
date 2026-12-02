@@ -187,10 +187,20 @@ branches.
 | Event | Used for |
 |---|---|
 | `pull_request` | Create reviews; a new head commit supersedes the old review and its approval |
-| `issue_comment` | `/yomorai approve <sha>`, `/yomorai review`, `/yomorai cancel`, `/yomorai revoke`; an edit of the App's own comment that ticks its approval checkbox (GH-006) |
-| `check_run` | The approval button on the check run |
+| `issue_comment` | `/yomorai approve <sha>`, `/yomorai review` (a maintainer's request, which approves and starts the review), `/yomorai cancel`, `/yomorai revoke`; an edit of the App's own comment that ticks its approval checkbox (GH-006) |
+| `check_run` | The buttons on the check run (**Approve**, **Run again**, **Run review**) and GitHub's **Re-run** of Yomorai's check (`rerequested`) |
+| `check_suite` | GitHub's **Re-run all checks** of a commit (`rerequested`): Yomorai reviews the head again |
 | `deployment_status` | Learn that a preview deployment became ready |
 <!-- END events -->
+
+**An App created from an earlier manifest** (Yomorai 0.0.3 or older) is not subscribed to `check_suite`. A
+manifest only applies when an App is created, so enable it by hand: open the
+App's settings on GitHub (**Settings → Developer settings → GitHub Apps →
+your App → Permissions & events**), tick **Check suite** under *Subscribe to
+events*, and save. Until then, **Re-run all checks** does nothing; GitHub's
+**Re-run** of the single Yomorai check, the **Run again** button and
+`/yomorai review` work without it, since they use `check_run` and
+`issue_comment`, which every App has.
 
 ## 2. Cloudflare resources and bindings
 
@@ -213,8 +223,12 @@ the higher Browser Run limits need it).
 
 Variables (`vars`, not secret): `DASHBOARD_URL`, `CORS_ORIGINS`,
 `CLOUDFLARE_ACCOUNT_ID`, `PERF_RUNNER_URL`, `LANGFUSE_BASE_URL`,
-`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `YOMORAI_PROFILE_KEY_VERSION`. Each is
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `LANGFUSE_SAMPLE_RATE`,
+`YOMORAI_TRACE_CONTENT`, `YOMORAI_PROFILE_KEY_VERSION`. Each is
 explained in [`apps/worker/README.md`](../apps/worker/README.md).
+`LANGFUSE_SAMPLE_RATE` (0 to 1, default 1) sets the share of reviews whose
+trace is exported, and `YOMORAI_TRACE_CONTENT` (`full`, `metadata` or `none`)
+what a trace carries; see [Observability](observability.md#limits-sampling-and-content).
 
 ## 3. Secrets
 
@@ -243,23 +257,31 @@ file. The Worker reads them only from its environment.
 ## 4. Database schema
 
 The schema is defined in TypeScript (`packages/storage/src/migrations.ts`,
-currently version 3) and shared by D1 and local SQLite. The Worker answers
+currently version 5) and shared by D1 and local SQLite. The Worker answers
 **503 `schema_out_of_date`** on every API and webhook route until the database
 is at the version it needs, and `/healthz` reports both versions.
 
 The D1 migrations that `wrangler d1 migrations apply yomorai --remote` runs
 (the step `init --cloudflare` lists) are in `apps/worker/migrations`, one file
 per schema version: `0001_initial.sql` (version 1), `0002_spend_ledger.sql`
-(version 1 to 2) and `0003_app_credentials.sql` (version 2 to 3, the GitHub
-App credentials the [setup page](#one-click-deploy) stores). They are generated from the TypeScript migrations by
+(version 1 to 2), `0003_app_credentials.sql` (version 2 to 3, the GitHub
+App credentials the [setup page](#one-click-deploy) stores),
+`0004_report_summaries.sql` (version 3 to 4, the summary of each report that
+the dashboard's lists read instead of the whole report; reports stored before
+it get theirs the first time a list shows them) and `0005_query_indexes.sql`
+(version 4 to 5, indexes for the review list filtered by state and for the
+configuration in force). They are generated from the TypeScript migrations by
 `node_modules/.bin/tsx docs/scripts/d1-schema.ts --write`, and a test fails if
 a committed file is stale. Applied in order to local SQLite they create 25
 tables and 7 triggers and leave the store at the version the Worker expects.
 
 Wrangler records each file it has applied and applies only the ones it has
 not, so the same command both sets up a new database and upgrades one at an
-earlier version: a database migrated before version 2 gets `0002_spend_ledger.sql`
+earlier version: a database at version 4 gets `0005_query_indexes.sql`
 alone. A file never changes once released; a new schema version adds a file.
+After upgrading the Worker, apply the migrations before anything else: until
+they are applied the Worker answers 503 `schema_out_of_date` on every API and
+webhook route.
 
 `/healthz` (and `GET /healthz/deep`) then report the expected version.
 

@@ -15,6 +15,38 @@ const running = () => {
 };
 
 describe('review target and state machine', () => {
+  it('[DASH-011] a review keeps the title of the event that created it, and a later event of the pull request renames its reviews', () => {
+    const h = harness();
+    const a = h.deliver('d1', 'opened', h.pr(7, 1, { title: 'Round the primary button' }));
+    expect(h.c.getReview(a.reviewId!)!.prTitle).toBe('Round the primary button');
+    const other = h.deliver('d2', 'opened', h.pr(8, 1, { title: 'Another change' }));
+    const b = h.deliver('d3', 'synchronize', h.pr(7, 2, { title: 'Round the primary button' }));
+    h.deliver('d4', 'edited', h.pr(7, 2, { title: 'Rounder buttons' }));
+    expect(h.c.getReview(a.reviewId!)!.prTitle).toBe('Rounder buttons');
+    expect(h.c.getReview(b.reviewId!)!.prTitle).toBe('Rounder buttons');
+    expect(h.c.getReview(other.reviewId!)!.prTitle).toBe('Another change');
+    expect(h.persisted()!.reviews[b.reviewId!]!.prTitle).toBe('Rounder buttons');
+    // An event without a title (a source that does not carry it) changes nothing; nor does a stale one.
+    h.deliver('d5', 'labeled', h.pr(7, 2));
+    h.deliver('d6', 'edited', { ...h.pr(7, 2, { title: 'Old name' }), seq: 0 });
+    expect(h.c.getReview(b.reviewId!)!.prTitle).toBe('Rounder buttons');
+    const untitled = h.deliver('d7', 'opened', h.pr(9, 1));
+    expect('prTitle' in h.c.getReview(untitled.reviewId!)!).toBe(false);
+  });
+
+  it("[DASH-011] a title read from GitHub fills in the reviews of its pull request stored without one, and never replaces an event's title", () => {
+    const h = harness();
+    const a = h.deliver('d1', 'opened', h.pr(7, 1));
+    const b = h.deliver('d2', 'synchronize', h.pr(7, 2));
+    const titled = h.deliver('d3', 'opened', h.pr(8, 1, { title: 'From the event' }));
+    expect(h.c.backfillTitle(7, 'From GitHub')).toBe(2);
+    expect(h.persisted()!.reviews[a.reviewId!]!.prTitle).toBe('From GitHub');
+    expect(h.c.getReview(b.reviewId!)!.prTitle).toBe('From GitHub');
+    expect(h.c.backfillTitle(8, 'Older read')).toBe(0);
+    expect(h.c.getReview(titled.reviewId!)!.prTitle).toBe('From the event');
+    expect(h.c.backfillTitle(7, '')).toBe(0);
+  });
+
   it('[LIFE-001] binds a review to repository, PR, base and head, and a new head creates a new review', () => {
     const h = harness();
     const a = h.deliver('d1', 'opened', h.pr(7, 1));
@@ -123,13 +155,211 @@ describe('event intake', () => {
     expect(g.deliver('d2', 'ready_for_review', g.pr(8, 1)).outcome).toBe('created');
   });
 
-  it('[LIFE-010] a maintainer can request a review explicitly; it still waits for approval', () => {
+  it('[LIFE-010] someone with write can request a review explicitly; without the right to approve it waits for approval', () => {
     const h = harness({ policy: basePolicy({ triggers: { events: [] } }) });
     expect(h.deliver('d1', 'opened', h.pr(7, 1)).outcome).toBe('not_triggered');
-    expect(h.c.requestReview({ pr: h.pr(7, 1), actor: 'someone', permission: 'read', trigger: 'command' })).toEqual({ ok: false, reason: 'insufficient_permission' });
-    const r = h.c.requestReview({ pr: h.pr(7, 1), actor: 'maint-mia', permission: 'maintain', trigger: 'command' });
-    expect(r).toMatchObject({ ok: true, created: true });
+    expect(h.c.requestReview({ pr: h.pr(7, 1), actor: 'someone', permission: 'read', trigger: 'command' })).toMatchObject({ ok: false, reason: 'insufficient_permission' });
+    const r = h.c.requestReview({ pr: h.pr(7, 1), actor: 'wri-wes', permission: 'write', trigger: 'api' });
+    expect(r).toMatchObject({ ok: true, created: true, rerun: false, approved: false, state: 'pending_approval' });
     expect(h.c.currentReview(7)!.state).toBe('pending_approval');
+  });
+});
+
+describe('re-run and approval by request (LIFE-019, AUTHZ-010)', () => {
+  /** A pull request whose head's review finished in `end`. */
+  const finished = (end: 'succeeded' | 'failed' | 'cancelled' | 'budget_exhausted') => {
+    const h = harness();
+    const first = h.deliver('d1', 'opened', h.pr(7, 1)).reviewId!;
+    if (end === 'cancelled') h.c.cancel({ reviewId: first, reason: 'cancelled_by_maintainer', actor: { type: 'user', id: 'maint-mia' } });
+    else {
+      h.approve(7, 1);
+      h.c.startExecution(first);
+      if (end === 'succeeded') {
+        finishStages(h.c, first);
+        h.c.authorizePublication(first);
+        h.c.complete(first);
+      } else h.c.fail(first, { code: end === 'failed' ? 'internal' : 'budget_exhausted', message: end, stage: null });
+    }
+    expect(h.c.getReview(first)!.state).toBe(end);
+    return { h, first };
+  };
+  const dashboard = { channel: 'dashboard', required: false } as const;
+
+  for (const end of ['succeeded', 'failed', 'cancelled', 'budget_exhausted'] as const) {
+    it(`[LIFE-019, AUTHZ-010] a maintainer's re-run of a ${end} review creates a new review of the same target, approved and queued, and keeps the old one`, () => {
+      const { h, first } = finished(end);
+      const before = h.c.getReview(first)!;
+      const r = h.c.requestReview({ pr: h.pr(7, 1), actor: 'maint-mia', permission: 'maintain', trigger: 'api', approve: dashboard });
+      expect(r).toMatchObject({ ok: true, created: true, rerun: true, approved: true, state: 'queued' });
+      if (!r.ok) return;
+      expect(r.reviewId).not.toBe(first);
+      expect(h.c.getReview(first)).toEqual(before);
+      const fresh = h.c.getReview(r.reviewId)!;
+      expect(fresh).toMatchObject({ trigger: 'rerun', target: before.target, approval: { approver: 'maint-mia', channel: 'dashboard', headSha: sha(1), revokedAt: null } });
+      // The newest review is the target's current one; the stages start from scratch.
+      expect(h.c.currentReview(7)!.id).toBe(r.reviewId);
+      expect(h.c.snapshot().byTarget['7:' + sha(1)]).toBe(r.reviewId);
+      expect(fresh.stages.every((st) => st.status === 'pending' && st.attempts === 0)).toBe(true);
+      expect(
+        h.c
+          .listReviews(7)
+          .map((x) => x.id)
+          .sort(),
+      ).toEqual([first, r.reviewId].sort());
+      expect(h.audit.find((x) => x.action === 'review_rerun')).toMatchObject({
+        actor: { id: 'maint-mia' },
+        target: { reviewId: r.reviewId, sha: sha(1) },
+        reason: 'rerun_of:' + first + ';was:' + end,
+      });
+      expect(h.audit.filter((x) => x.action === 'approval_granted').at(-1)).toMatchObject({ actor: { id: 'maint-mia' }, target: { reviewId: r.reviewId }, reason: 'channel:dashboard;rerun' });
+      // It runs, and publishes for the current head; the old review cannot.
+      expect(h.c.startExecution(r.reviewId)).toEqual({ ok: true });
+      finishStages(h.c, r.reviewId);
+      expect(h.c.authorizePublication(r.reviewId).ok).toBe(true);
+      expect(h.c.authorizePublication(first).ok).toBe(false);
+    });
+  }
+
+  it('[LIFE-019, LIFE-001] a live review of the head is returned, never a second one; a waiting one is approved by a maintainer who asks', () => {
+    const h = harness();
+    const first = h.deliver('d1', 'opened', h.pr(7, 1)).reviewId!;
+    // A collaborator asks: the waiting review is returned, still waiting, with the reason.
+    expect(h.c.requestReview({ pr: h.pr(7, 1), actor: 'wri-wes', permission: 'write', trigger: 'api', approve: dashboard })).toMatchObject({
+      ok: true,
+      reviewId: first,
+      created: false,
+      approved: false,
+      state: 'pending_approval',
+      waiting: { reason: 'insufficient_permission' },
+    });
+    // A maintainer asks: that same review is approved.
+    expect(h.c.requestReview({ pr: h.pr(7, 1), actor: 'maint-mia', permission: 'maintain', trigger: 'api', approve: dashboard })).toMatchObject({
+      ok: true,
+      reviewId: first,
+      created: false,
+      approved: true,
+      state: 'queued',
+    });
+    h.c.startExecution(first);
+    // Running: asked again from anywhere, the running review is returned and nothing else is created.
+    for (const actor of ['maint-mia', 'wri-wes']) {
+      expect(h.c.requestReview({ pr: h.pr(7, 1), actor, permission: actor === 'maint-mia' ? 'maintain' : 'write', trigger: 'api', approve: dashboard })).toMatchObject({
+        ok: true,
+        reviewId: first,
+        created: false,
+        approved: false,
+        state: 'running',
+      });
+    }
+    expect(h.c.listReviews(7)).toHaveLength(1);
+  });
+
+  it('[LIFE-019, LIFE-004] two requests one after the other: the second finds the review the first created', () => {
+    const { h, first } = finished('succeeded');
+    const a = h.c.requestReview({ pr: h.pr(7, 1), actor: 'wri-wes', permission: 'write', trigger: 'api', approve: dashboard });
+    const b = h.c.requestReview({ pr: h.pr(7, 1), actor: 'wri-wes', permission: 'write', trigger: 'api', approve: dashboard });
+    expect(a).toMatchObject({ ok: true, created: true, rerun: true, state: 'pending_approval' });
+    expect(b).toMatchObject({ ok: true, created: false, rerun: false, state: 'pending_approval' });
+    expect(a.ok && b.ok && a.reviewId === b.reviewId && a.reviewId !== first).toBe(true);
+    expect(h.c.listReviews(7)).toHaveLength(2);
+  });
+
+  it('[LIFE-004, LIFE-019] a request repeated under the same delivery id changes nothing and gets the first answer', () => {
+    const { h, first } = finished('failed');
+    const ask = (actor: string, permission: 'maintain' | 'write', deliveryId: string) =>
+      h.c.requestReview({ pr: h.pr(7, 1), actor, permission, trigger: 'command', deliveryId, approve: { channel: 'check_run', required: true } });
+    const one = ask('maint-mia', 'maintain', 'rerequest-1');
+    expect(one).toMatchObject({ ok: true, created: true, rerun: true, approved: true });
+    const again = ask('maint-mia', 'maintain', 'rerequest-1');
+    expect(again).toMatchObject({ ok: true, duplicate: true, created: false, approved: false });
+    expect(one.ok && again.ok && again.reviewId === one.reviewId).toBe(true);
+    // A refused delivery is refused once and stays refused.
+    expect(ask('wri-wes', 'write', 'rerequest-2')).toMatchObject({ ok: false, reason: 'insufficient_permission' });
+    expect(ask('wri-wes', 'write', 'rerequest-2')).toMatchObject({ ok: false, reason: 'duplicate', duplicate: true });
+    expect(h.c.listReviews(7).map((r) => r.id)).toEqual([first, one.ok ? one.reviewId : '']);
+    expect(h.audit.filter((x) => x.action === 'approval_granted' && x.target.reviewId !== first)).toHaveLength(1);
+    // The re-run names the review it re-ran.
+    expect(one).toMatchObject({ rerunOf: first });
+  });
+
+  it('[LIFE-004] request delivery ids live in the bounded delivery memory: the oldest are forgotten, nothing grows without bound', () => {
+    const h = harness();
+    const c = new Coordinator(h.c.snapshot(), basePolicy(), { clock: h.clock, ids: new SequentialIds(), deliveryMemory: 3 });
+    for (let i = 1; i <= 5; i++) {
+      h.clock.advance(1000);
+      c.requestReview({ pr: h.pr(7, 1), actor: 'wri-wes', permission: 'write', trigger: 'api', deliveryId: 'req-' + i });
+    }
+    expect(Object.keys(c.snapshot().deliveries).sort()).toEqual(['req-3', 'req-4', 'req-5']);
+    expect(c.requestReview({ pr: h.pr(7, 1), actor: 'wri-wes', permission: 'write', trigger: 'api', deliveryId: 'req-5' })).toMatchObject({ duplicate: true });
+    expect(c.listReviews(7)).toHaveLength(1);
+  });
+
+  it('[AUTHZ-010, AUDIT-007] from GitHub a requester who may not approve is refused, audited when a collaborator, and nothing is created', () => {
+    const { h, first } = finished('succeeded');
+    const fromGitHub = { channel: 'comment', required: true } as const;
+    const before = h.c.snapshot();
+    for (const [actor, permission, reason] of [
+      ['wri-wes', 'write', 'insufficient_permission'],
+      ['tri-tom', 'triage', 'insufficient_permission'],
+      ['dev-ada', 'admin', 'self_approval_not_allowed'],
+    ] as const) {
+      const audited = h.audit.length;
+      expect(h.c.requestReview({ pr: h.pr(7, 1), actor, permission, trigger: 'command', approve: fromGitHub })).toMatchObject({ ok: false, reason });
+      // AUDIT-007: below write, the refusal is not audited.
+      if (permission === 'triage') expect(h.audit).toHaveLength(audited);
+      else expect(h.audit.at(-1)).toMatchObject({ action: 'approval_denied', actor: { id: actor }, reason: reason + ';request:comment' });
+    }
+    expect(h.c.listReviews(7).map((r) => r.id)).toEqual([first]);
+    expect(h.c.snapshot().reviews).toEqual(before.reviews);
+    // From the dashboard the same collaborator gets a review that waits.
+    expect(h.c.requestReview({ pr: h.pr(7, 1), actor: 'wri-wes', permission: 'write', trigger: 'api', approve: dashboard })).toMatchObject({
+      ok: true,
+      created: true,
+      approved: false,
+      state: 'pending_approval',
+    });
+  });
+
+  it('[AUTHZ-010] the author follows allowSelfApproval, and a maintainer re-running a fork pull request approves it when forks are allowed', () => {
+    const self = harness({ policy: basePolicy({ trust: { allowSelfApproval: true } }) });
+    self.deliver('d1', 'opened', self.pr(7, 1, { author: 'maint-mia' }));
+    expect(
+      self.c.requestReview({ pr: self.pr(7, 1, { author: 'maint-mia' }), actor: 'maint-mia', permission: 'maintain', trigger: 'command', approve: { channel: 'comment', required: true } }),
+    ).toMatchObject({
+      ok: true,
+      approved: true,
+    });
+
+    const fork = harness({ policy: basePolicy({ trust: { forks: { allow: true, allowAuthenticatedProfiles: false } } }) });
+    fork.deliver('d1', 'opened', fork.pr(7, 1, { isFork: true }));
+    const r = fork.c.requestReview({ pr: fork.pr(7, 1, { isFork: true }), actor: 'maint-mia', permission: 'maintain', trigger: 'command', approve: { channel: 'check_run', required: true } });
+    expect(r).toMatchObject({ ok: true, approved: true, state: 'queued' });
+    expect(fork.c.getReview(r.ok ? r.reviewId : '')!.approval).toMatchObject({ approver: 'maint-mia', channel: 'check_run' });
+
+    const closed = harness({ policy: basePolicy({ trust: { forks: { allow: false, allowAuthenticatedProfiles: false } } }) });
+    // From GitHub and from the dashboard, by anyone: a review that could never be approved is not created to wait.
+    expect(
+      closed.c.requestReview({ pr: closed.pr(7, 1, { isFork: true }), actor: 'maint-mia', permission: 'maintain', trigger: 'command', approve: { channel: 'comment', required: true } }),
+    ).toMatchObject({ ok: false, reason: 'forks_not_allowed' });
+    for (const actor of ['maint-mia', 'wri-wes']) {
+      expect(closed.c.requestReview({ pr: closed.pr(7, 1, { isFork: true }), actor, permission: actor === 'maint-mia' ? 'maintain' : 'write', trigger: 'api', approve: dashboard })).toMatchObject({
+        ok: false,
+        reason: 'forks_not_allowed',
+        message: 'This repository does not run reviews for pull requests from forks.',
+      });
+    }
+    expect(closed.c.listReviews(7)).toEqual([]);
+  });
+
+  it('[LIFE-019] a review superseded by a newer commit is re-run when that commit is the head again', () => {
+    const h = harness();
+    const first = h.deliver('d1', 'opened', h.pr(7, 1)).reviewId!;
+    h.deliver('d2', 'synchronize', h.pr(7, 2));
+    expect(h.c.getReview(first)!.state).toBe('superseded');
+    // A force-push back to the first commit: its review was superseded, so a request creates a new one.
+    const r = h.c.requestReview({ pr: h.pr(7, 1), actor: 'maint-mia', permission: 'maintain', trigger: 'api', approve: dashboard });
+    expect(r).toMatchObject({ ok: true, created: true, rerun: true, approved: true });
+    expect(h.c.currentReview(7)!.id).toBe(r.ok ? r.reviewId : '');
   });
 });
 
@@ -192,15 +422,54 @@ describe('approval', () => {
     expect(h.c.startExecution(a.reviewId!).ok).toBe(false);
   });
 
-  it('[AUTHZ-004] rejects an approver below the minimum permission and audits the denial', () => {
+  it("[AUTHZ-004, AUDIT-002] rejects an approver below the minimum permission and audits a collaborator's denial", () => {
     const h = harness();
     h.deliver('d1', 'opened', h.pr(7, 1));
     expect(h.approve(7, 1, 'tri-tom', 'triage')).toMatchObject({ ok: false, reason: 'insufficient_permission' });
     expect(h.approve(7, 1, 'wri-wes', 'write')).toMatchObject({ ok: false, reason: 'insufficient_permission' });
     expect(h.audit.filter((a) => a.action === 'approval_denied')).toEqual([
-      expect.objectContaining({ actor: { type: 'user', id: 'tri-tom' }, outcome: 'denied', reason: 'insufficient_permission', target: expect.objectContaining({ prNumber: 7, sha: sha(1) }) }),
-      expect.objectContaining({ actor: { type: 'user', id: 'wri-wes' } }),
+      expect.objectContaining({ actor: { type: 'user', id: 'wri-wes' }, outcome: 'denied', reason: 'insufficient_permission', target: expect.objectContaining({ prNumber: 7, sha: sha(1) }) }),
     ]);
+  });
+
+  it("[AUDIT-007] refusals of people below write are never audited; a collaborator's are audited once per person and commit, in a bounded memory", () => {
+    const h = harness({ policy: basePolicy() });
+    h.deliver('d1', 'opened', h.pr(7, 1));
+    const fromGitHub = { channel: 'comment', required: true } as const;
+    for (let i = 0; i < 200; i++) {
+      const permission = (['none', 'read', 'triage'] as const)[i % 3]!;
+      expect(h.c.requestReview({ pr: h.pr(7, 1), actor: 'stranger-' + i, permission, trigger: 'command', approve: fromGitHub, deliveryId: 'out-' + i })).toMatchObject({ ok: false });
+      expect(h.approve(7, 1, 'stranger-' + i, permission)).toMatchObject({ ok: false });
+      expect(h.c.approve({ prNumber: 99, sha: 'nothex', actor: 'stranger-' + i, permission, channel: 'comment' })).toMatchObject({ ok: false, reason: 'pr_not_found' });
+    }
+    expect(h.audit.filter((a) => a.action === 'approval_denied')).toEqual([]);
+    expect(h.c.snapshot().deniedAudits ?? {}).toEqual({});
+    // A refused approval alone persists the memory, so a restarted coordinator does not audit it again.
+    h.approve(7, 1, 'wri-wes', 'write');
+    expect(h.persisted()?.deniedAudits).toEqual({ ['wri-wes:7:' + sha(1)]: expect.any(Number) });
+    // A collaborator refused again and again on one commit, through every path: one record.
+    for (let i = 0; i < 5; i++) {
+      h.c.requestReview({ pr: h.pr(7, 1), actor: 'wri-wes', permission: 'write', trigger: 'command', approve: fromGitHub, deliveryId: 'w-' + i });
+      h.approve(7, 1, 'WRI-WES', 'write');
+      h.c.approve({ prNumber: 7, sha: sha(9).slice(0, 7), actor: 'wri-wes', permission: 'write', channel: 'comment' });
+    }
+    expect(h.audit.filter((a) => a.action === 'approval_denied')).toEqual([
+      expect.objectContaining({ actor: { type: 'user', id: 'wri-wes' }, target: expect.objectContaining({ prNumber: 7, sha: sha(1) }) }),
+    ]);
+    // A new head is a new commit: audited once more.
+    h.deliver('d2', 'synchronize', h.pr(7, 2));
+    h.approve(7, 2, 'wri-wes', 'write');
+    h.approve(7, 2, 'wri-wes', 'write');
+    expect(h.audit.filter((a) => a.action === 'approval_denied').map((a) => a.target.sha)).toEqual([sha(1), sha(2)]);
+  });
+
+  it('[AUDIT-007] the memory of audited refusals is bounded by the delivery memory', () => {
+    const h = harness();
+    const c = new Coordinator(h.c.snapshot(), basePolicy(), { clock: h.clock, ids: new SequentialIds(), audit: (r) => void h.audit.push(r), deliveryMemory: 3 });
+    c.handlePullRequestEvent({ deliveryId: 'd1', action: 'opened', pr: h.pr(7, 1) });
+    for (let i = 0; i < 10; i++) c.approve({ prNumber: 7, sha: sha(1), actor: 'writer-' + i, permission: 'write', channel: 'comment' });
+    expect(h.audit.filter((a) => a.action === 'approval_denied')).toHaveLength(10);
+    expect(Object.keys(c.snapshot().deniedAudits ?? {})).toHaveLength(3);
   });
 
   it('[AUTHZ-004] defaults to maintain on organization repositories and admin on user-owned ones; configurable down to write', () => {

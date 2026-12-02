@@ -15,7 +15,11 @@ import {
   renderComment,
   renderHtml,
   renderJson,
+  renderNotReviewedCheck,
   renderPendingCheck,
+  parseRunActionIdentifier,
+  runActionIdentifier,
+  runAgainAction,
   renderText,
   reviewLink,
   safeUrl,
@@ -429,7 +433,8 @@ describe('check run', () => {
     expect(failure.summary).toContain(`](${DASHBOARD}/acme/shop/reviews/rev_1)`);
     expect(failure.summary).toContain('`bbbbbbb`');
     expect(failure.text).toContain('### Needs your attention');
-    expect(failure.actions).toBeUndefined();
+    // GH-010: the only button on a finished review's check runs it again for the same commit.
+    expect(failure.actions).toEqual([{ label: 'Run again', description: 'Review this commit again', identifier: runActionIdentifier(HEAD_SHA, sampleReport().target.prNumber) }]);
 
     const success = renderCheck(sampleReport({ findings: [], conclusion: 'success' }), { state: 'succeeded' });
     expect(success).toMatchObject({ status: 'completed', conclusion: 'success', title: 'No differences' });
@@ -497,6 +502,51 @@ describe('check run', () => {
     const auth = of('awaiting_human_auth', { humanAuth: { url: 'https://yomorai.example.com/auth/s1', expiresAt: '2026-11-30T11:00:00.000Z' } });
     expect(auth).toMatchObject({ status: 'completed', conclusion: 'action_required' });
     expect(auth.summary).toContain('[Open the sign-in session](https://yomorai.example.com/auth/s1)');
+  });
+
+  it('[GH-010] finished states carry Run again bound to the commit; waiting, live and replaced ones do not', () => {
+    const of = (state: ReviewState) => renderPendingCheck({ state, headSha: HEAD_SHA });
+    for (const state of ['cancelled', 'failed', 'budget_exhausted', 'succeeded'] as const) {
+      expect(of(state).actions, state).toEqual([runAgainAction(HEAD_SHA)]);
+      expect(of(state).summary, state).toContain('**Run again**');
+    }
+    for (const state of ['queued', 'running', 'superseded'] as const) expect(of(state).actions, state).toBeUndefined();
+    expect(of('pending_approval').actions!.map((a) => a.label)).toEqual(['Approve bbbbbbb']);
+    expect(runActionIdentifier(HEAD_SHA)).toBe('run:' + HEAD_SHA.slice(0, 16));
+    // The pull request is named (a fork's check run lists none), leaving at least 7 characters of the SHA.
+    expect(runActionIdentifier(HEAD_SHA, 7)).toBe('run:7:' + HEAD_SHA.slice(0, 14));
+    // A number so long it would leave fewer than 7 characters of the SHA: the SHA alone (the check then names the PR).
+    expect(runActionIdentifier(HEAD_SHA, 123456789)).toBe('run:' + HEAD_SHA.slice(0, 16));
+    expect(parseRunActionIdentifier(runActionIdentifier(HEAD_SHA, 7))).toEqual({ prNumber: 7, shaPrefix: HEAD_SHA.slice(0, 14) });
+    expect(parseRunActionIdentifier(runActionIdentifier(HEAD_SHA))).toEqual({ prNumber: null, shaPrefix: HEAD_SHA.slice(0, 16) });
+    for (const bad of ['run:', 'run:7:abc', 'run:0:bbbbbbbb', 'run:x:bbbbbbbb', 'approve:bbbbbbbb', 'run:7:bbbbbbbz']) expect(parseRunActionIdentifier(bad), bad).toBeNull();
+    for (const pr of [1, 99, 123456, 99999999]) expect(runActionIdentifier(HEAD_SHA, pr).length).toBeLessThanOrEqual(20);
+    expect(runAgainAction(HEAD_SHA).label.length).toBeLessThanOrEqual(20);
+    expect(runAgainAction(HEAD_SHA).description.length).toBeLessThanOrEqual(40);
+    // An interim (still measuring) check has no button; nor a check without a known commit.
+    expect(renderCheck(sampleReport(), { state: 'running' }, { interim: true }).actions).toBeUndefined();
+    expect(renderPendingCheck({ state: 'failed', headSha: '' }).actions).toBeUndefined();
+  });
+
+  it('[GH-010] once a review of the commit exists, the not-reviewed check points to it and has no button', () => {
+    const retired = renderNotReviewedCheck({ headSha: HEAD_SHA, prNumber: 7, reviewedIn: 'rev_9', dashboardUrl: DASHBOARD, repository: 'acme/shop' });
+    expect(retired).toMatchObject({ status: 'completed', conclusion: 'neutral', title: 'Reviewed in the Yomorai check', actions: [] });
+    expect(retired.summary).toContain(`](${DASHBOARD}/acme/shop/reviews/rev_9)`);
+  });
+
+  it('[GH-010, LIFE-010] a commit no trigger reviewed gets a neutral check saying why, with Run review; a refused press is explained', () => {
+    expect(renderNotReviewedCheck({ headSha: HEAD_SHA, prNumber: 7 }).actions![0]!.identifier).toBe(runActionIdentifier(HEAD_SHA, 7));
+    const check = renderNotReviewedCheck({ headSha: HEAD_SHA, reason: 'draft' });
+    expect(check).toMatchObject({ status: 'completed', conclusion: 'neutral', title: 'Not reviewed yet: bbbbbbb' });
+    expect(check.summary).toContain('the pull request is a draft');
+    expect(check.summary).toContain('**Run review**');
+    expect(check.summary).toContain('`/yomorai review`');
+    expect(check.actions).toEqual([{ label: 'Run review', description: 'Review this commit now', identifier: runActionIdentifier(HEAD_SHA) }]);
+    expect(renderNotReviewedCheck({ headSha: HEAD_SHA, reason: 'something_new' }).summary).toContain('no trigger of this repository matched it');
+    const refused = renderNotReviewedCheck({ headSha: HEAD_SHA, reason: 'paths', refusal: { actor: 'wri-<b>wes</b>', message: 'Starting a review needs maintain permission.' } });
+    expect(refused.summary).toContain('**Not started:**');
+    expect(refused.summary).toContain('Starting a review needs maintain permission.');
+    expect(refused.summary).not.toContain('<b>');
   });
 
   it('[GH-001] renderCheck delegates unfinished states using the review record', () => {

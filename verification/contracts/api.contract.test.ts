@@ -29,6 +29,7 @@ import {
   type Review,
   type ReviewDetail,
   type ReviewEvent,
+  type ReviewReport,
   type ReviewSummary,
   type StartReviewResponse,
   type TestCandidate,
@@ -37,9 +38,11 @@ import {
   MemoryEntry,
   SPEND_NOTICE,
   SpendView,
+  summarizeReport,
 } from '@yomorai/schemas';
 import { generateKeyHex, sha256Hex } from '@yomorai/security';
 import { MemoryBlobStore, MIGRATIONS, putVerified, readTar, SqlMetadataStore, type MemoryBlobObject } from '@yomorai/storage';
+import { R2BlobStore, type R2BucketLike } from '../../packages/adapters-cloudflare/src/storage/r2.ts';
 import { noopLogger } from '@yomorai/telemetry';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -103,7 +106,8 @@ const snapshot = (n: number, headN: number, seq: number, over: Partial<PullReque
 async function world(opts: { migrations?: typeof MIGRATIONS; heartbeatMs?: number } = {}): Promise<World> {
   const clock = new ManualClock();
   const driver = nodeSqliteDriver(':memory:');
-  const store = new SqlMetadataStore(driver, { clock, ...(opts.migrations ? { migrations: opts.migrations } : {}) });
+  // No waits between audit append attempts: the tests that make the log refuse appends do not sit out the backoff.
+  const store = new SqlMetadataStore(driver, { clock, sleep: async () => undefined, ...(opts.migrations ? { migrations: opts.migrations } : {}) });
   await new SqlMetadataStore(driver, { clock }).migrate();
   const objects = new Map<string, MemoryBlobObject>();
   const blobs = new MemoryBlobStore(objects);
@@ -159,6 +163,7 @@ async function world(opts: { migrations?: typeof MIGRATIONS; heartbeatMs?: numbe
       cancel: (input) => after(c.cancel(input)),
       requestReview: (input) => after(c.requestReview(input)),
       resumeFromHumanAuth: (id, actor) => after(c.resumeFromHumanAuth(id, actor)),
+      retitle: (pr, title) => after(void c.backfillTitle(pr, title)),
     };
   };
   const ledger = new BudgetLedger();
@@ -199,8 +204,8 @@ async function world(opts: { migrations?: typeof MIGRATIONS; heartbeatMs?: numbe
     ],
     repositoryInfo: async () => ({ isOrgRepo: true, defaultBranch: 'main' }),
     loadConfig: (repository) => store.getConfig(repository),
-    saveConfig: async (repository, loaded, author) => {
-      await store.saveConfig(repository, loaded.version, loaded.config, author);
+    saveConfig: async (repository, loaded, author, audit) => {
+      await store.saveConfig(repository, loaded.version, loaded.config, author, audit);
       coordinatorOf(repository).setPolicy({ triggers: loaded.config.triggers, trust: loaded.config.trust }, loaded.version);
     },
     exportTests: async (_repository, request) => ({
@@ -362,7 +367,7 @@ describe('API contract: reading', () => {
 
     const auditRows = await json<AuditRecord[]>(await w.call('reader-rae', 'GET', '/api/repos/acme/shop/audit?limit=5'));
     expect(Array.isArray(auditRows)).toBe(true);
-    expect(await json(await w.call('reader-rae', 'GET', '/api/audit/verify'))).toMatchObject({ ok: true });
+    expect(await json(await w.call('maint-mia', 'GET', '/api/audit/verify'))).toMatchObject({ ok: true });
 
     const profiles = await json<AuthProfileView[]>(await w.call('reader-rae', 'GET', '/api/repos/acme/shop/auth-profiles'));
     expect(profiles).toEqual([{ profileId: 'shopper', environment: 'preview', mode: 'human_assisted', origins: ['https://preview.example.com'], readOnly: false, secretSetAt: null }]);
@@ -537,7 +542,7 @@ describe('API contract: who may do what', () => {
     expect(w.coordinator.getReview(w.reviewId)!.approval!.channel).toBe('cli');
   });
 
-  it("[AUTHZ-004] approval with a wrong SHA, too little permission, or by the author returns the coordinator's reason and audits a denial", async () => {
+  it("[AUTHZ-004, AUDIT-007] approval with a wrong SHA, too little permission, or by the author returns the coordinator's reason and audits a collaborator's denial", async () => {
     const cases: [string, string, number, string, string][] = [
       ['maint-mia', sha(2), 409, 'sha_mismatch', 'stale_review'],
       ['triage-tom', sha(1), 403, 'insufficient_permission', 'not_authorized'],
@@ -557,10 +562,10 @@ describe('API contract: who may do what', () => {
     }
     expect(w.coordinator.getReview(w.reviewId)).toMatchObject({ state: 'pending_approval', approval: null });
     const denied = (await auditOf(w)).filter((r) => r.action === 'approval_denied');
+    // AUDIT-007: triage is below write; that refusal is answered but not audited.
     expect(denied.map((r) => [r.actor.id, r.reason, r.outcome]).sort()).toEqual([
       ['dev-ada', 'self_approval_not_allowed', 'denied'],
       ['maint-mia', 'sha_mismatch', 'denied'],
-      ['triage-tom', 'insufficient_permission', 'denied'],
       ['writer-wes', 'insufficient_permission', 'denied'],
     ]);
     expect((await w.call('maint-mia', 'POST', '/api/reviews/' + w.reviewId + '/approve', { sha: 'xyz' })).status).toBe(422);
@@ -607,6 +612,61 @@ describe('API contract: who may do what', () => {
     const actions = (await auditOf(w)).map((r) => r.action);
     expect(actions.filter((a) => a === 'api_token_created')).toHaveLength(2);
     expect(actions).toContain('api_token_revoked');
+  });
+
+  it('[AUDIT-005] only a maintainer of a served repository, or an approve-scoped token, may verify the whole audit log, and one walk serves ten minutes', async () => {
+    // Readers, writers, people with no access, and API tokens without the approve scope are refused.
+    for (const user of ['reader-rae', 'writer-wes', 'triage-tom', 'outsider-oz']) {
+      const res = await w.call(user, 'GET', '/api/audit/verify');
+      expect(res.status, user).toBe(403);
+      expect((await errorOf(res)).code).toBe('not_authorized');
+    }
+    const ci = await json<CreateTokenResponse>(await w.call('maint-mia', 'POST', '/api/repos/acme/shop/tokens', { name: 'ci', scopes: ['read', 'review'] }));
+    expect((await w.call(null, 'GET', '/api/audit/verify', undefined, { authorization: 'Bearer ' + ci.secret })).status).toBe(403);
+    // None of the refusals walked the log or cached anything.
+    expect(await w.store.getState('audit:verify')).toBeNull();
+
+    await w.settled();
+    const first = await json<{ ok: boolean; records: number; checkedAt: string }>(await w.call('maint-mia', 'GET', '/api/audit/verify'));
+    expect(first).toEqual({ ok: true, records: expect.any(Number), checkedAt: iso(w.clock.now()) });
+    // Within ten minutes the same walk is answered, even though the log has grown since.
+    await w.store.appendAudit({ actor: { type: 'system', id: 'test' }, action: 'config_changed', target: { repository: REPO }, outcome: 'success', reason: 'grown' });
+    w.clock.advance(10 * 60_000 - 1);
+    expect(await json(await w.call('dev-ada', 'GET', '/api/audit/verify'))).toEqual(first);
+    // After ten minutes the log is walked again; a token with the approve scope (what `audit verify --remote` sends) may ask.
+    w.clock.advance(1);
+    const release = await json<CreateTokenResponse>(await w.call('maint-mia', 'POST', '/api/repos/acme/shop/tokens', { name: 'release', scopes: ['read', 'approve'] }));
+    await w.settled();
+    const second = await json<{ ok: boolean; records: number; checkedAt: string }>(await w.call(null, 'GET', '/api/audit/verify', undefined, { authorization: 'Bearer ' + release.secret }));
+    expect(second).toEqual({ ok: true, records: first.records + 2, checkedAt: iso(w.clock.now()) });
+  });
+
+  it('[AUDIT-005] the maintainer check of a verification is bounded: fifty repositories at most, six at a time, stopping at the first that grants it', async () => {
+    const names = Array.from({ length: 200 }, (_, i) => 'acme/r' + String(i).padStart(3, '0'));
+    let inFlight = 0;
+    let most = 0;
+    const asked: string[] = [];
+    let maintainOf = new Set<string>();
+    w.host.repositories = async () => names;
+    w.host.permissionFor = async (_identity, repository) => {
+      asked.push(repository);
+      most = Math.max(most, ++inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      inFlight--;
+      return maintainOf.has(repository) ? 'maintain' : 'read';
+    };
+    // A reader of 200 repositories: refused after checking fifty, never more than six at once.
+    const refused = await w.call('reader-rae', 'GET', '/api/audit/verify');
+    expect(refused.status).toBe(403);
+    expect(new Set(asked).size).toBe(50);
+    expect(asked.every((r) => names.indexOf(r) < 50)).toBe(true);
+    expect(most).toBeLessThanOrEqual(6);
+    // A maintainer of the eighth: the checks stop with the batch that found it.
+    asked.length = 0;
+    maintainOf = new Set([names[7]!]);
+    const allowed = await w.call('reader-rae', 'GET', '/api/audit/verify');
+    expect(allowed.status).toBe(200);
+    expect(asked.filter((r) => r !== 'acme/shop').length).toBeLessThanOrEqual(12);
   });
 });
 
@@ -753,6 +813,57 @@ describe('API contract: settings', () => {
     expect((await w.call('maint-mia', 'PUT', '/api/repos/acme/shop/auth-profiles/preview/shopper', {})).status).toBe(422);
   });
 
+  it('[AUDIT-006] a change whose audit record cannot be written is not made: tokens, configuration, profiles, pre-capture, decisions', async () => {
+    await withResults(w);
+    const created = await json<CreateTokenResponse>(await w.call('maint-mia', 'POST', '/api/repos/acme/shop/tokens', { name: 'keep', scopes: ['read'] }));
+    await w.settled();
+    const rows = async () =>
+      JSON.stringify(
+        await Promise.all(['api_tokens', 'repo_config_versions', 'auth_profiles', 'repo_settings', 'test_candidates', 'audit_log'].map((t) => w.driver.all(`SELECT * FROM ${t} ORDER BY rowid`))),
+      );
+    const before = await rows();
+    // The audit log refuses every append, as a failed database write would.
+    await w.driver.run("CREATE TRIGGER audit_down BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'audit log unavailable'); END");
+    const attempts = [
+      ['POST', '/api/repos/acme/shop/tokens', { name: 'ci', scopes: ['read'] }],
+      ['DELETE', '/api/repos/acme/shop/tokens/' + created.token.id, undefined],
+      ['PUT', '/api/repos/acme/shop/auth-profiles/preview/shopper', { credentials: { username: 'u', password: PROFILE_SECRET } }],
+      ['PUT', '/api/repos/acme/shop/settings/precapture', { enabled: true }],
+      ['POST', '/api/tests/tc-1/decision', { decision: 'reject' }],
+      // Last: the new configuration has no authentication profile.
+      ['PUT', '/api/repos/acme/shop/config', { config: sampleConfig({ trust: { minApproverPermission: 'write' } }) }],
+    ] as const;
+    for (const [method, path, payload] of attempts) {
+      const res = await w.call('maint-mia', method, path, payload);
+      expect(res.status, method + ' ' + path).toBe(500);
+    }
+    expect(await rows()).toBe(before);
+    // With the log back, the same requests take effect, each with its record.
+    await w.driver.run('DROP TRIGGER audit_down');
+    for (const [method, path, payload] of attempts) expect((await w.call('maint-mia', method, path, payload)).status, method + ' ' + path).toBeLessThan(300);
+    const actions = (await auditOf(w)).map((r) => r.action);
+    for (const action of ['api_token_created', 'api_token_revoked', 'config_changed', 'credential_accessed', 'precapture_setting_changed', 'test_candidate_rejected'] as const) {
+      expect(actions, action).toContain(action);
+    }
+    expect(await w.store.verifyAudit()).toMatchObject({ ok: true });
+  });
+
+  it('[AUDIT-006, TESTGEN-004] of two concurrent decisions on one candidate exactly one is recorded and audited as a success', async () => {
+    await withResults(w);
+    const [a, b] = await Promise.all([
+      w.call('maint-mia', 'POST', '/api/tests/tc-1/decision', { decision: 'approve' }),
+      w.call('maint-mia', 'POST', '/api/tests/tc-1/decision', { decision: 'reject' }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    const winner = (await json<TestCandidate>(a.status === 200 ? a : b)).state;
+    expect((await w.store.getTestCandidate('tc-1'))!.state).toBe(winner);
+    const records = (await auditOf(w)).filter((r) => r.target.subject === 'tc-1');
+    const successes = records.filter((r) => r.outcome === 'success');
+    expect(successes).toHaveLength(1);
+    expect(successes[0]!.action).toBe(winner === 'approved' ? 'test_candidate_approved' : 'test_candidate_rejected');
+    expect(records.filter((r) => r.outcome === 'denied')).toHaveLength(1);
+  });
+
   it('[DASH-005] a maintainer decides on a test candidate and the decision is audited', async () => {
     await withResults(w);
     const rejected = await json<TestCandidate>(await w.call('maint-mia', 'POST', '/api/tests/tc-1/decision', { decision: 'reject' }));
@@ -896,17 +1007,30 @@ describe('API contract: spend, settings and memory', () => {
 });
 
 describe('API contract: operations', () => {
-  it('[DEPLOYOPS-005] with the schema one migration behind, API routes and webhooks answer 503 while /healthz answers', async () => {
+  it('[DEPLOYOPS-005, LIFE-009] with the schema one migration behind, API routes and signed webhooks answer 503 while /healthz answers; an unsigned webhook is still 401', async () => {
     await closeWorld(w);
     w = await world({ migrations: [...MIGRATIONS, { version: MIGRATIONS.length + 1, name: 'next', statements: [] }] });
     let webhooks = 0;
-    w.host.handleWebhook = async () => ({ status: 200, body: { ok: true, n: ++webhooks } });
+    let verifiedCalls = 0;
+    // As the Worker's intake does: the signature first, then what the API asks to run once it verified.
+    w.host.handleWebhook = async (_raw, headers, opts) => {
+      if (headers.get('x-hub-signature-256') !== 'sha256=good') return { status: 401, body: { ok: false, reason: 'signature_mismatch' } };
+      verifiedCalls++;
+      await opts?.verified?.();
+      return { status: 200, body: { ok: true, n: ++webhooks } };
+    };
+    // LIFE-009, AUDIT-004: a forged delivery is refused for its signature, without learning that a migration is pending.
+    const forged = await w.app.request('http://yomorai.test/webhooks/github', { method: 'POST', headers: { 'x-hub-signature-256': 'sha256=00' }, body: '{}' });
+    expect(forged.status).toBe(401);
+    expect(verifiedCalls).toBe(0);
+    const signed = await w.app.request('http://yomorai.test/webhooks/github', { method: 'POST', headers: { 'x-hub-signature-256': 'sha256=good' }, body: '{}' });
+    expect(signed.status).toBe(503);
+    expect(await errorOf(signed)).toMatchObject({ code: 'schema_out_of_date', retryable: true });
     for (const [user, method, path] of [
       ['maint-mia', 'GET', '/api/me'],
       [null, 'GET', '/api/repos'],
       ['maint-mia', 'GET', '/api/reviews/' + w.reviewId],
       ['maint-mia', 'POST', '/api/reviews/' + w.reviewId + '/approve'],
-      [null, 'POST', '/webhooks/github'],
     ] as const) {
       const res = await w.call(user, method, path, method === 'POST' ? { sha: sha(1) } : undefined);
       expect(res.status, path).toBe(503);
@@ -961,6 +1085,353 @@ describe('API contract: operations', () => {
     const allowed = await open.request('http://yomorai.test/api/me', { headers: { 'x-test-user': 'maint-mia', origin: 'https://dash.example' } });
     expect(allowed.headers.get('access-control-allow-origin')).toBe('https://dash.example');
     expect((await open.request('http://yomorai.test/api/me', { method: 'OPTIONS', headers: { origin: 'https://dash.example', 'access-control-request-method': 'GET' } })).status).toBe(204);
+  });
+});
+
+/** `Server-Timing` of a response as `{ channel: calls }`. */
+const timingOf = (res: Response): Record<string, number> => {
+  const header = res.headers.get('server-timing') ?? '';
+  return Object.fromEntries(
+    header
+      .split(',')
+      .filter((part) => part.trim() !== '')
+      .map((part) => {
+        const [name, ...params] = part.trim().split(';');
+        const desc = params.find((p) => p.startsWith('desc=')) ?? 'desc="0 calls"';
+        return [name!, Number(/"(\d+) call/.exec(desc)?.[1] ?? NaN)];
+      }),
+  );
+};
+
+/** Counts the SQL statements the store runs while `run` runs. */
+async function statementsDuring(w: World, run: () => Promise<unknown>): Promise<string[]> {
+  const seen: string[] = [];
+  const { all, run: exec, batch } = w.driver;
+  w.driver.all = async <T>(sql: string, params?: readonly (string | number | null)[]): Promise<T[]> => (seen.push(sql), all.call(w.driver, sql, params) as Promise<T[]>);
+  w.driver.run = async (sql, params) => (seen.push(sql), exec.call(w.driver, sql, params));
+  w.driver.batch = async (statements) => (seen.push(...statements.map((s) => s.sql)), batch.call(w.driver, statements));
+  try {
+    await run();
+  } finally {
+    Object.assign(w.driver, { all, run: exec, batch });
+  }
+  return seen;
+}
+
+/** `n` pull requests, each with one review that has a stored title and a stored report, newest last. */
+async function titledReviews(w: World, n: number, firstPr = 100): Promise<{ ids: string[]; reports: Map<string, ReviewReport> }> {
+  const ids: string[] = [];
+  const reports = new Map<string, ReviewReport>();
+  for (let i = 0; i < n; i++) {
+    w.clock.advance(1000);
+    const pr = firstPr + i;
+    const r = w.coordinator.handlePullRequestEvent({ deliveryId: 'list-' + pr, action: 'opened', pr: snapshot(pr, pr, 1000 + pr, { title: 'Change number ' + pr }) });
+    const review = w.coordinator.getReview(r.reviewId!)!;
+    const findings = Array.from({ length: (i % 4) + 1 }, (_, k) =>
+      sampleFinding({ id: 'F-' + k, classification: k % 2 === 0 ? 'confirmed_regression' : 'intended_change', evidenceCompleteness: (k + 1) / 4 }),
+    );
+    const report = sampleReport({ reviewId: review.id, target: review.target, findings, conclusion: i % 2 === 0 ? 'failure' : 'success', costUsd: i / 100 });
+    await w.store.saveReport(report);
+    reports.set(review.id, report);
+    ids.push(review.id);
+  }
+  await w.settled();
+  return { ids: ids.reverse(), reports };
+}
+
+describe('API contract: bounded reads (DASH-011, STORE-007)', () => {
+  it('[DASH-011, STORE-007] 25 reviews are listed with two store reads and no GitHub call, showing what their reports say', async () => {
+    const { ids, reports } = await titledReviews(w, 25);
+    const lookups: number[] = [];
+    const pullRequest = w.host.pullRequest!;
+    w.host.pullRequest = async (repository, prNumber) => (lookups.push(prNumber), pullRequest(repository, prNumber));
+
+    // DASH-012: the first request also checks the schema, which is then cached; measure steady-state requests.
+    await w.call('maint-mia', 'GET', '/api/repos/acme/shop/reviews?limit=1');
+    let res!: Response;
+    const statements = await statementsDuring(w, async () => {
+      res = await w.call('maint-mia', 'GET', '/api/repos/acme/shop/reviews?limit=25');
+    });
+    expect(res.status).toBe(200);
+    const page = await json<Page<ReviewSummary>>(res);
+    expect(page.items.map((r) => r.id)).toEqual(ids);
+    for (const item of page.items) {
+      const s = summarizeReport(reports.get(item.id)!);
+      expect(item).toMatchObject({ prTitle: 'Change number ' + item.prNumber, conclusion: s.conclusion, findings: s.findings, evidenceCompleteness: s.evidenceCompleteness, costUsd: s.costUsd });
+    }
+    const timing = timingOf(res);
+    // The schema check is cached: the page of reviews and the summaries of their reports.
+    expect(timing.store).toBe(2);
+    expect(timing.github).toBe(0);
+    expect(lookups).toEqual([]);
+    expect(statements.filter((sql) => /\bFROM reports\b/.test(sql) && !/summary/.test(sql))).toEqual([]);
+
+    // The same number of statements for one review as for 25.
+    const one = await statementsDuring(w, () => w.call('maint-mia', 'GET', '/api/repos/acme/shop/reviews?limit=1'));
+    expect(statements.length).toBe(one.length);
+  });
+
+  it('[DASH-011] reviews stored without a title ask GitHub once per pull request, not once per review', async () => {
+    // Three reviews of pull request 7 (no title kept, as before this release) and one of pull request 8.
+    for (const head of [2, 3]) {
+      w.clock.advance(1000);
+      w.coordinator.handlePullRequestEvent({ deliveryId: 'u-' + head, action: 'synchronize', pr: snapshot(7, head, 10 + head) });
+    }
+    w.clock.advance(1000);
+    w.coordinator.handlePullRequestEvent({ deliveryId: 'u-8', action: 'opened', pr: snapshot(8, 1, 20) });
+    await w.settled();
+    const lookups: number[] = [];
+    const pullRequest = w.host.pullRequest!;
+    w.host.pullRequest = async (repository, prNumber) => (lookups.push(prNumber), pullRequest(repository, prNumber));
+    // A fresh API: nothing cached from an earlier request.
+    const api = createApi(w.host);
+    const res = await api.request('http://yomorai.test/api/repos/acme/shop/reviews', { headers: { 'x-test-user': 'maint-mia' } });
+    const page = await json<Page<ReviewSummary>>(res);
+    expect(page.items).toHaveLength(4);
+    expect(page.items.every((r) => r.prTitle === 'Round the primary button')).toBe(true);
+    expect(lookups.sort()).toEqual([7, 8]);
+    expect(timingOf(res).github).toBe(2);
+  });
+
+  it('[DASH-011] a title read from GitHub is kept on the reviews of its pull request, so the next request asks GitHub nothing; one request asks for at most ten', async () => {
+    // Twelve pull requests whose reviews were stored without a title (before this release), plus pull request 7's.
+    for (let pr = 20; pr < 32; pr++) {
+      w.clock.advance(1000);
+      w.coordinator.handlePullRequestEvent({ deliveryId: 'old-' + pr, action: 'opened', pr: snapshot(pr, 1, 100 + pr) });
+    }
+    await w.settled();
+    const lookups: number[] = [];
+    const pullRequest = w.host.pullRequest!;
+    w.host.pullRequest = async (repository, prNumber) => (lookups.push(prNumber), pullRequest(repository, prNumber));
+    const list = async () => {
+      // A fresh API each time: no title is remembered between requests except in the store.
+      const res = await createApi(w.host).request('http://yomorai.test/api/repos/acme/shop/reviews?limit=50', { headers: { 'x-test-user': 'maint-mia' } });
+      await w.settled();
+      return { res, page: await json<Page<ReviewSummary>>(res) };
+    };
+    const first = await list();
+    expect(first.page.items).toHaveLength(13);
+    expect(new Set(lookups).size).toBe(lookups.length);
+    expect(lookups).toHaveLength(10);
+    expect(timingOf(first.res).github).toBe(10);
+    // Rows beyond the cap show no title yet.
+    expect(first.page.items.filter((r) => r.prTitle === null)).toHaveLength(3);
+    const stored = (await w.store.listReviews({ repository: 'acme/shop', limit: 50 })).items;
+    expect(stored.filter((r) => lookups.includes(r.target.prNumber)).every((r) => r.prTitle === 'Round the primary button')).toBe(true);
+
+    lookups.length = 0;
+    const second = await list();
+    expect(lookups).toHaveLength(3);
+    expect(second.page.items.every((r) => r.prTitle === 'Round the primary button')).toBe(true);
+
+    lookups.length = 0;
+    const third = await list();
+    expect(lookups).toEqual([]);
+    expect(timingOf(third.res).github).toBe(0);
+    expect(third.page.items.every((r) => r.prTitle === 'Round the primary button')).toBe(true);
+  });
+
+  it('[STORE-007, DASH-011] a report stored before summaries were kept is listed with the same values, and its summary is stored by that read', async () => {
+    const { finding } = await withResults(w);
+    await w.driver.run('UPDATE reports SET summary = NULL');
+    const res = await w.call('maint-mia', 'GET', '/api/repos/acme/shop/reviews?pr=7');
+    const [item] = (await json<Page<ReviewSummary>>(res)).items;
+    expect(item).toMatchObject({
+      conclusion: 'neutral',
+      findings: { intended_change: 0, confirmed_regression: 0, unintended_change: 1, environmental_difference: 0, inconclusive: 0 },
+      evidenceCompleteness: finding.evidenceCompleteness,
+      costUsd: 0.12,
+    });
+    const [row] = await w.driver.all<{ summary: string | null }>('SELECT summary FROM reports WHERE review_id = ?', [w.reviewId]);
+    expect(JSON.parse(row!.summary!).summary).toEqual(summarizeReport((await w.store.getReport(w.reviewId))!));
+    // The review page and the list agree.
+    const detail = await json<ReviewDetail>(await w.call('maint-mia', 'GET', '/api/reviews/' + w.reviewId));
+    expect(detail.summary).toEqual(item);
+  });
+
+  it('[DASH-011] /api/repos and /api/me read repositories six at a time, in the order the host lists them, and ask GitHub nothing for titled reviews', async () => {
+    const names = Array.from({ length: 14 }, (_, i) => 'acme/r' + String(i).padStart(2, '0'));
+    for (const [i, name] of names.entries()) {
+      if (i % 2 === 1) continue;
+      const r = await w.host.coordinator(name).requestReview({ pr: snapshot(i + 1, i + 1, 1, { title: 'Title ' + i }), actor: 'dev-ada', permission: 'write', trigger: 'api' });
+      expect(r.ok).toBe(true);
+    }
+    await w.settled();
+    let inFlight = 0;
+    let most = 0;
+    const asked: string[] = [];
+    w.host.repositories = async () => names;
+    w.host.permissionFor = async (_identity, repository) => {
+      asked.push(repository);
+      most = Math.max(most, ++inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      inFlight--;
+      return repository.endsWith('13') ? 'none' : 'read';
+    };
+    const lookups: number[] = [];
+    w.host.pullRequest = async () => (lookups.push(0), null);
+
+    const res = await w.call('reader-rae', 'GET', '/api/repos');
+    const repos = await json<RepositorySummary[]>(res);
+    expect(repos.map((r) => r.repository)).toEqual(names.slice(0, 13));
+    expect(repos.filter((r) => r.lastReview !== null).map((r) => r.lastReview!.prTitle)).toEqual(['Title 0', 'Title 2', 'Title 4', 'Title 6', 'Title 8', 'Title 10', 'Title 12']);
+    expect(asked.sort()).toEqual([...names].sort());
+    expect(most).toBe(6);
+    expect(lookups).toEqual([]);
+    const timing = timingOf(res);
+    expect(timing.github).toBe(0);
+    expect(timing.permission).toBe(names.length + 1);
+
+    inFlight = 0;
+    most = 0;
+    const me = await json<MeResponse>(await w.call('reader-rae', 'GET', '/api/me'));
+    expect(me.repositories.map((r) => r.repository)).toEqual(names.slice(0, 13));
+    expect(most).toBe(6);
+  });
+
+  it('[DASH-011] Server-Timing names channels and counts only: no repository, user or value', async () => {
+    await withResults(w);
+    for (const path of ['/api/me', '/api/repos', '/api/repos/acme/shop/reviews', '/api/reviews/' + w.reviewId]) {
+      const res = await w.call('maint-mia', 'GET', path);
+      const header = res.headers.get('server-timing') ?? '';
+      expect(header).toMatch(/^store;desc="\d+ calls?";dur=[\d.]+(, [a-z]+;desc="\d+ calls?";dur=[\d.]+)*$/);
+      for (const secret of ['acme', 'shop', 'maint-mia', w.reviewId]) expect(header).not.toContain(secret);
+    }
+    expect((await w.call(null, 'GET', '/healthz')).headers.get('server-timing')).toBeNull();
+  });
+});
+
+/** Counts calls to each method of an object, passing them through. */
+function counted<T extends object>(target: T): { proxy: T; calls: Record<string, number> } {
+  const calls: Record<string, number> = {};
+  const proxy = new Proxy(target, {
+    get(t, key) {
+      const value = Reflect.get(t, key, t) as unknown;
+      if (typeof value !== 'function') return value;
+      return (...args: unknown[]) => {
+        calls[String(key)] = (calls[String(key)] ?? 0) + 1;
+        return (value as (...a: unknown[]) => unknown).apply(t, args);
+      };
+    },
+  });
+  return { proxy, calls };
+}
+
+/** An R2 look-alike that keeps the SHA-256 given at upload, as R2 does, and counts metadata requests and downloads. */
+function countingBucket() {
+  const objects = new Map<string, { bytes: Uint8Array; checksum: string | null }>();
+  const calls = { head: 0, get: 0 };
+  const bucket: R2BucketLike = {
+    head: async (key) => {
+      calls.head++;
+      const o = objects.get(key);
+      return o ? { size: o.bytes.byteLength, checksums: o.checksum ? { sha256: new Uint8Array(o.checksum.match(/../g)!.map((b) => parseInt(b, 16))).buffer as ArrayBuffer } : {} } : null;
+    },
+    get: async (key) => {
+      calls.get++;
+      const o = objects.get(key);
+      return o ? { arrayBuffer: async () => o.bytes.slice().buffer as ArrayBuffer } : null;
+    },
+    put: async (key, value, options) => {
+      if (objects.has(key)) return null;
+      objects.set(key, { bytes: new Uint8Array(value as ArrayBuffer).slice(), checksum: options?.sha256 ?? null });
+      return {};
+    },
+    delete: async (keys) => void (typeof keys === 'string' ? [keys] : keys).forEach((k) => objects.delete(k)),
+  };
+  return { bucket, objects, calls };
+}
+
+describe('API contract: bounded work per request', () => {
+  it('[STORE-008] listing N evidence items asks R2 for N heads and downloads nothing; the content is still read and verified', async () => {
+    const r2 = countingBucket();
+    const blobs = new R2BlobStore(r2.bucket);
+    const app = createApi({ ...w.host, blobs });
+    const get = (path: string) => app.request('http://yomorai.test' + path, { headers: { 'x-test-user': 'reader-rae' } });
+    const review = w.coordinator.getReview(w.reviewId)!;
+    const meta = { repository: REPO, prNumber: 7, commitSha: review.target.headSha };
+    const N = 7;
+    const shas: string[] = [];
+    for (let i = 0; i < N; i++) {
+      const stored = await putVerified(blobs, bytesOf('screenshot ' + i), 'image/png');
+      shas.push(stored.sha256);
+      await w.store.putEvidence(sampleEvidence({ id: 'ev-r2-' + i, reviewId: review.id, sha256: stored.sha256, bytes: stored.bytes, metadata: meta }));
+    }
+    r2.calls.head = 0;
+    const listed = await json<EvidenceView[]>(await get('/api/reviews/' + w.reviewId + '/evidence'));
+    expect(listed.map((e) => e.status)).toEqual(Array(N).fill('verified'));
+    expect(r2.calls).toEqual({ head: N, get: 0 });
+    expect((await json<EvidenceView>(await get('/api/evidence/ev-r2-0'))).status).toBe('verified');
+    expect(r2.calls).toEqual({ head: N + 1, get: 0 });
+
+    // Serving the bytes reads them and checks their hash.
+    const content = await get('/api/evidence/ev-r2-0/content');
+    expect(content.status).toBe(200);
+    expect(r2.calls.get).toBe(1);
+
+    // Someone replaces an object in the bucket: the listing and the content both report it.
+    r2.objects.set('evidence/sha256/' + shas[1], { bytes: bytesOf('replaced'), checksum: null });
+    const after = await json<EvidenceView[]>(await get('/api/reviews/' + w.reviewId + '/evidence'));
+    expect(after.find((e) => e.id === 'ev-r2-1')!.status).toBe('integrity_failed');
+    const refused = await get('/api/evidence/ev-r2-1/content');
+    expect(refused.status).toBe(409);
+    expect((await errorOf(refused)).code).toBe('evidence_integrity_failed');
+    r2.objects.delete('evidence/sha256/' + shas[2]);
+    expect((await json<EvidenceView>(await get('/api/evidence/ev-r2-2'))).status).toBe('missing');
+  });
+
+  it('[DASH-012] the schema version is read until it is found current, then not again by the same API', async () => {
+    const { proxy, calls } = counted(w.store);
+    const app = createApi({ ...w.host, store: proxy });
+    for (let i = 0; i < 4; i++) expect((await app.request('http://yomorai.test/api/me', { headers: { 'x-test-user': 'maint-mia' } })).status).toBe(200);
+    expect(calls.schemaStatus).toBe(1);
+  });
+
+  it('[DASH-012] an API token records its last use at most once an hour, through waitUntil where there is one', async () => {
+    const { secret, token } = await json<CreateTokenResponse>(await w.call('maint-mia', 'POST', '/api/repos/acme/shop/tokens', { name: 'ci', scopes: ['read'] }));
+    const { proxy, calls } = counted(w.store);
+    const app = createApi({ ...w.host, store: proxy });
+    const pending: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException: () => {}, props: {} };
+    const use = async () => {
+      expect((await app.request('http://yomorai.test/api/me', { headers: { authorization: 'Bearer ' + secret } }, {}, ctx)).status).toBe(200);
+      await Promise.all(pending);
+    };
+    const lastUsed = async () => (await w.store.listApiTokens(REPO)).find((t) => t.id === token.id)!.lastUsedAt;
+
+    await use();
+    expect(calls.touchApiToken).toBe(1);
+    expect(pending).toHaveLength(1);
+    const first = await lastUsed();
+    expect(first).toBe(iso(w.clock.now()));
+    for (let i = 0; i < 5; i++) {
+      w.clock.advance(10 * 60_000);
+      await use();
+    }
+    expect(calls.touchApiToken).toBe(1);
+    expect(await lastUsed()).toBe(first);
+    w.clock.advance(10 * 60_000);
+    await use();
+    expect(calls.touchApiToken).toBe(2);
+    expect(await lastUsed()).toBe(iso(w.clock.now()));
+  });
+
+  it("[DASH-012] the usage view reads its reviews' pull-request numbers in one query, not one per review", async () => {
+    const month = monthKey(w.clock.now());
+    const ids = Array.from({ length: 12 }, (_, i) => 'rev-usage-' + i);
+    for (const [i, id] of ids.entries()) {
+      await w.store.saveReview({ ...w.coordinator.getReview(w.reviewId)!, id, target: { ...w.coordinator.getReview(w.reviewId)!.target, prNumber: 100 + i } });
+      await w.store.appendUsage([sampleUsage({ id: 'u-' + id, reviewId: id, at: iso(w.clock.now()), costUsd: 0.01 })], REPO);
+    }
+    await w.store.appendUsage([sampleUsage({ id: 'u-gone', reviewId: 'rev-gone', at: iso(w.clock.now()), costUsd: 0.01 })], REPO);
+    const { proxy, calls } = counted(w.store);
+    const app = createApi({ ...w.host, store: proxy });
+    const usage = await json<UsageResponse>(await app.request('http://yomorai.test/api/repos/acme/shop/usage?month=' + month, { headers: { 'x-test-user': 'maint-mia' } }));
+    const byId = new Map(usage.byReview.map((r) => [r.reviewId, r.prNumber]));
+    expect(ids.map((id) => byId.get(id))).toEqual(ids.map((_, i) => 100 + i));
+    expect(byId.get('rev-gone')).toBeNull();
+    expect(calls.getReview ?? 0).toBe(0);
+    expect(calls.reviewPrNumbers).toBe(1);
   });
 });
 

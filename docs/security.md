@@ -35,6 +35,22 @@ your money. Everything below exists to keep that contained.
   stored as the full 40-character SHA. Other channels: the check run's
   approval button, the approval checkbox in Yomorai's pull-request comment,
   the dashboard, `yomorai approve`, the API.
+- **Asking for a review is an approval channel (AUTHZ-010).** A request for a
+  review of the head (`/yomorai review`, the check's **Run review** and
+  **Run again** buttons, GitHub's **Re-run** of the check run or of all checks,
+  **Re-run** in the dashboard) approves that exact head when the requester
+  passes the same validation as `/yomorai approve`: live permission at the
+  approver minimum, self-approval only with `trust.allowSelfApproval`, forks
+  only with `trust.forks.allow`. The approval records the channel and is
+  audited. A request from GitHub by anyone else is refused, answered once
+  per person and commit, and creates nothing, so a collaborator cannot make a
+  re-run start, or leave reviews waiting, by pressing a button. In the
+  dashboard their request creates a review that waits for a maintainer. A
+  button is bound to the commit and the pull request of its check; on an older
+  commit it starts nothing. A redelivered event is handled once (LIFE-004),
+  and the same refusal of the same person for the same commit is written once.
+  An API token approves by asking only with the `approve` scope; a token with
+  `review` alone requests a review that waits, whatever the approver minimum.
 - The comment's checkbox (GH-006) is the same command, given by the person
   who ticks it. Anyone who can edit the comment can tick it, but it approves
   only if that person's permission, read live from GitHub when the edit
@@ -44,12 +60,19 @@ your money. Everything below exists to keep that contained.
   comment already shows the newer commit. Only an edit of the App's own
   comment counts; a look-alike comment written by someone else, or an edit
   made by the App itself, is ignored. A refused tick is unticked again and
-  the refusal is explained and audited.
+  the refusal is explained, and audited like any refused approval.
 - The approver's repository permission is fetched live from GitHub at that
   moment. Default minimum: `maintain` on organization repositories, `admin` on
   user-owned ones (`trust.minApproverPermission` can set `write`, `maintain`
   or `admin`). Authors cannot approve their own pull requests unless
-  `trust.allowSelfApproval` is set. Denials are audited.
+  `trust.allowSelfApproval` is set.
+- Refused approvals and refused requests from GitHub are audited within
+  bounds (AUDIT-007). On a public repository anyone can comment or press a
+  button, so a refusal of someone below `write` is not audited: it is
+  logged, at most 20 lines a minute and then one per hundred, with a summary
+  of each minute's count (`outsider_refusals_summary`). A refusal of someone
+  with `write` or more is audited once per person, pull request and commit;
+  repeating it on the same commit adds no record.
 - A new push supersedes the review and invalidates its approval atomically.
 - Authorization is checked again when execution starts and at every stage
   boundary, and the publication step checks that the reviewed commit is still
@@ -159,12 +182,29 @@ them, the comment embeds production and preview crops of up to 10 findings.
 Approvals (granted, denied, revoked, invalidated), execution start, end and
 failure, cancellation, supersession, publication and skipped publication,
 credential access, configuration changes, blocked navigation and production
-requests, rejected webhooks and deployment URLs, test-candidate decisions and
+requests, rejected deployment URLs, test-candidate decisions and
 exports, human sign-in requests, evidence expiry and API token changes are
 written to an append-only log. Each record's hash covers the previous one;
 the database refuses updates and deletes of the table, and a head row pins the
 newest record so truncation is detected. `yomorai audit verify` (or
 `GET /api/audit/verify`) recomputes the chain and reports the first break.
+
+A change that is audited (an API token created or revoked, a configuration
+saved, an authentication profile stored, the pre-capture setting changed, a
+test candidate decided) is written in the same transaction as its record:
+both take effect or neither does. Of two decisions on one test candidate made
+at the same moment, one is recorded and the other is refused.
+
+Webhook deliveries whose signature does not verify are answered 401 and are
+not written to the audit log or anywhere else, because anyone can send them.
+They are logged (`webhook_rejected`, with the delivery id reduced to a short
+safe token, at most 20 lines a minute and then one per hundred) and counted
+per minute (`webhook_rejected_summary`).
+
+`GET /api/audit/verify` walks the whole log, so it answers only a maintainer
+of a repository the deployment serves (the repository's approver permission)
+or an API token with the `approve` scope. One walk is reused for ten minutes;
+the answer's `checkedAt` says when it ran.
 
 Evidence is content-addressed (SHA-256), written once, and verified when read;
 a mismatch is reported (`evidence_integrity_failed`) and the finding is marked

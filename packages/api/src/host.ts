@@ -1,6 +1,7 @@
-import type { ApproveResult, BlobStore, Clock, IdGenerator, LoadedConfig, MetadataStore, OpResult, PrState, PullRequestSnapshot } from '@yomorai/core';
+import type { ApproveResult, BlobStore, Clock, IdGenerator, LoadedConfig, MetadataStore, OpResult, PrState, RequestReviewInput, RequestReviewResult as CoreRequestReviewResult } from '@yomorai/core';
 import type {
   Approval,
+  AuditInput,
   LocalSource,
   Permission,
   PullRequestInfo,
@@ -40,7 +41,7 @@ export interface ScopeUsage {
   remainingUsd: number;
 }
 
-export type RequestReviewResult = { ok: true; reviewId: string; created: boolean } | { ok: false; reason: string };
+export type RequestReviewResult = CoreRequestReviewResult;
 
 /**
  * The repository's coordinator as the API uses it. Calls may cross a process
@@ -55,8 +56,13 @@ export interface CoordinatorFacade {
   approve(input: { prNumber: number; sha: string; actor: string; permission: Permission; channel: Exclude<Approval['channel'], 'policy'> }): Promise<ApproveResult>;
   revoke(input: { reviewId: string; actor: string; permission: Permission }): Promise<OpResult>;
   cancel(input: { reviewId: string; reason: string; actor: { type: 'user' | 'system' | 'github_app'; id: string } }): Promise<OpResult>;
-  requestReview(input: { pr: PullRequestSnapshot; actor: string; permission: Permission; trigger: Review['trigger'] }): Promise<RequestReviewResult>;
+  requestReview(input: RequestReviewInput): Promise<RequestReviewResult>;
   resumeFromHumanAuth(reviewId: string, actor: string): Promise<OpResult>;
+  /**
+   * DASH-011: keep a title read from GitHub on the pull request's reviews that have none (reviews stored before
+   * titles were kept), so it is asked for once. Absent where reviews cannot be changed (a read-only repository).
+   */
+  retitle?(prNumber: number, title: string): Promise<void>;
 }
 
 export interface StoredConfig {
@@ -112,8 +118,11 @@ export interface ApiHost {
 
   /** The configuration in force for the repository, or null when it has none. */
   loadConfig(repository: string): Promise<StoredConfig | null>;
-  /** Persist a validated configuration as a new version and apply its policy. */
-  saveConfig(repository: string, loaded: LoadedConfig, author: string): Promise<void>;
+  /**
+   * Persist a validated configuration as a new version and apply its policy. `audit` is the record of the
+   * change; the host passes it to `store.saveConfig`, which writes both in one transaction (AUDIT-006).
+   */
+  saveConfig(repository: string, loaded: LoadedConfig, author: string, audit: AuditInput): Promise<void>;
 
   exportTests(repository: string, request: TestExportRequest, identity: Identity): Promise<TestExportResponse>;
 
@@ -122,12 +131,19 @@ export interface ApiHost {
 
   /** Title, description and changed files of a pull request, when the host can reach GitHub. */
   pullRequest?(repository: string, prNumber: number): Promise<PullRequestInfo | null>;
-  /** CLI-010: the branch and commit subject a review without a pull request was run on (local reviews). */
-  reviewSource?(review: Review): Promise<LocalSource | null>;
+  /**
+   * CLI-010: the branch and commit subject each review without a pull request was run on (local reviews), in the
+   * order given, null where none was recorded. One call per page of reviews (DASH-011); at most 100 reviews.
+   */
+  reviewSources?(reviews: readonly Review[]): Promise<(LocalSource | null)[]>;
   /** Details of a pending human login (AUTH-002). */
   humanAuth?(repository: string, reviewId: string): Promise<ReviewDetail['humanAuth']>;
-  /** GitHub webhook intake. The body is passed exactly as received; the host verifies the signature first (LIFE-009). */
-  handleWebhook?(rawBody: Uint8Array, headers: Headers): Promise<{ status: number; body: unknown }>;
+  /**
+   * GitHub webhook intake. The body is passed exactly as received; the host verifies the signature first (LIFE-009).
+   * `verified` is awaited once the signature has verified and before anything is read or stored; what it throws
+   * is the answer (a schema that is behind, DEPLOYOPS-005), so a forged delivery is refused before it.
+   */
+  handleWebhook?(rawBody: Uint8Array, headers: Headers, opts?: { verified?: () => Promise<void> }): Promise<{ status: number; body: unknown }>;
   /** Dashboard sign-in routes under `/auth/`. Return null for a path the host does not serve. */
   handleAuth?(request: Request): Promise<Response | null>;
   /** WebSocket upgrade of the events route, on hosts that support it. */

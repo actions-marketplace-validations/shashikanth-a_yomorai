@@ -1,9 +1,11 @@
-import type { GitHubDeploymentInfo, GitHubPort } from '@yomorai/core';
+import type { GitHubDeploymentInfo, GitHubPort, MetadataStore } from '@yomorai/core';
 import {
   CHECK_NAME,
   checkExternalId,
   COMMENT_MARKER,
   hasStatusComment,
+  renderNotReviewedCheck,
+  renderCheck,
   renderPendingCheck,
   renderStatusComment,
   renderUnconfiguredCheck,
@@ -22,18 +24,19 @@ import { escapeMarkdown } from '@yomorai/security';
  * exactly this commit, AUTHZ-001), queued, running, cancelled, replaced or
  * failed. The finished report is published by the engine's publisher.
  */
-export async function publishReviewCheck(github: GitHubPort, review: Review, opts: { dashboardUrl: string | null; reason?: string | null }): Promise<number> {
+export async function publishReviewCheck(github: GitHubPort, review: Review, opts: { dashboardUrl: string | null; reason?: string | null; store?: MetadataStore | null }): Promise<number> {
   const check = renderPendingCheck({
     state: review.state,
     headSha: review.target.headSha,
     reviewId: review.id,
+    prNumber: review.target.prNumber,
     dashboardUrl: opts.dashboardUrl,
     repository: review.target.repository,
     reason: opts.reason ?? review.cancelReason,
     failure: review.failure,
   });
   const detailsUrl = reviewLink(review.id, { dashboardUrl: opts.dashboardUrl, repository: review.target.repository });
-  return github.upsertCheckRun({
+  const id = await github.upsertCheckRun({
     repository: review.target.repository,
     headSha: review.target.headSha,
     name: CHECK_NAME,
@@ -42,10 +45,13 @@ export async function publishReviewCheck(github: GitHubPort, review: Review, opt
     ...(check.conclusion ? { conclusion: check.conclusion } : {}),
     title: check.title,
     summary: check.summary,
+    // An empty list removes a button an earlier state of this check carried.
+    actions: check.actions ?? [],
     ...(check.text === undefined ? {} : { text: check.text }),
-    ...(check.actions ? { actions: check.actions } : {}),
     ...(detailsUrl ? { detailsUrl } : {}),
   });
+  if (opts.store) await retireNotReviewedCheck(github, opts.store, review, opts.dashboardUrl);
+  return id;
 }
 
 /**
@@ -86,10 +92,159 @@ export function dashboardUrlOf(configured: string | null | undefined, requestUrl
   }
 }
 
-/** The review id carried by a check run's external id, or null when the check is not ours. */
+/** The review id carried by a check run's external id, or null when the check is not of a review of ours. */
 export function reviewIdOfCheck(externalId: string): string | null {
   const prefix = checkExternalId('');
+  if (externalId.startsWith(NOT_REVIEWED_CHECK_ID) || externalId === CONFIG_CHECK_ID || externalId === UNCONFIGURED_EXTERNAL_ID) return null;
   return externalId.startsWith(prefix) && externalId.length > prefix.length ? externalId.slice(prefix.length) : null;
+}
+
+/** GH-010: the prefix of the external id of the check of a commit that no trigger reviewed (`<prefix>:<pr>`). */
+export const NOT_REVIEWED_CHECK_ID = 'yomorai:not-reviewed';
+/** One not-reviewed check per pull request and commit; the pull request is in the id, since a fork's check lists none. */
+export const notReviewedCheckId = (prNumber: number): string => NOT_REVIEWED_CHECK_ID + ':' + prNumber;
+/** The pull request a not-reviewed check belongs to, or null when the external id is not one. */
+export function prOfNotReviewedCheck(externalId: string): number | null {
+  const m = /^yomorai:not-reviewed:([1-9][0-9]{0,8})$/.exec(externalId);
+  return m ? Number(m[1]) : null;
+}
+/** LIFE-020: the key prefix of the records of open not-reviewed checks in host state. */
+export const NOT_REVIEWED_KEY_PREFIX = 'not-reviewed:';
+const notReviewedKey = (repository: string, prNumber: number, headSha: string) => NOT_REVIEWED_KEY_PREFIX + repository + '#' + prNumber + '@' + headSha;
+/**
+ * LIFE-020: how long the record of an open not-reviewed check is kept. A commit first reviewed later than this
+ * keeps its old not-reviewed check as it was (its Run review button then starts the review that already exists).
+ */
+const NOT_REVIEWED_RECORD_TTL_MS = 30 * 24 * 60 * 60_000;
+
+/**
+ * LIFE-020: the scheduled run removes not-reviewed check records older than thirty days, in bounded batches, so
+ * commits that are never reviewed do not accumulate host state. Returns how many it removed.
+ */
+export async function pruneNotReviewedRecords(store: Pick<MetadataStore, 'pruneState'>, nowMs: number, opts: { batch?: number; passes?: number } = {}): Promise<number> {
+  const batch = opts.batch ?? 500;
+  const before = new Date(nowMs - NOT_REVIEWED_RECORD_TTL_MS).toISOString();
+  let removed = 0;
+  for (let pass = 0; pass < (opts.passes ?? 10); pass++) {
+    const n = await store.pruneState(NOT_REVIEWED_KEY_PREFIX, before, batch);
+    removed += n;
+    if (n < batch) break;
+  }
+  return removed;
+}
+
+/**
+ * What a check run of this App is, by its name and external id: a review's check (Run again, GitHub's Re-run), the
+ * not-reviewed check (Run review), the configuration check or the unconfigured repository's check (re-evaluated, never
+ * a review), or not ours.
+ */
+export function checkKind(name: string, externalId: string): 'review' | 'not_reviewed' | 'config' | 'unconfigured' | null {
+  if (name !== CHECK_NAME) return null;
+  if (externalId === CONFIG_CHECK_ID) return 'config';
+  if (externalId === UNCONFIGURED_EXTERNAL_ID) return 'unconfigured';
+  if (externalId === NOT_REVIEWED_CHECK_ID || prOfNotReviewedCheck(externalId) !== null) return 'not_reviewed';
+  return reviewIdOfCheck(externalId) ? 'review' : null;
+}
+
+/**
+ * GH-010: a commit the repository's triggers did not review gets one neutral check saying why, with a **Run review**
+ * button naming the pull request. The external id is fixed per pull request, so the same commit always gets the same
+ * check run. The check is remembered so that the first review of the commit retires it.
+ */
+export async function publishNotReviewedCheck(
+  github: GitHubPort,
+  input: { repository: string; prNumber: number; headSha: string; reason?: string | null; refusal?: { actor: string; message: string } | null; dashboardUrl: string | null },
+  store: MetadataStore | null,
+): Promise<number> {
+  const check = renderNotReviewedCheck({
+    headSha: input.headSha,
+    prNumber: input.prNumber,
+    reason: input.reason ?? null,
+    refusal: input.refusal ?? null,
+    dashboardUrl: input.dashboardUrl,
+    repository: input.repository,
+  });
+  const id = await github.upsertCheckRun({
+    repository: input.repository,
+    headSha: input.headSha,
+    name: CHECK_NAME,
+    externalId: notReviewedCheckId(input.prNumber),
+    status: check.status,
+    ...(check.conclusion ? { conclusion: check.conclusion } : {}),
+    title: check.title,
+    summary: check.summary,
+    ...(check.actions ? { actions: check.actions } : {}),
+  });
+  await store?.putState(notReviewedKey(input.repository, input.prNumber, input.headSha), 'open');
+  return id;
+}
+
+/**
+ * GH-010: once a review of a commit exists, its not-reviewed check (if one was written) says so and loses its Run
+ * review button, so the commit does not show a stale "Not reviewed yet" beside the review's own check.
+ */
+async function retireNotReviewedCheck(github: GitHubPort, store: MetadataStore, review: Review, dashboardUrl: string | null): Promise<void> {
+  const key = notReviewedKey(review.target.repository, review.target.prNumber, review.target.headSha);
+  if ((await store.getState(key)) !== 'open') return;
+  const check = renderNotReviewedCheck({ headSha: review.target.headSha, reviewedIn: review.id, dashboardUrl, repository: review.target.repository });
+  await github.upsertCheckRun({
+    repository: review.target.repository,
+    headSha: review.target.headSha,
+    name: CHECK_NAME,
+    externalId: notReviewedCheckId(review.target.prNumber),
+    status: check.status,
+    ...(check.conclusion ? { conclusion: check.conclusion } : {}),
+    title: check.title,
+    summary: check.summary,
+    actions: [],
+  });
+  // Retired: nothing more to do for this commit, so the record goes (LIFE-020).
+  await store.deleteState(key);
+}
+
+/** The title of a finished review's check once its commit was reviewed again (LIFE-019). */
+export const RERUN_TITLE = 'Superseded by a re-run of this commit';
+
+/**
+ * LIFE-019: after a re-run, the earlier review's check keeps its conclusion and its result, but its title says it was
+ * superseded by the re-run, its summary links the new review, and its Run again button is gone. Two Yomorai checks on
+ * one commit then read as history and current.
+ */
+export async function markRerun(
+  github: GitHubPort,
+  store: MetadataStore,
+  agent: { getReview(id: string): Promise<Review | null> },
+  previousId: string,
+  rerunId: string,
+  dashboardUrl: string | null,
+  logger: { warn(event: string, fields: Record<string, unknown>): void },
+): Promise<void> {
+  try {
+    const previous = await agent.getReview(previousId);
+    if (!previous) return;
+    const links = { dashboardUrl, repository: previous.target.repository };
+    const report = await store.getReport(previous.id);
+    const check = report
+      ? renderCheck(report, { state: previous.state, partial: previous.partial, failure: previous.failure, cancelReason: previous.cancelReason }, links)
+      : renderPendingCheck({ state: previous.state, headSha: previous.target.headSha, reviewId: previous.id, reason: previous.cancelReason, failure: previous.failure, ...links });
+    const url = reviewLink(rerunId, links);
+    const detailsUrl = reviewLink(previous.id, links);
+    await github.upsertCheckRun({
+      repository: previous.target.repository,
+      headSha: previous.target.headSha,
+      name: CHECK_NAME,
+      externalId: checkExternalId(previous.id),
+      status: 'completed',
+      ...(check.conclusion ? { conclusion: check.conclusion } : {}),
+      title: RERUN_TITLE,
+      summary: '**Re-run:** this commit was reviewed again' + (url ? ' in [the newer review](' + url + ')' : '') + '. This check keeps the earlier result.\n\n' + check.summary,
+      ...(check.text === undefined ? {} : { text: check.text }),
+      actions: [],
+      ...(detailsUrl ? { detailsUrl } : {}),
+    });
+  } catch (error) {
+    logger.warn('rerun_check_not_updated', { reviewId: previousId, error: error instanceof Error ? error.message : String(error) });
+  }
 }
 
 /** The external id of the check that reports a configuration problem of a commit, not of a review. */
@@ -113,6 +268,25 @@ export async function publishConfigCheck(github: GitHubPort, input: { repository
       'Yomorai did not start a review of this commit: the configuration on the default branch cannot be run by this deployment.\n\n' +
       lines.join('\n') +
       '\n\nFix the configuration on the default branch, then push a new commit.',
+  });
+}
+
+/**
+ * DEPLOY-008, DEPLOYOPS-011: Re-run of the configuration check (or of the unconfigured check) found a configuration
+ * this deployment can run. That check says so; the commit's not-reviewed check carries the Run review button.
+ */
+export async function publishConfigResolved(github: GitHubPort, input: { repository: string; headSha: string; externalId: string }): Promise<number> {
+  return github.upsertCheckRun({
+    repository: input.repository,
+    headSha: input.headSha,
+    name: CHECK_NAME,
+    externalId: input.externalId,
+    status: 'completed',
+    conclusion: 'neutral',
+    title: 'Configuration can run now',
+    summary:
+      'The configuration on the default branch was read again and this deployment can run it. Nothing was started: press **Run review** on the "Not reviewed yet" check of this commit, comment `/yomorai review`, or push a new commit.',
+    actions: [],
   });
 }
 

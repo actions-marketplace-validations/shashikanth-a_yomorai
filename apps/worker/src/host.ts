@@ -1,10 +1,21 @@
-import { reviewEvents, ReviewEventHub, type ApiHost, type CoordinatorFacade, type Identity, type ScopeUsage } from '@yomorai/api';
+import { reviewEvents, ReviewEventHub, startReviewResponse, type ApiHost, type CoordinatorFacade, type Identity, type ScopeUsage } from '@yomorai/api';
 import { iso, randomIds, type BlobStore, type Clock, type GitHubPort, type MetadataStore, type PullRequestSnapshot } from '@yomorai/core';
-import { YomoraiError, permissionAtLeast, type Permission, type PullRequestInfo, type RepositoryDetail, type Review, type TestExportRequest, type TestExportResponse } from '@yomorai/schemas';
-import { exporterFromEnv, type Logger } from '@yomorai/telemetry';
+import {
+  hostedConfigIssues,
+  YomoraiError,
+  permissionAtLeast,
+  type ConfigIssue,
+  type Permission,
+  type PullRequestInfo,
+  type RepositoryDetail,
+  type Review,
+  type TestExportRequest,
+  type TestExportResponse,
+} from '@yomorai/schemas';
+import { describeTraceLimits, exporterFromEnv, traceLimitsFromEnv, type Logger } from '@yomorai/telemetry';
 import { exportCandidates } from '@yomorai/testgen';
 import { CREDENTIALS_NOT_SET } from './app-credentials.ts';
-import { createSuggestionCache, dashboardUrlOf, publishReviewCheck, publishStatusComment } from './checks.ts';
+import { createSuggestionCache, dashboardUrlOf, markRerun, publishReviewCheck, publishStatusComment } from './checks.ts';
 import { effectiveConfig, installationKey, setupFrom } from './repo-config.ts';
 import type { Sessions } from './session.ts';
 import { handleWebhook, type RepoAgentPort } from './webhook.ts';
@@ -88,25 +99,27 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
   }
 
   /** Give the agent the configuration in force before it decides anything. */
-  async function ensure(repository: string): Promise<{ agent: RepoAgentPort; github: GitHubPort | null }> {
+  async function ensure(repository: string): Promise<{ agent: RepoAgentPort; github: GitHubPort | null; configIssues: ConfigIssue[] }> {
     const agent = p.agent(repository);
     const installation = await installationOf(repository);
     const github = installation ? await p.githubFor(installation) : null;
+    let configIssues: ConfigIssue[] = [];
     if (github) {
-      await cached('setup:' + repository, 30_000, async () => {
+      configIssues = await cached('setup:' + repository, 30_000, async () => {
         const effective = await effectiveConfig(github, store, repository);
         if (effective) await agent.configure(setupFrom(repository, effective, installation));
-        return true;
+        // DEPLOY-008: a configuration this deployment cannot run starts no review, whoever asks.
+        return effective ? hostedConfigIssues(effective.config) : [];
       });
     }
-    return { agent, github };
+    return { agent, github, configIssues };
   }
 
   async function showCheck(github: GitHubPort | null, agent: RepoAgentPort, reviewId: string, opts: { comment?: boolean } = {}): Promise<void> {
     if (!github) return;
     try {
       const review = await agent.getReview(reviewId);
-      if (review) await publishReviewCheck(github, review, { dashboardUrl: p.dashboardUrl });
+      if (review) await publishReviewCheck(github, review, { dashboardUrl: p.dashboardUrl, store });
       // GH-006: the consolidated comment follows an approval from the dashboard too.
       if (review && opts.comment) await publishStatusComment(github, review, { dashboardUrl: p.dashboardUrl });
     } catch (error) {
@@ -124,6 +137,7 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
       minApproverPermission: () => agent.minApproverPermission(),
       requestReview: async (input) => (await ensure(repository)).agent.requestReview(input),
       resumeFromHumanAuth: (id, actor) => agent.resumeFromHumanAuth(id, actor),
+      ...(agent.retitle ? { retitle: (pr: number, title: string) => agent.retitle!(pr, title) } : {}),
       async approve(input) {
         const e = await ensure(repository);
         const result = await e.agent.approve(input);
@@ -212,7 +226,7 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
       },
       { name: 'visual_model', ...model('visual') },
       { name: 'reasoning_model', ...model('reasoning') },
-      { name: 'tracing', ...(exporterFromEnv(s) ? { available: true, detail: 'Trace export is configured.' } : { available: false, detail: 'No trace destination is configured.' }) },
+      { name: 'tracing', ...tracingCapability(s) },
     ];
   }
 
@@ -262,7 +276,7 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
     },
 
     async repositories() {
-      // Filled per request by `withRequest`; without a request there is nothing to list.
+      // Filled per request by `requestScoped`; without a request there is nothing to list.
       return [];
     },
 
@@ -272,7 +286,7 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
       if (request.productionUrl || request.previewUrl || request.categories || request.routes || request.viewports) {
         throw new YomoraiError('invalid_input', 'This deployment discovers deployments and scope from the repository configuration; only prNumber is accepted.');
       }
-      const { agent, github } = await ensure(repository);
+      const { agent, github, configIssues } = await ensure(repository);
       if (!github) throw new YomoraiError('provider_unavailable', 'The GitHub App installation of ' + repository + ' is not known yet.', { retryable: true });
       const pr = await github.getPullRequest(repository, request.prNumber);
       if (!pr.open) throw new YomoraiError('stale_review', 'Pull request #' + request.prNumber + ' is closed.');
@@ -282,19 +296,47 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
         baseSha: pr.baseSha,
         baseRef: pr.baseRef,
         author: pr.author,
+        ...(pr.title ? { title: pr.title } : {}),
         isFork: pr.isFork,
         isDraft: pr.isDraft,
         labels: pr.labels,
         seq: pr.updatedAtMs,
       };
-      // The API has already checked the caller for write access; a token's reach comes from its scope.
-      const permission = identity.via === 'token' ? 'write' : await github.getPermission(repository, identity.login);
+      if (configIssues.length > 0) {
+        throw new YomoraiError('invalid_config', 'The configuration on the default branch cannot be run by this deployment: ' + configIssues.map((i) => i.path + ': ' + i.message).join('; '));
+      }
+      // The API has already checked the caller for write access. AUTHZ-010: a token's reach comes from its scopes, as
+      // the API maps them. Only a token with the `approve` scope approves by asking, with the permission that scope
+      // stands for (the approver minimum); a token with `review` alone requests, and the review waits.
+      const token = identity.via === 'token';
+      const approveScope = token && (identity.tokenScopes ?? []).includes('approve');
+      const permission: Permission = !token ? await github.getPermission(repository, identity.login) : approveScope ? await agent.minApproverPermission() : 'write';
       if (!permissionAtLeast(permission, 'write')) throw new YomoraiError('not_authorized', 'Requesting a review needs write permission.');
-      const requested = await agent.requestReview({ pr: snapshot, actor: identity.login, permission, trigger: 'api' });
-      if (!requested.ok) throw new YomoraiError('stale_review', 'The review could not be requested (' + requested.reason + ').');
-      if (requested.created) await showCheck(github, agent, requested.reviewId);
+      // LIFE-019: a finished review of the head is re-run.
+      const requested = await agent.requestReview({
+        pr: snapshot,
+        actor: identity.login,
+        permission,
+        trigger: 'api',
+        ...(token && !approveScope ? {} : { approve: { channel: token ? 'api' : 'dashboard', required: false } }),
+      });
+      if (!requested.ok) {
+        const refused = requested.reason === 'insufficient_permission' || requested.reason === 'forks_not_allowed';
+        throw new YomoraiError(refused ? 'not_authorized' : 'stale_review', requested.message ?? 'The review could not be requested (' + requested.reason + ').', {
+          details: { reason: requested.reason },
+        });
+      }
+      if (requested.approved) {
+        // The same path as every approval: the start validates it again (AUTHZ-007).
+        const started = await agent.startExecution(requested.reviewId, { dashboardUrl: p.dashboardUrl });
+        if (!started.ok) p.logger.warn('execution_not_started', { reviewId: requested.reviewId, reason: started.reason });
+      }
+      // GH-001, GH-006: the check and the consolidated comment show the new or approved review at once.
+      if (requested.created || requested.approved) await showCheck(github, agent, requested.reviewId, { comment: true });
+      // LIFE-019: the finished review's check says it was re-run, so two checks on one commit are not confusing.
+      if (requested.rerunOf) await markRerun(github, store, agent, requested.rerunOf, requested.reviewId, p.dashboardUrl, p.logger);
       const review = await agent.getReview(requested.reviewId);
-      return { reviewId: requested.reviewId, created: requested.created, state: review?.state ?? 'pending_approval' };
+      return startReviewResponse(requested, snapshot.headSha, review?.state ?? 'pending_approval');
     },
 
     async ledgerUsage(scopes) {
@@ -330,8 +372,8 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
 
     loadConfig: (repository) => store.getConfig(repository),
 
-    async saveConfig(repository, loaded, author) {
-      await store.saveConfig(repository, loaded.version, loaded.config, author);
+    async saveConfig(repository, loaded, author, audit) {
+      await store.saveConfig(repository, loaded.version, loaded.config, author, audit);
       cache.delete('setup:' + repository);
       // Applies now; a configuration file on the default branch, if there is one, takes over at the next event.
       const installation = await installationOf(repository);
@@ -367,10 +409,11 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
       });
     },
 
-    async handleWebhook(rawBody, headers) {
+    async handleWebhook(rawBody, headers, opts) {
       const secret = p.settings.GITHUB_WEBHOOK_SECRET ?? '';
       return handleWebhook(
         {
+          ...(opts?.verified ? { verified: opts.verified } : {}),
           secret,
           store,
           clock,
@@ -399,27 +442,56 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
 }
 
 /**
- * The host for one request: the list of repositories comes from the signed-in
- * user's own access to the App's installations, which needs their session.
- * Installations learned this way are remembered, so a repository is usable
- * from the dashboard before its first webhook arrives.
+ * Record the installation of each repository the signed-in user can reach, so a repository is usable from the
+ * dashboard before its first webhook arrives: one read for all of them, one transaction for those that changed.
  */
-export function withRequest(host: ApiHost, p: Pick<WorkerHostParts, 'sessions' | 'store' | 'logger'>, request: Request): ApiHost {
-  let listed: Promise<string[]> | null = null;
+async function rememberInstallations(store: Pick<MetadataStore, 'getStates' | 'putStates'>, repos: readonly { repository: string; installationId: string }[]): Promise<void> {
+  const known = await store.getStates(repos.map((r) => installationKey(r.repository)));
+  const changed = repos.filter((r) => known.get(installationKey(r.repository)) !== r.installationId).map((r) => [installationKey(r.repository), r.installationId] as const);
+  await store.putStates(changed);
+}
+
+/**
+ * The host the API is built on once per host entry (index.ts). The list of repositories comes from the
+ * signed-in user's own access to the App's installations, which needs their session: the identity this host's
+ * `authenticate` returns for a request is the one the API passes to `repositories`, so the request is found
+ * through it, and the listing is made once per request. Installations learned this way are remembered, so a
+ * repository is usable from the dashboard before its first webhook arrives.
+ */
+export function requestScoped(host: ApiHost, p: Pick<WorkerHostParts, 'sessions' | 'store' | 'logger'>): ApiHost {
+  const requests = new WeakMap<Identity, { request: Request; listed: Promise<string[]> | null }>();
   return {
     ...host,
-    repositories: () =>
-      (listed ??= (async () => {
-        try {
-          const repos = await p.sessions.repositories(request);
-          for (const r of repos) {
-            if ((await p.store.getState(installationKey(r.repository))) !== r.installationId) await p.store.putState(installationKey(r.repository), r.installationId);
-          }
-          return repos.map((r) => r.repository);
-        } catch (error) {
-          p.logger.warn('repository_listing_failed', { error: error instanceof Error ? error.name : 'error' });
-          return [];
-        }
-      })()),
+    async authenticate(request) {
+      const identity = await host.authenticate(request);
+      if (identity) requests.set(identity, { request, listed: null });
+      return identity;
+    },
+    repositories: async (identity) => {
+      const entry = requests.get(identity);
+      // An identity this host did not authenticate (an API token) has no session to list repositories with.
+      if (!entry) return [];
+      return (entry.listed ??= listRepositories(p, entry.request));
+    },
   };
+}
+
+async function listRepositories(p: Pick<WorkerHostParts, 'sessions' | 'store' | 'logger'>, request: Request): Promise<string[]> {
+  try {
+    const repos = await p.sessions.repositories(request);
+    await rememberInstallations(p.store, repos);
+    return repos.map((r) => r.repository);
+  } catch (error) {
+    p.logger.warn('repository_listing_failed', { error: error instanceof Error ? error.name : 'error' });
+    return [];
+  }
+}
+
+/** LIFE-016, LIFE-017, LIFE-018: whether traces leave, with the effective sample rate and content level. */
+export function tracingCapability(s: Record<string, string | undefined>): { available: boolean; detail: string } {
+  const limits = traceLimitsFromEnv(s);
+  const problems = limits.problems.length ? ' ' + limits.problems.join('; ') + '.' : '';
+  if (exporterFromEnv(s)) return { available: true, detail: 'Trace export is configured (' + describeTraceLimits(limits) + ').' + problems };
+  if (limits.content === 'none') return { available: false, detail: 'Trace export is off: YOMORAI_TRACE_CONTENT is none.' + problems };
+  return { available: false, detail: 'No trace destination is configured.' + problems };
 }

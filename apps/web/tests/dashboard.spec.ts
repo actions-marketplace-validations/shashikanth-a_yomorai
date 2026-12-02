@@ -177,6 +177,30 @@ test.describe('repositories and reviews', () => {
     await expect(row.first()).toContainText(usd(s.costUsd));
   });
 
+  test('[DASH-011] the review list costs as many store reads for every review as for one, and its title asks GitHub nothing; Server-Timing says so', async ({ page }) => {
+    const b = be('visual');
+    const timing = async (path: string): Promise<Record<string, number>> => {
+      const res = await fetch(b.url + path, { headers: { authorization: 'Bearer ' + b.token } });
+      expect(res.status).toBe(200);
+      const header = res.headers.get('server-timing') ?? '';
+      return Object.fromEntries([...header.matchAll(/([a-z]+);desc="(\d+) calls?"/g)].map((m) => [m[1]!, Number(m[2])]));
+    };
+    const one = await timing('/api/repos/larkspur/shop/reviews?limit=1');
+    const all = await timing('/api/repos/larkspur/shop/reviews?limit=100');
+    expect(all.store).toBe(one.store);
+    // The schema check, the reviews, their report summaries and their local sources.
+    expect(all.store).toBeLessThanOrEqual(4);
+    expect(all.github).toBe(0);
+
+    const { body } = await api<ApiPage<ReviewSummary>>('visual', '/api/repos/larkspur/shop/reviews');
+    const listed = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/repos/larkspur/shop/reviews');
+    await open(page, 'visual', R + '/reviews');
+    expect(await (await listed).headerValue('server-timing')).toMatch(/^store;desc="\d+ calls?";dur=/);
+    const row = page.getByTestId('review-row');
+    await expect(row).toHaveCount(body.items.length);
+    await expect(row.first()).toContainText(body.items[0]!.prTitle!);
+  });
+
   test('[DASH-003] the review detail shows stages, intent, findings grouped by severity and category, coverage and cost', async ({ page }) => {
     const b = be('visual');
     const { body: d } = await api<ReviewDetail>('visual', '/api/reviews/' + b.reviewId);
@@ -870,6 +894,49 @@ test.describe('memory', () => {
     await expect(shown).toContainText('created by ' + match.createdBy);
     await expect(shown).toContainText('expires ' + f!.memory!.expiresAt.slice(0, 10));
     await expect(shown).toContainText('cause masked dynamic');
+  });
+});
+
+test.describe('re-run', () => {
+  test('[DASH-010, LIFE-019] Re-run of a finished review opens the new review and says it started; pressed again at once, it says what it found', async ({ page }) => {
+    test.setTimeout(600_000);
+    const prNumber = be('live').prNumber;
+    const post = () => api<StartReviewResponse>('live', '/api/repos/larkspur/shop/reviews', { method: 'POST', body: JSON.stringify({ prNumber }) });
+    const finish = (id: string) =>
+      expect
+        .poll(async () => (await api<ReviewDetail>('live', '/api/reviews/' + id)).body.review.state, { timeout: 240_000, intervals: [1_000] })
+        .toMatch(/^(succeeded|failed|cancelled|budget_exhausted)$/);
+    // A finished review of the head: this slot's backend runs one test at a time, so nothing else starts one meanwhile.
+    const first = (await post()).body.reviewId;
+    await finish(first);
+    await open(page, 'live', R + '/reviews/' + first);
+    const rerun = page.getByRole('button', { name: 'Re-run' });
+    await rerun.click();
+    // The dashboard opens the review the request created and says what happened; it never stays silent.
+    await expect(page).not.toHaveURL(new RegExp('/reviews/' + first + '$'));
+    const second = /\/reviews\/([^/?#]+)$/.exec(new URL(page.url()).pathname)![1]!;
+    const notice = page.getByTestId('rerun-notice');
+    await expect(notice).toHaveAttribute('data-outcome', 'started');
+    await expect(notice).toContainText('again');
+    const { body: created } = await api<ReviewDetail>('live', '/api/reviews/' + second);
+    expect(created.review).toMatchObject({ trigger: 'rerun', target: { headSha: (await api<ReviewDetail>('live', '/api/reviews/' + first)).body.review.target.headSha } });
+    await expect(page.locator('header.review-head')).toContainText(created.review.target.headSha.slice(0, 7));
+
+    // Pressed again on the finished review: the request finds the review of the head (running, or, if it was quick,
+    // finished and so run again), opens it and says which.
+    await open(page, 'live', R + '/reviews/' + first);
+    await rerun.click();
+    await expect(page).not.toHaveURL(new RegExp('/reviews/' + first + '$'));
+    const outcome = await notice.getAttribute('data-outcome');
+    const shown = /\/reviews\/([^/?#]+)$/.exec(new URL(page.url()).pathname)![1]!;
+    if (outcome === 'already_running') {
+      expect(shown).toBe(second);
+      await expect(notice).toContainText('nothing new was started');
+    } else {
+      expect(outcome).toBe('started');
+      expect(shown).not.toBe(second);
+    }
+    await finish(shown);
   });
 });
 

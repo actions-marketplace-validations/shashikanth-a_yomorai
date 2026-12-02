@@ -32,7 +32,7 @@ to stderr. Every command has `--help` and `--json`. With `--json` an error is
 | `evidence verify <file.tar>` | Recomputes the hashes of an existing archive. Exit 1 on a mismatch. |
 | `tests generate <review-id> [--out <dir>] [--export files\|patch\|pull-request] [--branch <name>] [--remote]` | Lists the test candidates of a review. `--export` exports approved candidates only; `pull-request` needs `--remote`. |
 | `approve <pr\|review-id> --sha <sha> [--repo owner/name] [--remote]` | Approves the review of exactly that commit. Exit 2 when the approval is refused, with the reason. |
-| `audit verify [--remote]` | Recomputes the audit hash chain. Exit 1 and the position of the first break when a record was modified, deleted or reordered. |
+| `audit verify [--remote]` | Recomputes the audit hash chain. Exit 1 and the position of the first break when a record was modified, deleted or reordered. `--remote` needs a token with the `approve` scope; the deployment reuses one verification for ten minutes. |
 | `serve [--port <n>] [--host <h>] [--data-dir <dir>] [--config <path>]` | Starts the local API server for the data directory and prints its URL and the token generated for this run. |
 
 Flags shared by the commands that read reviews: `--data-dir <dir>` (default
@@ -80,6 +80,7 @@ Authentication profiles are not used by local reviews from the command line.
 | `GITHUB_TOKEN` | Reading a pull request for `review --pr`. `GITHUB_API_URL` selects another API base. |
 | Model keys | The secret named by `apiKeySecret` of each model role; defaults `DEEPSEEK_API_KEY`, `CLOUDFLARE_API_TOKEN` (with `CLOUDFLARE_ACCOUNT_ID`), `MODEL_API_KEY`. |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS` | Trace destination for `--trace`; checked by `doctor`. |
+| `LANGFUSE_SAMPLE_RATE`, `YOMORAI_TRACE_CONTENT` | Share of reviews traced (0 to 1, default 1) and trace content (`full`, `metadata` or `none`); shown by `doctor`, which fails on an invalid value. |
 | `XDG_CONFIG_HOME`, `HOME` | Location of `yomorai/credentials.json`. |
 | `TLA_TOOLS_JAR` | Optional path of the TLA+ tools for the contributor check in `doctor`. |
 

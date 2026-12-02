@@ -11,7 +11,7 @@ import { evaluateTrigger } from './triggers.ts';
  * from one place at a time (a Durable Object, or the CLI process) gets atomic
  * transitions without locks. That property is what the formal models assume:
  *
- *   formal/approval   AUTHZ-001..004, AUTHZ-007, AUTHZ-009
+ *   formal/approval   AUTHZ-001..004, AUTHZ-007, AUTHZ-009, AUTHZ-010
  *   formal/execution  LIFE-001, LIFE-002, LIFE-004..LIFE-008
  *
  * verification/model-based drives this class and the models side by side.
@@ -23,6 +23,8 @@ export interface PullRequestSnapshot {
   baseSha: string;
   baseRef: string;
   author: string;
+  /** DASH-011: the title, when the source of the snapshot carries it; kept on the review for lists. */
+  title?: string;
   isFork: boolean;
   isDraft: boolean;
   labels: string[];
@@ -72,10 +74,18 @@ export interface CoordinatorState {
   isOrgRepo: boolean;
   prs: Record<string, PrState>;
   reviews: Record<string, Review>;
-  /** `${prNumber}:${headSha}` -> review id (one review per target, LIFE-001/004). */
+  /**
+   * `${prNumber}:${headSha}` -> the newest review of that target, the current one (LIFE-001/004). A target has
+   * more than one review only after a re-run of a finished one (LIFE-019); the earlier ones stay in `reviews`.
+   */
   byTarget: Record<string, string>;
-  /** Delivery ids already processed, with the outcome returned for them. */
-  deliveries: Record<string, { at: number; outcome: string }>;
+  /** Delivery ids already processed, with the outcome returned for them (and the review, for a request). */
+  deliveries: Record<string, { at: number; outcome: string; reviewId?: string }>;
+  /**
+   * AUDIT-007: `${actor}:${prNumber}:${headSha}` -> when a refusal of that person for that commit was audited, so
+   * it is audited once. Bounded like `deliveries`; absent in state persisted before it existed.
+   */
+  deniedAudits?: Record<string, number>;
   /** History of publication permits: the SHA published and the PR head at that moment. */
   /** `conclusion`: the verdict a final publication carried; `enrichment`: the comment edit after it (LIFE-015). */
   publications: { reviewId: string; sha: string; headAtPublication: string; at: string; interim?: boolean; enrichment?: boolean; conclusion?: 'success' | 'failure' | 'neutral' }[];
@@ -109,6 +119,47 @@ export type ApprovalDenial =
   | 'review_finished';
 
 export type ApproveResult = { ok: true; reviewId: string; approval: Approval } | { ok: false; reason: ApprovalDenial; message: string };
+
+/** A person's request for a review of the pull request's current head (LIFE-010, LIFE-019, AUTHZ-010). */
+export interface RequestReviewInput {
+  pr: PullRequestSnapshot;
+  actor: string;
+  /** The requester's live repository permission. */
+  permission: Permission;
+  trigger: Review['trigger'];
+  /**
+   * LIFE-004: the id of the delivery (or request) that asks. A second request with the same id changes nothing
+   * and is answered `duplicate`, with the review the first one returned.
+   */
+  deliveryId?: string;
+  /**
+   * AUTHZ-010: the request is also an approval of the exact head through `channel` when the requester may approve
+   * it (the approver threshold, self-approval and fork rules of `approve`). `required`: a requester who may not
+   * approve is refused and nothing is created (the comment command and the check-run buttons); otherwise the review
+   * waits for a maintainer (the dashboard and the API).
+   */
+  approve?: { channel: ApprovalChannel; required: boolean };
+}
+
+export type RequestReviewResult =
+  | {
+      ok: true;
+      reviewId: string;
+      /** A review was created by this request: the first of the head, or a re-run (`rerun`). */
+      created: boolean;
+      /** LIFE-019: the head's newest review had finished, and this request created another one for the same commit. */
+      rerun: boolean;
+      /** LIFE-019: the finished review this request re-ran, kept as history. */
+      rerunOf?: string;
+      /** AUTHZ-010: this request approved the review; it is `queued` and the caller starts it. */
+      approved: boolean;
+      state: ReviewState;
+      /** Why the review waits for approval, when the request asked to approve and could not. */
+      waiting?: { reason: ApprovalDenial; message: string };
+      /** LIFE-004: the same delivery was handled before; nothing changed. */
+      duplicate?: boolean;
+    }
+  | { ok: false; reason: string; message?: string; duplicate?: boolean };
 
 /** The channels a person approves through. `policy` is granted only by the coordinator itself (AUTHZ-009). */
 export type ApprovalChannel = Exclude<Approval['channel'], 'policy'>;
@@ -234,6 +285,7 @@ export class Coordinator {
 
     // Out-of-order delivery: a newer event for this pull request was already accepted.
     if (known && event.pr.seq < known.seq) return { outcome: 'stale', ...none, reason: 'older_than_known_head' };
+    this.retitle(event.pr);
 
     if (event.action === 'closed') {
       this.state.prs[key] = { ...(known ?? event.pr), ...event.pr, open: false };
@@ -322,32 +374,168 @@ export class Coordinator {
   }
 
   /**
-   * LIFE-010: a maintainer asks for a review explicitly (`/yomorai review`, CLI, MCP, API).
-   * Creates the review for the current head if there is none. It still needs approval.
+   * LIFE-010, LIFE-019, AUTHZ-010: a person asks for a review of the pull request's current head (`/yomorai review`,
+   * a check-run button or GitHub's Re-run, the dashboard, the CLI, MCP, the API).
+   *
+   * - A live review of the head (waiting, queued, running) is returned; no second one is created. A waiting one is
+   *   approved by the request when the requester may approve it.
+   * - The head's newest review has finished (any terminal state): a new review of the same target is created, the
+   *   finished one kept as history. `byTarget` then names the new one, the current review of that target.
+   * - With `approve`, the request is an approval of the exact head through the same validator as `approve`.
    */
-  requestReview(input: {
-    pr: PullRequestSnapshot;
-    actor: string;
-    permission: Permission;
-    trigger: Review['trigger'];
-  }): { ok: true; reviewId: string; created: boolean } | { ok: false; reason: string } {
-    if (!permissionAtLeast(input.permission, 'write')) return { ok: false, reason: 'insufficient_permission' };
+  requestReview(input: RequestReviewInput): RequestReviewResult {
+    if (input.deliveryId !== undefined) {
+      const seen = this.state.deliveries[input.deliveryId];
+      if (seen) {
+        const review = seen.reviewId ? this.state.reviews[seen.reviewId] : undefined;
+        return review ? { ok: true, reviewId: review.id, created: false, rerun: false, approved: false, state: review.state, duplicate: true } : { ok: false, reason: 'duplicate', duplicate: true };
+      }
+    }
+    const result = this.applyRequest(input);
+    if (input.deliveryId !== undefined) {
+      this.state.deliveries[input.deliveryId] = {
+        at: this.clock.now(),
+        outcome: result.ok ? (result.created ? 'created' : 'existing') : 'denied:' + result.reason,
+        ...(result.ok ? { reviewId: result.reviewId } : {}),
+      };
+      this.pruneDeliveries();
+    }
+    this.changed();
+    return result;
+  }
+
+  private applyRequest(input: RequestReviewInput): RequestReviewResult {
     const key = String(input.pr.number);
     const known = this.state.prs[key];
     if (known && input.pr.seq < known.seq) return { ok: false, reason: 'stale' };
     if (known && !known.open) return { ok: false, reason: 'pr_closed' };
+    const denial = input.approve ? this.approvalDenial(input.pr, input.actor, input.permission) : null;
+    if (input.approve?.required && denial) {
+      // Nothing is created for a requester who may not approve through this channel; the refusal is audited once
+      // per person and commit, and only for a collaborator (AUDIT-007).
+      this.auditDenial(input.actor, input.permission, input.pr.number, input.pr.headSha, denial.reason + ';request:' + input.approve.channel);
+      return { ok: false, reason: denial.reason, message: denial.message };
+    }
+    if (!permissionAtLeast(input.permission, 'write')) return { ok: false, reason: 'insufficient_permission', message: 'Requesting a review needs write permission on this repository.' };
+    // AUTHZ-005, AUTHZ-010: a fork's pull request in a repository that excludes forks could never be approved; no
+    // waiting review is created for it.
+    if (input.pr.isFork && !this.policy.trust.forks.allow) return { ok: false, reason: 'forks_not_allowed', message: 'This repository does not run reviews for pull requests from forks.' };
     if (!known || known.headSha !== input.pr.headSha) {
       for (const r of this.liveReviews(input.pr.number)) if (r.target.headSha !== input.pr.headSha) this.supersede(r);
     }
     this.state.prs[key] = { ...input.pr, open: true };
-    const existing = this.state.byTarget[targetKey(input.pr.number, input.pr.headSha)];
-    if (existing) {
-      this.changed();
-      return { ok: true, reviewId: existing, created: false };
+    const pr = this.state.prs[key]!;
+    const existing = this.reviewFor(pr.number, pr.headSha);
+    const grant = input.approve && !denial ? input.approve.channel : null;
+    const waiting = denial ? { waiting: denial } : {};
+    if (existing && !isTerminal(existing.state)) {
+      // One live review per target (LIFE-001/004): a second click, command or button finds the first one's review.
+      const approved = existing.state === 'pending_approval' && grant !== null;
+      if (approved) this.grantApproval(existing, input.actor, input.permission, grant, 'request');
+      return { ok: true, reviewId: existing.id, created: false, rerun: false, approved, state: existing.state, ...(existing.state === 'pending_approval' ? waiting : {}) };
     }
-    const review = this.createReview(input.pr, input.trigger);
-    this.changed();
-    return { ok: true, reviewId: review.id, created: true };
+    const rerun = existing !== undefined;
+    const review = this.createReview(pr, rerun ? 'rerun' : input.trigger);
+    if (rerun) {
+      this.audit({
+        actor: { type: 'user', id: input.actor },
+        action: 'review_rerun',
+        target: { repository: this.state.repository, prNumber: pr.number, sha: pr.headSha, reviewId: review.id },
+        outcome: 'success',
+        reason: 'rerun_of:' + existing.id + ';was:' + existing.state,
+      });
+    }
+    if (grant) this.grantApproval(review, input.actor, input.permission, grant, rerun ? 'rerun' : 'request');
+    return { ok: true, reviewId: review.id, created: true, rerun, ...(rerun ? { rerunOf: existing.id } : {}), approved: grant !== null, state: review.state, ...(grant ? {} : waiting) };
+  }
+
+  /**
+   * AUTHZ-004..006: why `actor`, with this live permission, may not approve the head of `pr`, or null when they
+   * may. The one rule behind `approve` and an approving request.
+   */
+  private approvalDenial(pr: Pick<PullRequestSnapshot, 'isFork' | 'author' | 'headSha'>, actor: string, permission: Permission): { reason: ApprovalDenial; message: string } | null {
+    if (pr.isFork && !this.policy.trust.forks.allow) return { reason: 'forks_not_allowed', message: 'This repository does not run reviews for pull requests from forks.' };
+    const min = this.minApproverPermission();
+    if (!permissionAtLeast(permission, min)) return { reason: 'insufficient_permission', message: 'Approving a review needs ' + min + ' permission; ' + actor + ' has ' + permission + '.' };
+    if (actor === pr.author && !this.policy.trust.allowSelfApproval)
+      return { reason: 'self_approval_not_allowed', message: 'Authors cannot approve reviews of their own pull requests in this repository.' };
+    return null;
+  }
+
+  /**
+   * AUDIT-007: audit a refused approval or request. Anyone can comment or press a button on a public repository,
+   * so a refusal of someone below `write` is not audited (the host logs it, bounded); a collaborator's refusal is
+   * audited once per person and commit, remembered in a memory bounded like the delivery memory. True when it
+   * wrote a record (the memory changed).
+   */
+  private auditDenial(actor: string, permission: Permission, prNumber: number, sha: string, reason: string): boolean {
+    if (!permissionAtLeast(permission, 'write')) return false;
+    const memory = (this.state.deniedAudits ??= {});
+    const key = actor.toLowerCase() + ':' + prNumber + ':' + sha;
+    if (memory[key] !== undefined) return false;
+    this.audit({
+      actor: { type: 'user', id: actor },
+      action: 'approval_denied',
+      target: { repository: this.state.repository, prNumber, sha },
+      outcome: 'denied',
+      reason,
+    });
+    memory[key] = this.clock.now();
+    const keys = Object.keys(memory);
+    if (keys.length > this.deliveryMemory) {
+      keys.sort((a, b) => memory[a]! - memory[b]!);
+      for (const k of keys.slice(0, keys.length - this.deliveryMemory)) delete memory[k];
+    }
+    return true;
+  }
+
+  /** Record a person's approval of the review's own head and queue it; audited like every approval. */
+  private grantApproval(review: Review, actor: string, permission: Permission, channel: ApprovalChannel, how: 'approve' | 'request' | 'rerun'): Approval {
+    const approval: Approval = {
+      id: this.ids.next('apr'),
+      headSha: review.target.headSha,
+      approver: actor,
+      permission,
+      channel,
+      approvedAt: iso(this.clock.now()),
+      revokedAt: null,
+    };
+    review.approval = approval;
+    this.transition(review, 'queued', how === 'approve' ? 'approved' : 'approved_by_request');
+    this.audit({
+      actor: { type: 'user', id: actor },
+      action: 'approval_granted',
+      target: { repository: this.state.repository, prNumber: review.target.prNumber, sha: review.target.headSha, reviewId: review.id },
+      outcome: 'success',
+      reason: 'channel:' + channel + (how === 'approve' ? '' : ';' + how),
+    });
+    return approval;
+  }
+
+  /**
+   * DASH-011: a title read from GitHub for a pull request whose reviews were stored without one (before titles
+   * were kept). Fills in only the reviews that have no title; an event's title stays authoritative. Returns how
+   * many reviews it changed.
+   */
+  backfillTitle(prNumber: number, title: string): number {
+    if (!title) return 0;
+    let changed = 0;
+    for (const review of Object.values(this.state.reviews)) {
+      if (review.target.prNumber === prNumber && !review.prTitle) {
+        review.prTitle = title;
+        changed++;
+      }
+    }
+    if (changed > 0) this.changed();
+    return changed;
+  }
+
+  /** DASH-011: a newer event's title replaces the one kept on the pull request's reviews (a renamed pull request). */
+  private retitle(pr: PullRequestSnapshot): void {
+    if (!pr.title) return;
+    for (const review of Object.values(this.state.reviews)) {
+      if (review.target.prNumber === pr.number && review.prTitle !== pr.title) review.prTitle = pr.title;
+    }
   }
 
   private createReview(pr: PullRequestSnapshot, trigger: Review['trigger']): Review {
@@ -369,6 +557,7 @@ export class Coordinator {
       isFork: pr.isFork,
       author: pr.author,
       partial: false,
+      ...(pr.title ? { prTitle: pr.title } : {}),
     };
     this.state.reviews[review.id] = review;
     this.state.byTarget[targetKey(pr.number, pr.headSha)] = review.id;
@@ -383,13 +572,9 @@ export class Coordinator {
    */
   approve(input: { prNumber: number; sha: string; actor: string; permission: Permission; channel: ApprovalChannel }): ApproveResult {
     const deny = (reason: ApprovalDenial, message: string, sha?: string): ApproveResult => {
-      this.audit({
-        actor: { type: 'user', id: input.actor },
-        action: 'approval_denied',
-        target: { repository: this.state.repository, prNumber: input.prNumber, sha: sha ?? input.sha },
-        outcome: 'denied',
-        reason,
-      });
+      // AUDIT-007: once per person and commit, and only for a collaborator; the head when the pull request is known.
+      const known = this.state.prs[String(input.prNumber)];
+      if (this.auditDenial(input.actor, input.permission, input.prNumber, sha ?? known?.headSha ?? input.sha, reason)) this.changed();
       return { ok: false, reason, message };
     };
 
@@ -406,39 +591,15 @@ export class Coordinator {
       return deny('sha_mismatch', 'Approval names ' + sha + ' but the pull request head is ' + pr.headSha + '. Approve the current head instead.');
     }
 
-    if (pr.isFork && !this.policy.trust.forks.allow) return deny('forks_not_allowed', 'This repository does not run reviews for pull requests from forks.', pr.headSha);
-
-    const min = this.minApproverPermission();
-    if (!permissionAtLeast(input.permission, min)) {
-      return deny('insufficient_permission', 'Approving a review needs ' + min + ' permission; ' + input.actor + ' has ' + input.permission + '.', pr.headSha);
-    }
-    if (input.actor === pr.author && !this.policy.trust.allowSelfApproval) {
-      return deny('self_approval_not_allowed', 'Authors cannot approve reviews of their own pull requests in this repository.', pr.headSha);
-    }
+    const denial = this.approvalDenial(pr, input.actor, input.permission);
+    if (denial) return deny(denial.reason, denial.message, pr.headSha);
 
     let review = this.reviewFor(pr.number, pr.headSha);
     if (review && isTerminal(review.state)) return deny('review_finished', 'The review of ' + pr.headSha + ' has already finished (' + review.state + ').', pr.headSha);
     if (review && review.state !== 'pending_approval') return deny('already_approved', 'The review of ' + pr.headSha + ' is already approved.', pr.headSha);
     if (!review) review = this.createReview(pr, 'command');
 
-    const approval: Approval = {
-      id: this.ids.next('apr'),
-      headSha: pr.headSha,
-      approver: input.actor,
-      permission: input.permission,
-      channel: input.channel,
-      approvedAt: iso(this.clock.now()),
-      revokedAt: null,
-    };
-    review.approval = approval;
-    this.transition(review, 'queued', 'approved');
-    this.audit({
-      actor: { type: 'user', id: input.actor },
-      action: 'approval_granted',
-      target: { repository: this.state.repository, prNumber: pr.number, sha: pr.headSha, reviewId: review.id },
-      outcome: 'success',
-      reason: 'channel:' + input.channel,
-    });
+    const approval = this.grantApproval(review, input.actor, input.permission, input.channel, 'approve');
     this.changed();
     return { ok: true, reviewId: review.id, approval: { ...approval } };
   }

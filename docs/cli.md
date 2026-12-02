@@ -201,7 +201,9 @@ yomorai review --remote --pr <n> [--repo owner/name] [--url <deployment>]
 
 Asks the deployment to review the pull request and follows its events until
 it finishes or waits for a person. A pull request that needs approval prints
-the `yomorai approve` command for it and exits 3. The Cloudflare deployment
+the `yomorai approve` command for it and exits 3. When the head's review has
+finished, the request reviews the commit again as a new review; while one is
+waiting, queued or running, it follows that one. The Cloudflare deployment
 accepts only `prNumber`: passing `--production`, `--preview`, `--categories`,
 `--routes` or `--viewports` with `--remote` is refused with `invalid_input`,
 because a deployment takes these from the repository configuration.
@@ -220,7 +222,7 @@ Each of these reads the local data directory, or the deployment with
 | `yomorai evidence verify <file.tar>` | Rechecks the hashes of an archive. Exit 1 on a mismatch. |
 | `yomorai tests generate <review-id> [--out <dir>] [--export files\|patch\|pull-request] [--branch <name>]` | Lists the review's Playwright test candidates. `--export` writes the **approved** candidates only, as files (default directory `tests/yomorai`), a patch, or (with `--remote`) a pull request on a new branch. |
 | `yomorai approve <pr-or-review-id> --sha <sha> [--repo owner/name]` | Approves the review of exactly that commit (at least 7 hex characters, matched against the current head only). Exit 2 with the reason when refused. |
-| `yomorai audit verify` | Recomputes the audit hash chain. Exit 1 and the position of the first break when a record was changed, removed or reordered. |
+| `yomorai audit verify` | Recomputes the audit hash chain. Exit 1 and the position of the first break when a record was changed, removed or reordered. With `--remote`, the API token needs the `approve` scope, and the deployment reuses one verification for ten minutes. |
 | `yomorai spend [review-id] [--period YYYY-MM\|YYYY-MM-DD] [--installation] [--repo owner/name]` | Estimated spend from the spend ledger: of one review (by category, model and stage, with its model calls), or of the repository (or the whole installation) for a month or a day. Names the price table and its date and says the amounts are estimates. Exit 1 when the ledger fails its integrity check. |
 | `yomorai memory list [--repo owner/name]` | Repository memory: remembered differences and noise masks (active, expired, removed, with who created them and when they expire), and proposed masks waiting for a maintainer. |
 | `yomorai memory remember <review-id> <finding-id> [--kind accepted_baseline] [--days 30]` | Remembers a finding as an accepted difference (`--kind accepted_baseline`) or a noise mask (`--kind noise_mask`) for its route, viewport and fingerprint, for `--days` (default 30, at most 180). A deterministic failure is refused (`deterministic_failure_not_acceptable`). |
@@ -270,6 +272,7 @@ another Playwright version, which Yomorai then cannot launch.
 | `GITHUB_TOKEN`, `GITHUB_API_URL` | Reading a pull request for `review --pr` |
 | `DEEPSEEK_API_KEY`, `MODEL_API_KEY`, `CLOUDFLARE_API_TOKEN` with `CLOUDFLARE_ACCOUNT_ID`, or the name in `apiKeySecret` | Model keys |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`, or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS` | Trace destination for `--trace` |
+| `LANGFUSE_SAMPLE_RATE`, `YOMORAI_TRACE_CONTENT` | Share of reviews traced (0 to 1, default 1) and trace content (`full`, `metadata` or `none`) for `--trace`; shown by `doctor` ([observability](observability.md#limits-sampling-and-content)) |
 | `XDG_CONFIG_HOME`, `HOME` | Location of `yomorai/credentials.json` |
 | `TLA_TOOLS_JAR` | Path of the TLA+ tools for the contributor check in `doctor` |
 

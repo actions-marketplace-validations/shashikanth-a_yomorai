@@ -19,8 +19,8 @@ import { encodePng } from '@yomorai/analysis-visual';
 import { createApi } from '@yomorai/api';
 import { chooseDerived, type LedgerPort } from '@yomorai/engine';
 import { FakeGitHub } from '@yomorai/github';
-import { CHECK_NAME } from '@yomorai/reporting';
-import { STAGES, YomoraiError, type AuditRecord, type Review, type ReviewEvent } from '@yomorai/schemas';
+import { CHECK_NAME, runActionIdentifier, runAgainAction } from '@yomorai/reporting';
+import { STAGES, YomoraiError, type AuditRecord, type Review, type ReviewEvent, type StartReviewResponse } from '@yomorai/schemas';
 import { signWebhookBody } from '@yomorai/security';
 import { SqlMetadataStore } from '@yomorai/storage';
 import { noopLogger } from '@yomorai/telemetry';
@@ -47,8 +47,8 @@ import { BATCH_SIZE, chunk, runReviewSteps, type ReviewSteps, type StepRuntime }
 import { BrowserSlots, browserLimitOf, launchIntervalOf } from '../../apps/worker/src/browser-slots.ts';
 import { openSession, sealSession } from '../../apps/worker/src/session.ts';
 import { handleWebhook, type WebhookContext, type WebhookResponse } from '../../apps/worker/src/webhook.ts';
-import { dashboardUrlOf } from '../../apps/worker/src/checks.ts';
-import { hostsByOrigin, withRequest } from '../../apps/worker/src/host.ts';
+import { createWorkerHost, hostsByOrigin, requestScoped } from '../../apps/worker/src/host.ts';
+import { checkKind, dashboardUrlOf } from '../../apps/worker/src/checks.ts';
 import type { Sessions } from '../../apps/worker/src/session.ts';
 import { parseSelfTestRequest, parseUnifiedDiff, SELFTEST_OWNER, selfTestReviewStatus, SelfTestError, startSelfTestReview, type SelfTestDeps } from '../../apps/worker/src/selftest-review.ts';
 import type { StartOptions } from '../../apps/worker/src/repo-core.ts';
@@ -114,7 +114,7 @@ function fakeR2(objects = new Map<string, Uint8Array>()): R2BucketLike & { objec
       return {};
     },
     head: async (key) => (objects.has(key) ? {} : null),
-    delete: async (key) => void objects.delete(key),
+    delete: async (keys) => void (typeof keys === 'string' ? [keys] : keys).forEach((key) => objects.delete(key)),
   };
 }
 
@@ -374,7 +374,7 @@ afterEach(() => {
 /* --------------------------------------------------------------- tests */
 
 describe('worker: webhook intake', () => {
-  it('[LIFE-009] a forged delivery is answered 401, audited, and changes nothing', async () => {
+  it('[LIFE-009, AUDIT-004] a forged delivery is answered 401, changes nothing and leaves no audit record', async () => {
     const before = new Map(w.agentDisk);
     for (const signature of ['sha256=' + '0'.repeat(64), 'sha256=nonsense', '']) {
       const res = await w.deliver('pull_request', prPayload('opened', 1), { delivery: 'forged-1', signature });
@@ -385,12 +385,7 @@ describe('worker: webhook intake', () => {
     expect(await w.agent.listReviews()).toEqual([]);
     expect(w.github.calls).toEqual([]);
     expect(w.workflows).toEqual([]);
-    const records = await w.audit();
-    expect(records.map((r) => [r.action, r.outcome, r.reason, r.target.subject])).toEqual([
-      ['webhook_rejected', 'denied', 'missing_signature', 'delivery:forged-1'],
-      ['webhook_rejected', 'denied', 'malformed_signature', 'delivery:forged-1'],
-      ['webhook_rejected', 'denied', 'signature_mismatch', 'delivery:forged-1'],
-    ]);
+    expect(await w.audit()).toEqual([]);
     // A body signed with the right secret but altered afterwards is forged too.
     const body = JSON.stringify(prPayload('opened', 1));
     const altered = await handleWebhook(
@@ -448,27 +443,32 @@ describe('worker: webhook intake', () => {
     expect((await w.agent.listReviews()).map((r) => r.target.headSha)).toEqual([sha(1)]);
   });
 
-  it('[LIFE-010] with path triggers the changed paths are fetched, and a pull request that touches none of them gets no review and no check', async () => {
+  it('[LIFE-010, GH-010] with path triggers the changed paths are fetched, and a pull request that touches none of them gets no review, only the neutral not-reviewed check', async () => {
     w.github.setFiles(REPO, 'main', { 'yomorai.config.yaml': CONFIG + 'triggers: { paths: ["apps/web/**"] }\n' });
     w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(1), baseSha: sha(0), files: [{ path: 'docs/readme.md', status: 'modified', additions: 1, deletions: 0 }] });
     expect((await w.deliver('pull_request', prPayload('opened', 1))).body).toMatchObject({ outcome: 'not_triggered', reviewId: null });
     expect(w.github.calls).toContain('listChangedFiles');
-    expect(w.github.checkRuns).toEqual([]);
+    // GH-010: no review, only the neutral check of the commit with its Run review button.
+    expect(w.github.checkRuns).toEqual([expect.objectContaining({ externalId: 'yomorai:not-reviewed:7', conclusion: 'neutral', headSha: sha(1) })]);
+    expect(w.github.checkRuns[0]!.summary).toContain('changes none of the paths');
     w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(2), baseSha: sha(0), files: [{ path: 'apps/web/src/App.tsx', status: 'modified', additions: 1, deletions: 0 }] });
     expect((await w.deliver('pull_request', prPayload('synchronize', 2))).body).toMatchObject({ outcome: 'created' });
   });
 });
 
 describe('worker: approval', () => {
-  it('[AUTHZ-004] /yomorai approve by a user with too little permission is denied and audited; nothing starts', async () => {
+  it('[AUTHZ-004, AUDIT-007] /yomorai approve by a user with too little permission is denied, audited only for a collaborator; nothing starts', async () => {
     const review = await opened(w);
     const res = await w.deliver('issue_comment', commentPayload('triage-tom', '/yomorai approve ' + sha(1)));
     expect(res.body).toMatchObject({ ok: true, outcome: 'denied', reason: 'insufficient_permission' });
     expect(w.github.calls).toContain('getPermission');
     expect(await w.agent.getReview(review.id)).toMatchObject({ state: 'pending_approval', approval: null });
     expect(w.workflows).toEqual([]);
+    // AUDIT-007: triage is below write; the refusal is answered, not audited. A collaborator's is.
+    expect((await w.audit()).filter((r) => r.action === 'approval_denied')).toEqual([]);
+    expect((await w.deliver('issue_comment', commentPayload('dev-ada', '/yomorai approve ' + sha(1)))).body).toMatchObject({ outcome: 'denied', reason: 'insufficient_permission' });
     expect((await w.audit()).find((r) => r.action === 'approval_denied')).toMatchObject({
-      actor: { type: 'user', id: 'triage-tom' },
+      actor: { type: 'user', id: 'dev-ada' },
       outcome: 'denied',
       reason: 'insufficient_permission',
       target: { repository: REPO, prNumber: 7, sha: sha(1) },
@@ -1712,7 +1712,7 @@ describe('worker: trusted authors and the approval comment (AUTHZ-009, GH-006, G
       const entry = hostOf(env, new URL(request.url).origin);
       // DEPLOY-008: the Worker's host is a hosted deployment.
       expect(entry.host.hosted).toBe(true);
-      const res = await createApi(withRequest(entry.host, entry.parts, request)).fetch(request);
+      const res = await createApi(requestScoped(entry.host, entry.parts)).fetch(request);
       expect(res.status).toBe(200);
       return (await w.agent.getReview(((await res.json()) as { reviewId: string }).reviewId))!;
     };
@@ -1728,5 +1728,400 @@ describe('worker: trusted authors and the approval comment (AUTHZ-009, GH-006, G
     links(2, 'https://review.example.org', await post(unset, 'https://review.example.org/webhooks/github', 2));
     // DASHBOARD_URL set: it wins over the origin.
     links(3, 'https://dash.example.com', await post({ DASHBOARD_URL: 'https://dash.example.com' }, 'https://yomorai.example.workers.dev/webhooks/github', 3));
+  });
+});
+
+describe('worker: re-run and starting a review from GitHub (LIFE-019, AUTHZ-010, GH-010, DASH-010)', () => {
+  /** The pull request as GitHub reports it now: head `headN`, updated after every event delivered so far. */
+  const head = (headN = 1, over: Record<string, unknown> = {}) =>
+    w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(headN), baseSha: sha(0), title: 'Round the primary button', author: 'dev-ada', updatedAtMs: (updated += 1000), ...over });
+
+  /** The head's review, approved by a maintainer and run to completion through the engine: its check is the finished report. */
+  async function finished(): Promise<Review> {
+    const review = await opened(w);
+    w.github.setFiles(REPO, sha(1), { 'src/App.tsx': 'export const App = () => null;\n', 'package.json': '{"name":"shop"}' });
+    expect((await w.deliver('issue_comment', commentPayload('maint-mia', '/yomorai approve ' + sha(1)))).body.outcome).toBe('approved_and_started');
+    const prepared = await prepareReview({ github: w.github, store: w.store, inputs: w.inputs, logger: noopLogger }, (await w.agent.getReview(review.id))!);
+    if (!prepared.ok) throw new Error(prepared.message);
+    expect(await runPrepared(w.ports(), w.inputs, prepared.inputKey)).toEqual({ status: 'succeeded' });
+    const done = (await w.agent.getReview(review.id))!;
+    expect(done.state).toBe('succeeded');
+    head();
+    return done;
+  }
+
+  const checkOf = (reviewId: string) => w.github.checkRuns.find((c) => c.externalId === 'yomorai:' + reviewId);
+  const botComments = () => w.github.commentsOn(REPO, 7).filter((c) => c.authorIsBot);
+  const statusComment = () => botComments().find((c) => c.body.includes('<!-- yomorai:review -->'))!.body;
+  const replies = () => botComments().filter((c) => c.body.includes('<!-- yomorai:command -->'));
+
+  /** The dashboard API of this deployment, signed in as `login` (permission read live from GitHub). */
+  function dashboard(login: string) {
+    const host = createWorkerHost({
+      store: w.store,
+      blobs: w.evidence,
+      clock: w.clock,
+      logger: noopLogger,
+      sessions: { authenticate: async () => ({ login, avatarUrl: null, via: 'session' }) } as unknown as Sessions,
+      settings: { GITHUB_WEBHOOK_SECRET: SECRET },
+      agent: (r: string) => w.ctx.agent(r),
+      ledgerUsage: async () => ({}),
+      githubFor: async () => w.github,
+      has: { browser: true, ai: false, performance: false },
+      dashboardUrl: 'https://yomorai.example.com',
+      permissionCacheMs: 0,
+    });
+    const api = createApi(host);
+    return async (prNumber = 7) => {
+      const res = await api.fetch(
+        new Request('https://yomorai.example.com/api/repos/acme/shop/reviews', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prNumber }) }),
+      );
+      return { status: res.status, body: (await res.json()) as StartReviewResponse };
+    };
+  }
+
+  const rerequest = (source: 'check_run' | 'check_suite', actor: string, review: Review | null, headN = 1) =>
+    source === 'check_run'
+      ? {
+          action: 'rerequested',
+          installation,
+          repository,
+          sender: { login: actor, type: 'User' },
+          check_run: { id: 9, name: CHECK_NAME, head_sha: sha(headN), external_id: review ? 'yomorai:' + review.id : 'yomorai:not-reviewed:7', pull_requests: [{ number: 7 }] },
+        }
+      : { action: 'rerequested', installation, repository, sender: { login: actor, type: 'User' }, check_suite: { id: 10, head_sha: sha(headN), pull_requests: [{ number: 7 }] } };
+
+  const press = (actor: string, identifier: string, externalId: string, headN = 1, prs: { number: number }[] = [{ number: 7 }]) => ({
+    action: 'requested_action',
+    installation,
+    repository,
+    sender: { login: actor },
+    requested_action: { identifier },
+    check_run: { id: 5, head_sha: sha(headN), external_id: externalId, pull_requests: prs },
+  });
+
+  it('[LIFE-019, AUTHZ-010, GH-010, DASH-010] a maintainer re-runs a finished review from the dashboard: a new review starts, and its check and the comment show it at once', async () => {
+    w.github.setPermission(REPO, 'maint-mia', 'maintain');
+    const old = await finished();
+    expect(checkOf(old.id)!.actions).toEqual([runAgainAction(sha(1), 7)]);
+    const oldConclusion = checkOf(old.id)!.conclusion;
+    const commentsBefore = botComments().length;
+    const started = await dashboard('maint-mia')();
+    expect(started.status).toBe(200);
+    expect(started.body).toMatchObject({ created: true, rerun: true, outcome: 'started', state: 'running' });
+    expect(started.body.message).toContain('again');
+    const fresh = (await w.agent.getReview(started.body.reviewId))!;
+    expect(fresh.id).not.toBe(old.id);
+    expect(fresh).toMatchObject({ trigger: 'rerun', state: 'running', target: old.target, approval: { approver: 'maint-mia', channel: 'dashboard', headSha: sha(1) } });
+    expect(w.workflows).toEqual([old.id, fresh.id]);
+    // The finished review and its check are history; the new review has its own check, in progress.
+    expect(await w.agent.getReview(old.id)).toEqual(old);
+    // Its check keeps its conclusion and result, says it was superseded by the re-run, links it, and loses Run again.
+    expect(checkOf(old.id)).toMatchObject({ status: 'completed', conclusion: oldConclusion, title: 'Superseded by a re-run of this commit', actions: [] });
+    expect(checkOf(old.id)!.summary).toContain('/acme/shop/reviews/' + started.body.reviewId);
+    expect(checkOf(fresh.id)).toMatchObject({ status: 'in_progress', title: 'Review in progress', headSha: sha(1) });
+    // One consolidated comment, now about the new review.
+    expect(botComments()).toHaveLength(commentsBefore);
+    expect(statusComment()).toContain('Review running');
+    expect(statusComment()).toContain('/acme/shop/reviews/' + fresh.id);
+    expect(await w.agent.currentReview(7)).toMatchObject({ id: fresh.id });
+    expect((await w.audit()).map((r) => r.action)).toEqual(expect.arrayContaining(['review_rerun', 'approval_granted', 'execution_started']));
+    // A second click finds the running review: nothing new.
+    const again = await dashboard('maint-mia')();
+    expect(again.body).toMatchObject({ reviewId: fresh.id, created: false, outcome: 'already_running', state: 'running' });
+    expect(again.body.message).toContain('already running');
+    expect(await w.agent.listReviews(7)).toHaveLength(2);
+    expect(w.workflows).toEqual([old.id, fresh.id]);
+  });
+
+  it('[AUTHZ-010, DASH-010, GH-006] a collaborator re-runs from the dashboard: the new review waits, and the check and the comment show how a maintainer approves it', async () => {
+    w.github.setPermission(REPO, 'wri-wes', 'write');
+    const old = await finished();
+    const res = await dashboard('wri-wes')();
+    expect(res.body).toMatchObject({ created: true, rerun: true, outcome: 'waiting_for_approval', state: 'pending_approval' });
+    expect(res.body.message).toContain('waiting for a maintainer');
+    expect(res.body.message).toContain('maintain');
+    expect(w.workflows).toEqual([old.id]);
+    expect(checkOf(res.body.reviewId)).toMatchObject({ conclusion: 'action_required', actions: [expect.objectContaining({ identifier: ('approve:' + sha(1)).slice(0, 20) })] });
+    expect(statusComment()).toContain('Waiting for approval');
+    // The maintainer approves the waiting re-run through the check's button.
+    expect((await w.deliver('check_run', press('maint-mia', ('approve:' + sha(1)).slice(0, 20), 'yomorai:' + res.body.reviewId))).body).toMatchObject({ outcome: 'approved_and_started' });
+    expect(w.workflows).toEqual([old.id, res.body.reviewId]);
+  });
+
+  it("[LIFE-019, LIFE-004, GH-010, AUTHZ-010] GitHub's Re-run of the check run and of the check suite run the head again once, and only for a maintainer", async () => {
+    const old = await finished();
+    // The author's Re-run (an admin, without self-approval), then a collaborator's: refused, explained, nothing created.
+    w.github.setPermission(REPO, 'dev-ada', 'admin');
+    const refused = await w.deliver('check_run', rerequest('check_run', 'dev-ada', old), { delivery: 'rr-0' });
+    expect(refused.body).toMatchObject({ outcome: 'denied', reason: 'self_approval_not_allowed' });
+    w.github.setPermission(REPO, 'wri-wes', 'write');
+    expect((await w.deliver('check_run', rerequest('check_run', 'wri-wes', old), { delivery: 'rr-00' })).body).toMatchObject({ outcome: 'denied', reason: 'insufficient_permission' });
+    // One reply comment, rewritten for the latest refusal.
+    expect(replies()).toHaveLength(1);
+    expect(replies()[0]!.body).toContain('needs maintain permission');
+    expect(await w.agent.listReviews(7)).toHaveLength(1);
+    expect((await w.deliver('check_run', rerequest('check_run', 'wri-wes', old), { delivery: 'rr-00' })).body).toMatchObject({ outcome: 'duplicate' });
+
+    // The maintainer's Re-run of the check run.
+    const one = await w.deliver('check_run', rerequest('check_run', 'maint-mia', old), { delivery: 'rr-1' });
+    expect(one.body).toMatchObject({ outcome: 'approved_and_started', reason: 'rerun' });
+    const second = (await w.agent.getReview(one.body.reviewId!))!;
+    expect(second).toMatchObject({ trigger: 'rerun', state: 'running', approval: { approver: 'maint-mia', channel: 'check_run' } });
+    expect(checkOf(second.id)).toMatchObject({ status: 'in_progress' });
+    // Redelivered: nothing new.
+    expect((await w.deliver('check_run', rerequest('check_run', 'maint-mia', old), { delivery: 'rr-1' })).body).toMatchObject({ outcome: 'duplicate' });
+    // Pressed again while it runs: the running review, nothing new.
+    expect((await w.deliver('check_run', rerequest('check_run', 'maint-mia', second), { delivery: 'rr-2' })).body).toMatchObject({ outcome: 'existing', reviewId: second.id });
+    expect(w.workflows).toEqual([old.id, second.id]);
+
+    // Re-run all checks after the second review was cancelled: a third review.
+    expect((await w.deliver('issue_comment', commentPayload('maint-mia', '/yomorai cancel'))).body).toMatchObject({ outcome: 'cancelled' });
+    head();
+    const suite = await w.deliver('check_suite', rerequest('check_suite', 'maint-mia', null), { delivery: 'rs-1' });
+    expect(suite.body).toMatchObject({ outcome: 'approved_and_started' });
+    expect((await w.deliver('check_suite', rerequest('check_suite', 'maint-mia', null), { delivery: 'rs-1' })).body).toMatchObject({ outcome: 'duplicate' });
+    expect((await w.agent.listReviews(7)).map((r) => r.state).sort()).toEqual(['cancelled', 'running', 'succeeded']);
+    expect(w.workflows).toHaveLength(3);
+    // Another App's check run is not ours.
+    expect(
+      (await w.deliver('check_run', { ...rerequest('check_run', 'maint-mia', old), check_run: { id: 11, name: 'CI', head_sha: sha(1), external_id: 'build', pull_requests: [] } })).body,
+    ).toMatchObject({
+      outcome: 'ignored',
+      reason: 'not_our_check',
+    });
+  });
+
+  it('[GH-010, LIFE-019] Run again on the finished check reviews that commit again; on an older commit, or for another commit, it starts nothing', async () => {
+    const old = await finished();
+    const id = runActionIdentifier(sha(1), 7);
+    expect((await w.deliver('check_run', press('maint-mia', 'run:' + sha(2).slice(0, 16), 'yomorai:' + old.id))).body).toMatchObject({ outcome: 'ignored', reason: 'action_does_not_match_check' });
+    expect((await w.deliver('check_run', press('maint-mia', id, 'yomorai:' + old.id), { delivery: 'ra-1' })).body).toMatchObject({ outcome: 'approved_and_started' });
+    expect((await w.agent.currentReview(7))!).toMatchObject({ trigger: 'rerun', state: 'running', approval: { channel: 'check_run' } });
+    expect((await w.deliver('check_run', press('maint-mia', id, 'yomorai:' + old.id), { delivery: 'ra-1' })).body).toMatchObject({ outcome: 'duplicate' });
+    // A push moves the head: Run again on the old commit's check reviews nothing and names the head.
+    await opened(w, 2);
+    head(2);
+    expect((await w.deliver('check_run', press('maint-mia', id, 'yomorai:' + old.id))).body).toMatchObject({ outcome: 'ignored', reason: 'sha_not_head' });
+    expect(replies().at(-1)!.body).toContain(sha(2).slice(0, 7));
+    expect((await w.agent.listReviews(7)).filter((r) => r.target.headSha === sha(1))).toHaveLength(2);
+  });
+
+  it('[GH-010, LIFE-010, AUTHZ-010] a commit no trigger reviewed gets one neutral check with Run review; a collaborator is refused on the check, a maintainer starts it', async () => {
+    head(1, { isDraft: true });
+    const draft = prPayload('opened', 1);
+    (draft.pull_request as { draft: boolean }).draft = true;
+    expect((await w.deliver('pull_request', draft)).body).toMatchObject({ outcome: 'not_triggered', reason: 'draft' });
+    const notReviewed = () => w.github.checkRuns.filter((c) => c.externalId === 'yomorai:not-reviewed:7' && c.headSha === sha(1));
+    expect(notReviewed()).toHaveLength(1);
+    expect(notReviewed()[0]).toMatchObject({ name: CHECK_NAME, status: 'completed', conclusion: 'neutral', title: 'Not reviewed yet: ' + sha(1).slice(0, 7) });
+    expect(notReviewed()[0]!.summary).toContain('draft');
+    expect(notReviewed()[0]!.actions).toEqual([{ label: 'Run review', description: 'Review this commit now', identifier: runActionIdentifier(sha(1), 7) }]);
+    // The same commit again (reopened): still one check run.
+    const reopened = prPayload('reopened', 1);
+    (reopened.pull_request as { draft: boolean }).draft = true;
+    await w.deliver('pull_request', reopened);
+    expect(notReviewed()).toHaveLength(1);
+    expect(await w.agent.listReviews()).toEqual([]);
+
+    head(1, { isDraft: true });
+    expect((await w.deliver('check_run', press('dev-ada', runActionIdentifier(sha(1), 7), 'yomorai:not-reviewed:7'))).body).toMatchObject({ outcome: 'denied', reason: 'insufficient_permission' });
+    expect(notReviewed()[0]!.summary).toContain('**Not started:**');
+    expect(notReviewed()[0]!.summary).toContain('dev\\-ada');
+    expect(await w.agent.listReviews()).toEqual([]);
+    expect((await w.deliver('check_run', press('maint-mia', runActionIdentifier(sha(1), 7), 'yomorai:not-reviewed:7'))).body).toMatchObject({ outcome: 'approved_and_started' });
+    const review = (await w.agent.currentReview(7))!;
+    expect(review).toMatchObject({ state: 'running', approval: { approver: 'maint-mia', channel: 'check_run' } });
+    expect(checkOf(review.id)).toMatchObject({ status: 'in_progress' });
+    expect(w.workflows).toEqual([review.id]);
+    // The not-reviewed check is retired: it points to the review and has no button.
+    expect(notReviewed()).toHaveLength(1);
+    expect(notReviewed()[0]).toMatchObject({ conclusion: 'neutral', title: 'Reviewed in the Yomorai check', actions: [] });
+  });
+
+  it('[AUTHZ-010, LIFE-010, LIFE-004] /yomorai review starts a review only for someone who may approve; a collaborator is told once and nothing is created; a fork works for a maintainer', async () => {
+    w.github.setFiles(REPO, 'main', { 'yomorai.config.yaml': CONFIG + 'triggers: { events: [] }\n' });
+    head();
+    expect((await w.deliver('pull_request', prPayload('opened', 1))).body).toMatchObject({ outcome: 'not_triggered' });
+    head();
+    const asked = commentPayload('dev-ada', '/yomorai review');
+    expect((await w.deliver('issue_comment', asked, { delivery: 'cmd-1' })).body).toMatchObject({ outcome: 'denied', reason: 'insufficient_permission' });
+    expect((await w.deliver('issue_comment', asked, { delivery: 'cmd-1' })).body).toMatchObject({ outcome: 'duplicate' });
+    expect(replies()).toHaveLength(1);
+    expect(replies()[0]!.body).toContain('needs maintain permission');
+    expect(w.github.calls.filter((c) => c === 'upsertComment')).toHaveLength(1);
+    expect(await w.agent.listReviews()).toEqual([]);
+    expect((await w.audit()).find((r) => r.action === 'approval_denied')).toMatchObject({ actor: { id: 'dev-ada' }, reason: 'insufficient_permission;request:comment' });
+
+    const mia = commentPayload('maint-mia', '/yomorai review');
+    const started = await w.deliver('issue_comment', mia, { delivery: 'cmd-2' });
+    expect(started.body).toMatchObject({ outcome: 'approved_and_started' });
+    expect(await w.agent.getReview(started.body.reviewId!)).toMatchObject({ trigger: 'command', state: 'running', approval: { approver: 'maint-mia', channel: 'comment' } });
+    expect((await w.deliver('issue_comment', mia, { delivery: 'cmd-2' })).body).toMatchObject({ outcome: 'duplicate' });
+    expect(w.workflows).toEqual([started.body.reviewId]);
+    expect(checkOf(started.body.reviewId!)).toMatchObject({ status: 'in_progress' });
+
+    // A fork's pull request, a new head: the maintainer's command is their approval of that commit.
+    const fork = { repo: { id: 99, full_name: 'someone/shop' } };
+    head(2, { isFork: true });
+    const forkPayload = prPayload('synchronize', 2);
+    (forkPayload.pull_request as { head: unknown }).head = { sha: sha(2), ...fork };
+    await w.deliver('pull_request', forkPayload);
+    head(2, { isFork: true });
+    const forked = await w.deliver('issue_comment', commentPayload('maint-mia', '/yomorai review'));
+    expect(forked.body).toMatchObject({ outcome: 'approved_and_started' });
+    expect(await w.agent.getReview(forked.body.reviewId!)).toMatchObject({ isFork: true, target: { headSha: sha(2) }, state: 'running', approval: { approver: 'maint-mia' } });
+  });
+  /** The host's own start-review path, as the API calls it after checking the caller's access. */
+  const hostFor = () =>
+    createWorkerHost({
+      store: w.store,
+      blobs: w.evidence,
+      clock: w.clock,
+      logger: noopLogger,
+      sessions: { authenticate: async () => null } as unknown as Sessions,
+      settings: { GITHUB_WEBHOOK_SECRET: SECRET },
+      agent: (r: string) => w.ctx.agent(r),
+      ledgerUsage: async () => ({}),
+      githubFor: async () => w.github,
+      has: { browser: true, ai: false, performance: false },
+      dashboardUrl: 'https://yomorai.example.com',
+      permissionCacheMs: 0,
+    });
+  const tokenOf = (scopes: string[]) => ({ login: 'ci-bot-token', avatarUrl: null, via: 'token' as const, tokenScopes: scopes, tokenRepository: REPO });
+
+  it('[AUTHZ-010] an API token requests a review that waits; only a token with the approve scope approves, with the permission that scope stands for', async () => {
+    // With the approver minimum lowered to write, a review-scoped token (which stands for write) must still not approve.
+    w.github.setFiles(REPO, 'main', { 'yomorai.config.yaml': CONFIG + 'trust: { minApproverPermission: write }\n' });
+    const old = await finished();
+    const reviewOnly = await hostFor().startReview(REPO, { prNumber: 7 }, tokenOf(['read', 'review']));
+    expect(reviewOnly).toMatchObject({ created: true, rerun: true, outcome: 'waiting_for_approval', state: 'pending_approval' });
+    expect(await w.agent.getReview(reviewOnly.reviewId)).toMatchObject({ approval: null });
+    expect(w.workflows).toEqual([old.id]);
+    // The approve scope approves the waiting review, recorded as the API channel with the minimum it stands for.
+    const approving = await hostFor().startReview(REPO, { prNumber: 7 }, tokenOf(['read', 'review', 'approve']));
+    expect(approving).toMatchObject({ reviewId: reviewOnly.reviewId, created: false, outcome: 'started', state: 'running' });
+    expect(await w.agent.getReview(reviewOnly.reviewId)).toMatchObject({ approval: { approver: 'ci-bot-token', channel: 'api', permission: 'write' } });
+    expect(w.workflows).toEqual([old.id, reviewOnly.reviewId]);
+  });
+
+  it('[AUTHZ-010, AUTHZ-005] a dashboard request for a fork pull request is refused with the reason when forks are not reviewed; nothing waits', async () => {
+    w.github.setFiles(REPO, 'main', { 'yomorai.config.yaml': CONFIG + 'trust: { forks: { allow: false } }\n' });
+    await w.store.putState('installation:' + REPO, String(INSTALLATION));
+    head(1, { isFork: true });
+    await expect(hostFor().startReview(REPO, { prNumber: 7 }, { login: 'maint-mia', avatarUrl: null, via: 'session' })).rejects.toMatchObject({
+      code: 'not_authorized',
+      message: 'This repository does not run reviews for pull requests from forks.',
+    });
+    expect(await w.agent.listReviews(7)).toEqual([]);
+  });
+
+  it('[GH-010, LIFE-020] the not-reviewed check is retired when the commit gets a review: marked ready, or labelled; its record goes with it', async () => {
+    const notReviewed = () => w.github.checkRuns.filter((c) => c.externalId === 'yomorai:not-reviewed:7' && c.headSha === sha(1));
+    const record = (n: number) => w.store.getState('not-reviewed:' + REPO + '#7@' + sha(n));
+    head(1, { isDraft: true });
+    const draft = prPayload('opened', 1);
+    (draft.pull_request as { draft: boolean }).draft = true;
+    await w.deliver('pull_request', draft);
+    expect(notReviewed()[0]).toMatchObject({ title: 'Not reviewed yet: ' + sha(1).slice(0, 7), actions: [expect.objectContaining({ label: 'Run review' })] });
+    expect(await record(1)).toBe('open');
+    head();
+    const ready = await w.deliver('pull_request', prPayload('ready_for_review', 1));
+    expect(ready.body).toMatchObject({ outcome: 'created' });
+    expect(checkOf(ready.body.reviewId!)).toMatchObject({ conclusion: 'action_required' });
+    expect(await record(1)).toBeNull();
+    expect(notReviewed()).toHaveLength(1);
+    expect(notReviewed()[0]).toMatchObject({ title: 'Reviewed in the Yomorai check', actions: [] });
+    expect(notReviewed()[0]!.summary).toContain('/acme/shop/reviews/' + ready.body.reviewId);
+
+    // A label trigger: the unlabelled commit is not reviewed; once labelled, the next delivery for it (reopened)
+    // creates the review and retires the check.
+    w.github.setFiles(REPO, 'main', { 'yomorai.config.yaml': CONFIG + 'triggers: { labels: [review-me] }\n' });
+    const notReviewed2 = () => w.github.checkRuns.filter((c) => c.externalId === 'yomorai:not-reviewed:7' && c.headSha === sha(2));
+    head(2);
+    expect((await w.deliver('pull_request', prPayload('synchronize', 2))).body).toMatchObject({ outcome: 'not_triggered', reason: 'labels' });
+    expect(notReviewed2()[0]).toMatchObject({ title: 'Not reviewed yet: ' + sha(2).slice(0, 7) });
+    head(2, { labels: ['review-me'] });
+    const labelled = await w.deliver('pull_request', prPayload('reopened', 2, { labels: [{ name: 'review-me' }] }));
+    expect(labelled.body).toMatchObject({ outcome: 'created' });
+    expect(notReviewed2()[0]).toMatchObject({ title: 'Reviewed in the Yomorai check', actions: [] });
+  });
+
+  it('[GH-010, AUTHZ-010] Run review on a fork pull request works: the button names the pull request, which the check run does not list', async () => {
+    head(1, { isFork: true, isDraft: true });
+    const draft = prPayload('opened', 1);
+    (draft.pull_request as { draft: boolean; head: unknown }).draft = true;
+    (draft.pull_request as { head: unknown }).head = { sha: sha(1), repo: { id: 99, full_name: 'someone/shop' } };
+    await w.deliver('pull_request', draft);
+    head(1, { isFork: true, isDraft: true });
+    const check = w.github.checkRuns.find((c) => c.externalId === 'yomorai:not-reviewed:7')!;
+    const identifier = check.actions![0]!.identifier;
+    expect(identifier).toBe(runActionIdentifier(sha(1), 7));
+    // GitHub sends a fork head's check run without pull requests. Even a check whose external id names no pull
+    // request (as the first version wrote it) is acted on: the button names it.
+    const res = await w.deliver('check_run', press('maint-mia', identifier, 'yomorai:not-reviewed', 1, []));
+    expect(res.body).toMatchObject({ outcome: 'approved_and_started' });
+    expect(await w.agent.getReview(res.body.reviewId!)).toMatchObject({ isFork: true, state: 'running', target: { prNumber: 7, headSha: sha(1) } });
+    // A button naming a pull request whose head is another commit starts nothing.
+    head(1, { isFork: true });
+    w.github.setPullRequest({ repository: REPO, number: 8, headSha: sha(3), baseSha: sha(0), updatedAtMs: (updated += 1000) });
+    expect((await w.deliver('check_run', press('maint-mia', runActionIdentifier(sha(1), 8), 'yomorai:not-reviewed:8', 1, []))).body).toMatchObject({ outcome: 'ignored', reason: 'sha_not_head' });
+    expect(await w.agent.listReviews(8)).toEqual([]);
+  });
+
+  it('[GH-010, DEPLOY-008] with a configuration the deployment cannot run, Re-run, Run again and /yomorai review start nothing and say why; Re-run of the configuration check reads it again', async () => {
+    const old = await finished();
+    const invalid = CONFIG.replace('    readiness: { buildIdPath: /build-id, timeoutSeconds: 5 }\n', '');
+    expect(invalid).not.toBe(CONFIG);
+    w.github.setFiles(REPO, 'main', { 'yomorai.config.yaml': invalid });
+    head();
+    for (const [event, payload] of [
+      ['check_run', rerequest('check_run', 'maint-mia', old)],
+      ['check_suite', rerequest('check_suite', 'maint-mia', null)],
+      ['check_run', press('maint-mia', runActionIdentifier(sha(1), 7), 'yomorai:' + old.id)],
+      ['issue_comment', commentPayload('maint-mia', '/yomorai review')],
+    ] as const) {
+      expect((await w.deliver(event, payload)).body, event).toMatchObject({ outcome: 'invalid_config', reason: 'environments.preview.discovery.0' });
+    }
+    expect(await w.agent.listReviews(7)).toHaveLength(1);
+    expect(replies().at(-1)!.body).toContain('cannot be run by this deployment');
+    const configCheck = () => w.github.checkRuns.find((c) => c.externalId === 'yomorai:config' && c.headSha === sha(1))!;
+    expect(configCheck()).toMatchObject({ conclusion: 'failure', title: 'Configuration cannot verify the preview' });
+
+    // GitHub's Re-run of the configuration check: read again, still invalid, written again; never a review.
+    const configRerun = { ...rerequest('check_run', 'maint-mia', old), check_run: { id: 12, name: CHECK_NAME, head_sha: sha(1), external_id: 'yomorai:config', pull_requests: [{ number: 7 }] } };
+    expect((await w.deliver('check_run', configRerun)).body).toMatchObject({ outcome: 'invalid_config' });
+    // Fixed on the default branch: the check says so and the commit gets the not-reviewed check with Run review; nothing starts.
+    w.github.setFiles(REPO, 'main', { 'yomorai.config.yaml': CONFIG });
+    expect((await w.deliver('check_run', configRerun)).body).toMatchObject({ outcome: 'config_ok' });
+    expect(configCheck()).toMatchObject({ conclusion: 'neutral', title: 'Configuration can run now', actions: [] });
+    expect(w.github.checkRuns.find((c) => c.externalId === 'yomorai:not-reviewed:7' && c.headSha === sha(1))).toMatchObject({ actions: [expect.objectContaining({ label: 'Run review' })] });
+    expect(await w.agent.listReviews(7)).toHaveLength(1);
+    // Re-run of the unconfigured check is not a review check either.
+    expect(checkKind(CHECK_NAME, 'yomorai:unconfigured')).toBe('unconfigured');
+    expect(checkKind(CHECK_NAME, 'yomorai:config')).toBe('config');
+    expect(checkKind(CHECK_NAME, 'yomorai:not-reviewed:7')).toBe('not_reviewed');
+    expect(checkKind(CHECK_NAME, 'yomorai:' + old.id)).toBe('review');
+    expect(checkKind('CI', 'yomorai:' + old.id)).toBeNull();
+  });
+
+  it('[LIFE-004, AUTHZ-010] a refusal is written once per person and commit; deliveries are remembered only in the bounded delivery memory', async () => {
+    w.github.setPermission(REPO, 'wri-wes', 'write');
+    const old = await finished();
+    const upserts = () => w.github.calls.filter((c) => c === 'upsertComment').length;
+    expect((await w.deliver('check_run', rerequest('check_run', 'wri-wes', old))).body).toMatchObject({ outcome: 'denied' });
+    const after = upserts();
+    // Pressed again (new deliveries): the same refusal for the same commit is not written again.
+    expect((await w.deliver('check_run', rerequest('check_run', 'wri-wes', old))).body).toMatchObject({ outcome: 'denied' });
+    expect((await w.deliver('check_run', press('wri-wes', runActionIdentifier(sha(1), 7), 'yomorai:' + old.id))).body).toMatchObject({ outcome: 'denied' });
+    expect(upserts()).toBe(after);
+    expect(replies()).toHaveLength(1);
+    // Someone else's refusal is written.
+    w.github.setPermission(REPO, 'tri-tom', 'triage');
+    await w.deliver('check_run', rerequest('check_run', 'tri-tom', old));
+    expect(upserts()).toBe(after + 1);
+    expect(replies()[0]!.body).toContain('tri-tom'.replace('-', '\\-'));
+    // No per-delivery record is kept outside the coordinator's bounded memory.
+    expect(w.db.prepare("SELECT count(*) AS n FROM host_state WHERE key LIKE 'delivery:request:%'").get()).toEqual({ n: 0 });
   });
 });

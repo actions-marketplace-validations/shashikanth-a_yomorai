@@ -54,7 +54,7 @@ import type { Scenario } from './scenario.ts';
  *   POST   /api/repos/:owner/:repo/tests/export       -> TestExportResponse        body TestExportRequest   (maintainer)
  *   GET    /api/repos/:owner/:repo/usage              -> UsageResponse             query month (YYYY-MM)
  *   GET    /api/repos/:owner/:repo/audit              -> AuditRecord[]             query beforeSeq, limit
- *   GET    /api/audit/verify                          -> AuditVerifyResponse
+ *   GET    /api/audit/verify                          -> AuditVerifyResponse       (maintainer of a served repository; reused 10 min)
  *   GET    /api/repos/:owner/:repo/auth-profiles      -> AuthProfileView[]         (never returns secrets)
  *   PUT    /api/repos/:owner/:repo/auth-profiles/:environment/:profileId -> AuthProfileView  body PutAuthProfileRequest (maintainer)
  *   GET    /api/repos/:owner/:repo/tokens             -> ApiTokenView[]            (maintainer)
@@ -170,6 +170,17 @@ export interface StartReviewResponse {
   reviewId: string;
   created: boolean;
   state: Review['state'];
+  /**
+   * DASH-010: what the request did, for the person who asked.
+   * - `started`: the requester may approve, so the request approved the head and the review runs.
+   * - `waiting_for_approval`: the review waits for a maintainer (`message` says why).
+   * - `already_running`: a review of the head is already queued or running; nothing new was created.
+   */
+  outcome?: 'started' | 'waiting_for_approval' | 'already_running';
+  /** LIFE-019: the head's previous review had finished and this one was created for the same commit. */
+  rerun?: boolean;
+  /** One sentence the dashboard shows. */
+  message?: string;
 }
 
 export const ApproveRequest = z.strictObject({ sha: z.string().regex(/^[0-9a-f]{7,40}$/i) });
@@ -220,7 +231,8 @@ export interface UsageResponse {
   limits: RepoConfig['budgets']['limits'];
 }
 
-export type AuditVerifyResponse = { ok: true; records: number } | { ok: false; brokenAtSeq: number; reason: string };
+/** AUDIT-005: `checkedAt` is when the chain was walked; a result is reused for up to ten minutes. */
+export type AuditVerifyResponse = ({ ok: true; records: number } | { ok: false; brokenAtSeq: number; reason: string }) & { checkedAt?: string };
 export type { AuditRecord };
 
 export interface AuthProfileView {

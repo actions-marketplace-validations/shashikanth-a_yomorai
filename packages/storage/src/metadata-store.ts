@@ -1,4 +1,4 @@
-import { PART_NAME, type ApiTokenRecord, type MetadataStore, type Page, type SpendFilter, type StoredAuthProfile, type UsageSummary } from '@yomorai/core';
+import { PART_NAME, type ApiTokenRecord, type MetadataStore, type Page, type SpendFilter, type SpendSummary, type StoredAuthProfile, type UsageSummary } from '@yomorai/core';
 import {
   AuditRecord,
   BaselineCacheEntry,
@@ -13,22 +13,26 @@ import {
   NoiseCandidate,
   RepoConfig,
   RepoSettings,
+  ReportSummary,
   Review,
   ReviewReport,
+  StoredReportSummary,
   Scenario,
   SpendEntry,
   StageName,
   TestCandidate,
   UsageEvent,
   YomoraiError,
+  summarizeReport,
   type AuditInput,
   type EvidenceKind,
+  type ReviewState,
   type SpendEntryInput,
 } from '@yomorai/schemas';
 import { canonicalJson, sha256Hex } from '@yomorai/security';
 import { applyMigrations, MIGRATIONS, schemaStatus, type Migration, type SchemaStatus } from './migrations.ts';
 import { EVIDENCE_EXPIRED_PREFIX } from './retention.ts';
-import type { SqlDriver, SqlValue } from './sql.ts';
+import type { SqlDriver, SqlStatement, SqlValue } from './sql.ts';
 
 export interface StorageClock {
   /** Milliseconds since the epoch. */
@@ -106,6 +110,23 @@ function decodeCursor(cursor: string): [string, string] {
 
 const clamp = (n: number, min: number, max: number): number => Math.min(max, Math.max(min, Math.trunc(n)));
 
+/**
+ * D1 binds at most 100 parameters to one statement. Lists that go into `IN (…)` are cut into chunks that leave
+ * room for the statement's other parameters.
+ */
+export const IN_CHUNK = 90;
+
+function chunks<T>(items: readonly T[], size: number = IN_CHUNK): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+const marks = (n: number): string => Array.from({ length: n }, () => '?').join(', ');
+
+/** How long an expired or invalidated baseline-cache row is kept before the retention run removes it. */
+export const BASELINE_CACHE_PRUNE_MS = 24 * 60 * 60 * 1000;
+
 /** True if `secret` occurs in any string (key or value) of `value`. */
 function containsSecret(value: unknown, secrets: readonly string[]): boolean {
   if (typeof value === 'string') return secrets.some((s) => value.includes(s));
@@ -152,6 +173,17 @@ const AUDIT_COLUMNS = 'seq, ts, actor_type, actor_id, action, target_json, outco
 const AUDIT_APPEND_ATTEMPTS = 12;
 const AUDIT_BACKOFF_CAP_MS = 250;
 const AUDIT_VERIFY_PAGE = 500;
+/** D1 binds at most 100 parameters per statement: the most ids or keys one read takes. */
+const MAX_SUMMARY_IDS = 100;
+
+/**
+ * The statements of a change that is audited with it (AUDIT-006). `won` is a SQL condition, with its
+ * parameters, that is true exactly when the audit record of the same transaction took the head of the
+ * chain; every statement must apply only when it holds (`... AND ` + won, or `WHERE ` + won).
+ */
+type AuditedWrites = (won: string, wonParams: readonly SqlValue[]) => SqlStatement[];
+/** A change applied without an audit record: the condition is always true. */
+const UNAUDITED = { sql: '1', params: [] as SqlValue[] };
 
 const auditHash = (record: Omit<AuditRecord, 'hash'>): Promise<string> => sha256Hex(record.prevHash + canonicalJson(record));
 const spendHash = (entry: Omit<SpendEntry, 'hash'>): Promise<string> => sha256Hex(entry.prevHash + canonicalJson(entry));
@@ -217,13 +249,18 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     return rows[0] ? readDoc(Review, rows[0].doc, 'review') : null;
   }
 
-  async listReviews(filter: { repository: string; prNumber?: number; limit?: number; cursor?: string | null }): Promise<Page<Review>> {
+  async listReviews(filter: { repository: string; prNumber?: number; state?: ReviewState; limit?: number; cursor?: string | null }): Promise<Page<Review>> {
     const limit = clamp(filter.limit ?? 50, 1, 200);
     const where = ['repository = ?'];
     const params: SqlValue[] = [filter.repository];
     if (filter.prNumber !== undefined) {
       where.push('pr_number = ?');
       params.push(filter.prNumber);
+    }
+    // DASH-012: filtered before LIMIT, so a page holds `limit` reviews in that state whenever there are that many.
+    if (filter.state !== undefined) {
+      where.push('state = ?');
+      params.push(filter.state);
     }
     if (filter.cursor) {
       const [createdAt, id] = decodeCursor(filter.cursor);
@@ -240,6 +277,15 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
       items: page.map((row) => readDoc(Review, row.doc, 'review')),
       nextCursor: rows.length > limit && last ? encodeCursor(last.created_at, last.id) : null,
     };
+  }
+
+  async reviewPrNumbers(reviewIds: readonly string[]): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    for (const ids of chunks([...new Set(reviewIds)])) {
+      const rows = await this.db.all<{ id: string; pr_number: number }>(`SELECT id, pr_number FROM reviews WHERE id IN (${marks(ids.length)})`, ids);
+      for (const row of rows) out.set(row.id, Number(row.pr_number));
+    }
+    return out;
   }
 
   /* ----------------------------------------------------------- evidence */
@@ -322,6 +368,25 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     if (rows.length === 0) throw new YomoraiError('not_found', `evidence ${evidenceId} does not exist`);
   }
 
+  async markEvidenceExpiredMany(evidenceIds: readonly string[], atIso: string): Promise<void> {
+    const at = normIso(atIso, 'time');
+    const statements = chunks([...new Set(evidenceIds)]).map((ids) => ({ sql: `UPDATE evidence SET expired_at = ? WHERE expired_at IS NULL AND id IN (${marks(ids.length)})`, params: [at, ...ids] }));
+    if (statements.length > 0) await this.db.batch(statements);
+  }
+
+  async referencedBlobs(sha256s: readonly string[]): Promise<Set<string>> {
+    const out = new Set<string>();
+    const now = this.nowIso();
+    for (const hashes of chunks([...new Set(sha256s)])) {
+      const rows = await this.db.all<{ sha256: string }>(
+        `SELECT DISTINCT sha256 FROM evidence WHERE sha256 IN (${marks(hashes.length)}) AND expired_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`,
+        [...hashes, now],
+      );
+      for (const row of rows) out.add(row.sha256);
+    }
+    return out;
+  }
+
   /**
    * True while a row whose retention has not passed (by this store's clock)
    * and which has not been marked expired references the blob.
@@ -400,16 +465,60 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
 
   async saveReport(report: ReviewReport): Promise<void> {
     const doc = checkWrite(ReviewReport, report, 'review report');
+    // STORE-007: the summary is written by the same statement as the report, so it can never describe another one.
+    const summary: StoredReportSummary = { generatedAt: doc.generatedAt, summary: checkWrite(ReportSummary, summarizeReport(doc), 'report summary') };
     await this.db.run(
-      `INSERT INTO reports (review_id, generated_at, doc) VALUES (?, ?, ?)
-       ON CONFLICT (review_id) DO UPDATE SET generated_at = excluded.generated_at, doc = excluded.doc`,
-      [doc.reviewId, doc.generatedAt, JSON.stringify(doc)],
+      `INSERT INTO reports (review_id, generated_at, doc, summary) VALUES (?, ?, ?, ?)
+       ON CONFLICT (review_id) DO UPDATE SET generated_at = excluded.generated_at, doc = excluded.doc, summary = excluded.summary`,
+      [doc.reviewId, doc.generatedAt, JSON.stringify(doc), JSON.stringify(summary)],
     );
   }
 
   async getReport(reviewId: string): Promise<ReviewReport | null> {
     const rows = await this.db.all<{ doc: string }>('SELECT doc FROM reports WHERE review_id = ?', [reviewId]);
     return rows[0] ? readDoc(ReviewReport, rows[0].doc, 'review report') : null;
+  }
+
+  /**
+   * STORE-007: one query for a page of reviews. A report stored before summaries were kept is read whole once,
+   * summarized with the same function as at write time, and its summary written back for the next list.
+   */
+  async getReportSummaries(reviewIds: readonly string[]): Promise<Map<string, ReportSummary>> {
+    const ids = [...new Set(reviewIds)];
+    const out = new Map<string, ReportSummary>();
+    if (ids.length === 0) return out;
+    if (ids.length > MAX_SUMMARY_IDS) throw new YomoraiError('invalid_input', `at most ${MAX_SUMMARY_IDS} report summaries per read`);
+    // A summary counts only for the report it was made from: one written by an older release, or before the report
+    // was saved again, names another generation and is made again from the report.
+    const rows = await this.db.all<{ review_id: string; summary: string | null; doc: string | null }>(
+      `SELECT review_id, summary, CASE WHEN summary IS NULL OR NOT json_valid(summary) OR json_extract(summary, '$.generatedAt') IS NOT generated_at THEN doc END AS doc
+       FROM reports WHERE review_id IN (${ids.map(() => '?').join(', ')})`,
+      ids,
+    );
+    const backfill: SqlStatement[] = [];
+    for (const row of rows) {
+      if (row.doc === null && row.summary !== null) {
+        out.set(row.review_id, readDoc(StoredReportSummary, row.summary, 'report summary').summary);
+      } else if (row.doc !== null) {
+        const report = readDoc(ReviewReport, row.doc, 'review report');
+        const stored: StoredReportSummary = { generatedAt: report.generatedAt, summary: summarizeReport(report) };
+        out.set(row.review_id, stored.summary);
+        // Only over what was read: a report saved since (even with the same generatedAt) carries its own summary,
+        // which this write must not replace, so it applies only while the summary is still the one read.
+        backfill.push({
+          sql: 'UPDATE reports SET summary = ? WHERE review_id = ? AND generated_at = ? AND summary IS ?',
+          params: [JSON.stringify(stored), row.review_id, report.generatedAt, row.summary],
+        });
+      }
+    }
+    if (backfill.length > 0) {
+      try {
+        await this.db.batch(backfill);
+      } catch {
+        // The summaries were computed and returned; the next read computes them again.
+      }
+    }
+    return out;
   }
 
   /* ---------------------------------------------------- test candidates */
@@ -451,6 +560,23 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     if (!current) throw new YomoraiError('not_found', `test candidate ${id} does not exist`);
     const next = checkWrite(TestCandidate, { ...current, state: patch.state, decidedBy: patch.decidedBy, decidedAt: patch.decidedAt }, 'test candidate');
     await this.db.run('UPDATE test_candidates SET state = ?, doc = ? WHERE id = ?', [next.state, JSON.stringify(next), id]);
+  }
+
+  /**
+   * TESTGEN-004, AUDIT-006: record a decision only if the candidate is still in state `from`, in the same
+   * transaction as its audit record. False, with nothing written, when another decision got there first.
+   */
+  async decideTestCandidate(id: string, from: TestCandidate['state'], patch: Pick<TestCandidate, 'state' | 'decidedBy' | 'decidedAt'>, audit: AuditInput): Promise<boolean> {
+    const current = await this.getTestCandidate(id);
+    if (!current) throw new YomoraiError('not_found', `test candidate ${id} does not exist`);
+    if (current.state !== from) return false;
+    const next = checkWrite(TestCandidate, { ...current, state: patch.state, decidedBy: patch.decidedBy, decidedAt: patch.decidedAt }, 'test candidate');
+    const record = await this.appendAuditWith(
+      audit,
+      (won, wonParams) => [{ sql: `UPDATE test_candidates SET state = ?, doc = ? WHERE id = ? AND state = ? AND ${won}`, params: [next.state, JSON.stringify(next), id, from, ...wonParams] }],
+      { sql: 'EXISTS (SELECT 1 FROM test_candidates WHERE id = ? AND state = ?)', params: [id, from] },
+    );
+    return record !== null;
   }
 
   /* -------------------------------------------------------------- usage */
@@ -495,12 +621,27 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
   /* -------------------------------------------------------------- audit */
 
   appendAudit(record: AuditInput): Promise<AuditRecord> {
-    const result = this.auditQueue.then(() => this.appendAuditNow(record));
+    return this.appendAuditWith(record, () => []) as Promise<AuditRecord>;
+  }
+
+  /**
+   * AUDIT-006: append `input` and apply `writes` in one transaction, so that the change and its audit
+   * record take effect together or not at all. With a `guard` (a SQL condition and its parameters),
+   * nothing happens unless the guard holds when the transaction runs; the answer is then null.
+   */
+  private appendAuditWith(input: AuditInput, writes: AuditedWrites, guard?: { sql: string; params: readonly SqlValue[] }): Promise<AuditRecord | null> {
+    const result = this.auditQueue.then(() => this.appendAuditNow(input, writes, guard));
     this.auditQueue = result.catch(() => undefined);
     return result;
   }
 
-  private async appendAuditNow(input: AuditInput): Promise<AuditRecord> {
+  /** Run `writes` alone when there is no audit record, or in the audit record's transaction when there is. */
+  private async writeAudited(audit: AuditInput | undefined, writes: AuditedWrites): Promise<void> {
+    if (audit) await this.appendAuditWith(audit, writes);
+    else await this.db.batch(writes(UNAUDITED.sql, UNAUDITED.params));
+  }
+
+  private async appendAuditNow(input: AuditInput, writes: AuditedWrites, guard?: { sql: string; params: readonly SqlValue[] }): Promise<AuditRecord | null> {
     const secrets = this.secrets();
     if (secrets.length > 0 && containsSecret(input, secrets)) {
       // AUDIT-002. The message deliberately does not echo the record.
@@ -524,8 +665,13 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
       try {
         // Both statements depend on the head still being the one read above,
         // so concurrent writers cannot fork the chain: the loser retries.
+        // The change itself is conditional on the same head, so it lands exactly when its record does.
+        const won = 'EXISTS (SELECT 1 FROM audit_head WHERE id = 1 AND seq = ? AND hash = ?)';
         const results = await this.db.batch([
-          { sql: 'UPDATE audit_head SET seq = ?, hash = ? WHERE id = 1 AND seq = ? AND hash = ?', params: [record.seq, record.hash, head.seq, head.hash] },
+          {
+            sql: 'UPDATE audit_head SET seq = ?, hash = ? WHERE id = 1 AND seq = ? AND hash = ?' + (guard ? ' AND ' + guard.sql : ''),
+            params: [record.seq, record.hash, head.seq, head.hash, ...(guard?.params ?? [])],
+          },
           {
             sql: `INSERT INTO audit_log (${AUDIT_COLUMNS}, repository)
                   SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM audit_head WHERE id = 1 AND seq = ? AND hash = ?)`,
@@ -545,13 +691,24 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
               record.hash,
             ],
           },
+          ...writes(won, [record.seq, record.hash]),
         ]);
         if (results[0]?.changes === 1 && results[1]?.changes === 1) return record;
         if (results[0]?.changes === 1 || results[1]?.changes === 1) {
           throw new YomoraiError('internal', 'audit log head and records disagree');
         }
+        if (guard) {
+          // Nothing applied. If the head is still the one read above, no other writer got in first: the guard failed.
+          const now = (await this.db.all<{ seq: number; hash: string }>('SELECT seq, hash FROM audit_head WHERE id = 1'))[0];
+          if (now && Number(now.seq) === Number(head.seq) && now.hash === head.hash) return null;
+        }
       } catch (error) {
         if (error instanceof YomoraiError) throw error;
+        // A refused change (a unique key taken) is not a race with another writer: trying again cannot help. The
+        // exception is the record's own sequence number: another writer appended an identical record (same input,
+        // same moment, same previous hash) first, so this one's condition on the head matched theirs; the
+        // transaction was rolled back and is tried again on the new head.
+        if (error instanceof Error && /constraint/i.test(error.message) && !/audit_log\.seq/.test(error.message)) throw error;
         lastError = error;
       }
     }
@@ -654,20 +811,32 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
   /* ------------------------------------------------------------- config */
 
   /** Config versions are immutable: saving the same version again with other content is refused. */
-  async saveConfig(repository: string, version: string, config: RepoConfig, author: string): Promise<void> {
+  async saveConfig(repository: string, version: string, config: RepoConfig, author: string, audit?: AuditInput): Promise<void> {
     const doc = checkWrite(RepoConfig, config, 'repository configuration');
-    const { changes } = await this.db.run('INSERT OR IGNORE INTO repo_config_versions (repository, version, config_json, author, saved_at) VALUES (?, ?, ?, ?, ?)', [
-      repository,
-      version,
-      JSON.stringify(doc),
-      author,
-      this.nowIso(),
-    ]);
-    if (changes > 0) return;
-    const existing = await this.getConfig(repository, version);
-    if (!existing || canonicalJson(existing.config) !== canonicalJson(doc)) {
-      throw new YomoraiError('invalid_input', `configuration version ${version} already exists with different content`);
+    const differs = async () => {
+      const existing = await this.getConfig(repository, version);
+      return existing !== null && canonicalJson(existing.config) !== canonicalJson(doc);
+    };
+    const conflict = () => new YomoraiError('invalid_input', `configuration version ${version} already exists with different content`);
+    // Refused before anything is written, so a refused save leaves no audit record behind.
+    if (audit && (await differs())) throw conflict();
+    const insert = (won: string, wonParams: readonly SqlValue[]): SqlStatement[] => [
+      {
+        sql: `INSERT OR IGNORE INTO repo_config_versions (repository, version, config_json, author, saved_at) SELECT ?, ?, ?, ?, ? WHERE ${won}`,
+        params: [repository, version, JSON.stringify(doc), author, this.nowIso(), ...wonParams],
+      },
+    ];
+    if (audit) {
+      // AUDIT-006: audited only by the save that inserted the version. A save that lost a race to the same version
+      // writes no record: the same content was saved by the other one (and audited there), other content is refused.
+      const guard = { sql: 'NOT EXISTS (SELECT 1 FROM repo_config_versions WHERE repository = ? AND version = ?)', params: [repository, version] };
+      if ((await this.appendAuditWith(audit, insert, guard)) !== null) return;
+      if (await differs()) throw conflict();
+      return;
     }
+    const [result] = await this.db.batch(insert(UNAUDITED.sql, UNAUDITED.params));
+    if ((result?.changes ?? 0) > 0) return;
+    if ((await this.getConfig(repository, version)) === null || (await differs())) throw conflict();
   }
 
   async getConfig(repository: string, version?: string): Promise<{ version: string; config: RepoConfig; author: string; savedAt: string } | null> {
@@ -683,7 +852,7 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
 
   /* ------------------------------------------------------ auth profiles */
 
-  async putAuthProfile(profile: StoredAuthProfile): Promise<void> {
+  async putAuthProfile(profile: StoredAuthProfile, audit?: AuditInput): Promise<void> {
     const environment = checkWrite(Environment, profile.environment, 'environment');
     if (!profile.repository || !profile.profileId || !profile.keyVersion) {
       throw new YomoraiError('invalid_input', 'invalid authentication profile: repository, profileId and keyVersion are required');
@@ -697,11 +866,14 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     if (blob === null || typeof blob !== 'object' || Array.isArray(blob)) {
       throw new YomoraiError('invalid_input', 'invalid authentication profile: `encrypted` must be the JSON of an encrypted blob');
     }
-    await this.db.run(
-      `INSERT INTO auth_profiles (repository, environment, profile_id, encrypted, key_version, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (repository, environment, profile_id) DO UPDATE SET encrypted = excluded.encrypted, key_version = excluded.key_version, updated_at = excluded.updated_at`,
-      [profile.repository, environment, profile.profileId, profile.encrypted, profile.keyVersion, normIso(profile.updatedAt, 'updatedAt')],
-    );
+    const updatedAt = normIso(profile.updatedAt, 'updatedAt');
+    await this.writeAudited(audit, (won, wonParams) => [
+      {
+        sql: `INSERT INTO auth_profiles (repository, environment, profile_id, encrypted, key_version, updated_at) SELECT ?, ?, ?, ?, ?, ? WHERE ${won}
+              ON CONFLICT (repository, environment, profile_id) DO UPDATE SET encrypted = excluded.encrypted, key_version = excluded.key_version, updated_at = excluded.updated_at`,
+        params: [profile.repository, environment, profile.profileId, profile.encrypted, profile.keyVersion, updatedAt, ...wonParams],
+      },
+    ]);
   }
 
   async getAuthProfile(repository: string, environment: Environment, profileId: string): Promise<StoredAuthProfile | null> {
@@ -744,16 +916,18 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     };
   }
 
-  async putApiToken(token: ApiTokenRecord): Promise<void> {
+  async putApiToken(token: ApiTokenRecord, audit?: AuditInput): Promise<void> {
     if (!token.id || !token.repository || !token.tokenHash || !Array.isArray(token.scopes)) {
       throw new YomoraiError('invalid_input', 'invalid API token record: id, repository, tokenHash and scopes are required');
     }
-    await this.db.run(
-      `INSERT INTO api_tokens (id, repository, name, token_hash, scopes_json, created_at, last_used_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (id) DO UPDATE SET repository = excluded.repository, name = excluded.name, token_hash = excluded.token_hash,
-         scopes_json = excluded.scopes_json, created_at = excluded.created_at, last_used_at = excluded.last_used_at, revoked_at = excluded.revoked_at`,
-      [token.id, token.repository, token.name, token.tokenHash, JSON.stringify(token.scopes), token.createdAt, token.lastUsedAt, token.revokedAt],
-    );
+    await this.writeAudited(audit, (won, wonParams) => [
+      {
+        sql: `INSERT INTO api_tokens (id, repository, name, token_hash, scopes_json, created_at, last_used_at, revoked_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${won}
+              ON CONFLICT (id) DO UPDATE SET repository = excluded.repository, name = excluded.name, token_hash = excluded.token_hash,
+                scopes_json = excluded.scopes_json, created_at = excluded.created_at, last_used_at = excluded.last_used_at, revoked_at = excluded.revoked_at`,
+        params: [token.id, token.repository, token.name, token.tokenHash, JSON.stringify(token.scopes), token.createdAt, token.lastUsedAt, token.revokedAt, ...wonParams],
+      },
+    ]);
   }
 
   /** Returns revoked tokens too; the caller checks `revokedAt`. */
@@ -767,10 +941,20 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     return rows.map((row) => SqlMetadataStore.tokenFromRow(row));
   }
 
-  /** The first revocation time is kept; revoking again changes nothing. */
-  async revokeApiToken(id: string, atIso: string): Promise<void> {
-    const { changes } = await this.db.run('UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL', [atIso, id]);
-    if (changes > 0) return;
+  /**
+   * The first revocation time is kept; revoking again changes nothing. `audit` is appended in the same
+   * transaction, and only by the call that revoked the token (AUDIT-006).
+   */
+  async revokeApiToken(id: string, atIso: string, audit?: AuditInput): Promise<void> {
+    const revoke = (won: string, wonParams: readonly SqlValue[]): SqlStatement[] => [
+      { sql: `UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL AND ${won}`, params: [atIso, id, ...wonParams] },
+    ];
+    if (audit) {
+      if ((await this.appendAuditWith(audit, revoke, { sql: 'EXISTS (SELECT 1 FROM api_tokens WHERE id = ? AND revoked_at IS NULL)', params: [id] })) !== null) return;
+    } else {
+      const [result] = await this.db.batch(revoke(UNAUDITED.sql, UNAUDITED.params));
+      if ((result?.changes ?? 0) > 0) return;
+    }
     const rows = await this.db.all('SELECT 1 AS x FROM api_tokens WHERE id = ?', [id]);
     if (rows.length === 0) throw new YomoraiError('not_found', `API token ${id} does not exist`);
   }
@@ -849,8 +1033,7 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     throw new YomoraiError('internal', 'could not append to the spend ledger: too many concurrent writers', { retryable: true, cause: lastError });
   }
 
-  /** Entries in ledger order, filtered by review, repository, installation, operation or period (YYYY-MM or YYYY-MM-DD). */
-  async listSpend(filter: SpendFilter): Promise<SpendEntry[]> {
+  private spendWhere(filter: SpendFilter): { where: string[]; params: SqlValue[] } {
     const where: string[] = [];
     const params: SqlValue[] = [];
     const add = (sql: string, v: SqlValue) => {
@@ -866,11 +1049,48 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
       else if (/^\d{4}-\d{2}-\d{2}$/.test(filter.period)) add('day = ?', filter.period);
       else throw new YomoraiError('invalid_input', 'period must be YYYY-MM or YYYY-MM-DD');
     }
+    if (filter.afterSeq !== undefined) add('seq > ?', Math.trunc(filter.afterSeq));
+    return { where, params };
+  }
+
+  /**
+   * Entries in ledger order, filtered by review, repository, installation, operation or period (YYYY-MM or
+   * YYYY-MM-DD). At most `limit` (default 10,000) are returned; page on with `afterSeq` set to the last one's
+   * `seq`. Totals come from `spendSummary`, which is never cut short.
+   */
+  async listSpend(filter: SpendFilter): Promise<SpendEntry[]> {
+    const { where, params } = this.spendWhere(filter);
     const rows = await this.db.all<{ doc: string }>(`SELECT doc FROM spend_entries${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY seq LIMIT ?`, [
       ...params,
       clamp(filter.limit ?? 10_000, 1, 100_000),
     ]);
     return rows.map((r) => readDoc(SpendEntry, r.doc, 'spend entry'));
+  }
+
+  /** BUDGET-010: one GROUP BY over every matching entry; the groups are folded into the totals here. */
+  async spendSummary(filter: Omit<SpendFilter, 'limit' | 'afterSeq'>): Promise<SpendSummary> {
+    const { where, params } = this.spendWhere({ ...filter, afterSeq: undefined });
+    const rows = await this.db.all<{ category: string; model: string | null; stage: string | null; day: string; month: string; price_table: string | null; micros: number; n: number; first: number }>(
+      `SELECT category, model, stage, day, month, json_extract(doc, '$.priceTableVersion') AS price_table, SUM(cost_micros) AS micros, COUNT(*) AS n, MIN(seq) AS first
+       FROM spend_entries${where.length ? ' WHERE ' + where.join(' AND ') : ''} GROUP BY category, model, stage, day, month, price_table`,
+      params,
+    );
+    const summary: SpendSummary = { totalMicros: 0, entries: 0, byCategory: {}, byModel: {}, byStage: {}, byDay: {}, byMonth: {}, priceTableVersions: [] };
+    const add = (m: Record<string, number>, k: string, v: number) => void (m[k] = (m[k] ?? 0) + v);
+    const versions = new Map<string, number>();
+    for (const row of rows) {
+      const micros = Number(row.micros);
+      summary.totalMicros += micros;
+      summary.entries += Number(row.n);
+      add(summary.byCategory, row.category, micros);
+      if (row.model) add(summary.byModel, row.model, micros);
+      add(summary.byStage, row.stage ?? 'none', micros);
+      add(summary.byDay, row.day, micros);
+      add(summary.byMonth, row.month, micros);
+      if (row.price_table !== null) versions.set(String(row.price_table), Math.min(versions.get(String(row.price_table)) ?? Infinity, Number(row.first)));
+    }
+    summary.priceTableVersions = [...versions].sort((a, b) => a[1] - b[1]).map(([v]) => v);
+    return summary;
   }
 
   /** BUDGET-006: recompute the whole chain; a changed, removed or inserted entry breaks it. */
@@ -942,18 +1162,29 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     if (filter.productionCommitNot !== undefined) add('production_commit <> ?', filter.productionCommitNot);
     if (filter.originReviewId !== undefined) add('origin_review_id = ?', filter.originReviewId);
     if (params.length === 0) throw new YomoraiError('internal', 'refusing to invalidate every cache entry of every repository');
-    const rows = await this.db.all<{ key: string; doc: string }>(`SELECT key, doc FROM baseline_cache WHERE ${where.join(' AND ')}`, params);
     const at = this.nowIso();
-    for (const row of rows) {
-      const e = readDoc(BaselineCacheEntry, row.doc, 'baseline cache entry');
-      await this.db.run('UPDATE baseline_cache SET invalidated_at = ?, doc = ? WHERE key = ?', [at, JSON.stringify({ ...e, invalidatedAt: at, invalidatedReason: reason }), row.key]);
-    }
-    return rows.length;
+    // One statement whatever the number of rows; the document and its column change together.
+    const { changes } = await this.db.run(`UPDATE baseline_cache SET invalidated_at = ?, doc = json_set(doc, '$.invalidatedAt', ?, '$.invalidatedReason', ?) WHERE ${where.join(' AND ')}`, [
+      at,
+      at,
+      reason,
+      ...params,
+    ]);
+    return changes;
   }
 
   /** Repository deletion removes its cache entries outright (STORE-006). */
-  async deleteBaselineCache(repository: string): Promise<number> {
-    return (await this.db.run('DELETE FROM baseline_cache WHERE repository = ?', [repository])).changes;
+  async deleteBaselineCache(repository: string | readonly string[]): Promise<number> {
+    const repositories = typeof repository === 'string' ? [repository] : [...new Set(repository)];
+    const statements = chunks(repositories).map((rs) => ({ sql: `DELETE FROM baseline_cache WHERE repository IN (${marks(rs.length)})`, params: rs }));
+    if (statements.length === 0) return 0;
+    return (await this.db.batch(statements)).reduce((n, r) => n + r.changes, 0);
+  }
+
+  async pruneBaselineCache(beforeIso: string): Promise<number> {
+    const before = normIso(beforeIso, 'time');
+    const { changes } = await this.db.run('DELETE FROM baseline_cache WHERE expires_at < ? OR invalidated_at < ?', [before, before]);
+    return changes;
   }
 
   /* ---------------------------------------------------------------- memory */
@@ -1001,12 +1232,13 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     return rows[0] ? readDoc(RepoSettings, rows[0].doc, 'repository settings') : structuredClone(DEFAULT_REPO_SETTINGS);
   }
 
-  async putRepoSettings(repository: string, settings: RepoSettings): Promise<void> {
+  async putRepoSettings(repository: string, settings: RepoSettings, audit?: AuditInput): Promise<void> {
     const doc = checkWrite(RepoSettings, settings, 'repository settings');
-    await this.db.run('INSERT INTO repo_settings (repository, doc, updated_at) VALUES (?, ?, ?) ON CONFLICT (repository) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at', [
-      repository,
-      JSON.stringify(doc),
-      this.nowIso(),
+    await this.writeAudited(audit, (won, wonParams) => [
+      {
+        sql: `INSERT INTO repo_settings (repository, doc, updated_at) SELECT ?, ?, ? WHERE ${won} ON CONFLICT (repository) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at`,
+        params: [repository, JSON.stringify(doc), this.nowIso(), ...wonParams],
+      },
     ]);
   }
 
@@ -1023,6 +1255,62 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
       value,
       this.nowIso(),
     ]);
+  }
+
+  /** Several keys, read in chunks; a key with no value is absent from the map. */
+  async getStates(keys: readonly string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    for (const part of chunks([...new Set(keys)])) {
+      const rows = await this.db.all<{ key: string; value: string }>(`SELECT key, value FROM host_state WHERE key IN (${marks(part.length)})`, part);
+      for (const row of rows) out.set(row.key, row.value);
+    }
+    return out;
+  }
+
+  async putStates(entries: readonly (readonly [string, string])[]): Promise<void> {
+    if (entries.length === 0) return;
+    const at = this.nowIso();
+    // Three parameters a row: 30 rows a statement, all statements in one transaction.
+    const statements = chunks(entries, 30).map((rows) => ({
+      sql: `INSERT INTO host_state (key, value, updated_at) VALUES ${rows.map(() => '(?, ?, ?)').join(', ')} ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      params: rows.flatMap(([key, value]) => [key, value, at]),
+    }));
+    await this.db.batch(statements);
+  }
+
+  /**
+   * LIFE-020: write `value` under `key` only if nothing is there yet, or if what is there is `reclaim.value`
+   * written before `reclaim.before` (a claim abandoned by a run that died). True when this call wrote it:
+   * of two concurrent claims, exactly one wins.
+   */
+  async claimState(key: string, value: string, reclaim?: { value: string; before: string }): Promise<boolean> {
+    const at = this.nowIso();
+    const { changes } = reclaim
+      ? await this.db.run(
+          `INSERT INTO host_state (key, value, updated_at) VALUES (?, ?, ?)
+           ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE host_state.value = ? AND host_state.updated_at < ?`,
+          [key, value, at, reclaim.value, normIso(reclaim.before, 'before')],
+        )
+      : await this.db.run('INSERT OR IGNORE INTO host_state (key, value, updated_at) VALUES (?, ?, ?)', [key, value, at]);
+    return changes > 0;
+  }
+
+  async deleteState(key: string): Promise<void> {
+    await this.db.run('DELETE FROM host_state WHERE key = ?', [key]);
+  }
+
+  /** LIFE-020: remove up to `limit` entries whose key starts with `prefix` and that were last written before `before`. */
+  async pruneState(prefix: string, before: string, limit: number): Promise<number> {
+    if (prefix.length === 0) throw new YomoraiError('invalid_input', 'pruneState needs a key prefix');
+    // A range on the primary key: every key that starts with the prefix sorts between it and the prefix with its last character raised.
+    const end = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
+    const { changes } = await this.db.run('DELETE FROM host_state WHERE key IN (SELECT key FROM host_state WHERE key >= ? AND key < ? AND updated_at < ? LIMIT ?)', [
+      prefix,
+      end,
+      normIso(before, 'before'),
+      clamp(limit, 1, 10_000),
+    ]);
+    return changes;
   }
 
   /** StageResultStore (LIFE-008): the stored result of a completed stage. */
