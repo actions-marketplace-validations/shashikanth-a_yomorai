@@ -230,17 +230,31 @@ export interface GitHubPort {
   listChangedFiles(repository: string, prNumber: number): Promise<ChangedFile[]>;
   /** The user's live permission on the repository (AUTHZ-004). */
   getPermission(repository: string, user: string): Promise<Permission>;
-  getRepository(repository: string): Promise<{ defaultBranch: string; isOrgRepo: boolean; private: boolean }>;
+  /** `homepage`: the repository's website as its settings give it, untrusted text (DEPLOYOPS-011); absent or null when none. */
+  getRepository(repository: string): Promise<{ defaultBranch: string; isOrgRepo: boolean; private: boolean; homepage?: string | null }>;
   /** File content at a ref, or null when it does not exist. */
   getFile(repository: string, path: string, ref: string): Promise<string | null>;
   /** All file paths at a ref (recursive tree). */
   listFiles(repository: string, ref: string): Promise<string[]>;
   listDeployments(repository: string, sha: string): Promise<GitHubDeploymentInfo[]>;
+  /**
+   * DEPLOYOPS-011: the repository's most recent deployments of any commit, newest first, at most `limit`,
+   * each with only its latest status, or with none when `statuses: false` (one request in all). Needs
+   * `deployments: read`, which the App already has (GH-004).
+   */
+  listRecentDeployments(repository: string, limit: number, options?: { statuses?: boolean }): Promise<GitHubDeploymentInfo[]>;
+  /** DEPLOYOPS-011: the latest status of one deployment, or null when it has none. */
+  latestDeploymentStatus(repository: string, deploymentId: number): Promise<GitHubDeploymentInfo['statuses'][number] | null>;
   listComments(repository: string, prNumber: number): Promise<PrComment[]>;
   /** Create the check run, or update the existing one with the same externalId on that SHA. Returns its id. */
   upsertCheckRun(input: CheckRunInput): Promise<number>;
   /** Create or edit the single comment carrying this hidden marker (GH-002). Returns its id. */
   upsertComment(repository: string, prNumber: number, marker: string, body: string): Promise<number>;
+  /**
+   * GH-006: the id of this App's own comment carrying `marker` on the pull request, or null. Only comments this
+   * App wrote count; an implementation that cannot tell omits the method, and nothing is then acted on.
+   */
+  ownCommentId?(repository: string, prNumber: number, marker: string): Promise<number | null>;
   /** Open a pull request that adds files on a new branch. Never touches an existing branch (TESTGEN-004). */
   openPullRequestWithFiles(input: {
     repository: string;

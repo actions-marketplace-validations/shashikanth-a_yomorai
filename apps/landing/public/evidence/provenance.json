@@ -1,9 +1,9 @@
 {
  "description": "Everything the landing page shows about a review was exported from these local reviews of the sample application (apps/sample-app) by the engine in this repository.",
- "generatedAt": "2026-11-30T14:05:21.689Z",
+ "generatedAt": "2026-12-02T13:55:03.335Z",
  "generator": "apps/landing/scripts/build-evidence.ts",
  "review": {
-  "id": "rev_1m8pc8pn5sg312d2j00",
+  "id": "rev_1m8vgj4g11kh83p5r30",
   "variant": "visual-regression",
   "repository": "larkspur/shop",
   "pr": {
@@ -11,13 +11,13 @@
    "title": "Tidy footer spacing",
    "author": "dev-ada"
   },
-  "baseSha": "0d2edd1bc611a0c90b8f543bc150c7d7b25cd227",
-  "headSha": "fb091a7d1ee05c7d363d0358775981f5e0d5cb1b",
+  "baseSha": "c1b843d9d9e588494a9c8dd285e40bb73a004c51",
+  "headSha": "961b18a6c0b68790bd97d5f807f1a900c40b6ad9",
   "conclusion": "success",
   "findings": 31,
-  "evidenceItems": 276,
-  "reportGeneratedAt": "2026-11-30T14:04:17.558Z",
-  "costUsd": 0.12528852051
+  "evidenceItems": 241,
+  "reportGeneratedAt": "2026-12-02T13:54:44.882Z",
+  "costUsd": 0.00082
  },
  "notes": [
   "Production is the sample application baseline and the preview is the \"visual-regression\" variant, both served on the loopback interface and captured with local Chromium.",
@@ -31,77 +31,77 @@
   {
    "file": "evidence/production.png",
    "role": "pixels plate, production",
-   "evidenceId": "ev_1m8pc9dk37t5mvhv9yb",
+   "evidenceId": "ev_erkinus59he6k_1",
    "kind": "screenshot",
-   "sha256": "e6bb16a58254be6a33a6e37769f2e8939aaac6b6ed035376662affb23d7e14ac",
-   "bytes": 116968,
+   "sha256": "fdfe898e73c17a1266bdd26c1d785d6286c15b98652a4f2bec560ebf00551b4f",
+   "bytes": 117076,
    "environment": "production",
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-11-30T14:03:38.973Z",
+   "capturedAt": "2026-12-02T13:54:33.701Z",
    "browser": "local-chromium 159.0.8154.6"
   },
   {
    "file": "evidence/preview.png",
    "role": "pixels plate, preview",
-   "evidenceId": "ev_1m8pc8rhwf87vm9sj1z",
+   "evidenceId": "ev_2bqbu00sle1pd_1",
    "kind": "screenshot",
-   "sha256": "2a892c4b99d8c37bf421dc3a1237831c4e2d2f0d1a2cf04318f23e4937407c6d",
-   "bytes": 114856,
+   "sha256": "b3b08b4f6baf8979ec44f41c06e97ebc8c6de977c26b7fbd60a2b34e659bbf39",
+   "bytes": 114992,
    "environment": "preview",
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-11-30T14:03:17.430Z",
+   "capturedAt": "2026-12-02T13:54:32.954Z",
    "browser": "local-chromium 159.0.8154.6"
   },
   {
    "file": "evidence/diff-mask.png",
    "role": "diff mask written by the visual analysis",
-   "evidenceId": "ev_1m8pcad0444nbx58ng8",
+   "evidenceId": "ev_8vhhjjt49n158_1",
    "kind": "diff_mask",
-   "sha256": "b7415467bc438e01511f3159157e4bbb97df06e1edac0093efb705f8c7787951",
-   "bytes": 27102,
+   "sha256": "1e769d90d58e10efd101454532cdcb90fd84b3a9ac81a3bf1fd85a4f500e3971",
+   "bytes": 45092,
    "environment": "preview",
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-11-30T14:04:11.141Z",
+   "capturedAt": "2026-12-02T13:54:37.515Z",
    "browser": "engine n/a"
   },
   {
    "file": "evidence/production-dom.json",
    "role": "DOM plate, production",
-   "evidenceId": "ev_1m8pc9dk6mj5bhp9p99",
+   "evidenceId": "ev_erkinus59he6k_2",
    "kind": "dom_snapshot",
-   "sha256": "018b6a1e63bfb144ac745707ff572a31ae77061a9ce8dfc14018d9b0eda8fcc5",
+   "sha256": "cbd851107cc3f111a14fba561d9729cb37edae6415f4368ca8bfd4a051ce5e48",
    "bytes": 99942,
    "environment": "production",
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-11-30T14:03:38.973Z",
+   "capturedAt": "2026-12-02T13:54:33.701Z",
    "browser": "local-chromium 159.0.8154.6"
   },
   {
    "file": "evidence/preview-dom.json",
    "role": "DOM plate, preview",
-   "evidenceId": "ev_1m8pc8rj1b4tbrtzhbd",
+   "evidenceId": "ev_2bqbu00sle1pd_2",
    "kind": "dom_snapshot",
-   "sha256": "38fcb1dcad47da2f892da6a5940f4ca3c105f961496809815ad2906086867c11",
+   "sha256": "105026dd1deac5f0e3631463a148fbe8d18a3395b79ccbed40615ba15c79ce68",
    "bytes": 99948,
    "environment": "preview",
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-11-30T14:03:17.430Z",
+   "capturedAt": "2026-12-02T13:54:32.955Z",
    "browser": "local-chromium 159.0.8154.6"
   },
   {
    "file": "evidence/production-ax.json",
    "role": "accessibility plate, production",
-   "evidenceId": "ev_1m8pc9dk7cgj17vvtd9",
+   "evidenceId": "ev_erkinus59he6k_3",
    "kind": "ax_tree",
    "sha256": "dcb23f02ea7e7398f2a2bb17bbfdf94d66791fb0473fc0b2d620285377fe2bc7",
    "bytes": 8064,
@@ -109,13 +109,13 @@
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-11-30T14:03:38.973Z",
+   "capturedAt": "2026-12-02T13:54:33.953Z",
    "browser": "local-chromium 159.0.8154.6"
   },
   {
    "file": "evidence/preview-ax.json",
    "role": "accessibility plate, preview",
-   "evidenceId": "ev_1m8pc8rj2e3916d2qqp",
+   "evidenceId": "ev_2bqbu00sle1pd_3",
    "kind": "ax_tree",
    "sha256": "fa32edc38aee6b48dceed81a542df92bb0f7d5a46de77665c4c0bd4d6abf2f02",
    "bytes": 8190,
@@ -123,68 +123,68 @@
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-11-30T14:03:17.430Z",
+   "capturedAt": "2026-12-02T13:54:33.218Z",
    "browser": "local-chromium 159.0.8154.6"
   },
   {
    "file": "evidence/production-resources.json",
    "role": "performance plate, production",
-   "evidenceId": "ev_1m8pc9dk8qhvnrxh1xa",
+   "evidenceId": "ev_erkinus59he6k_7",
    "kind": "resource_timing",
-   "sha256": "295dd6050f66ca2fce71a32e13f5b451cc3c522984d873d3f76f56e1da278f08",
-   "bytes": 1466,
+   "sha256": "53a13364f693289de9cfbee73e1dfb1938ca9f8e6a6d18c46fc41a5719ae32b5",
+   "bytes": 1434,
    "environment": "production",
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-11-30T14:03:38.973Z",
+   "capturedAt": "2026-12-02T13:54:33.953Z",
    "browser": "local-chromium 159.0.8154.6"
   },
   {
    "file": "evidence/preview-resources.json",
    "role": "performance plate, preview",
-   "evidenceId": "ev_1m8pc8rj3w3gzyjf1kw",
+   "evidenceId": "ev_2bqbu00sle1pd_7",
    "kind": "resource_timing",
-   "sha256": "3b3cbf6d35916fcdac8963d75cc9964cbc863a4e1b3164eb10121fefc53a8287",
-   "bytes": 1397,
+   "sha256": "a3aeb4adfc43905f8de2ce19d9205ecb03cfe65c8ec81cdae32db0f0926a2b1b",
+   "bytes": 1472,
    "environment": "preview",
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-11-30T14:03:17.430Z",
+   "capturedAt": "2026-12-02T13:54:33.218Z",
    "browser": "local-chromium 159.0.8154.6"
   },
   {
    "file": "evidence/example-a11y-regression-F-001.png",
    "role": "ledger example crop (a11y-regression F-001)",
-   "evidenceId": "ev_1m8pcan9g92ktgsw2hq",
+   "evidenceId": "ev_a5leb5j014ket_1",
    "kind": "screenshot",
-   "sha256": "d7f5a786efc9543d5aa686f51fde964096e9e23cf19474d422b8d68150c391f6",
-   "bytes": 1005539,
+   "sha256": "45a38d37da2e51b8198106b800fc442d002420e3693a10e683834bf994e98495",
+   "bytes": 1005827,
    "environment": "preview",
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-products-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-11-30T14:04:19.628Z",
+   "capturedAt": "2026-12-02T13:54:45.758Z",
    "browser": "local-chromium 159.0.8154.6"
   }
  ],
  "derived": [
   {
    "file": "evidence/delta.png",
-   "sha256": "e984662ad55a07a109221113242fa28b14843657622778f05813e7812bf17c48",
+   "sha256": "65bf4e69d2e43f1df27240216db1613524ea3d9da8349aaa19afc66cb2fd4464",
    "from": [
-    "ev_1m8pc9dk37t5mvhv9yb",
-    "ev_1m8pc8rhwf87vm9sj1z"
+    "ev_erkinus59he6k_1",
+    "ev_2bqbu00sle1pd_1"
    ]
   },
   {
    "file": "evidence/derived/scan-lit.png",
    "sha256": "339cca3f681e88d95ab92700f31e7a36e2b4a59ea9698b7515669b2bf95f3649",
    "from": [
-    "ev_1m8pcad0444nbx58ng8",
-    "ev_1m8pc9dk6mj5bhp9p99",
-    "ev_1m8pc8rj1b4tbrtzhbd"
+    "ev_8vhhjjt49n158_1",
+    "ev_erkinus59he6k_2",
+    "ev_2bqbu00sle1pd_2"
    ],
    "note": "each finding region outlined and tinted in the colour of its classification; moved elements also outlined (dashed) where they were in production"
   },
@@ -192,17 +192,17 @@
    "file": "evidence/derived/scan-glow.png",
    "sha256": "f3b0c8d46973ab45c11e934a5b3f8a8ce6a8354c84e45bdac12fe2e33f2da565",
    "from": [
-    "ev_1m8pcad0444nbx58ng8",
-    "ev_1m8pc9dk6mj5bhp9p99",
-    "ev_1m8pc8rj1b4tbrtzhbd"
+    "ev_8vhhjjt49n158_1",
+    "ev_erkinus59he6k_2",
+    "ev_2bqbu00sle1pd_2"
    ],
    "note": "the outlines of scan-lit.png at half size, blurred: a faint halo"
   },
   {
    "file": "evidence/derived/scan-preview.png",
-   "sha256": "4619949dd8cbc66e29515e61c85f60901837b00c1b28c0ec05395c2ac4e439e9",
+   "sha256": "9faffcfbd5113d4b75e89064be75d4969f2c906fb6a266c3e6a21f7fe4d8815c",
    "from": [
-    "ev_1m8pc8rhwf87vm9sj1z"
+    "ev_2bqbu00sle1pd_1"
    ],
    "note": "the preview screenshot, slightly dimmed and desaturated: the scanned side of the hero"
   }
@@ -210,42 +210,42 @@
  "otherReviews": [
   {
    "variant": "a11y-regression",
-   "reviewId": "rev_1m8pcakwks5dzp8ma78",
+   "reviewId": "rev_1m8vgjj7ftgzeejtd4e",
    "pr": {
     "number": 104,
     "title": "Use icon for dialog close button"
    },
-   "baseSha": "0d2edd1bc611a0c90b8f543bc150c7d7b25cd227",
-   "headSha": "b7536fa25401e92f2578d3ea5a6cd096533804cb",
+   "baseSha": "c1b843d9d9e588494a9c8dd285e40bb73a004c51",
+   "headSha": "1acf6dd5b4cc8a2c2116ce1671e1404867f7e9fc",
    "conclusion": "failure",
-   "findings": 17,
-   "generatedAt": "2026-11-30T14:04:48.155Z"
+   "findings": 13,
+   "generatedAt": "2026-12-02T13:54:50.801Z"
   },
   {
    "variant": "functional-regression",
-   "reviewId": "rev_1m8pcbhnhgb0xqe4j69",
+   "reviewId": "rev_1m8vgjqwpdyshp7etd9",
    "pr": {
     "number": 103,
     "title": "Refactor filters dialog state"
    },
-   "baseSha": "0d2edd1bc611a0c90b8f543bc150c7d7b25cd227",
-   "headSha": "0862a33ba2694f7dbaefb6509a8090393cef88e3",
+   "baseSha": "c1b843d9d9e588494a9c8dd285e40bb73a004c51",
+   "headSha": "b389adf2584ae48cb34149cc0863098ad060267f",
    "conclusion": "failure",
-   "findings": 19,
-   "generatedAt": "2026-11-30T14:05:05.368Z"
+   "findings": 17,
+   "generatedAt": "2026-12-02T13:54:57.131Z"
   },
   {
    "variant": "runtime-error",
-   "reviewId": "rev_1m8pcc2ddkzd7109cvr",
+   "reviewId": "rev_1m8vgjy0x3e38z0z1bv",
    "pr": {
     "number": 106,
     "title": "Show recently viewed products"
    },
-   "baseSha": "0d2edd1bc611a0c90b8f543bc150c7d7b25cd227",
-   "headSha": "e7e41ab626eac89f7848126269d6f683830779b2",
+   "baseSha": "c1b843d9d9e588494a9c8dd285e40bb73a004c51",
+   "headSha": "a36771a73d8fd48173e3b1a01711ab1e78edadda",
    "conclusion": "failure",
-   "findings": 14,
-   "generatedAt": "2026-11-30T14:05:21.662Z"
+   "findings": 13,
+   "generatedAt": "2026-12-02T13:55:03.314Z"
   }
  ]
 }

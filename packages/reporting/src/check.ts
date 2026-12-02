@@ -4,7 +4,7 @@
  */
 import type { CheckRunInput } from '@yomorai/core';
 import type { Review, ReviewReport, ReviewState } from '@yomorai/schemas';
-import { renderDetails, renderSummary, type CommentOptions } from './comment.ts';
+import { readerCounts, renderDetails, renderSummary, type CommentOptions } from './comment.ts';
 import { code, link, md, reviewLink, safeUrl, type LinkOptions } from './markdown.ts';
 import { plural, shortSha, viewOf } from './model.ts';
 
@@ -51,7 +51,7 @@ export function renderPendingCheck(input: PendingCheckInput): CheckOutput {
         title: `Approval required for ${sha7}`,
         summary:
           [
-            `This review has not started. A maintainer must approve commit ${commit} before any page is opened.`,
+            `This review has not started. Someone with permission to approve must approve commit ${commit} before any page is opened.`,
             '',
             'To approve, do one of the following:',
             '',
@@ -154,7 +154,11 @@ function finishedTitle(report: ReviewReport, conclusion: ReviewReport['conclusio
   if (budgetExhausted) return 'Partial review: budget exhausted';
   if (conclusion === 'failure') return `${plural(view.counts.confirmed_regression, 'confirmed regression')}, ${plural(view.counts.unintended_change, 'unintended change')}`;
   if (conclusion === 'neutral') return report.partial ? 'No verdict: partial review' : `No verdict: ${view.counts.inconclusive} inconclusive`;
-  return 'No blocking findings';
+  // GH-009: the title agrees with the comment's verdict sentence.
+  const counted = readerCounts(report, view);
+  if (counted.attention > 0) return `Worth a look: ${plural(counted.attention, 'change')} not in the description`;
+  if (counted.intended > 0) return 'Looks as intended';
+  return 'No differences';
 }
 
 /**
@@ -174,6 +178,7 @@ export function renderCheck(report: ReviewReport | null, review: CheckReview, op
       reviewId: report?.reviewId ?? null,
       dashboardUrl: opts.dashboardUrl,
       reviewUrl: opts.reviewUrl,
+      repository: opts.repository ?? report?.target.repository ?? null,
     });
   }
   if (opts.interim) {

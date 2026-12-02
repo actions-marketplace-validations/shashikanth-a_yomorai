@@ -21,6 +21,12 @@ import {
   VisualModelOutput,
   parseRepoConfig,
   BUILTIN_VIEWPORTS,
+  concreteOrigins,
+  hostedConfigIssues,
+  originMatches,
+  SHARED_HOSTING_SUFFIXES,
+  sharedPatternHost,
+  TrustPolicy,
 } from '@yomorai/schemas';
 import { HASH_1, SHA_A, SHA_B, sampleConfig, sampleMetadata, sampleObservation, sampleTarget } from '../../packages/schemas/src/testing.ts';
 
@@ -286,12 +292,167 @@ describe('configuration validation', () => {
     expect(issues(cfg)[0]).toContain('outside the production origin allowlist');
   });
 
-  it('[AUTHZ-001, AUTHZ-005] has no setting that authorizes a review without approval', () => {
-    for (const key of ['autoApprove', 'autoAuthorize', 'trustedAuthors', 'skipApproval']) {
+  it('[DEPLOY-007] accepts a preview origin pattern of one wildcard label over a host of at least two labels', () => {
+    const cfg = sampleConfig();
+    cfg.environments.preview.origins = ['https://*.shop.pages.dev', 'https://preview.example.com'];
+    expect(issues(cfg)).toEqual([]);
+    for (const bad of [
+      'https://*.dev',
+      'https://*',
+      'https://*.*.pages.dev',
+      'https://a*.shop.pages.dev',
+      'http://*.shop.pages.dev',
+      'https://*.shop.pages.dev:8443',
+      'https://*.shop.pages.dev/',
+      'https://*.Shop.pages.dev',
+      'https://**.shop.pages.dev',
+    ]) {
+      cfg.environments.preview.origins = [bad];
+      expect(
+        issues(cfg).some((i) => i.startsWith('environments.preview.origins.0')),
+        bad,
+      ).toBe(true);
+    }
+  });
+
+  it('[DEPLOY-007] rejects a pattern on a shared hosting domain, naming the field and the project subdomain to use', () => {
+    // Pages projects and Workers accounts own the one label below the shared domain.
+    for (const suffix of ['pages.dev', 'workers.dev']) {
+      expect(SHARED_HOSTING_SUFFIXES, suffix).toContain(suffix);
+      const cfg = sampleConfig();
+      cfg.environments.preview.origins = ['https://preview.example.com', 'https://*.' + suffix];
+      expect(issues(cfg), suffix).toEqual([
+        `environments.preview.origins.1: the pattern https://*.${suffix} is too broad: ${suffix} is a shared hosting domain: anyone can publish a site under it. Use your project's own subdomain, https://*.<project>.${suffix}`,
+      ]);
+      // Matching refuses it too, so a list that skipped validation cannot admit another customer's site.
+      expect(originMatches('https://evil.' + suffix, 'https://*.' + suffix), suffix).toBe(false);
+      cfg.environments.preview.origins = ['https://*.shop.' + suffix];
+      expect(issues(cfg), suffix).toEqual([]);
+      expect(originMatches('https://3f2a1b9c.shop.' + suffix, 'https://*.shop.' + suffix)).toBe(true);
+    }
+  });
+
+  it('[DEPLOY-007] refuses a pattern on a shared hosting domain or on any name under it, where other customers publish too', () => {
+    for (const suffix of [
+      'vercel.app',
+      'vercel.dev',
+      'netlify.app',
+      'github.io',
+      'web.app',
+      'firebaseapp.com',
+      'onrender.com',
+      'fly.dev',
+      'herokuapp.com',
+      'azurestaticapps.net',
+      'amplifyapp.com',
+      'surge.sh',
+      'ngrok.app',
+      'ngrok-free.app',
+      'trycloudflare.com',
+      'run.app',
+      'cloudfunctions.net',
+      'web.core.windows.net',
+      'blob.core.windows.net',
+      'elasticbeanstalk.com',
+      'pythonanywhere.com',
+      's3.amazonaws.com',
+    ]) {
+      expect(SHARED_HOSTING_SUFFIXES, suffix).toContain(suffix);
+      for (const host of [suffix, 'shop.' + suffix, 'a.shop.' + suffix]) {
+        const cfg = sampleConfig();
+        cfg.environments.preview.origins = ['https://preview.example.com', 'https://*.' + host];
+        const found = issues(cfg);
+        expect(found, host).toHaveLength(1);
+        expect(found[0], host).toMatch(new RegExp('^environments\\.preview\\.origins\\.1: the pattern https://\\*\\.' + host.replace(/\./g, '\\.') + ' is too broad: '));
+        expect(found[0], host).toContain('List the preview origins exactly, or serve previews from a domain of your own');
+        expect(originMatches('https://x.' + host, 'https://*.' + host), host).toBe(false);
+      }
+    }
+    // Regional and bucket names under amazonaws.com are shared too (s3.<region>.amazonaws.com, <bucket>.s3.amazonaws.com).
+    for (const host of ['s3.us-east-1.amazonaws.com', 'us-east-1.elasticbeanstalk.com', 'a.run.app', 'z13.web.core.windows.net']) expect(sharedPatternHost(host), host).not.toBeNull();
+    // A domain that merely ends in the same letters is not under it.
+    expect(sharedPatternHost('myvercel.app')).toBeNull();
+    expect(sharedPatternHost('notpages.dev')).toBeNull();
+  });
+
+  it('[DEPLOY-007] refuses public registry suffixes as pattern hosts', () => {
+    // Registry suffixes under a country code; an ordinary two-label domain stays allowed.
+    for (const host of ['co.uk', 'com.au', 'ac.jp', 'org.br']) {
+      const cfg = sampleConfig();
+      cfg.environments.preview.origins = ['https://*.' + host];
+      expect(issues(cfg)[0], host).toContain('is a public registry suffix');
+    }
+    const own = sampleConfig();
+    own.environments.preview.origins = ['https://*.example.com', 'https://*.acme.co'];
+    expect(issues(own)).toEqual([]);
+  });
+
+  it('[DEPLOY-007] rejects a pattern among the production origins, naming the field', () => {
+    const cfg = sampleConfig();
+    cfg.environments.production.origins = ['https://app.example.com', 'https://*.example.com'];
+    expect(issues(cfg)).toEqual([expect.stringMatching(/^environments\.production\.origins\.1: production origins must be exact/)]);
+    // An auth profile is exact too, and a preview profile is accepted on a host its pattern matches.
+    const preview = sampleConfig();
+    preview.environments.preview.origins = ['https://*.shop.pages.dev'];
+    const profile = { mode: 'human_assisted' as const, environment: 'preview' as const, origins: ['https://main.shop.pages.dev'] };
+    expect(issues({ ...preview, authProfiles: { sso: profile } })).toEqual([]);
+    expect(issues({ ...preview, authProfiles: { sso: { ...profile, origins: ['https://*.shop.pages.dev'] } } }).length).toBeGreaterThan(0);
+    expect(issues({ ...preview, authProfiles: { sso: { ...profile, origins: ['https://a.b.shop.pages.dev'] } } })[0]).toContain('is not in the preview allowlist');
+  });
+
+  it('[DEPLOY-007] matches one DNS label exactly, and gives the browser exact origins only', () => {
+    const p = 'https://*.shop.pages.dev';
+    expect(originMatches('https://3f2a1b9c.shop.pages.dev', p)).toBe(true);
+    expect(originMatches('https://feature-x.shop.pages.dev', p)).toBe(true);
+    for (const o of [
+      'https://shop.pages.dev',
+      'https://a.b.shop.pages.dev',
+      'https://evilshop.pages.dev',
+      'https://shop.pages.dev.evil.example',
+      'https://x.shop.pages.dev.evil.example',
+      'http://x.shop.pages.dev',
+      'https://x.shop.pages.dev:8443',
+      'https://X.shop.pages.dev',
+      'https://*.shop.pages.dev',
+      'https://x.shop.pages.dev/',
+      'https://-x.shop.pages.dev',
+    ])
+      expect(originMatches(o, p), o).toBe(false);
+    expect(originMatches('https://app.example.com', 'https://app.example.com')).toBe(true);
+    expect(originMatches('https://x.app.example.com', 'https://app.example.com')).toBe(false);
+    expect(concreteOrigins([p, 'https://preview.example.com'], 'https://3f2a1b9c.shop.pages.dev/pr-7')).toEqual(['https://preview.example.com', 'https://3f2a1b9c.shop.pages.dev']);
+    expect(concreteOrigins([p], 'https://evilshop.pages.dev')).toEqual([]);
+    expect(concreteOrigins([p])).toEqual([]);
+  });
+
+  it('[DEPLOY-008] a hosted deployment refuses a static preview without a build identifier path, naming the fix', () => {
+    const cfg = sampleConfig();
+    cfg.environments.preview.discovery = [{ type: 'github-deployments' }, { type: 'static', url: 'https://preview.example.com' }];
+    const parsed = RepoConfig.parse(cfg);
+    expect(hostedConfigIssues(parsed)).toEqual([{ path: 'environments.preview.discovery.1', message: expect.stringContaining('environments.preview.readiness.buildIdPath') }]);
+    expect(hostedConfigIssues(RepoConfig.parse({ ...cfg, environments: { ...cfg.environments, preview: { ...cfg.environments.preview, readiness: { buildIdPath: '/build-id' } } } }))).toEqual([]);
+    // Production may be static without one: its commit is only compared with the base, never required.
+    expect(hostedConfigIssues(RepoConfig.parse(sampleConfig()))).toEqual([]);
+  });
+
+  it('[AUTHZ-001, AUTHZ-005, AUTHZ-009] the only setting that runs a review without a person approving it is trust.autoApproveAuthors; every other such key is rejected', () => {
+    // The trust block's keys: the person who approves (minimum permission, self-approval), forks, and the one policy.
+    expect(Object.keys(TrustPolicy.shape).sort()).toEqual(['allowSelfApproval', 'autoApproveAuthors', 'forks', 'minApproverPermission']);
+    expect(issues(sampleConfig({ trust: { autoApproveAuthors: 'write' } }))).toEqual([]);
+    for (const key of ['autoApprove', 'autoAuthorize', 'trustedAuthors', 'skipApproval', 'approveAll', 'autoApproveForks', 'trustedUsers']) {
       expect(issues(sampleConfig({ trust: { [key]: ['octocat'] } as never })).length, key).toBeGreaterThan(0);
+      expect(issues(sampleConfig({ trust: { [key]: true } as never })).length, key).toBeGreaterThan(0);
+      // Not anywhere else in the configuration either.
+      expect(issues(sampleConfig({ [key]: true } as never)).length, key).toBeGreaterThan(0);
     }
     expect(issues(sampleConfig({ trust: { minApproverPermission: 'triage' as never } })).length).toBeGreaterThan(0);
     expect(issues(sampleConfig({ trust: { minApproverPermission: 'write', allowSelfApproval: true, forks: { allow: false, allowAuthenticatedProfiles: false } } }))).toEqual([]);
+  });
+
+  it('[AUTHZ-009] trust.autoApproveAuthors is off by default and names only write, maintain or admin', () => {
+    expect(RepoConfig.parse(sampleConfig()).trust.autoApproveAuthors).toBeUndefined();
+    for (const level of ['write', 'maintain', 'admin'] as const) expect(issues(sampleConfig({ trust: { autoApproveAuthors: level } }))).toEqual([]);
+    for (const bad of ['read', 'triage', 'none', true, ['octocat']]) expect(issues(sampleConfig({ trust: { autoApproveAuthors: bad as never } })).length, String(bad)).toBeGreaterThan(0);
   });
 
   it('[STORE-004] refuses audit retention below 90 days', () => {

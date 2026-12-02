@@ -22,6 +22,7 @@ export interface FakeRepository {
   defaultBranch: string;
   isOrgRepo: boolean;
   private: boolean;
+  homepage?: string | null;
 }
 
 export interface OpenedPullRequest extends NewPullRequestInput {
@@ -172,6 +173,18 @@ export class FakeGitHub implements GitHubPort {
     return structuredClone((this.deployments.get(repository) ?? []).filter((d) => d.sha === sha));
   }
 
+  async listRecentDeployments(repository: string, limit: number, options: { statuses?: boolean } = {}): Promise<GitHubDeploymentInfo[]> {
+    this.enter('listRecentDeployments');
+    const newest = [...(this.deployments.get(repository) ?? [])].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : b.id - a.id));
+    return structuredClone(newest.slice(0, Math.max(0, limit)).map((d) => ({ ...d, statuses: options.statuses === false ? [] : d.statuses.slice(-1) })));
+  }
+
+  async latestDeploymentStatus(repository: string, deploymentId: number): Promise<GitHubDeploymentInfo['statuses'][number] | null> {
+    this.enter('latestDeploymentStatus');
+    const d = (this.deployments.get(repository) ?? []).find((x) => x.id === deploymentId);
+    return d?.statuses.at(-1) ? structuredClone(d.statuses.at(-1)!) : null;
+  }
+
   async listComments(repository: string, prNumber: number): Promise<PrComment[]> {
     this.enter('listComments');
     return structuredClone(this.comments.get(`${repository}#${prNumber}`) ?? []);
@@ -189,6 +202,13 @@ export class FakeGitHub implements GitHubPort {
     const id = this.nextId++;
     this.checkRuns.push({ ...stored, id, history: [stored] });
     return id;
+  }
+
+  async ownCommentId(repository: string, prNumber: number, marker: string): Promise<number | null> {
+    this.enter('ownCommentId');
+    const tag = commentMarkerTag(marker);
+    const own = (this.comments.get(`${repository}#${prNumber}`) ?? []).find((c) => c.authorIsBot && c.author === this.botLogin && c.body.includes(tag));
+    return own ? own.id : null;
   }
 
   async upsertComment(repository: string, prNumber: number, marker: string, body: string): Promise<number> {

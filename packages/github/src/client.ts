@@ -178,6 +178,12 @@ export function createGitHubClient(opts: GitHubClientOptions): GitHubPort {
     return true;
   };
 
+  /** DEPLOYOPS-011: the latest status of one deployment (one request), or null when it has none. */
+  async function latestDeploymentStatus(repository: string, deploymentId: number): Promise<GitHubDeploymentInfo['statuses'][number] | null> {
+    const s = arr((await request('GET', `${repoPath(repository)}/deployments/${seg(deploymentId)}/statuses?per_page=1`)).body).map(obj)[0];
+    return s ? { state: str(s.state), environmentUrl: str(s.environment_url) || null, createdAt: str(s.created_at) } : null;
+  }
+
   return {
     async getPullRequest(repository, prNumber) {
       const pr = obj((await request('GET', `${repoPath(repository)}/pulls/${seg(prNumber)}`)).body);
@@ -221,7 +227,7 @@ export function createGitHubClient(opts: GitHubClientOptions): GitHubPort {
 
     async getRepository(repository) {
       const r = obj((await request('GET', repoPath(repository))).body);
-      return { defaultBranch: str(r.default_branch), isOrgRepo: str(obj(r.owner).type) === 'Organization', private: r.private === true };
+      return { defaultBranch: str(r.default_branch), isOrgRepo: str(obj(r.owner).type) === 'Organization', private: r.private === true, homepage: str(r.homepage) || null };
     },
 
     async getFile(repository, path, ref) {
@@ -265,6 +271,22 @@ export function createGitHubClient(opts: GitHubClientOptions): GitHubPort {
       return out;
     },
 
+    async listRecentDeployments(repository, limit, options = {}) {
+      const count = Math.max(1, Math.min(100, Math.floor(limit)));
+      // One page, no pagination: only the newest deployments matter, and each costs one more request.
+      const deployments = arr((await request('GET', `${repoPath(repository)}/deployments?per_page=${count}`)).body)
+        .map(obj)
+        .slice(0, count);
+      const out: GitHubDeploymentInfo[] = [];
+      for (const d of deployments) {
+        const latest = options.statuses === false ? null : await latestDeploymentStatus(repository, num(d.id));
+        out.push({ id: num(d.id), sha: str(d.sha), environment: str(d.environment), createdAt: str(d.created_at), statuses: latest ? [latest] : [] });
+      }
+      return out;
+    },
+
+    latestDeploymentStatus,
+
     async listComments(repository, prNumber) {
       return (await rawComments(repository, prNumber)).map((c): PrComment => {
         const user = obj(c.user);
@@ -293,6 +315,12 @@ export function createGitHubClient(opts: GitHubClientOptions): GitHubPort {
       }
       const created = obj((await request('POST', `${repo}/check-runs`, { body: { ...payload, head_sha: input.headSha } })).body);
       return num(created.id);
+    },
+
+    async ownCommentId(repository, prNumber, marker) {
+      const tag = commentMarkerTag(marker);
+      const own = (await rawComments(repository, prNumber)).find((c) => isOwnComment(c) && str(c.body).includes(tag));
+      return own ? num(own.id) : null;
     },
 
     async upsertComment(repository, prNumber, marker, body) {

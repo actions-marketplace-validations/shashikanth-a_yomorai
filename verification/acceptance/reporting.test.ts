@@ -30,7 +30,7 @@ describe('github-reporting', () => {
     expect(gh.checkRuns).toHaveLength(1);
     const check = gh.checkRuns[0]!;
     expect(check).toMatchObject({ name: 'Yomorai', headSha: HEAD_SHA, status: 'completed', conclusion: 'failure', externalId: 'yomorai:rev_1' });
-    expect(check.summary).toContain(`(${DASHBOARD}/reviews/rev_1)`);
+    expect(check.summary).toContain(`(${DASHBOARD}/acme/shop/reviews/rev_1)`);
     expect(check.summary).toContain('1 confirmed regression');
   });
 
@@ -83,19 +83,17 @@ describe('github-reporting', () => {
       { dashboardUrl: DASHBOARD },
     );
     for (const part of [
-      '### What this PR intends',
+      '#### What this PR intends',
       'The Pay button becomes green',
-      '#### High',
-      '**■ Confirmed regression**',
-      '#### Medium',
-      '**▲ Unintended change**',
-      '### Evidence gaps (1)',
+      '**■ Confirmed regression · High**',
+      '**▲ Unintended change · Medium**',
+      '#### Evidence gaps (1)',
       'the page closed',
       'Skipped (left out by the scenario limit)',
       'Cart opens',
       'Test candidates: 1',
       'Cost: $0.0123',
-      `[Evidence in the dashboard](${DASHBOARD}/reviews/rev_1#finding-F-002)`,
+      `[Evidence in the dashboard](${DASHBOARD}/acme/shop/reviews/rev_1/findings/F-002)`,
     ])
       expect(body).toContain(part);
   });
@@ -134,14 +132,17 @@ describe('finding-classification in reports', () => {
     const report = sampleReport();
     const comment = renderComment(report);
     expect(comment).toMatch(/\*\*Observed:\*\* The Pay button is missing in preview/);
-    expect(comment).toMatch(/\*\*AI assessment \(reasoning-model-1\):\*\* The checkout form no longer renders/);
-    expect(comment.indexOf('**Observed:**')).toBeLessThan(comment.indexOf('**AI assessment ('));
+    // GH-009: in the comment the label stays on every finding and the model is named once, in the details.
+    expect(comment).toMatch(/\*\*AI assessment:\*\* The checkout form no longer renders/);
+    expect(comment.indexOf('**Observed:**')).toBeLessThan(comment.indexOf('**AI assessment:'));
+    expect(comment).toMatch(/- Models: reasoning-model-1 \(AI assessments\)/);
     const html = renderHtml(report);
     expect(html).toMatch(/<span class="label">Observed:<\/span> The Pay button is missing in preview/);
     expect(html).toMatch(/<div class="ai"><div><span class="label">AI assessment \(reasoning-model-1\):<\/span>/);
     expect(html).toContain('prompt version classify-v1');
     expect(renderText(report)).toContain('AI assessment (reasoning-model-1): The checkout form');
-    expect(renderCheck(report, { state: 'succeeded' }).text).toContain('**AI assessment (reasoning-model-1):**');
+    expect(renderCheck(report, { state: 'succeeded' }).text).toContain('**AI assessment:**');
+    expect(renderCheck(report, { state: 'succeeded' }).text).toContain('- Models: reasoning-model-1 (AI assessments)');
   });
 
   it('[CLASS-007] Skipped scenario in summary: a scenario left out by the limit is listed as skipped and never as passed', () => {
@@ -178,12 +179,15 @@ describe('dom-accessibility-analysis in reports', () => {
         },
       ],
     });
-    for (const surface of [renderComment(report), renderHtml(report)]) {
+    for (const [surface, label] of [
+      [renderComment(report), 'AI assessment:'],
+      [renderHtml(report), 'AI assessment (reasoning-model-1):'],
+    ] as const) {
       const observed = surface.indexOf('Observed:');
-      const ai = surface.indexOf('AI assessment (reasoning-model-1):');
+      const ai = surface.indexOf(label);
       expect(observed).toBeGreaterThan(-1);
       expect(ai).toBeGreaterThan(observed);
-      expect(surface.slice(observed, ai)).toContain('axe rule button');
+      expect(surface.slice(observed, ai)).toMatch(/axe rule button/i);
       expect(surface.slice(observed, ai)).not.toContain('The icon button lost its accessible name');
       expect(surface.slice(ai)).toContain('The icon button lost its accessible name');
     }

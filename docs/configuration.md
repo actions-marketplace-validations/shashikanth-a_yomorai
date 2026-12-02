@@ -75,10 +75,19 @@ Everything else has a default, shown in the tables below.
 
 ## Things the tables cannot say
 
-- **Preview origins and globs.** `origins` are exact origins, not patterns.
-  A preview system that gives every pull request its own hostname needs each
-  hostname listed, or a stable preview alias. This is a limitation of this
-  release.
+- **Preview origin patterns.** A preview origin may be `https://*.<host>`,
+  where `*` matches exactly one DNS label: `https://*.shop.pages.dev` accepts
+  `https://3f2a1b9c.shop.pages.dev`, not `https://a.b.shop.pages.dev` or
+  `https://evilshop.pages.dev`. A pattern directly on a shared hosting domain
+  (`https://*.pages.dev`, `https://*.vercel.app`) is rejected, and production
+  origins are always exact. A pattern only widens which hosts are allowed:
+  every discovered preview is still bound to the pull request's head commit.
+- **A preview must be verifiable.** Discovery that reports the commit it
+  deployed (`github-deployments`, `cloudflare-pages`)
+  binds the preview to the head commit. A `static` preview reports none, so it
+  needs `readiness.buildIdPath`; without it a deployment rejects the
+  configuration on the pull request's check, and `yomorai review` warns that
+  the preview's commit is unverified.
 - **Telemetry does not stop a visit.** In production the guard blocks every
   state-changing request to a production origin, telemetry included: nothing
   is sent. A blocked request stops the step that sent it, because what the
@@ -108,7 +117,7 @@ Everything else has a default, shown in the tables below.
 
 _Generated from `packages/schemas/src/config.ts`. Do not edit this block by hand; run `tsx docs/scripts/generate-config-reference.ts`._
 
-Notation: `[]` is an item of a list, `<name>` an entry of a map, `<env>` is `production` or `preview`, `<role>` is `visual` or `reasoning`. A key marked **required** has no default; every other key may be left out. Unknown top-level keys are rejected.
+Notation: `[]` is an item of a list, `<name>` an entry of a map, `<env>` is `production` or `preview`, `<role>` is `visual`, `reasoning` or `linker`. A key marked **required** has no default; every other key may be left out. Unknown top-level keys are rejected.
 
 Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-Z a-z 0-9 _ . : -`; `date` is `YYYY-MM-DD`; `URL` is an absolute URL.
 
@@ -133,9 +142,10 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `trust` | object |  | Who may approve a review. There is no setting that runs a review without an approval. |
+| `trust` | object |  | Who may approve a review. Only `autoApproveAuthors` runs a review without a maintainer approving it, and never for a fork. |
 | `trust.minApproverPermission` | `"write"` \| `"maintain"` \| `"admin"` |  | Lowest repository permission that may approve. When omitted: `maintain` on organization repositories, `admin` on user-owned ones. |
 | `trust.allowSelfApproval` | boolean | `false` | Let the author of a pull request approve its review. |
+| `trust.autoApproveAuthors` | `"write"` \| `"maintain"` \| `"admin"` |  | A pull request from a branch of the repository itself starts without a separate approval when its author and the event's sender (who opened it, or the pusher of the commit) hold at least this permission, read live from GitHub; the run is recorded as an approval by policy. With `maintain` or `admin`, only a push is approved this way: opening, reopening or marking ready for review waits, because that sender may not be who pushed the commit (anyone who can push holds `write`). Pushes by bots such as Dependabot do not meet it and wait. Never for forks. Unset: every review waits for an approval. `yomorai init` writes `write`. |
 | `trust.forks` | object |  | Policy for pull requests from forks. |
 | `trust.forks.allow` | boolean | `true` | Allow reviews of fork pull requests (they still need approval). `false` refuses the approval. |
 | `trust.forks.allowAuthenticatedProfiles` | boolean | `false` | Let scenarios of a fork pull request use authentication profiles. `false` marks those scenarios `not_authorized`. |
@@ -146,7 +156,7 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 |---|---|---|---|
 | `environments` | object | required | The two environments a review compares. Both are required. |
 | `environments.<env>` | object | required | One environment: `production` (the baseline, read-only) or `preview` (the pull request's deployment). |
-| `environments.<env>.origins` | string[], at least 1 | required | Origin allowlist: `https://host[:port]` with no path (`http` only for `localhost` and `127.0.0.1`). A deployment URL or top-level navigation outside it is refused. |
+| `environments.<env>.origins` | string[], at least 1 | required | Origin allowlist: `https://host[:port]` with no path (`http` only for `localhost` and `127.0.0.1`). A deployment URL or top-level navigation outside it is refused. Under `preview` an entry may also be a pattern `https://*.<host>` (`<host>` of at least two labels), for hosts that change with every deployment such as Cloudflare Pages: `*` matches exactly one DNS label, and the review then allows only the discovered deployment's own origin. A pattern on a shared hosting domain or on any name under it (`*.vercel.app`, `*.github.io`, `*.s3.us-east-1.amazonaws.com`; the list is `SHARED_HOSTING_SUFFIXES` in packages/schemas) or on a country registry suffix (`*.co.uk`) is refused. Cloudflare Pages and Workers are the exception one level down: `*.pages.dev` is refused, `https://*.<project>.pages.dev` is accepted. Vercel previews are single labels under `vercel.app`, so no Vercel pattern is accepted: list the preview origins exactly, or give previews a custom domain of your own and use a pattern on it. Other public suffixes are not recognised, since the full Public Suffix List is not used. Production origins must be exact. |
 | `environments.<env>.discovery` | object[], at least 1 | required | How the deployment is found. Sources are tried in order. |
 | `environments.<env>.discovery[].type` | `"github-deployments"` \| `"comment"` \| `"cloudflare-pages"` \| `"cloudflare-workers"` \| `"static"` | required | The discovery source. |
 | `environments.<env>.discovery[].environment` | string |  | Glob over the GitHub deployment environment name. Omitted: any environment. Only with `type: github-deployments`. |
@@ -160,7 +170,7 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | `environments.<env>.readiness` | object |  | How a discovered deployment is checked before it is used. |
 | `environments.<env>.readiness.paths` | path[] | `["/"]` | Paths that must respond before the review starts. |
 | `environments.<env>.readiness.timeoutSeconds` | integer 5–1800 | `300` | How long to wait for the deployment to become ready. |
-| `environments.<env>.readiness.buildIdPath` | path |  | Path returning the deployed commit SHA as text or as JSON `{"sha": "..."}`. Lets a review confirm that the preview is the pull request's head commit. |
+| `environments.<env>.readiness.buildIdPath` | path |  | Path returning the deployed commit SHA as text or as JSON `{"sha": "..."}`. Lets a review confirm that the preview is the pull request's head commit. Required with `static` preview discovery on a deployment, which refuses the configuration without it; a local review warns. |
 | `environments.<env>.safeRequests` | object[] | `[]` | State-changing requests that are known to change nothing and may be sent in production. Every other non-GET/HEAD/OPTIONS request to production is blocked. Has no effect in preview. |
 | `environments.<env>.safeRequests[].method` | `"POST"` \| `"PUT"` \| `"PATCH"` \| `"DELETE"` | required | HTTP method of the allowed request. |
 | `environments.<env>.safeRequests[].url` | string | required | Glob over the full URL, for example `https://app.example.com/api/search*`. |
@@ -231,7 +241,7 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | `authProfiles.<name>` | object |  | One profile. |
 | `authProfiles.<name>.mode` | `"authenticated"` \| `"human_assisted"` | required | `authenticated`: a scripted login with stored credentials. `human_assisted`: the review pauses until a person signs in. |
 | `authProfiles.<name>.environment` | `"production"` \| `"preview"` | required | The environment the profile belongs to. It is never used in the other one. |
-| `authProfiles.<name>.origins` | string[], at least 1 | required | Origins the credentials and the resulting browser state may be used on. Each must be in that environment's `origins`. |
+| `authProfiles.<name>.origins` | string[], at least 1 | required | Origins the credentials and the resulting browser state may be used on, exactly. Each must be in that environment's `origins`; one a preview pattern allows is accepted (a stable branch alias such as `https://main.shop.pages.dev`). A scenario whose deployment is at any other host, such as a new `https://<hash>.shop.pages.dev` found through the pattern, is not run signed out: the review fails with `origin_not_allowed`, saying the host was matched by a pattern. Review a signed-in scenario on a stable origin. |
 | `authProfiles.<name>.readOnly` | boolean | `false` | Declares that the identity cannot change data. A production profile must set `true`. |
 | `authProfiles.<name>.login` | object |  | The scripted login. Required when `mode` is `authenticated`. |
 | `authProfiles.<name>.login.path` | path | required | Path of the sign-in page. |
@@ -281,13 +291,13 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `models` | object |  | Optional models. Without any, findings rest on deterministic analysis only. |
-| `models.<role>` | object |  | One model role: `visual` describes visual differences from screenshots; `reasoning` infers intent and proposes classifications. |
+| `models.<role>` | object |  | One model role: `visual` describes visual differences from screenshots; `reasoning` infers intent and proposes classifications; `linker` proposes links from differences still unlinked after the deterministic steps to intent items, each with a verbatim quote that code verifies before the link counts (call site `intent_link`, at most one call per scenario, reserved against `budgets.perReviewUsd`). When `linker` is not configured: on a deployment with a plan (`YOMORAI_PLAN`), it is `@cf/google/gemma-4-26b-a4b-it` on Workers AI, also when `visual` or `reasoning` is configured; without a plan (local reviews), it is the `reasoning` model with its fallback, called with the linker's own profile and priced like any other model. |
 | `models.<role>.provider` | `"workers-ai"` \| `"deepseek"` \| `"openai-compatible"` | required | Which adapter talks to the model. |
 | `models.<role>.model` | string | required | The provider's model identifier. There is no default: `yomorai doctor` checks that it exists. |
 | `models.<role>.endpoint` | URL |  | Base URL of the API. Required for `openai-compatible`; optional for the others. |
 | `models.<role>.apiKeySecret` | string matching `^[A-Z][A-Z0-9_]*$` |  | Name of the secret (or environment variable) that holds the API key. Never the key itself. Defaults by provider: `DEEPSEEK_API_KEY`, `CLOUDFLARE_API_TOKEN`, `MODEL_API_KEY`. |
 | `models.<role>.maxOutputTokens` | integer 64–32000 |  | Upper limit of generated tokens per call of this role; a call profile's limit (`models.profiles`) takes precedence. |
-| `models.<role>.fallback` | object |  | A model used only after this role's model is unavailable through all its attempts. Every finding, intent record and model I/O record it produces names it. |
+| `models.<role>.fallback` | object |  | A model used only after this role's model is unavailable through all its attempts. Every finding, intent record and model I/O record it produces names it. For `linker`, a call neither model can answer is an evidence gap. |
 | `models.<role>.fallback.provider` | `"workers-ai"` \| `"deepseek"` \| `"openai-compatible"` | required | Which adapter talks to the fallback model. |
 | `models.<role>.fallback.model` | string | required | The fallback model's identifier. It needs a price (`budgets.prices`) like any other. |
 | `models.<role>.fallback.endpoint` | URL |  | Base URL of the fallback model's API. |
@@ -300,7 +310,7 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | `models.retention` | `"full"` \| `"metadata_only"` \| `"none"` | `"metadata_only"` | What is kept of each model call: prompts and responses (`full`), only model, token counts and outcome (`metadata_only`), or nothing (`none`). |
 | `models.maxRetries` | integer 0–3 | `1` | How often a model call is repeated after output that fails validation. After that the output is discarded and the review continues without it. |
 | `models.maxConcurrentCalls` | integer 1–8 | `3` | Independent model calls of one role (classification batches) in flight at once. Results are the same as one after another; each call is reserved and recorded on its own. |
-| `models.profiles` | map | `{}` | How each call site calls its model: `intent`, `visual`, `classify`, `draft`, `judge`, `repair` (retries after invalid output) and `fallback`. Anything left out uses the defaults, which favour speed. |
+| `models.profiles` | map | `{}` | How each call site calls its model: `intent`, `visual`, `classify`, `draft`, `judge`, `repair` (retries after invalid output), `fallback` and `intent_link` (the linker; default output limit 512 tokens). Anything left out uses the defaults, which favour speed. |
 | `models.profiles.<name>` | object |  | The settings of one call site. |
 | `models.profiles.<name>.effort` | string matching `^[a-z]+$` |  | Reasoning effort as the model documents it, e.g. `low` for `@cf/qwen/qwen3.8-27b` or `none` for `@cf/google/gemma-4-26b-a4b-it`; `none` for a model without reasoning control. A value the model does not document is a configuration error. Default: the lowest documented effort. |
 | `models.profiles.<name>.maxOutputTokens` | integer 64–32000 |  | Output limit of the call. Default: about 1.5 times the measured 95th percentile for the call site. A reply cut off by it is repaired once with double the limit. |
@@ -324,6 +334,7 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | `report.minCompletenessForHigh` | number 0–1 | `0.9` | Evidence completeness below which a `high` or `critical` severity is lowered to `medium`. |
 | `report.minConfidenceForHigh` | number 0–1 | `0.7` | Confidence below which a `high` or `critical` severity is lowered to `medium`. |
 | `report.costFooter` | boolean | `false` | Add one line with the review's estimated cost (by category, at the dated price table, with the statement that the provider's billing is authoritative) to the pull-request comment. |
+| `report.commentImages` | boolean | `true` | Show production and preview crops of each visual finding in the pull-request comment, with masked regions kept masked. The deployment serves each crop at a URL that grants that one image and expires with the evidence. `false`: links only. |
 
 ### `retention`
 

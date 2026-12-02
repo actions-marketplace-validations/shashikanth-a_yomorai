@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { Category, Classification, Id, Severity } from './common.ts';
 import { Box } from './evidence.ts';
 
+export const ElementAnchor = z.strictObject({ text: z.string().max(200).nullable(), textEnd: z.string().max(200).nullable(), id: z.string().max(64).nullable() });
+export type ElementAnchor = z.infer<typeof ElementAnchor>;
+
 export const EnvironmentalCause = z.enum(['masked_dynamic', 'data_only', 'self_variance']);
 export type EnvironmentalCause = z.infer<typeof EnvironmentalCause>;
 
@@ -22,6 +25,18 @@ export const Observation = z.strictObject({
   component: z.string().nullable().default(null),
   selector: z.string().nullable().default(null),
   region: Box.nullable().default(null),
+  /** GH-009: page › section › element in words, from the DOM snapshot (untrusted page text); absent when unknown. */
+  location: z.string().max(400).optional(),
+  /**
+   * GH-009: how to link to the element on each side, from that side's DOM snapshot: a unique text for a Text
+   * Fragment, else the nearest id. A side is absent when the element was not found there.
+   */
+  anchors: z
+    .strictObject({
+      production: ElementAnchor.optional(),
+      preview: ElementAnchor.optional(),
+    })
+    .optional(),
   /** Structured facts: boxes, metric values, rule ids. */
   facts: z.record(z.string(), z.unknown()).default({}),
   productionEvidence: z.array(Id),
@@ -65,6 +80,39 @@ export const ClassificationProposal = z.strictObject({
 export type ClassificationProposal = z.infer<typeof ClassificationProposal>;
 export const ClassificationModelOutput = z.strictObject({ proposals: z.array(ClassificationProposal) });
 
+/**
+ * CLASS-020: what the linker model may return. A proposal is untrusted: it counts only after code finds the
+ * quote verbatim in the cited intent item and the element in the finding's evidence.
+ */
+export const IntentLinkProposal = z.strictObject({
+  findingId: Id,
+  intentItemId: Id,
+  /** Verbatim text of the intent item's quote. */
+  quote: z.string().min(1).max(500),
+  /** The element the proposal is about: the finding's selector, or a verbatim part of the element's text. */
+  elementRef: z.string().min(1).max(300),
+});
+export type IntentLinkProposal = z.infer<typeof IntentLinkProposal>;
+export const IntentLinkModelOutput = z.strictObject({ links: z.array(IntentLinkProposal).max(30) });
+export type IntentLinkModelOutput = z.infer<typeof IntentLinkModelOutput>;
+
+/**
+ * How an intended change was linked to its intent item without the classifier citing it (CLASS-017,
+ * CLASS-018, CLASS-020): the element's text verbatim in the author's text, a displacement caused by an
+ * intended element, or a model proposal that code verified.
+ */
+export const IntentLink = z.strictObject({
+  method: z.enum(['text', 'consequence', 'model']),
+  intentItemId: Id,
+  /** The verbatim evidence: the element text found in the author's text, or the model's verified quote. */
+  quote: z.string().nullable(),
+  /** The model that proposed the link (method `model`), else null. */
+  proposer: z.string().nullable(),
+  /** The observation of the intended element whose height explains the displacement (method `consequence`). */
+  cause: z.string().nullable(),
+});
+export type IntentLink = z.infer<typeof IntentLink>;
+
 export const GateRecord = z.strictObject({
   proposed: Classification.nullable(),
   proposedSeverity: Severity.nullable(),
@@ -105,6 +153,8 @@ export const Finding = z.strictObject({
   environmentalCause: EnvironmentalCause.nullable().default(null),
   /** CLASS-014: the maintainer-created memory entry that matched, shown with who created it and when it expires. */
   memory: z.strictObject({ id: Id, createdBy: z.string(), expiresAt: z.string() }).nullable().optional(),
+  /** CLASS-017, CLASS-018, CLASS-020: the link that made this an intended change, when not the classifier's citation. */
+  intentLink: IntentLink.nullable().optional(),
   gate: GateRecord,
 });
 export type Finding = z.infer<typeof Finding>;

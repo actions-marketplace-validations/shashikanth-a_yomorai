@@ -59,7 +59,10 @@ export function projectObservation(o: Observation) {
 /** Facts are structured values from analysis code; keep scalars and small structures, clip strings. */
 export function projectFacts(facts: Record<string, unknown>, depth = 0): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(facts).slice(0, 30)) {
+  for (const [k, v] of Object.entries(facts)
+    // CLASS-020: the element's markup names are for code's relevance check only; no model needs them.
+    .filter(([k]) => depth > 0 || k !== 'elementNames')
+    .slice(0, 30)) {
     if (/cookie|authorization|token|password|secret|storage/i.test(k)) continue;
     if (typeof v === 'string') out[k] = clip(v, 300);
     else if (typeof v === 'number' || typeof v === 'boolean' || v === null) out[k] = v;
@@ -88,6 +91,25 @@ export function projectIntent(intent: IntentRecord) {
     affectedRoutes: intent.affectedRoutes.map((r) => ({ path: r.path, impact: r.impact })),
     uncertainty: intent.uncertainty.level,
   };
+}
+
+/**
+ * CLASS-020: what the linker may see of an intent: each item's id, kind, statement, routes and its quote
+ * (text of the pull request itself, which the linker must copy from). Nothing else of the record.
+ */
+export function projectIntentForLink(intent: IntentRecord) {
+  return {
+    items: intent.items.map((i) => ({ id: i.id, kind: i.kind, statement: clip(i.statement, 300), quote: i.quote === null ? null : clip(i.quote, 500), routes: i.routes })),
+  };
+}
+
+/**
+ * CLASS-020: what the linker may see of a difference: the finding id it answers with, and the allowlisted
+ * observation projection (kind, summary, route, selector, measured facts), never evidence contents.
+ */
+export function projectLinkCandidate(findingId: string, o: Observation) {
+  const { id: _id, productionEvidence: _p, previewEvidence: _v, ...rest } = projectObservation(o);
+  return { findingId, ...rest };
 }
 
 /* ------------------------------------------------------------- delimiting */

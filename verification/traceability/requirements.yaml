@@ -3,8 +3,8 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 207
-critical: 75
+count: 223
+critical: 80
 requirements:
   - id: AUDIT-001
     title: Audited events
@@ -562,6 +562,69 @@ requirements:
     tasks:
       - "3.1"
       - "3.2"
+  - id: CLI-008
+    title: init detects the project
+    capability: cli
+    critical: false
+    statement: "`yomorai init` SHALL detect a Cloudflare Pages project in the repository and write `cloudflare-pages` discovery, the preview origin `https://*.<project>.pages.dev`, the production origin when Wrangler can list the custom domain, and a `trust` block with `autoApproveAuthors: write`. It SHALL leave undetected values as marked placeholders and say what it detected."
+    spec: openspec/changes/onboarding/specs/cli/spec.md
+    acceptance:
+      - A Pages site
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLI-008]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[CLI-008]"
+    tasks:
+      - "4.1"
+      - "4.3"
+  - id: CLI-009
+    title: init --cloudflare generates the secrets
+    capability: cli
+    critical: false
+    statement: "`yomorai init --cloudflare --run` SHALL generate `SETUP_TOKEN`, `SESSION_SECRET` and `YOMORAI_CREDENTIALS_KEY` from a cryptographic source and store each with `wrangler secret put`, without printing a value. It SHALL save the setup token and the credentials key to files readable only by the user, and print the setup URL and the command that copies the token."
+    spec: openspec/changes/onboarding/specs/cli/spec.md
+    acceptance:
+      - Provisioning
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLI-009]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[CLI-009]"
+    tasks:
+      - "4.2"
+      - "4.3"
+  - id: CLI-010
+    title: Local reviews are named after the repository
+    capability: cli
+    critical: false
+    statement: A local review SHALL record the repository from the git remote (`owner/name`), the branch, the head commit's author and subject, so the dashboard and reports show them instead of `local/review`, `#0` and `unknown`. Without a git remote, the directory name SHALL be used.
+    spec: openspec/changes/onboarding/specs/cli/spec.md
+    acceptance:
+      - A clone of a GitHub repository
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLI-010]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[CLI-010]"
+    tasks:
+      - "9.1"
+      - "9.3"
   - id: DEPLOY-001
     title: Supported discovery sources
     capability: deployment-discovery
@@ -682,6 +745,53 @@ requirements:
         ref: "[DEPLOY-006]"
     tasks:
       - "11.1"
+  - id: DEPLOY-007
+    title: Preview origin patterns
+    capability: deployment-discovery
+    critical: true
+    statement: A preview origin in the allowlist MAY be `https://*.<host>`, where `*` matches exactly one DNS label (no dot) and `<host>` has at least two labels. A discovered preview URL SHALL be accepted only if its origin equals an allowlisted origin or matches a pattern, and it is bound to the head SHA (DEPLOY-002). Production origins SHALL be exact. A pattern in production, or on a domain anyone can publish under, SHALL be a configuration error and SHALL match nothing.
+    spec: openspec/changes/onboarding/specs/deployment-discovery/spec.md
+    acceptance:
+      - A Cloudflare Pages deployment
+      - Deeper or foreign hosts
+      - A pattern on a shared hosting domain
+      - A project's own Pages subdomain
+      - A pattern in production
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DEPLOY-007]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[DEPLOY-007]"
+    tasks:
+      - "2.1"
+      - "2.2"
+      - "2.3"
+  - id: DEPLOY-008
+    title: A preview must be verifiable
+    capability: deployment-discovery
+    critical: false
+    statement: A preview discovery source that reports no commit (`static`) SHALL require `readiness.buildIdPath`; without it the configuration SHALL be rejected for a hosted deployment with the reason and the fix, and `yomorai review` SHALL warn that the preview's commit is unverified.
+    spec: openspec/changes/onboarding/specs/deployment-discovery/spec.md
+    acceptance:
+      - A static preview without a build identifier
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DEPLOY-008]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[DEPLOY-008]"
+    tasks:
+      - "8.1"
+      - "8.4"
   - id: DOM-001
     title: Semantic DOM comparison
     capability: dom-accessibility-analysis
@@ -1256,6 +1366,116 @@ requirements:
         ref: "[CLASS-016]"
     tasks:
       - "1.12"
+  - id: CLASS-017
+    title: Intended changes are matched without a route mapping
+    capability: finding-classification
+    critical: true
+    statement: A difference SHALL be classified as intended when an added or changed element's text appears verbatim in an intent item or the description, on the route the item names (a critical route if none), even if no changed file maps to a route. It SHALL NOT link when an item quoting it is an invariant or the sentence quoting it removes or negates it; a description or title fallback item SHALL name its category.
+    spec: openspec/changes/onboarding/specs/finding-classification/spec.md
+    acceptance:
+      - The note the pull request describes
+      - An invariant quotes the text
+      - A bug report quotes existing text
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLASS-017]"
+      - kind: model
+        where: formal/classification/IntentLink.tla
+        ref: IntendedHasLink, NoLinkForFailure
+      - kind: property
+        where: verification/model-based/
+        ref: "[CLASS-017]"
+    tasks:
+      - "7.1"
+      - "7.5"
+      - "7.6"
+  - id: CLASS-018
+    title: Consequences of an intended change
+    capability: finding-classification
+    critical: true
+    statement: "A layout difference SHALL be classified as a consequence of an intended change when an intended added or removed element explains it: the moved element contains or follows it, and the displacement equals its added or removed height within 2 px. An element intended only through a model's link SHALL explain nothing. Any other displacement SHALL be classified as before."
+    spec: openspec/changes/onboarding/specs/finding-classification/spec.md
+    acceptance:
+      - The hero grows by the note
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLASS-018]"
+      - kind: model
+        where: formal/classification/IntentLink.tla
+        ref: ConsequenceNeedsIntendedCause, IntendedHasLink
+      - kind: property
+        where: verification/model-based/
+        ref: "[CLASS-018]"
+    tasks:
+      - "7.3"
+      - "7.5"
+      - "7.6"
+  - id: CLASS-019
+    title: Production drift is not blamed on the pull request
+    capability: finding-classification
+    critical: false
+    statement: When production's commit is unknown, a difference on an element that no changed file reaches and no intent names SHALL be inconclusive, with the reason that production may differ from the base commit. A changed file that cannot be placed or traced to a route SHALL count as reaching every element. Either way the report SHALL say how to make production's commit known (`readiness.buildIdPath`).
+    spec: openspec/changes/onboarding/specs/finding-classification/spec.md
+    acceptance:
+      - An untouched section differs
+      - A changed file that cannot be placed
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLASS-019]"
+      - kind: model
+        where: formal/classification/IntentLink.tla
+        ref: DriftNotBlamed, MissingEvidenceNotNegative
+      - kind: property
+        where: verification/model-based/
+        ref: "[CLASS-019]"
+    tasks:
+      - "7.4"
+      - "7.6"
+  - id: CLASS-020
+    title: Model link proposals are verified
+    capability: finding-classification
+    critical: true
+    statement: A model MAY propose linking a difference to an intent item, with a quote and the element. It SHALL count only when code verifies the quote is in the item, the element in the difference, and the item shares a word, not a generic UI word, with the element's text (a container's own only), name, id, test id or classes. No model link SHALL count for a fork, over a classifier's `confirmed_regression`, or seed a consequence. A proposal alone SHALL never classify.
+    spec: openspec/changes/onboarding/specs/finding-classification/spec.md
+    acceptance:
+      - A model's unverifiable proposal
+      - An injected instruction in the description
+      - A fork
+      - A description of generic words
+      - A regression the classifier named
+      - A verified proposal
+      - Budget exhausted
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLASS-020]"
+      - kind: model
+        where: formal/classification/IntentLink.tla
+        ref: ModelLinkVerified, CallNeedsBudget, AtMostOneCall, ProposalsOnlyForOpen, SkippedCallIsGap
+      - kind: property
+        where: verification/model-based/
+        ref: "[CLASS-020]"
+    tasks:
+      - "7.2"
   - id: GH-001
     title: Check run per reviewed SHA
     capability: github-reporting
@@ -1359,6 +1579,99 @@ requirements:
         ref: "[GH-005]"
     tasks:
       - "9.1"
+  - id: GH-006
+    title: A waiting review is visible on the pull request
+    capability: github-reporting
+    critical: false
+    statement: When a review waits for a maintainer's approval, Yomorai SHALL say so in its single consolidated pull request comment, with the SHA, an Approve link to the review's dashboard page, the `/yomorai approve <sha>` command, and a checkbox bound to the full SHA. Ticking the checkbox SHALL be that command by the person who ticked it, validated the same way, and only on this App's own comment for the current head. The check SHALL keep its approve button.
+    spec: openspec/changes/onboarding/specs/github-reporting/spec.md
+    acceptance:
+      - A contributor's pull request
+      - Approved
+      - Approved from the checkbox
+      - Checkbox ticked without permission
+      - Checkbox for an old commit, or an edit that is not a person's tick
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[GH-006]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[GH-006]"
+    tasks:
+      - "6.1"
+      - "6.2"
+  - id: GH-007
+    title: The comment links to the review
+    capability: github-reporting
+    critical: false
+    statement: Links in the check and the comment SHALL use the configured dashboard URL, or the deployment's own origin when none is configured, so every published review links to its page (`/<repository>/reviews/<id>`) and its evidence. The deployment's own origin is the origin of the request being served (a signed webhook delivery or an authenticated API call); a review's workflow uses the origin of the request that started it.
+    spec: openspec/changes/onboarding/specs/github-reporting/spec.md
+    acceptance:
+      - No DASHBOARD_URL
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[GH-007]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[GH-007]"
+    tasks:
+      - "8.2"
+      - "8.4"
+  - id: GH-008
+    title: Screenshots in the comment
+    capability: github-reporting
+    critical: false
+    statement: "For at most 10 findings with visual evidence, the most severe unintended, regression or inconclusive ones, the comment SHALL embed production and preview crops of the region, masked regions masked, served at a URL whose unguessable token grants that one image until the evidence expires, cacheable for at most 5 minutes. A scenario run with an authentication profile SHALL get no crops. `report.commentImages: false` SHALL turn crops off."
+    spec: openspec/changes/onboarding/specs/github-reporting/spec.md
+    acceptance:
+      - A visual finding
+      - Findings without crops
+      - A signed-in scenario
+      - Turned off
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[GH-008]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[GH-008]"
+    tasks:
+      - "8.3"
+      - "8.4"
+  - id: GH-009
+    title: A comment a person can read
+    capability: github-reporting
+    critical: false
+    statement: The comment SHALL open with one verdict sentence that agrees with the counts and the check, then list what needs attention, what is as intended and what the PR changes without describing it, with details folded. A change seen on several viewports SHALL be one item, located as page › section › element and linked to that element on each deployment within the configured origins. Each model SHALL be named once.
+    spec: openspec/changes/onboarding/specs/github-reporting/spec.md
+    acceptance:
+      - The trial's report
+      - Linking to the element
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[GH-009]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[GH-009]"
+    tasks:
+      - "8.5"
+      - "8.6"
+      - "8.7"
   - id: INTENT-001
     title: Structured intent record
     capability: intent-analysis
@@ -2274,7 +2587,7 @@ requirements:
     title: Protected execution requires approval
     capability: review-authorization
     critical: true
-    statement: A review SHALL NOT start browser execution, load authentication profiles or spend model budget unless a valid maintainer approval exists for the review's exact head SHA. There SHALL be no configuration that authorizes execution without a maintainer approval.
+    statement: "A review SHALL NOT start browser execution, load authentication profiles or spend model budget unless a valid approval exists for the review's exact head SHA: a maintainer's approval, or an approval by the trust policy as AUTHZ-009 defines it (`trust.autoApproveAuthors`, same-repository heads only). There SHALL be no other configuration that authorizes execution without a maintainer approval."
     spec: openspec/changes/yomorai-v0-0-1/specs/review-authorization/spec.md
     acceptance:
       - Unapproved PR waits
@@ -2298,6 +2611,7 @@ requirements:
         where: verification/mutations/remove-approval-validation.patch
         ref: must be killed
     tasks:
+      - "1.1"
       - "6.3"
   - id: AUTHZ-002
     title: Approval is bound to an exact head SHA
@@ -2456,6 +2770,42 @@ requirements:
         ref: "[AUTHZ-008]"
     tasks:
       - "3.6"
+  - id: AUTHZ-009
+    title: Trusted authors run without a separate approval
+    capability: review-authorization
+    critical: true
+    statement: When `trust.autoApproveAuthors` names a permission, a review SHALL be authorized for its exact head SHA without a maintainer's command if, and only if, the head branch is in this repository, the author and the event's sender hold at least that permission, read live for that SHA, and, under `maintain` or `admin`, the event is a push. It SHALL be audited as an approval by policy for that SHA alone. Without the setting, AUTHZ-001 applies.
+    spec: openspec/changes/onboarding/specs/review-authorization/spec.md
+    acceptance:
+      - The maintainer's own pull request
+      - A new commit
+      - A fork
+      - A push by someone below the setting
+      - Opened or marked ready under maintain or admin
+      - A draft, pushed by a collaborator, then ready for review
+      - A push by a bot
+      - Permission lost
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[AUTHZ-009]"
+      - kind: model
+        where: formal/approval/Approval.tla
+        ref: PolicyApprovalOnlyTrustedSameRepo, PolicyApprovalAuthorAndSenderTrusted, PolicyApprovalWriterTrusted, NoForkExecWithoutMaintainer
+      - kind: property
+        where: verification/model-based/
+        ref: "[AUTHZ-009]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.3"
+      - "1.4"
+      - "1.5"
+      - "1.6"
   - id: DASH-001
     title: Access control
     capability: review-dashboard
@@ -3509,6 +3859,7 @@ requirements:
       - "7.5"
       - "8.1"
       - "8.3"
+      - "9.2"
       - "9.3"
   - id: DEPLOYOPS-009
     title: App created from a manifest
@@ -3585,6 +3936,50 @@ requirements:
       - "10.2"
       - "11.1"
       - "11.2"
+  - id: DEPLOYOPS-011
+    title: An unconfigured repository says what to do
+    capability: self-hosted-deployment
+    critical: false
+    statement: A pull request in an installed repository with no configuration SHALL get one neutral check that says so, carries a suggested `yomorai.config.yaml` built only from the repository's homepage and its recent GitHub deployments (with their environment names), and links to the dashboard's configuration page. Yomorai SHALL NOT start a review, commit to the repository, read the environments API, or need a new App permission for it.
+    spec: openspec/changes/onboarding/specs/self-hosted-deployment/spec.md
+    acceptance:
+      - First pull request after installing
+      - Configured later
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DEPLOYOPS-011]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[DEPLOYOPS-011]"
+    tasks:
+      - "3.1"
+      - "3.2"
+  - id: DEPLOYOPS-012
+    title: Generated and checked deploy configuration
+    capability: self-hosted-deployment
+    critical: false
+    statement: "`yomorai deploy-config` SHALL write the deployment's Wrangler configuration from the committed `wrangler.jsonc` and a local file of deployment values, and `yomorai doctor` SHALL report every difference in routing (`run_worker_first`), bindings and Durable Object migrations between a deployment's configuration and what the template requires."
+    spec: openspec/changes/onboarding/specs/self-hosted-deployment/spec.md
+    acceptance:
+      - A route added in a release
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DEPLOYOPS-012]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[DEPLOYOPS-012]"
+    tasks:
+      - "5.1"
+      - "5.2"
+      - "5.3"
   - id: AUTH-001
     title: Authentication modes
     capability: test-authentication

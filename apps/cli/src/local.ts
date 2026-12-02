@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createLocalEngine, FileBlobStore, nodeSqliteDriver, type LocalEngine } from '@yomorai/adapters-node';
-import { providerForRole } from '@yomorai/ai';
+import { providerForRole, withPlanDefaults } from '@yomorai/ai';
 import {
   priceBook,
   readSpendView,
@@ -20,6 +20,7 @@ import {
   BUILTIN_VIEWPORTS,
   Category,
   Origin,
+  originAllowed,
   Sha,
   YomoraiError,
   type Deployment,
@@ -45,6 +46,7 @@ import { loadLighthouse, loadTestGen } from './optional.ts';
  */
 
 export const DATABASE_FILE = 'yomorai.sqlite';
+/** Where local reviews were recorded before CLI-010 named them after the repository; still read, never written. */
 export const LOCAL_REPOSITORY = 'local/review';
 
 export interface LocalState {
@@ -141,7 +143,7 @@ export async function configForRun(input: {
       ['production', input.production],
       ['preview', input.preview],
     ] as const) {
-      if (!config.environments[environment].origins.includes(url.origin)) {
+      if (!originAllowed(url.origin, config.environments[environment].origins)) {
         config.environments[environment].origins.push(url.origin);
         allowlisted.push({ environment, origin: url.origin });
       }
@@ -248,6 +250,11 @@ export interface LocalReviewParams {
   /** The repository's configuration, or null to use the minimal built-in one. */
   loaded: LoadedConfig | null;
   repository?: string;
+  /**
+   * CLI-010: what git reports in the working directory. Its repository names the review when `repository` is
+   * not given; the branch, head commit subject and author name a review that has no pull request.
+   */
+  git?: { repository: string; branch: string | null; subject: string | null; author: string | null };
   /** Omit to keep everything in memory. */
   dataDir?: string;
   prNumber?: number;
@@ -331,13 +338,16 @@ export async function modelsFromConfig(
   config: RepoConfig,
   io: Pick<Io, 'env' | 'fetch'>,
   notes: string[],
-): Promise<{ models: { visual: ModelProvider | null; reasoning: ModelProvider | null }; secretValues: string[] }> {
-  const models: { visual: ModelProvider | null; reasoning: ModelProvider | null } = { visual: null, reasoning: null };
+): Promise<{ models: { visual: ModelProvider | null; reasoning: ModelProvider | null; linker: ModelProvider | null }; secretValues: string[] }> {
+  const models: { visual: ModelProvider | null; reasoning: ModelProvider | null; linker: ModelProvider | null } = { visual: null, reasoning: null, linker: null };
   const secretValues: string[] = [];
-  for (const name of ['visual', 'reasoning'] as const) {
-    const role = config.models[name];
+  // CLASS-020: a local review has no plan, so the linker is `models.linker`, else the reasoning model.
+  const configured = withPlanDefaults(config.models, null);
+  for (const name of ['visual', 'reasoning', 'linker'] as const) {
+    const role = configured[name];
     if (!role) {
-      notes.push('No ' + name + ' model is configured.');
+      // CLASS-020: the linker is optional; its absence only means no model proposes intent links.
+      if (name !== 'linker') notes.push('No ' + name + ' model is configured.');
       continue;
     }
     const key = MODEL_KEY(role);
@@ -372,7 +382,7 @@ export async function runLocalReview(p: LocalReviewParams): Promise<LocalReviewR
 
   const result: LocalReviewResult = {
     reviewId: null,
-    repository: p.repository ?? LOCAL_REPOSITORY,
+    repository: p.repository ?? p.git?.repository ?? LOCAL_REPOSITORY,
     status: 'failed',
     reason: null,
     failedStage: null,
@@ -400,6 +410,15 @@ export async function runLocalReview(p: LocalReviewParams): Promise<LocalReviewR
     p.onStage?.({ stage: 'discover_deployments', status: 'failed', errorCode: error.code, message: error.message });
     return { ...result, reason: error.code + ': ' + error.message, failedStage: 'discover_deployments', errorCode: error.code };
   }
+  // DEPLOY-008: a local review accepts the preview URL it is given, but says when nothing confirms its commit.
+  if (deployments.preview.sha === null) {
+    const buildIdPath = config.environments.preview.readiness.buildIdPath;
+    notes.push(
+      buildIdPath === undefined
+        ? "The preview's commit is unverified: environments.preview.readiness.buildIdPath is not set, so nothing confirms which commit the preview serves. A hosted deployment refuses a static preview without it."
+        : "The preview's commit is unverified: " + buildIdPath + ' did not return a commit SHA.',
+    );
+  }
 
   // Intent: from GitHub when a pull request and a token are given; otherwise it is unknown and said to be.
   let pr: PullRequestInfo;
@@ -423,8 +442,9 @@ export async function runLocalReview(p: LocalReviewParams): Promise<LocalReviewR
       title: '',
       body: '',
       labels: [],
-      // Unknown, and deliberately not the person running the review: the coordinator refuses self-approval.
-      author: 'unknown',
+      // The head commit's author when git names one (CLI-010), else unknown; never the person running the
+      // review (`local:<user>`), since the coordinator refuses self-approval.
+      author: p.git?.author && !p.git.author.startsWith('local:') ? p.git.author : 'unknown',
       baseRef: 'unknown',
       baseSha: deployments.production.sha ?? (await pseudoSha('base:' + production.href + ':' + nonce)),
       headSha: deployments.preview.sha ?? (await pseudoSha('head:' + preview.href + ':' + nonce)),
@@ -504,7 +524,8 @@ export async function runLocalReview(p: LocalReviewParams): Promise<LocalReviewR
       };
       engine.deps.coordinator = observed;
     }
-    const outcome = await engine.review({ pr, deployments, files, ...(Object.keys(scope).length ? { only: scope } : {}) });
+    const source = p.git && (p.git.branch || p.git.subject) ? { branch: p.git.branch, subject: p.git.subject } : null;
+    const outcome = await engine.review({ pr, deployments, files, ...(Object.keys(scope).length ? { only: scope } : {}), ...(source ? { source } : {}) });
     const review = engine.coordinator.getReview(outcome.reviewId);
     const failedStage = review?.failure?.stage ?? review?.stages.find((s) => s.status === 'failed')?.stage ?? null;
     if (p.withEngine) await p.withEngine(engine, outcome.reviewId);

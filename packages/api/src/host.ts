@@ -1,6 +1,7 @@
 import type { ApproveResult, BlobStore, Clock, IdGenerator, LoadedConfig, MetadataStore, OpResult, PrState, PullRequestSnapshot } from '@yomorai/core';
 import type {
   Approval,
+  LocalSource,
   Permission,
   PullRequestInfo,
   RepoConfig,
@@ -51,7 +52,7 @@ export interface CoordinatorFacade {
   currentReview(prNumber: number): Promise<Review | null>;
   getPr(prNumber: number): Promise<PrState | null>;
   minApproverPermission(): Promise<Permission>;
-  approve(input: { prNumber: number; sha: string; actor: string; permission: Permission; channel: Approval['channel'] }): Promise<ApproveResult>;
+  approve(input: { prNumber: number; sha: string; actor: string; permission: Permission; channel: Exclude<Approval['channel'], 'policy'> }): Promise<ApproveResult>;
   revoke(input: { reviewId: string; actor: string; permission: Permission }): Promise<OpResult>;
   cancel(input: { reviewId: string; reason: string; actor: { type: 'user' | 'system' | 'github_app'; id: string } }): Promise<OpResult>;
   requestReview(input: { pr: PullRequestSnapshot; actor: string; permission: Permission; trigger: Review['trigger'] }): Promise<RequestReviewResult>;
@@ -66,6 +67,12 @@ export interface StoredConfig {
 }
 
 export interface ApiHost {
+  /**
+   * DEPLOY-008: this deployment discovers previews itself (the Worker), so a configuration that could never
+   * verify a preview's commit is refused when saved. A local server (`yomorai serve`) leaves it unset: a local
+   * review only warns.
+   */
+  hosted?: boolean;
   store: MetadataStore;
   blobs: BlobStore;
   clock: Clock;
@@ -115,6 +122,8 @@ export interface ApiHost {
 
   /** Title, description and changed files of a pull request, when the host can reach GitHub. */
   pullRequest?(repository: string, prNumber: number): Promise<PullRequestInfo | null>;
+  /** CLI-010: the branch and commit subject a review without a pull request was run on (local reviews). */
+  reviewSource?(review: Review): Promise<LocalSource | null>;
   /** Details of a pending human login (AUTH-002). */
   humanAuth?(repository: string, reviewId: string): Promise<ReviewDetail['humanAuth']>;
   /** GitHub webhook intake. The body is passed exactly as received; the host verifies the signature first (LIFE-009). */

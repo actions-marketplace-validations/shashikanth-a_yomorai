@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Id, Origin, Permission, Severity } from './common.ts';
+import { Id, isOriginPattern, Origin, OriginEntry, originAllowed, originPatternHost, Permission, PROJECT_SCOPED_SUFFIXES, Severity, sharedPatternHost } from './common.ts';
 import { ScenarioStep, ViewportProfile, BUILTIN_VIEWPORTS } from './scenario.ts';
 import { DOCUMENTED_MODELS, effortsFor, modelFamily, structuredModesFor } from './models.ts';
 
@@ -13,11 +13,20 @@ export const TriggerConfig = z.object({
   includeDrafts: z.boolean().default(false),
 });
 
-/** AUTHZ-005. There is deliberately no setting that authorizes a review without approval (AUTHZ-001). */
+/**
+ * AUTHZ-005. The only setting that authorizes a review without a maintainer's command is
+ * `autoApproveAuthors` (AUTHZ-009), and it never covers a pull request from a fork (AUTHZ-001).
+ */
 export const TrustPolicy = z.strictObject({
   /** Default: maintain on organization repositories, admin on user-owned ones (AUTHZ-004). */
   minApproverPermission: Permission.extract(['write', 'maintain', 'admin']).optional(),
   allowSelfApproval: z.boolean().default(false),
+  /**
+   * AUTHZ-009: a pull request whose head branch is in this repository (never a fork), opened or pushed by an
+   * author whose permission, read live from GitHub for that head, is at least this, is approved by policy for
+   * that one SHA. Unset (the default): every review waits for a maintainer's approval.
+   */
+  autoApproveAuthors: Permission.extract(['write', 'maintain', 'admin']).optional(),
   forks: z
     .strictObject({
       allow: z.boolean().default(true),
@@ -50,7 +59,8 @@ export const Readiness = z.object({
 });
 
 export const EnvironmentConfig = z.object({
-  origins: z.array(Origin).min(1),
+  /** Exact origins; under `preview` also patterns `https://*.<host>` (DEPLOY-007). */
+  origins: z.array(OriginEntry).min(1),
   discovery: z.array(DiscoverySource).min(1),
   readiness: Readiness.default({ paths: ['/'], timeoutSeconds: 300 }),
   safeRequests: z.array(SafeRequest).default([]),
@@ -224,7 +234,7 @@ export const ModelRole = z.object({
 export type ModelRole = z.infer<typeof ModelRole>;
 
 /** MODEL-014: the places a model is called. */
-export const CallSite = z.enum(['intent', 'visual', 'classify', 'draft', 'judge', 'repair', 'fallback']);
+export const CallSite = z.enum(['intent', 'visual', 'classify', 'draft', 'judge', 'repair', 'fallback', 'intent_link']);
 export type CallSite = z.infer<typeof CallSite>;
 
 export const StructuredOutputMode = z.enum(['json_schema', 'json_object', 'none']);
@@ -253,6 +263,13 @@ export const ModelsConfig = z.object({
   reasoning: ModelRole.optional(),
   /** VERIFY-012: the evaluation judge. Its family must differ from the reasoning model's. */
   judge: z.strictObject(ModelRef).optional(),
+  /**
+   * CLASS-020: a fast model that proposes links from differences still unlinked after the deterministic steps
+   * to intent items, each with a verbatim quote that code verifies before the link counts. Call site
+   * `intent_link`; at most one call per scenario. Unset: the plan's default when a plan applies, else the reasoning
+   * model (with its fallback); with neither, no link is proposed.
+   */
+  linker: ModelRole.optional(),
   retention: z.enum(['full', 'metadata_only', 'none']).default('metadata_only'),
   maxRetries: z.number().int().min(0).max(3).default(1),
   /** MODEL-007: independent calls of one role in flight at once. */
@@ -334,6 +351,12 @@ export const ReportConfig = z.object({
   minConfidenceForHigh: z.number().min(0).max(1).default(0.7),
   /** BUDGET-008: add one line with the review's estimated cost to the pull-request comment. Off by default. */
   costFooter: z.boolean().default(false),
+  /**
+   * GH-008: show production and preview crops of each visual finding in the pull-request comment, served by
+   * the deployment at one-image capability URLs that expire with the evidence. Masked regions stay masked.
+   * False: the comment has links only.
+   */
+  commentImages: z.boolean().default(true),
 });
 
 /** STORE-006: reuse of production captures across reviews. */
@@ -376,8 +399,8 @@ export const RepoConfig = z
         else if (other.environment === p.environment) issue(['authProfiles', name, 'counterpart'], 'the counterpart must be a profile for the other environment');
         else if (other.counterpart !== undefined && other.counterpart !== name) issue(['authProfiles', name, 'counterpart'], 'profile "' + p.counterpart + '" names a different counterpart');
       }
-      const allowed = new Set(cfg.environments[p.environment].origins);
-      p.origins.forEach((o, i) => allowed.has(o) || issue(['authProfiles', name, 'origins', i], `origin ${o} is not in the ${p.environment} allowlist`));
+      const allowed = cfg.environments[p.environment].origins;
+      p.origins.forEach((o, i) => originAllowed(o, allowed) || issue(['authProfiles', name, 'origins', i], `origin ${o} is not in the ${p.environment} allowlist`));
     }
     const checkRef = (path: (string | number)[], ref: string | undefined) => {
       if (ref !== undefined && !(ref in cfg.authProfiles)) issue(path, `unknown authentication profile "${ref}"`);
@@ -394,9 +417,30 @@ export const RepoConfig = z
       s.viewports?.forEach((v, j) => viewports.has(v) || issue(['scenarios', i, 'viewports', j], `unknown viewport profile "${v}"`));
     });
     for (const issueOf of modelProfileIssues(cfg.models)) issue(issueOf.path, issueOf.message);
+    // DEPLOY-007: the production guard and the navigation allowlist compare production origins exactly.
+    cfg.environments.production.origins.forEach(
+      (o, i) =>
+        isOriginPattern(o) &&
+        issue(
+          ['environments', 'production', 'origins', i],
+          `production origins must be exact; the pattern ${o} is allowed for preview only. List each production origin, e.g. https://www.example.com`,
+        ),
+    );
+    // DEPLOY-007: a pattern on a shared hosting domain would admit every other customer's site.
+    cfg.environments.preview.origins.forEach((o, i) => {
+      const host = originPatternHost(o);
+      const why = host === null ? null : sharedPatternHost(host);
+      if (why === null || host === null) return;
+      const scoped = PROJECT_SCOPED_SUFFIXES.find((x) => host === x);
+      issue(
+        ['environments', 'preview', 'origins', i],
+        `the pattern ${o} is too broad: ${why}. ` +
+          (scoped ? `Use your project's own subdomain, https://*.<project>.${host}` : 'List the preview origins exactly, or serve previews from a domain of your own'),
+      );
+    });
     for (const env of ['production', 'preview'] as const) {
       cfg.environments[env].discovery.forEach((d, i) => {
-        if (d.type === 'static' && !cfg.environments[env].origins.includes(new URL(d.url).origin)) {
+        if (d.type === 'static' && !originAllowed(new URL(d.url).origin, cfg.environments[env].origins)) {
           issue(['environments', env, 'discovery', i, 'url'], `configured URL is outside the ${env} origin allowlist`);
         }
       });
@@ -414,6 +458,8 @@ export function modelForCallSite(models: ModelsInput, site: CallSite): { provide
       return models.visual ?? null;
     case 'judge':
       return models.judge ?? null;
+    case 'intent_link':
+      return models.linker ?? null;
     case 'fallback':
       return models.reasoning?.fallback ?? models.visual?.fallback ?? null;
     default:
@@ -431,8 +477,10 @@ export function modelProfileIssues(models: ModelsInput): { path: (string | numbe
     ['visual', models.visual],
     ['reasoning', models.reasoning],
     ['judge', models.judge],
+    ['linker', models.linker],
     ['visual.fallback', models.visual?.fallback],
     ['reasoning.fallback', models.reasoning?.fallback],
+    ['linker.fallback', models.linker?.fallback],
   ];
   for (const [name, role] of roles) {
     if (!role) continue;
@@ -481,4 +529,27 @@ export function parseRepoConfig(input: unknown): { ok: true; config: RepoConfig 
   const r = RepoConfig.safeParse(input);
   if (r.success) return { ok: true, config: r.data };
   return { ok: false, issues: r.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) };
+}
+
+/**
+ * DEPLOY-008: where discovery runs (a hosted deployment), a preview source that reports no commit (`static`)
+ * can only be bound to the head SHA through `readiness.buildIdPath`. Without it every candidate would be
+ * refused as unverified until the readiness deadline, so the configuration is rejected at once instead.
+ * Local reviews take the preview URL from the command line and warn instead (`yomorai review`).
+ */
+export function hostedConfigIssues(cfg: { environments: { preview: Pick<EnvironmentConfig, 'discovery' | 'readiness'> } }): ConfigIssue[] {
+  const preview = cfg.environments.preview;
+  if (preview.readiness.buildIdPath !== undefined) return [];
+  return preview.discovery.flatMap((d, i) =>
+    d.type === 'static'
+      ? [
+          {
+            path: 'environments.preview.discovery.' + i,
+            message:
+              'a static preview URL reports no commit, so the preview cannot be verified as built from the pull request head. ' +
+              'Set environments.preview.readiness.buildIdPath to a path that serves the deployed commit SHA, or use a discovery source that reports the commit (github-deployments, cloudflare-pages).',
+          },
+        ]
+      : [],
+  );
 }

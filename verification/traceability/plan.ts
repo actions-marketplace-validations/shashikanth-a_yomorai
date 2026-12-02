@@ -13,6 +13,11 @@ export const MODEL: Record<string, { model: string; module: string; checks: stri
   'AUTHZ-003': { model: 'approval', module: 'Approval', checks: ['ApprovalsOnlyForHead'] },
   'AUTHZ-004': { model: 'approval', module: 'Approval', checks: ['ApproverHadPermission'] },
   'AUTHZ-007': { model: 'approval', module: 'Approval', checks: ['NoExecOnStaleApproval'] },
+  'AUTHZ-009': {
+    model: 'approval',
+    module: 'Approval',
+    checks: ['PolicyApprovalOnlyTrustedSameRepo', 'PolicyApprovalAuthorAndSenderTrusted', 'PolicyApprovalWriterTrusted', 'NoForkExecWithoutMaintainer'],
+  },
   'LIFE-001': { model: 'execution', module: 'Execution', checks: ['AtMostOneLive'] },
   'LIFE-002': { model: 'execution', module: 'Execution', checks: ['TerminalIsFinal'] },
   'LIFE-004': { model: 'execution', module: 'Execution', checks: ['AtMostOneExecPerTarget', 'AtMostOneLive'] },
@@ -39,6 +44,10 @@ export const MODEL: Record<string, { model: string; module: string; checks: stri
   'CLASS-009': { model: 'classification', module: 'Classification', checks: ['EnvironmentalNeedsCause'] },
   'CLASS-011': { model: 'classification', module: 'Classification', checks: ['ConfirmedNeedsCompleteEvidence'] },
   'PERF-004': { model: 'classification', module: 'Classification', checks: ['IncomparableNoPerfVerdict'] },
+  'CLASS-017': { model: 'classification', module: 'IntentLink', checks: ['IntendedHasLink', 'NoLinkForFailure'] },
+  'CLASS-018': { model: 'classification', module: 'IntentLink', checks: ['ConsequenceNeedsIntendedCause', 'IntendedHasLink'] },
+  'CLASS-019': { model: 'classification', module: 'IntentLink', checks: ['DriftNotBlamed', 'MissingEvidenceNotNegative'] },
+  'CLASS-020': { model: 'classification', module: 'IntentLink', checks: ['ModelLinkVerified', 'CallNeedsBudget', 'AtMostOneCall', 'ProposalsOnlyForOpen', 'SkippedCallIsGap'] },
   'STORE-006': { model: 'cache', module: 'Cache', checks: ['NoStaleReuse', 'OnlyCompleteVerifiedReuse'] },
 };
 

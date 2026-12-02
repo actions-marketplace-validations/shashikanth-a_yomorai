@@ -11,7 +11,7 @@ import { evaluateTrigger } from './triggers.ts';
  * from one place at a time (a Durable Object, or the CLI process) gets atomic
  * transitions without locks. That property is what the formal models assume:
  *
- *   formal/approval   AUTHZ-001..004, AUTHZ-007
+ *   formal/approval   AUTHZ-001..004, AUTHZ-007, AUTHZ-009
  *   formal/execution  LIFE-001, LIFE-002, LIFE-004..LIFE-008
  *
  * verification/model-based drives this class and the models side by side.
@@ -38,6 +38,29 @@ export interface PullRequestEvent {
   action: 'opened' | 'reopened' | 'ready_for_review' | 'synchronize' | 'closed' | 'edited' | 'labeled' | 'unlabeled' | 'converted_to_draft';
   pr: PullRequestSnapshot;
   changedPaths?: string[];
+  /**
+   * AUTHZ-009: the author's repository permission, read live from GitHub by the caller for this delivery's head.
+   * `permission: null` when it could not be read. Absent when it was not read; then nothing is approved by policy.
+   */
+  author?: { login: string; permission: Permission | null };
+  /**
+   * AUTHZ-009: who caused this delivery (the event's sender: the pusher of a `synchronize`), with their
+   * repository permission read live for it; `permission: null` when it could not be read. Absent: nothing is
+   * approved by policy. Someone below the setting can push to a maintainer's branch.
+   */
+  sender?: { login: string; permission: Permission | null };
+}
+
+/**
+ * AUTHZ-009: whether a review created by a delivery of this action may be approved by the trust policy at the
+ * setting `min`. The sender is the pusher only for `synchronize`; on `opened`, `reopened` and `ready_for_review`
+ * the sender is whoever opened or flipped the pull request, and the head may have been pushed earlier by someone
+ * else. Anyone who can push to a branch of this repository holds write, so under `write` the head's writer
+ * always meets the setting; under `maintain` or `admin` only a push, whose sender is checked, may be approved.
+ */
+export function policyMayApprove(min: Permission, action: PullRequestEvent['action']): boolean {
+  if (action === 'synchronize') return true;
+  return min === 'write' && (action === 'opened' || action === 'reopened' || action === 'ready_for_review');
 }
 
 export interface PrState extends PullRequestSnapshot {
@@ -70,6 +93,8 @@ export interface DeliveryResult {
   superseded: string[];
   cancelled: string[];
   reason?: string;
+  /** AUTHZ-009: the created review was approved by the trust policy and is `queued`; the caller starts it. */
+  approvedByPolicy?: boolean;
 }
 
 export type ApprovalDenial =
@@ -84,6 +109,9 @@ export type ApprovalDenial =
   | 'review_finished';
 
 export type ApproveResult = { ok: true; reviewId: string; approval: Approval } | { ok: false; reason: ApprovalDenial; message: string };
+
+/** The channels a person approves through. `policy` is granted only by the coordinator itself (AUTHZ-009). */
+export type ApprovalChannel = Exclude<Approval['channel'], 'policy'>;
 
 export type Checkpoint = { action: 'continue' } | { action: 'stop'; reason: string; state: ReviewState };
 
@@ -244,7 +272,53 @@ export class Coordinator {
 
     const review = this.createReview(event.pr, 'pull_request');
     for (const id of superseded) this.state.reviews[id]!.supersededBy = review.id;
-    return { outcome: 'created', reviewId: review.id, superseded, cancelled: [] };
+    const approvedByPolicy = this.approveByPolicy(review, event);
+    return { outcome: 'created', reviewId: review.id, superseded, cancelled: [], ...(approvedByPolicy ? { approvedByPolicy } : {}) };
+  }
+
+  /**
+   * AUTHZ-009: approve a newly created review by the trust policy, if and only if `trust.autoApproveAuthors` is
+   * set, the head branch is in this repository, the permissions of both the author and the delivery's
+   * sender (who opened the pull request or pushed the head), read live for this delivery's head, meet it, and
+   * the delivery is one whose head's writer meets it too: any policy action under `write`, only a push
+   * (`synchronize`, sent by the pusher) under `maintain` or `admin` (policyMayApprove). The approval names the author, the permission and the head SHA, so like any approval it is
+   * invalidated by the next push (AUTHZ-003) and re-validated before execution (AUTHZ-007).
+   */
+  private approveByPolicy(review: Review, event: PullRequestEvent): boolean {
+    const min = this.policy.trust.autoApproveAuthors;
+    if (!min) return false;
+    // Only the deliveries whose head's writer is known to meet the setting (see policyMayApprove).
+    if (!policyMayApprove(min, event.action)) return false;
+    const pr = event.pr;
+    // Never a fork: its author's permission says nothing about the code on the fork's branch.
+    if (pr.isFork || review.isFork) return false;
+    // The permission must be the author's, read for this event; an unreadable one is never a grant.
+    const author = event.author;
+    if (!author || author.login !== pr.author || author.permission === null) return false;
+    if (!permissionAtLeast(author.permission, min)) return false;
+    // The person who brought this head (a push to the author's branch) must meet the setting too; unreadable waits.
+    const sender = event.sender;
+    if (!sender || sender.login === '' || sender.permission === null || !permissionAtLeast(sender.permission, min)) return false;
+    if (review.state !== 'pending_approval' || review.target.headSha !== pr.headSha) return false;
+    const approval: Approval = {
+      id: this.ids.next('apr'),
+      headSha: pr.headSha,
+      approver: pr.author,
+      permission: author.permission,
+      channel: 'policy',
+      approvedAt: iso(this.clock.now()),
+      revokedAt: null,
+    };
+    review.approval = approval;
+    this.transition(review, 'queued', 'approved_by_policy');
+    this.audit({
+      actor: { type: 'system', id: 'trust_policy' },
+      action: 'approval_granted',
+      target: { repository: this.state.repository, prNumber: pr.number, sha: pr.headSha, reviewId: review.id },
+      outcome: 'success',
+      reason: 'policy:autoApproveAuthors=' + min + ';author=' + pr.author + ';permission=' + author.permission + ';sender=' + sender.login + ';senderPermission=' + sender.permission,
+    });
+    return true;
   }
 
   /**
@@ -307,7 +381,7 @@ export class Coordinator {
    * AUTHZ-001..006: the one validator behind every approval channel.
    * `permission` is the approver's live repository permission, fetched by the caller at this moment.
    */
-  approve(input: { prNumber: number; sha: string; actor: string; permission: Permission; channel: Approval['channel'] }): ApproveResult {
+  approve(input: { prNumber: number; sha: string; actor: string; permission: Permission; channel: ApprovalChannel }): ApproveResult {
     const deny = (reason: ApprovalDenial, message: string, sha?: string): ApproveResult => {
       this.audit({
         actor: { type: 'user', id: input.actor },
@@ -319,6 +393,8 @@ export class Coordinator {
       return { ok: false, reason, message };
     };
 
+    // AUTHZ-009: an approval by policy is granted only by `approveByPolicy`, never through a channel.
+    if ((input.channel as Approval['channel']) === 'policy') return deny('insufficient_permission', 'An approval by policy cannot be requested.');
     const pr = this.state.prs[String(input.prNumber)];
     if (!pr) return deny('pr_not_found', 'No pull request #' + input.prNumber + ' is known for this repository.');
     if (!pr.open) return deny('pr_closed', 'Pull request #' + input.prNumber + ' is closed.');

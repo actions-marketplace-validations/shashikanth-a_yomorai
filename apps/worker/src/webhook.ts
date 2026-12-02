@@ -1,10 +1,11 @@
 import type { CoordinatorFacade } from '@yomorai/api';
-import { iso, type Clock, type DeliveryResult, type GitHubPort, type MetadataStore, type OpResult, type PullRequestEvent, type PullRequestSnapshot } from '@yomorai/core';
+import { iso, policyMayApprove, type Clock, type DeliveryResult, type GitHubPort, type MetadataStore, type OpResult, type PullRequestEvent, type PullRequestSnapshot } from '@yomorai/core';
 import { receiveWebhook, type WebhookEvent } from '@yomorai/github';
-import { YomoraiError, permissionAtLeast, type AuditInput, type Review } from '@yomorai/schemas';
+import { COMMENT_MARKER, tickedApproval } from '@yomorai/reporting';
+import { hostedConfigIssues, YomoraiError, permissionAtLeast, type AuditInput, type ConfigIssue, type Permission, type Review } from '@yomorai/schemas';
 import { escapeMarkdown } from '@yomorai/security';
 import type { Logger } from '@yomorai/telemetry';
-import { publishReviewCheck, reviewIdOfCheck } from './checks.ts';
+import { publishConfigCheck, publishReviewCheck, publishStatusComment, publishUnconfiguredCheck, reviewIdOfCheck, type SuggestionCache } from './checks.ts';
 import { effectiveConfig, installationKey, setupFrom } from './repo-config.ts';
 import type { RepoSetup } from './repo-core.ts';
 
@@ -19,15 +20,19 @@ import type { RepoSetup } from './repo-core.ts';
  *
  * Every approval channel here ends in the agent's `approve`, with the
  * approver's permission fetched from GitHub at that moment (AUTHZ-004,
- * AUTHZ-006). Execution starts only through `startExecution`, which checks
- * the approval again (AUTHZ-007).
+ * AUTHZ-006): the comment command, the check-run button and the checkbox of
+ * the consolidated comment (GH-006). The one exception is the trust policy
+ * (AUTHZ-009), which the agent applies to a new review given the author's
+ * and the sender's (pusher's) permissions read here for that head. Execution starts only through
+ * `startExecution`, which checks the approval again (AUTHZ-007).
  */
 
 /** The repository agent as the webhook handler and the API host use it. */
 export interface RepoAgentPort extends CoordinatorFacade {
   configure(setup: RepoSetup): Promise<void>;
   handlePullRequestEvent(event: PullRequestEvent): Promise<DeliveryResult>;
-  startExecution(reviewId: string): Promise<OpResult>;
+  /** `dashboardUrl`: the links the review's workflow publishes (GH-007). */
+  startExecution(reviewId: string, options?: { dashboardUrl?: string | null }): Promise<OpResult>;
   /** AUTHZ-008: start a pre-capture Workflow for a default-branch deployment. */
   startPrecapture?(input: PrecaptureRequest): Promise<void>;
 }
@@ -44,6 +49,8 @@ export interface WebhookContext {
   dashboardUrl: string | null;
   /** AUTHZ-008: start the production-baseline pre-capture of a default-branch deployment. */
   startPrecapture?(input: PrecaptureRequest): Promise<void>;
+  /** DEPLOYOPS-011: suggestions of unconfigured repositories, reused for ten minutes; absent, none are reused. */
+  suggestions?: SuggestionCache | null;
 }
 
 export interface PrecaptureRequest {
@@ -147,6 +154,8 @@ export async function handleWebhook(ctx: WebhookContext, rawBody: Uint8Array, he
         return await onCommand(ctx, event, log);
       case 'check_run_action':
         return await onCheckRunAction(ctx, event, log);
+      case 'comment_edited':
+        return await onCommentEdited(ctx, event, log);
     }
   } catch (error) {
     const code = error instanceof YomoraiError ? error.code : 'internal';
@@ -162,23 +171,37 @@ interface Prepared {
   agent: RepoAgentPort;
   setup: RepoSetup;
   pathTriggers: boolean;
+  /** DEPLOY-008: why this deployment cannot run the configuration in force, if it cannot. */
+  configIssues: ConfigIssue[];
+}
+
+/** An installed repository with no configuration file on its default branch and none saved in the dashboard. */
+interface Unconfigured {
+  unconfigured: true;
+  github: GitHubPort;
 }
 
 /** Resolve the installation, read the configuration in force and make sure the agent has it. */
-async function prepare(ctx: WebhookContext, repository: string, installationId: number | null): Promise<Prepared | null> {
+async function prepare(ctx: WebhookContext, repository: string, installationId: number | null): Promise<Prepared | Unconfigured | null> {
   const known = installationId === null ? await ctx.store.getState(installationKey(repository)) : String(installationId);
   if (!known) return null;
   if (installationId !== null && (await ctx.store.getState(installationKey(repository))) !== known) await ctx.store.putState(installationKey(repository), known);
   const github = await ctx.githubFor(known);
   const effective = await effectiveConfig(github, ctx.store, repository);
-  if (!effective) return null;
+  if (!effective) return { unconfigured: true, github };
   const setup = setupFrom(repository, effective, known);
   const agent = ctx.agent(repository);
   await agent.configure(setup);
-  return { github, agent, setup, pathTriggers: effective.config.triggers.paths.length > 0 };
+  return { github, agent, setup, pathTriggers: effective.config.triggers.paths.length > 0, configIssues: hostedConfigIssues(effective.config) };
 }
 
-async function publish(ctx: WebhookContext, p: Prepared, reviewId: string | null, log: Logger, reason?: string): Promise<Review | null> {
+/** A prepared repository, or null when it has no installation or no configuration. */
+const configured = (p: Prepared | Unconfigured | null): Prepared | null => (p && !('unconfigured' in p) ? p : null);
+
+/** Pull request actions after which the head commit may be new: the ones that would start a review. */
+const NEW_HEAD_ACTIONS = new Set(['opened', 'reopened', 'synchronize', 'ready_for_review']);
+
+async function publish(ctx: WebhookContext, p: Prepared, reviewId: string | null, log: Logger, reason?: string, opts: { comment?: boolean } = {}): Promise<Review | null> {
   const review = reviewId ? await p.agent.getReview(reviewId) : null;
   if (!review) return null;
   try {
@@ -187,18 +210,76 @@ async function publish(ctx: WebhookContext, p: Prepared, reviewId: string | null
     // The review state is already recorded; a check that could not be written is repaired by the next event.
     log.warn('check_run_not_published', { reviewId: review.id, error: error instanceof Error ? error.message : String(error) });
   }
+  // GH-006: the consolidated comment says the review waits (and how to approve it), then that it runs.
+  if (opts.comment) {
+    try {
+      await publishStatusComment(p.github, review, { dashboardUrl: ctx.dashboardUrl });
+    } catch (error) {
+      log.warn('status_comment_not_published', { reviewId: review.id, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
   return review;
 }
 
+/**
+ * AUTHZ-009: the permissions of the author and of the delivery's sender (who opened the pull request or pushed
+ * the head), read live from GitHub for this delivery, when the trust policy could approve it: the policy is
+ * on, the head branch is in this repository, and the action is one the setting allows (policyMayApprove: any
+ * of opened, reopened, ready_for_review and synchronize under `write`; only synchronize, whose sender is the
+ * pusher, under `maintain` or `admin`). The agent checks the action again. A permission that could not be read is null, which never
+ * approves anything. When the sender is the author, one read serves both.
+ */
+async function policyPermissions(p: Prepared, repository: string, event: PullRequestEvent, senderLogin: string, log: Logger): Promise<Pick<PullRequestEvent, 'author' | 'sender'> | undefined> {
+  const min = p.setup.policy.trust.autoApproveAuthors;
+  if (!min || event.pr.isFork || !policyMayApprove(min, event.action)) return undefined;
+  const read = async (login: string, who: 'author' | 'sender'): Promise<Permission | null> => {
+    if (login === '') return null;
+    try {
+      return await p.github.getPermission(repository, login);
+    } catch (error) {
+      log.warn(who + '_permission_unreadable', { repository, prNumber: event.pr.number, error: error instanceof Error ? error.name : 'error' });
+      return null;
+    }
+  };
+  const author = await read(event.pr.author, 'author');
+  const sender = senderLogin === event.pr.author ? author : await read(senderLogin, 'sender');
+  return { author: { login: event.pr.author, permission: author }, sender: { login: senderLogin, permission: sender } };
+}
+
 async function onPullRequest(ctx: WebhookContext, event: Extract<WebhookEvent, { kind: 'pull_request' }>, log: Logger): Promise<WebhookResponse> {
-  const p = await prepare(ctx, event.repository, event.installationId);
+  const prepared = await prepare(ctx, event.repository, event.installationId);
+  if (prepared && 'unconfigured' in prepared) {
+    // DEPLOYOPS-011: no review starts; one neutral check on the head commit says what to do.
+    if (!NEW_HEAD_ACTIONS.has(event.event.action)) return ok('not_configured');
+    try {
+      await publishUnconfiguredCheck(prepared.github, { repository: event.repository, headSha: event.event.pr.headSha, dashboardUrl: ctx.dashboardUrl }, ctx.suggestions ?? null);
+    } catch (error) {
+      log.warn('unconfigured_check_not_published', { error: error instanceof Error ? error.message : String(error) });
+      return ok('not_configured', { reason: 'unconfigured_check_failed' });
+    }
+    log.info('unconfigured_check', { repository: event.repository, prNumber: event.event.pr.number });
+    return ok('not_configured', { reason: 'unconfigured_check_published' });
+  }
+  const p = configured(prepared);
   if (!p) return ok('not_configured');
   let delivery = event.event;
+  // DEPLOY-008: a configuration that can never verify the preview is reported at once, before any approval.
+  if (p.configIssues.length > 0 && delivery.action !== 'closed' && (!delivery.pr.isDraft || p.setup.policy.triggers.includeDrafts)) {
+    try {
+      await publishConfigCheck(p.github, { repository: event.repository, headSha: delivery.pr.headSha, issues: p.configIssues });
+    } catch (error) {
+      log.warn('config_check_not_published', { error: error instanceof Error ? error.message : String(error) });
+    }
+    log.info('pull_request_event', { repository: event.repository, prNumber: delivery.pr.number, action: delivery.action, outcome: 'invalid_config' });
+    return ok('invalid_config', { reason: p.configIssues.map((i) => i.path).join(', ') });
+  }
   // LIFE-010: path triggers need the changed paths, which the event does not carry.
   if (p.pathTriggers && delivery.action !== 'closed') {
     const files = await p.github.listChangedFiles(event.repository, delivery.pr.number);
     delivery = { ...delivery, changedPaths: files.flatMap((f) => (f.previousPath ? [f.path, f.previousPath] : [f.path])) };
   }
+  const permissions = await policyPermissions(p, event.repository, delivery, event.sender, log);
+  if (permissions) delivery = { ...delivery, ...permissions };
   const result = await p.agent.handlePullRequestEvent(delivery);
   log.info('pull_request_event', {
     repository: event.repository,
@@ -208,10 +289,16 @@ async function onPullRequest(ctx: WebhookContext, event: Extract<WebhookEvent, {
     reviewId: result.reviewId,
     superseded: result.superseded.length,
     cancelled: result.cancelled.length,
+    approvedByPolicy: result.approvedByPolicy === true,
   });
-  // AUTHZ-001: a new review waits; the check says how a maintainer approves exactly this commit.
-  if (result.outcome === 'created') await publish(ctx, p, result.reviewId, log);
   for (const id of [...result.superseded, ...result.cancelled]) await publish(ctx, p, id, log);
+  // AUTHZ-009: approved by the trust policy for exactly this head; started like any approved review.
+  if (result.outcome === 'created' && result.approvedByPolicy && result.reviewId) {
+    const started = await start(ctx, p, result.reviewId, log);
+    return ok(result.outcome, { reviewId: result.reviewId, reason: 'approved_by_policy:' + (started.body.outcome ?? '') });
+  }
+  // AUTHZ-001, GH-006: a new review waits; the check and the comment say how a maintainer approves exactly this commit.
+  if (result.outcome === 'created') await publish(ctx, p, result.reviewId, log, undefined, { comment: true });
   return ok(result.outcome, { reviewId: result.reviewId, ...(result.reason ? { reason: result.reason } : {}) });
 }
 
@@ -226,14 +313,15 @@ async function reply(p: Prepared, repository: string, prNumber: number, actor: s
 
 /** After an approval was accepted: validate it again, start the execution and its workflow, and show progress. */
 async function start(ctx: WebhookContext, p: Prepared, reviewId: string, log: Logger): Promise<WebhookResponse> {
-  const started = await p.agent.startExecution(reviewId);
+  const started = await p.agent.startExecution(reviewId, { dashboardUrl: ctx.dashboardUrl });
   log.info('execution_start', { reviewId, started: started.ok, ...(started.ok ? {} : { reason: started.reason }) });
-  await publish(ctx, p, reviewId, log);
+  // GH-006: the same comment now says the review runs; no second comment.
+  await publish(ctx, p, reviewId, log, undefined, { comment: true });
   return ok(started.ok ? 'approved_and_started' : 'approved_not_started', { reviewId, ...(started.ok ? {} : { reason: started.reason }) });
 }
 
 async function onCommand(ctx: WebhookContext, event: Extract<WebhookEvent, { kind: 'command' }>, log: Logger): Promise<WebhookResponse> {
-  const p = await prepare(ctx, event.repository, event.installationId);
+  const p = configured(await prepare(ctx, event.repository, event.installationId));
   if (!p) return ok('not_configured');
   const { repository, prNumber, actor } = event;
   // AUTHZ-004: the commenter's permission as GitHub reports it now, never a cached or claimed one.
@@ -305,7 +393,7 @@ async function onCheckRunAction(ctx: WebhookContext, event: Extract<WebhookEvent
   const prefix = event.identifier.slice('approve:'.length).toLowerCase();
   // The button names a commit prefix; it must be the commit this check run is on.
   if (!/^[0-9a-f]{7,40}$/.test(prefix) || !event.headSha.startsWith(prefix)) return ok('ignored', { reason: 'action_does_not_match_check' });
-  const p = await prepare(ctx, event.repository, event.installationId);
+  const p = configured(await prepare(ctx, event.repository, event.installationId));
   if (!p) return ok('not_configured');
   const reviewId = reviewIdOfCheck(event.externalId);
   const review = reviewId ? await p.agent.getReview(reviewId) : null;
@@ -316,6 +404,47 @@ async function onCheckRunAction(ctx: WebhookContext, event: Extract<WebhookEvent
   if (!result.ok) {
     log.info('approval_denied', { repository: event.repository, prNumber, actor: event.actor, reason: result.reason });
     if (result.reason !== 'already_approved') await reply(p, event.repository, prNumber, event.actor, result.message, log);
+    return ok('denied', { reason: result.reason });
+  }
+  return start(ctx, p, result.reviewId, log);
+}
+
+/**
+ * GH-006: a person edited the consolidated comment. Ticking its approval checkbox is `/yomorai approve <sha>` by
+ * that person, for the SHA the checkbox is bound to, through the same validator (live permission, self-approval,
+ * exact head). It counts only on this App's own comment, and only while that SHA is the head.
+ */
+async function onCommentEdited(ctx: WebhookContext, event: Extract<WebhookEvent, { kind: 'comment_edited' }>, log: Logger): Promise<WebhookResponse> {
+  const sha = tickedApproval(event.previousBody, event.body);
+  if (!sha) return ok('ignored', { reason: 'no_approval_ticked' });
+  // LIFE-004: a redelivered edit is answered as processed once. Pull request events are deduplicated by the
+  // coordinator; a tick is deduplicated here, so a refusal is not explained twice. Recorded only once handled,
+  // so a delivery that failed retryably can still be redelivered.
+  const seenKey = 'delivery:comment_edited:' + event.deliveryId;
+  if ((await ctx.store.getState(seenKey)) !== null) return ok('duplicate', { reason: 'delivery_already_processed' });
+  const result = await handleTick(ctx, event, sha, log);
+  await ctx.store.putState(seenKey, result.body.outcome ?? 'handled');
+  return result;
+}
+
+async function handleTick(ctx: WebhookContext, event: Extract<WebhookEvent, { kind: 'comment_edited' }>, sha: string, log: Logger): Promise<WebhookResponse> {
+  const p = configured(await prepare(ctx, event.repository, event.installationId));
+  if (!p) return ok('not_configured');
+  const { repository, prNumber, actor } = event;
+  // The checkbox must be on this App's own consolidated comment, never a look-alike written by someone else.
+  const own = p.github.ownCommentId ? await p.github.ownCommentId(repository, prNumber, COMMENT_MARKER) : null;
+  if (own === null || own !== event.commentId) return ok('ignored', { reason: 'not_own_comment' });
+  // A box for a commit that is no longer the head is stale: the comment already shows the newer commit.
+  const pr = await p.agent.getPr(prNumber);
+  if (!pr || !pr.open || pr.headSha !== sha) return ok('ignored', { reason: 'sha_not_head' });
+  const permission = await p.github.getPermission(repository, actor);
+  const result = await p.agent.approve({ prNumber, sha, actor, permission, channel: 'comment' });
+  if (!result.ok) {
+    log.info('approval_denied', { repository, prNumber, actor, reason: result.reason, via: 'checkbox' });
+    // The box is unticked again and the refusal explained, as for the command.
+    const current = await p.agent.currentReview(prNumber);
+    if (current) await publish(ctx, p, current.id, log, undefined, { comment: true });
+    if (result.reason !== 'already_approved') await reply(p, repository, prNumber, actor, result.message, log);
     return ok('denied', { reason: result.reason });
   }
   return start(ctx, p, result.reviewId, log);

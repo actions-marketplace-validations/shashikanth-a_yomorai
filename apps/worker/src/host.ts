@@ -4,7 +4,7 @@ import { YomoraiError, permissionAtLeast, type Permission, type PullRequestInfo,
 import { exporterFromEnv, type Logger } from '@yomorai/telemetry';
 import { exportCandidates } from '@yomorai/testgen';
 import { CREDENTIALS_NOT_SET } from './app-credentials.ts';
-import { publishReviewCheck } from './checks.ts';
+import { createSuggestionCache, dashboardUrlOf, publishReviewCheck, publishStatusComment } from './checks.ts';
 import { effectiveConfig, installationKey, setupFrom } from './repo-config.ts';
 import type { Sessions } from './session.ts';
 import { handleWebhook, type RepoAgentPort } from './webhook.ts';
@@ -29,11 +29,36 @@ export interface WorkerHostParts {
   githubFor(installationId: string): Promise<GitHubPort | null>;
   /** Which bindings exist. */
   has: { browser: boolean; ai: boolean; performance: boolean };
+  /** GH-007: `DASHBOARD_URL`, or the origin this host serves (index.ts builds one host per origin). */
   dashboardUrl: string | null;
   upgradeEvents?: (request: Request, review: Review) => Promise<Response>;
   /** Longest time a permission answer from GitHub may be reused. At most 60 s; default 30 s. */
   permissionCacheMs?: number;
   eventPollMs?: number;
+}
+
+/**
+ * GH-007: one host per environment and request origin. A deployment reachable at its workers.dev hostname and
+ * a custom domain links each request's checks and comments to the origin it was reached at, unless
+ * `DASHBOARD_URL` (`configured`) is set. `build` turns the environment into the host's other parts.
+ */
+export function hostsByOrigin<E extends object>(
+  build: (env: E) => Omit<WorkerHostParts, 'dashboardUrl'>,
+  configured: (env: E) => string | undefined,
+): (env: E, origin: string) => { host: ApiHost; parts: WorkerHostParts } {
+  const hosts = new WeakMap<E, Map<string, { host: ApiHost; parts: WorkerHostParts }>>();
+  return (env, origin) => {
+    let byOrigin = hosts.get(env);
+    if (!byOrigin) hosts.set(env, (byOrigin = new Map()));
+    let entry = byOrigin.get(origin);
+    if (!entry) {
+      const parts: WorkerHostParts = { ...build(env), dashboardUrl: dashboardUrlOf(configured(env), origin) };
+      // A Worker has a handful of origins; the bound only guards against a route pattern that matches many hosts.
+      if (byOrigin.size >= 8) byOrigin.clear();
+      byOrigin.set(origin, (entry = { host: createWorkerHost(parts), parts }));
+    }
+    return entry;
+  };
 }
 
 interface Cached<T> {
@@ -44,6 +69,8 @@ interface Cached<T> {
 export function createWorkerHost(p: WorkerHostParts): ApiHost {
   const { store, clock } = p;
   const permissionTtl = Math.min(p.permissionCacheMs ?? 30_000, 60_000);
+  // DEPLOYOPS-011: suggestions for unconfigured repositories, kept as long as this host lives.
+  const suggestions = createSuggestionCache(() => clock.now());
   const cache = new Map<string, Cached<unknown>>();
   async function cached<T>(key: string, ttl: number, load: () => Promise<T>): Promise<T> {
     const hit = cache.get(key);
@@ -75,11 +102,13 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
     return { agent, github };
   }
 
-  async function showCheck(github: GitHubPort | null, agent: RepoAgentPort, reviewId: string): Promise<void> {
+  async function showCheck(github: GitHubPort | null, agent: RepoAgentPort, reviewId: string, opts: { comment?: boolean } = {}): Promise<void> {
     if (!github) return;
     try {
       const review = await agent.getReview(reviewId);
       if (review) await publishReviewCheck(github, review, { dashboardUrl: p.dashboardUrl });
+      // GH-006: the consolidated comment follows an approval from the dashboard too.
+      if (review && opts.comment) await publishStatusComment(github, review, { dashboardUrl: p.dashboardUrl });
     } catch (error) {
       p.logger.warn('check_run_not_published', { reviewId, error: error instanceof Error ? error.message : String(error) });
     }
@@ -100,9 +129,9 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
         const result = await e.agent.approve(input);
         if (result.ok) {
           // The same path as a comment or a check-run button: approval, then the start that validates it again (AUTHZ-007).
-          const started = await e.agent.startExecution(result.reviewId);
+          const started = await e.agent.startExecution(result.reviewId, { dashboardUrl: p.dashboardUrl });
           if (!started.ok) p.logger.warn('execution_not_started', { reviewId: result.reviewId, reason: started.reason });
-          await showCheck(e.github, e.agent, result.reviewId);
+          await showCheck(e.github, e.agent, result.reviewId, { comment: true });
         }
         return result;
       },
@@ -216,6 +245,8 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
   }
 
   return {
+    // DEPLOY-008: the Worker discovers previews itself; configurations it could never verify are refused.
+    hosted: true,
     store,
     blobs: p.blobs,
     clock,
@@ -345,6 +376,7 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
           clock,
           logger: p.logger,
           dashboardUrl: p.dashboardUrl,
+          suggestions,
           agent: p.agent,
           startPrecapture: async (input) => {
             const agent = p.agent(input.repository);

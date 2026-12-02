@@ -4,13 +4,15 @@ import {
   MEASURED_OUTPUT_TOKENS,
   PROMPT_VERSIONS,
   proposeClassifications,
+  proposeIntentLinks,
   resolveProfile,
   type CallHooks,
+  type LinkCandidate,
   type ModelIoRecord,
   type TaskContext,
   type VisualItem,
 } from '@yomorai/ai';
-import { compareAxe, compareAxTree, compareDom, compareFocusOrder, matchNodes } from '@yomorai/analysis-dom';
+import { compareAxe, compareAxTree, compareDom, compareFocusOrder, matchNodes, placeObservation } from '@yomorai/analysis-dom';
 import { comparePerformance } from '@yomorai/analysis-perf';
 import { compareRuntime, compareSteps } from '@yomorai/analysis-runtime';
 import { collectMasks, compareVisual, compareVisualWith, type CompareVisualInput } from '@yomorai/analysis-visual';
@@ -20,6 +22,7 @@ import {
   buildFinding,
   conclude,
   decide,
+  linkAndDecide,
   DEFAULT_PRICES,
   gateFixesOutcome,
   meterMicros,
@@ -33,14 +36,17 @@ import {
   skipStage,
   usageEvents,
   validVisualDescriptions,
+  type LinkCallResult,
   type StageHost,
   type StageResult,
   type UsageLine,
+  type VerifiedLink,
 } from '@yomorai/core';
 import { discoverDeployment } from '@yomorai/deployments';
 import { analyzePullRequest, matchRoutePath, routeNotChangedReason, routesFromSitemap } from '@yomorai/intent';
 import { applyGuardedStep, countsAsPartial, deriveFromPage, equivalence, limitDerived, planScenarios, profileFor, runnableIn, viewportProfiles, type KnownRoute } from '@yomorai/scenarios';
 import {
+  Box as BoxSchema,
   AxeResult,
   AxTree,
   DomSnapshot,
@@ -48,12 +54,14 @@ import {
   RuntimeEvents,
   StepOutcomes,
   YomoraiError,
+  concreteOrigins,
   type ClassificationProposal,
   type Deployment,
   type Environment,
   type EvidenceGap,
   type EvidenceKind,
   type Finding,
+  type IntentLinkProposalRecord,
   type IntentRecord,
   type Observation,
   type PerfComparison,
@@ -78,6 +86,7 @@ import { aggregateObservations } from './aggregate.ts';
 import { matchMemory, proposeNoiseCandidates } from './memory.ts';
 import { baselineCacheKey, cacheEntryFor, productionCommitNow, reuseBaseline } from './baseline-cache.ts';
 import { cropPng } from './crop.ts';
+import { commentImagesFor, wantsCommentImages } from './comment-images.ts';
 import { sensitiveBoxes } from './redact-image.ts';
 import { attemptMeasurement, performanceStatus, type PerfStageSummary } from './perf.ts';
 
@@ -125,6 +134,19 @@ interface DeploymentsResult {
   preview: Deployment;
   baseline: ReviewReport['baseline'];
 }
+
+/** What classification produces: findings, and what intent linking recorded (CLASS-020). */
+interface ClassifyResult {
+  findings: Finding[];
+  unassessed: number;
+  /** Link proposal calls that were not made or not answered (CLASS-020). */
+  gaps?: EvidenceGap[];
+  /** Every link a model proposed, accepted or refused (CLASS-020). */
+  linkProposals?: IntentLinkProposalRecord[];
+}
+
+/** CLASS-020: why a linker call was not made or not answered; each is recorded as an evidence gap. */
+const LINK_CALL_FAILURES = new Set(['budget_exhausted', 'unpriced_operation', 'invalid_model_output', 'model_unavailable', 'model_output_truncated', 'model_refused', 'prompt_blocked']);
 
 const dec = new TextDecoder();
 const MAX_VISUAL_ITEMS = 8;
@@ -306,9 +328,9 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     };
   };
   /** MODEL-014: the profile of a call site; MODEL-011: the role's fallback model, if any. */
-  const taskContext = (provider: NonNullable<EngineDeps['models']['reasoning']>, site: 'intent' | 'visual' | 'classify', name: string, stage: StageName, span?: Span): TaskContext => {
-    const role = site === 'visual' ? config.models.visual : config.models.reasoning;
-    const fallback = site === 'visual' ? deps.models.visualFallback : deps.models.reasoningFallback;
+  const taskContext = (provider: NonNullable<EngineDeps['models']['reasoning']>, site: 'intent' | 'visual' | 'classify' | 'intent_link', name: string, stage: StageName, span?: Span): TaskContext => {
+    const role = site === 'visual' ? config.models.visual : site === 'intent_link' ? config.models.linker : config.models.reasoning;
+    const fallback = site === 'visual' ? deps.models.visualFallback : site === 'intent_link' ? deps.models.linkerFallback : deps.models.reasoningFallback;
     return {
       provider,
       redactor,
@@ -476,7 +498,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           scenario,
           viewport: profiles[scenario.viewport]!,
           viewportName: scenario.viewport,
-          allowedOrigins: env.origins,
+          // DEPLOY-007: exact origins only; a preview pattern contributes the discovered deployment's own origin.
+          allowedOrigins: concreteOrigins(env.origins, deployment.url),
           safeRequests: env.safeRequests,
           ignoredRequests: env.ignoredRequests,
           analysis: config.analysis,
@@ -931,6 +954,14 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           observations.push(...f.observations);
         }
       }
+      // GH-009: where each observation of this checkpoint is, as a breadcrumb a person recognises.
+      for (let i = 0; i < observations.length; i++) {
+        const o = observations[i]!;
+        if (o.checkpoint !== cp || o.scenarioId !== scenario.id) continue;
+        // Production is searched with its own box when the analysis recorded one.
+        const prodBox = BoxSchema.safeParse(o.facts['productionBox']);
+        observations[i] = placeObservation(o, scenario.route, prevDom, prodDom, prodBox.success ? prodBox.data : o.region);
+      }
     }
 
     const cpP = final(preview);
@@ -1162,8 +1193,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
    */
   async function classifyObservations(
     list: Observation[],
-    ctx: { name: string; firstId: number; span?: Span; intent: IntentRecord; baseline: ReviewReport['baseline']; d: DeploymentsResult },
-  ): Promise<{ findings: Finding[]; unassessed: number }> {
+    ctx: { name: string; firstId: number; span?: Span; intent: IntentRecord; baseline: ReviewReport['baseline']; d: DeploymentsResult; link?: boolean },
+  ): Promise<ClassifyResult> {
     const proposals = new Map<string, ClassificationProposal>();
     const reasons = new Map<string, NonNullable<Parameters<typeof decide>[0]['noAssessmentReason']>>();
     let source: { model: string; promptVersion: string } | null = null;
@@ -1199,12 +1230,12 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
 
     const known = await evidenceIds();
     const observationIds = new Set(list.map((o) => o.id));
-    const findings = list.map((observation, i) => {
-      const proposal = proposals.get(observation.id) ?? null;
+    const findingId = (i: number) => 'F-' + String(ctx.firstId + i).padStart(3, '0');
+    const decideOne = (observation: Observation, link: VerifiedLink | null) => {
       const reason = reasons.get(observation.id);
-      const decision = decide({
+      return decide({
         observation,
-        proposal,
+        proposal: proposals.get(observation.id) ?? null,
         intent: ctx.intent,
         evidenceIds: known,
         observationIds,
@@ -1213,12 +1244,66 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
         pullRequest: input.pr,
         ...(reason ? { noAssessmentReason: reason } : {}),
         memory: memory.get(observation.id) ?? null,
+        link,
       });
+    };
+
+    // CLASS-017, CLASS-018: deterministic links first; CLASS-020: then, only for what is still unlinked, one
+    // linker call per scenario, whose proposals count only once code verified them.
+    const linker = ctx.link ? (deps.models.linker ?? null) : null;
+    const linked = ctx.link
+      ? await linkAndDecide({
+          observations: list,
+          ctx: {
+            intent: ctx.intent,
+            pullRequest: input.pr,
+            criticalRoutes: new Set(config.routes.include.filter((r) => r.critical).map((r) => r.path)),
+            // CLASS-020: a fork's description was written outside the repository; no model link is accepted for it.
+            sameRepository: !input.isFork,
+          },
+          decideOne: decideOne,
+          findingId: (o) => findingId(list.indexOf(o)),
+          linkable: (o) => !gateFixesOutcome({ observation: o, intent: ctx.intent, baseline: ctx.baseline, memory: memory.get(o.id) ?? null }),
+          concurrency: config.models.maxConcurrentCalls,
+          ...(linker
+            ? {
+                // Each call is reserved against the review budget before it is made (BUDGET-002) and recorded as
+                // call site `intent_link` (BUDGET-006); a call the budget cannot cover is not made.
+                propose: async (scenarioId: string, candidates: LinkCandidate[]): Promise<LinkCallResult> => {
+                  try {
+                    const r = await proposeIntentLinks(taskContext(linker, 'intent_link', 'intent_link:' + scenarioId, 'classify', ctx.span), { candidates, intent: ctx.intent });
+                    await saveModelIo([r.io], ctx.d);
+                    return { ok: true, proposals: r.value, model: r.io.model };
+                  } catch (error) {
+                    if (!(error instanceof YomoraiError) || !LINK_CALL_FAILURES.has(error.code)) throw error;
+                    log.warn('intent_link_skipped', { scenarioId, code: error.code });
+                    return { ok: false, code: error.code, message: error.message };
+                  }
+                },
+              }
+            : {}),
+        })
+      : null;
+    const decisions = linked?.decisions ?? list.map((o) => decideOne(o, null));
+    for (const p of linked?.proposals ?? []) if (!p.accepted) log.info('intent_link_refused', { scenarioId: p.scenarioId, findingId: p.findingId, reason: p.reason });
+    // CLASS-020: a skipped call is an evidence gap, never a guess.
+    const gaps: EvidenceGap[] = (linked?.skipped ?? []).map((x) => ({
+      kind: 'model_io',
+      environment: 'preview',
+      scenarioId: x.scenarioId,
+      checkpoint: x.checkpoint,
+      reason: 'intent link proposal for ' + x.differences + ' difference(s) not made (' + x.code + '): ' + x.message,
+    }));
+    const linkProposals: IntentLinkProposalRecord[] = linked?.proposals ?? [];
+
+    const findings = list.map((observation, i) => {
+      const decision = decisions[i]!;
+      const proposal = proposals.get(observation.id) ?? null;
       const gate = ctx.span?.child('gate ' + observation.id, { type: 'guardrail', input: { proposed: proposal?.classification ?? null, kind: observation.kind } });
       gate?.end({ output: { decided: decision.classification, severity: decision.severity, rules: decision.rules } });
-      return buildFinding({ id: 'F-' + String(ctx.firstId + i).padStart(3, '0'), observation, decision, originalProposal: proposal, visualDescription: null, source });
+      return buildFinding({ id: findingId(i), observation, decision, originalProposal: proposal, visualDescription: null, source });
     });
-    return { findings, unassessed };
+    return { findings, unassessed, ...(gaps.length ? { gaps } : {}), ...(linkProposals.length ? { linkProposals } : {}) };
   }
 
   /** CLASS-014: active memory entries matching observations, by observation id. */
@@ -1258,6 +1343,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     unassessed: number;
     notes: (string | null)[];
     testCandidates: number;
+    /** CLASS-020: every link a model proposed, with whether code verified it. */
+    linkProposals?: IntentLinkProposalRecord[];
   }
 
   /**
@@ -1291,6 +1378,39 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     }
     if (vision && vision !== 'pending' && vision.note) out.push(vision.note);
     return out;
+  }
+
+  /**
+   * GH-008: masked crops for the comment, when the repository wants them (`report.commentImages`) and the host
+   * can serve them (`deps.commentImages`). Images are an addition to the report: whatever goes wrong here leaves
+   * the comment with links only and never changes the verdict.
+   */
+  async function commentImagesOf(findings: Finding[], scenarios: readonly Scenario[]): Promise<NonNullable<ReviewReport['commentImages']>> {
+    if (!wantsCommentImages(config, deps)) return [];
+    const byId = new Map(scenarios.map((s) => [s.id, s]));
+    try {
+      return await commentImagesFor(findings, {
+        reviewId,
+        // GH-008: a scenario with an authentication profile (or one not known here) gets no crop, in either environment.
+        authenticated: (id) => {
+          const s = byId.get(id);
+          return !s || s.authProfile !== null || profileFor(s, 'production', config) !== null || profileFor(s, 'preview', config) !== null;
+        },
+        store: deps.store,
+        blobs: deps.blobs,
+        bytesOf: async (id) => bytesOf(id),
+        domOf,
+        fills: (dom) => sensitiveBoxes(dom, config, redactor),
+        scaleOf: (viewport) => profiles[viewport]?.deviceScaleFactor ?? 1,
+        fallbackExpiry: () => expiresAt('image_crop'),
+        nowIso: () => new Date(deps.clock.now()).toISOString(),
+        stored: (id, bytes) => meterStorage(id, 'report', bytes),
+      });
+    } catch (error) {
+      if (error instanceof YomoraiError && (error.code === 'cancelled' || error.code === 'stale_review')) throw error;
+      log.warn('comment_images_failed', { error: error instanceof Error ? error.message : String(error) });
+      return [];
+    }
   }
 
   /**
@@ -1333,6 +1453,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           ...(r.runs.some((x) => x.preview && x.production) ? {} : { reason: 'no scenario ran in both environments' }),
         };
     }
+    const images = await commentImagesOf(findings, [...r.runs.map((x) => x.scenario), ...r.omitted]);
     const report: ReviewReport = {
       reviewId,
       target,
@@ -1355,6 +1476,10 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       // VISUAL-008, GH-005: descriptions still being produced, and what vision could not do, as notes only.
       ...(vision === 'pending' ? { pendingDescriptions: true } : {}),
       ...(notesOf(r, vision).length ? { notes: notesOf(r, vision) } : {}),
+      ...(images.length ? { commentImages: images } : {}),
+      // GH-009: the origins links in the report may point at (DEPLOY-006).
+      allowedOrigins: { production: [...config.environments.production.origins], preview: [...config.environments.preview.origins] },
+      ...(r.linkProposals?.length ? { intentLinkProposals: r.linkProposals } : {}),
     };
     if (perfPart?.findings.length || (vision && vision !== 'pending' && vision.descriptions.length)) await deps.store.saveFindings(reviewId, findings);
     await deps.store.saveGaps(reviewId, report.evidenceGaps);
@@ -1401,7 +1526,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
 
   try {
     // BUDGET-007: a configured model without a price never runs; the review says so before anything starts.
-    for (const m of [deps.models.visual, deps.models.reasoning, deps.models.visualFallback, deps.models.reasoningFallback]) {
+    for (const m of [deps.models.visual, deps.models.reasoning, deps.models.visualFallback, deps.models.reasoningFallback, deps.models.linker, deps.models.linkerFallback]) {
       if (!m) continue;
       try {
         assertPriced(book, m.provider, m.model);
@@ -1511,7 +1636,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       if (config.routes.discover.includes('sitemap')) {
         try {
           const res = await deps.fetch(d.preview.url.replace(/\/+$/, '') + '/sitemap.xml', { redirect: 'manual' });
-          if (res.ok) sitemapPaths = routesFromSitemap(await res.text(), config.environments.preview.origins);
+          if (res.ok) sitemapPaths = routesFromSitemap(await res.text(), concreteOrigins(config.environments.preview.origins, d.preview.url));
         } catch {
           sitemapPaths = undefined;
         }
@@ -1782,8 +1907,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     }
 
     // 9. Classification: a model proposes, the gate decides (CLASS-003)
-    const s9 = await runStage<{ findings: Finding[]; unassessed: number }>(host, reviewId, 'classify', async ({ span }) => {
-      const r = await classifyObservations(observations, { name: 'classify', firstId: 1, span, intent, baseline: d.baseline, d });
+    const s9 = await runStage<ClassifyResult>(host, reviewId, 'classify', async ({ span }) => {
+      const r = await classifyObservations(observations, { name: 'classify', firstId: 1, span, intent, baseline: d.baseline, d, link: true });
       await deps.store.saveFindings(reviewId, r.findings);
       return r;
     });
@@ -1814,11 +1939,12 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       intent,
       runs,
       omitted: s4.value.omitted,
-      gaps: s6.value.gaps,
+      gaps: [...s6.value.gaps, ...(s9.value.gaps ?? [])],
       ignored: s6.value.ignored,
       masked: s6.value.masked,
       findings,
       unassessed: s9.value.unassessed,
+      linkProposals: s9.value.linkProposals ?? [],
       notes: [s2.value.note],
       testCandidates,
     };

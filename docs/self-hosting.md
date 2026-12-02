@@ -124,22 +124,28 @@ elsewhere and set `PERF_RUNNER_URL` and `PERF_RUNNER_TOKEN`
 node apps/cli/src/bin.ts init --cloudflare --dry-run
 ```
 
-prints the GitHub App manifest and every step without running anything (this
-was run for this page). Without `--dry-run`, pass `--worker-url
+prints the GitHub App manifest and every step without running anything.
+With `--run` (the default without `--dry-run`), pass `--worker-url
 https://yomorai.<your-subdomain>.workers.dev`; each step that creates a cloud
 resource asks first (`--yes` skips the questions). The steps, in order:
 
-1. Create the GitHub App from the manifest (manual; see below).
-2. `wrangler d1 create yomorai` — copy the printed `database_id` into
-   `apps/worker/wrangler.jsonc`.
-3. `wrangler r2 bucket create yomorai-evidence`.
-4. `wrangler secret put` for `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`,
-   `GITHUB_WEBHOOK_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`,
-   `YOMORAI_PROFILE_KEY`.
-5. Model API keys, if you configure models (manual).
-6. `wrangler d1 migrations apply yomorai --remote` — **see the warning in
+1. `wrangler d1 create yomorai` — copy the printed `database_id` into
+   `apps/worker/wrangler.jsonc`, or into the values file of
+   [`yomorai deploy-config`](#generated-deploy-configuration).
+2. `wrangler r2 bucket create yomorai-evidence`.
+3. `wrangler secret put` for `SETUP_TOKEN`, `SESSION_SECRET` and
+   `YOMORAI_CREDENTIALS_KEY`. Each value is generated (32 random bytes, hex)
+   and given to wrangler on stdin; none is printed. Copies of the setup token
+   and the credentials key are kept in `~/.config/yomorai/<name>/` (mode
+   0600), and a second run reuses them.
+4. Model API keys, if you configure models (manual).
+5. `wrangler d1 migrations apply yomorai --remote` — **see the warning in
    [Database schema](#4-database-schema)**.
-7. `wrangler deploy`.
+6. `wrangler deploy`.
+7. The setup page: open `https://<worker>/setup` and paste the token (the
+   command prints the copy command, for example
+   `pbcopy < ~/.config/yomorai/yomorai/setup-token`); create the GitHub App
+   there, as in [One-click deploy](#one-click-deploy).
 8. `yomorai doctor --url <worker url>`.
 
 All `wrangler` commands run in `apps/worker`. The manual equivalent follows.
@@ -181,7 +187,7 @@ branches.
 | Event | Used for |
 |---|---|
 | `pull_request` | Create reviews; a new head commit supersedes the old review and its approval |
-| `issue_comment` | `/yomorai approve <sha>`, `/yomorai review`, `/yomorai cancel`, `/yomorai revoke` |
+| `issue_comment` | `/yomorai approve <sha>`, `/yomorai review`, `/yomorai cancel`, `/yomorai revoke`; an edit of the App's own comment that ticks its approval checkbox (GH-006) |
 | `check_run` | The approval button on the check run |
 | `deployment_status` | Learn that a preview deployment became ready |
 <!-- END events -->
@@ -221,14 +227,14 @@ file. The Worker reads them only from its environment.
 | `GITHUB_APP_PRIVATE_KEY` | always | Exchanged for short-lived installation tokens |
 | `GITHUB_WEBHOOK_SECRET` | always | Verifies `X-Hub-Signature-256` before a webhook body is parsed |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | always | Dashboard sign-in |
-| `SESSION_SECRET` | always | At least 32 random characters; encrypts the dashboard session cookie. The Worker refuses API requests until it is set. |
+| `SESSION_SECRET` | always | At least 32 random characters; encrypts the dashboard session cookie and signs the [comment's image URLs](#screenshots-in-the-comment). The Worker refuses API requests until it is set. Rotating it ends existing sessions and image URLs. |
 | `YOMORAI_PROFILE_KEY` | for authentication profiles | 64 hex characters (32 bytes); AES-256-GCM key for stored credentials |
 | `DEEPSEEK_API_KEY` | for a `deepseek` model | |
 | `MODEL_API_KEY` (or the name in `apiKeySecret`) | for an `openai-compatible` model | |
 | `CLOUDFLARE_API_TOKEN` | optional | Workers AI over REST, and required for `cloudflare-pages` / `cloudflare-workers` discovery |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `OTEL_EXPORTER_OTLP_HEADERS` | optional | [Trace export](observability.md) |
 | `PERF_RUNNER_TOKEN` | for performance analysis | At least 16 characters; passed to the container as `RUNNER_TOKEN`. Without it performance is reported as not measured. |
-| `SETUP_TOKEN`, `YOMORAI_CREDENTIALS_KEY` | [one-click deploy](#one-click-deploy) | The setup page's token (exactly 64 lower-case hex characters, `openssl rand -hex 32`), and the key of the GitHub App credentials it stores |
+| `SETUP_TOKEN`, `YOMORAI_CREDENTIALS_KEY` | for the [setup page](#one-click-deploy) | The setup page's token (exactly 64 lower-case hex characters, `openssl rand -hex 32`), and the key of the GitHub App credentials it stores. `init --cloudflare` generates both and `SESSION_SECRET`. |
 | `SELFTEST_TOKEN` | optional | Enables the [operator self-test](#operator-self-test) routes. Unset: they answer 404. |
 
 <a id="secrets"></a>Generate random values locally, for example
@@ -275,6 +281,27 @@ wrangler deploy --dry-run --outdir /tmp/yomorai-worker --containers-rollout=none
 
 Then install the GitHub App on the repositories to review and add a
 `yomorai.config.yaml` to their default branch ([reference](configuration.md)).
+
+### Generated deploy configuration
+
+A hand-deployed Worker usually needs its own Wrangler configuration: the real
+`database_id`, the plan's variables and, for a deployment created before a
+Durable Object class existed, its own migration history. Keep those values in
+`apps/worker/wrangler.values.jsonc` (not committed) and generate
+`apps/worker/wrangler.deploy.jsonc` from it and the committed template:
+
+```sh
+node apps/cli/src/bin.ts deploy-config      # writes apps/worker/wrangler.deploy.jsonc
+cd apps/worker && wrangler deploy --config wrangler.deploy.jsonc
+```
+
+Run it after every upgrade: a release that routes a new path to the Worker
+(`run_worker_first`), adds a binding or a Durable Object class is then in the
+deployed configuration. An existing hand-made `wrangler.deploy.jsonc` is read
+once into a values file, its migrations included. `yomorai doctor` (check
+`deploy-config`) names every difference in routing, bindings and Durable
+Object migrations between the deployed file and the template. See
+[`yomorai deploy-config`](cli.md#yomorai-deploy-config).
 
 ## 6. Check the installation
 
@@ -365,6 +392,49 @@ Chromium, unprivileged user), invoked through the `PerfRunner` Durable Object.
   `PERF_RUNNER_URL`.
 - The option of running Lighthouse against Browser Run over CDP is disabled
   (`CDP_PROVIDER_ENABLED = false`): it has not been verified.
+
+## Repositories without a configuration
+
+A pull request in a repository where the App is installed but which has no
+`yomorai.config.yaml` on its default branch (and none saved in the dashboard)
+gets one neutral check, **Yomorai is installed but not configured for this
+repository**. No review starts. The check carries a suggested configuration
+built only from the repository's homepage and its newest GitHub deployments
+(the environment names they carry and the URLs of the successful ones); the
+environments API is not read. Statuses are read only for the production and
+preview deployments the suggestion uses, and one repository's suggestion is
+reused for ten minutes, so a busy repository does not read them on every event. Values it cannot know are placeholders marked `EDIT`,
+and the suggestion sets `trust.autoApproveAuthors: write`. The check links to
+the repository's configuration page in the dashboard, at `DASHBOARD_URL` or,
+when that is empty, at the origin the webhook reached the deployment at
+(GH-007).
+
+This needs no permission beyond the [manifest's](#permissions)
+(`metadata`, `deployments: read` and `checks: write`), and Yomorai never
+commits the file: copy it to the default branch yourself. Every event on the
+same commit updates the same check; the next commit after the configuration
+lands is reviewed as usual.
+
+## Screenshots in the comment
+
+For each finding the comment shows in full (unintended, regressions and
+undecided ones, at most ten), the comment embeds a production and a preview
+crop of the affected region. The engine cuts them after classification from
+the stored screenshots, with every configured mask, redaction selector and
+secret-bearing element filled first; a screenshot whose sensitive regions
+cannot be determined gets no crop. Crops are stored as `image_crop` evidence
+that expires with the screenshot it was cut from.
+
+The Worker serves each crop at
+`<dashboard origin>/api/comment-images/<evidence id>/<expiry>/<token>`, the
+dashboard origin being `DASHBOARD_URL`'s, or the deployment's own when that is
+empty.
+The token is an HMAC (keyed from `SESSION_SECRET`) over the id and expiry, so a
+URL grants that one image until that time and no other evidence can be reached
+by changing it. No sign-in is involved, because GitHub's image proxy fetches
+the image anonymously. Any wrong, expired or removed image is the same `404`.
+Without `DASHBOARD_URL` or `SESSION_SECRET` the comment has links only, and
+`report.commentImages: false` turns images off for a repository.
 
 ## Several teams
 

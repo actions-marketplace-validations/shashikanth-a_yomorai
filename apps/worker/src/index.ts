@@ -2,17 +2,18 @@ import { handleSelfTest, selfTestPage, selfTestRefusal } from './selftest.ts';
 import { checkModel, DEFAULT_CHECK_MODELS } from './selftest-models.ts';
 import { parseSelfTestRequest, selfTestReviewStatus, SelfTestError, startSelfTestReview, type SelfTestAgent } from './selftest-review.ts';
 import { getAgentByName, routeAgentRequest } from 'agents';
-import { createApi, type ApiHost } from '@yomorai/api';
+import { createApi } from '@yomorai/api';
 import { YomoraiError } from '@yomorai/schemas';
 import { expireEvidence } from '@yomorai/storage';
 import { settingsOf, type Env } from './env.ts';
-import { createWorkerHost, withRequest, type WorkerHostParts } from './host.ts';
+import { hostsByOrigin, withRequest, type WorkerHostParts } from './host.ts';
 import { BatchRunner } from './engine-ports.ts';
 import { LedgerObject } from './ledger.ts';
 import { PerfRunner } from './perf-container.ts';
 import { d1Driver } from '@yomorai/adapters-cloudflare';
 import { agentName, appEnvOf, appEnvOrBase, clock, forgetStoredApp, evidenceOf, githubOf, inputsOf, loggerOf, storeOf } from './platform.ts';
 import { handleSetup, isSetupPath, type SetupDeps } from './setup.ts';
+import { COMMENT_IMAGE_PATH, commentImageKey, serveCommentImage } from './comment-images.ts';
 import { appInSecrets, configurationFailure } from './app-credentials.ts';
 import { RepoAgent } from './repo-agent.ts';
 import { createSessions } from './session.ts';
@@ -47,7 +48,7 @@ function agentPort(env: Env, repository: string): RepoAgentPort {
     cancel: (input) => call((a) => a.cancelReview(input)),
     requestReview: (input) => call((a) => a.requestReview(input)),
     resumeFromHumanAuth: (id, actor) => call((a) => a.resumeFromHumanAuth(id, actor)),
-    startExecution: (id) => call((a) => a.startExecution(id)),
+    startExecution: (id, options) => call((a) => a.startExecution(id, options)),
   };
 }
 
@@ -101,7 +102,7 @@ async function handleSelfTestRoutes(request: Request, env: Env, path: string): P
   return fail(404, 'Unknown self-test route.');
 }
 
-function partsOf(env: Env): WorkerHostParts {
+function partsOf(env: Env): Omit<WorkerHostParts, 'dashboardUrl'> {
   const logger = loggerOf(env, { component: 'api' });
   const settings = settingsOf(env);
   for (const name of ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'SESSION_SECRET'] as const) {
@@ -126,7 +127,6 @@ function partsOf(env: Env): WorkerHostParts {
     ledgerUsage: async (installationId, scopes) => env.LEDGER.get(env.LEDGER.idFromName(installationId)).usage(scopes) as Promise<Awaited<ReturnType<WorkerHostParts['ledgerUsage']>>>,
     githubFor: (installationId) => githubOf(env, installationId),
     has: { browser: Boolean(env.BROWSER), ai: Boolean(env.AI), performance: Boolean(env.PERF_RUNNER_TOKEN && (env.PERF_RUNNER_URL || env.PERF_RUNNER)) },
-    dashboardUrl: env.DASHBOARD_URL ?? null,
     // The caller was authorized by the API; the socket then receives this repository's review and stage events.
     // https://developers.cloudflare.com/agents/api-reference/routing/
     upgradeEvents: async (request, review) => {
@@ -154,15 +154,8 @@ function setupDepsOf(env: Env): SetupDeps {
   };
 }
 
-const hosts = new WeakMap<Env, { host: ApiHost; parts: WorkerHostParts }>();
-function hostOf(env: Env): { host: ApiHost; parts: WorkerHostParts } {
-  let entry = hosts.get(env);
-  if (!entry) {
-    const parts = partsOf(env);
-    hosts.set(env, (entry = { host: createWorkerHost(parts), parts }));
-  }
-  return entry;
-}
+/** GH-007: links use DASHBOARD_URL, or else the origin this request reached the deployment at. */
+const hostOf = hostsByOrigin(partsOf, (env: Env) => env.DASHBOARD_URL);
 
 const API_PATH = /^\/(api|webhooks|auth)(\/|$)/;
 
@@ -179,11 +172,14 @@ export default {
       return url.pathname === '/healthz/deep' ? handleSelfTest(request, derived) : handleSelfTestRoutes(request, derived, url.pathname);
     }
     if (isSetupPath(url.pathname)) return handleSetup(request, setupDepsOf(env));
+    // GH-008: comment images answer to their capability token alone; no session and no App credentials are read.
+    if (url.pathname.startsWith(COMMENT_IMAGE_PATH))
+      return serveCommentImage(request, { key: await commentImageKey(env.SESSION_SECRET), store: storeOf(env), blobs: evidenceOf(env), nowMs: clock.now() });
     if (url.pathname === '/healthz' || API_PATH.test(url.pathname)) {
       let entry: ReturnType<typeof hostOf>;
       try {
         // The App's credentials come from secrets or, once the setup page has run, from the database (DEPLOYOPS-010).
-        entry = hostOf(await appEnvOf(env));
+        entry = hostOf(await appEnvOf(env), url.origin);
       } catch (error) {
         // Not configured and schema behind keep their codes; a failed database read is transient and retryable.
         const failure = configurationFailure(error);

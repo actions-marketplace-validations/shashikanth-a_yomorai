@@ -17,30 +17,111 @@ export interface ApprovalConstants {
   maintainers: string[];
   author: string;
   selfApprove: boolean;
+  /** AUTHZ-009: `trust.autoApproveAuthors` is set. */
+  autoApprove: boolean;
+  /** AUTHZ-009: the setting is `write` (true), or `maintain`/`admin` (false). */
+  writeSetting: boolean;
+}
+
+/** The approver recorded for an approval by policy (the model value PolicyApprover). */
+export const POLICY_APPROVER = 'policy';
+
+/**
+ * AUTHZ-009: what the delivery of a new head carries: a fork head or not, a draft or not, the author's live
+ * permission, and the live permission of the delivery's sender (who opened the pull request or pushed the head).
+ * `writer` is not read by anyone: it is whether whoever pushed the head met the setting, a fact about the head.
+ */
+export type ApprovalPerm = 'ok' | 'low' | 'unreadable';
+export interface HeadDelivery {
+  fork: boolean;
+  draft: boolean;
+  perm: ApprovalPerm;
+  sender: ApprovalPerm;
+  writer: 'ok' | 'low';
+}
+/** ReadyForReview: a draft gets its review; the sender is whoever clicked, not necessarily who pushed the head. */
+export interface ReadyDelivery {
+  perm: ApprovalPerm;
+  sender: ApprovalPerm;
 }
 
 export interface ApprovalState {
   head: number;
-  state: 'pending_approval' | 'queued' | 'running' | 'done';
+  state: 'none' | 'pending_approval' | 'queued' | 'running' | 'done';
   approvals: string[]; // "sha:user", sorted
   executed: number[];
   everOk: number[];
+  forkShas: number[];
+  trustedShas: number[];
+  senderShas: number[];
+  writerShas: number[];
 }
 
-export type ApprovalAction = { type: 'push' } | { type: 'approve'; user: string; sha: number } | { type: 'revoke' } | { type: 'start' } | { type: 'finish' };
-
-export const approvalInit = (): ApprovalState => ({ head: 1, state: 'pending_approval', approvals: [], executed: [], everOk: [] });
+export type ApprovalAction =
+  | ({ type: 'push' } & HeadDelivery)
+  | ({ type: 'ready' } & ReadyDelivery)
+  | { type: 'approve'; user: string; sha: number }
+  | { type: 'revoke' }
+  | { type: 'start' }
+  | { type: 'finish' };
 
 const uniq = <T>(xs: T[]): T[] => [...new Set(xs)].sort();
+
+/** WriterPerms: anyone who can push to a same-repository branch holds write, so under `write` its writer meets it. */
+export const writerPossible = (k: ApprovalConstants, fork: boolean, writer: 'ok' | 'low'): boolean => writer === 'ok' || !(k.writeSetting && !fork);
+
+const byPolicy = (k: ApprovalConstants, kind: 'push' | 'open', fork: boolean, d: ReadyDelivery): boolean =>
+  k.autoApprove && d.perm === 'ok' && d.sender === 'ok' && !fork && (kind === 'push' || k.writeSetting);
+
+/** CreateReview: a review for head h, possibly approved by policy at once. */
+function createReview(
+  k: ApprovalConstants,
+  s: ApprovalState,
+  h: number,
+  kind: 'push' | 'open',
+  fork: boolean,
+  d: ReadyDelivery,
+): Pick<ApprovalState, 'state' | 'approvals' | 'everOk' | 'trustedShas' | 'senderShas'> {
+  const policy = byPolicy(k, kind, fork, d);
+  return {
+    state: policy ? 'queued' : 'pending_approval',
+    approvals: policy ? [h + ':' + POLICY_APPROVER] : [],
+    everOk: policy ? uniq([...s.everOk, h]) : s.everOk,
+    trustedShas: d.perm === 'ok' ? uniq([...s.trustedShas, h]) : s.trustedShas,
+    senderShas: d.sender === 'ok' ? uniq([...s.senderShas, h]) : s.senderShas,
+  };
+}
+
+const EMPTY: ApprovalState = { head: 1, state: 'none', approvals: [], executed: [], everOk: [], forkShas: [], trustedShas: [], senderShas: [], writerShas: [] };
+
+/** Init: the pull request is opened with head 1 (kind "open"); a draft gets no review, otherwise it may be approved by policy at once. Null if the delivery is impossible. */
+export function approvalInit(k: ApprovalConstants, d: HeadDelivery): ApprovalState | null {
+  if (!writerPossible(k, d.fork, d.writer)) return null;
+  const s: ApprovalState = { ...EMPTY, forkShas: d.fork ? [1] : [], writerShas: d.writer === 'ok' ? [1] : [] };
+  return d.draft ? s : { ...s, ...createReview(k, s, 1, 'open', d.fork, d) };
+}
 
 export function approvalStep(k: ApprovalConstants, s: ApprovalState, a: ApprovalAction): ApprovalState | null {
   const canApprove = (u: string) => k.maintainers.includes(u) && (u !== k.author || k.selfApprove);
   switch (a.type) {
-    case 'push':
-      if (s.head >= k.maxSha) return null;
-      return { ...s, head: s.head + 1, state: 'pending_approval', approvals: [] };
+    case 'push': {
+      // The sender of a push is its writer: the read is the writer's permission, or unreadable.
+      if (s.head >= k.maxSha || !writerPossible(k, a.fork, a.writer) || (a.sender !== a.writer && a.sender !== 'unreadable')) return null;
+      const h = s.head + 1;
+      const t: ApprovalState = {
+        ...s,
+        head: h,
+        forkShas: a.fork ? uniq([...s.forkShas, h]) : s.forkShas,
+        writerShas: a.writer === 'ok' ? uniq([...s.writerShas, h]) : s.writerShas,
+      };
+      return a.draft ? { ...t, state: 'none', approvals: [] } : { ...t, ...createReview(k, s, h, 'push', a.fork, a) };
+    }
+    case 'ready':
+      if (s.state !== 'none') return null;
+      return { ...s, ...createReview(k, s, s.head, 'open', s.forkShas.includes(s.head), a) };
     case 'approve':
-      if (s.state !== 'pending_approval' || !canApprove(a.user) || a.sha !== s.head) return null;
+      // A maintainer may approve a draft's head too (state "none"): that creates its review, approved.
+      if ((s.state !== 'pending_approval' && s.state !== 'none') || !canApprove(a.user) || a.sha !== s.head) return null;
       return { ...s, approvals: uniq([...s.approvals, a.sha + ':' + a.user]), everOk: uniq([...s.everOk, a.sha]), state: 'queued' };
     case 'revoke':
       if (s.state !== 'queued') return null;
@@ -54,15 +135,23 @@ export function approvalStep(k: ApprovalConstants, s: ApprovalState, a: Approval
   }
 }
 
+const approverOf = (x: string): string => x.slice(x.indexOf(':') + 1);
+const shaOf = (x: string): number => Number(x.slice(0, x.indexOf(':')));
+const byPolicyApprovals = (s: ApprovalState): number[] => s.approvals.filter((x) => approverOf(x) === POLICY_APPROVER).map(shaOf);
+
 export const approvalInvariants: Record<string, (k: ApprovalConstants, s: ApprovalState) => boolean> = {
   ExecImpliesApprovedSha: (_k, s) => s.executed.every((x) => s.everOk.includes(x)),
   ApprovalsOnlyForHead: (_k, s) => s.approvals.every((x) => x.startsWith(s.head + ':')),
   ApproverHadPermission: (k, s) =>
     s.approvals.every((x) => {
-      const u = x.slice(x.indexOf(':') + 1);
-      return k.maintainers.includes(u) && (u !== k.author || k.selfApprove);
+      const u = approverOf(x);
+      return (k.maintainers.includes(u) && (u !== k.author || k.selfApprove)) || (u === POLICY_APPROVER && k.autoApprove);
     }),
   NoExecOnStaleApproval: (_k, s) => s.state !== 'running' || s.approvals.some((x) => x.startsWith(s.head + ':')),
+  PolicyApprovalOnlyTrustedSameRepo: (k, s) => byPolicyApprovals(s).every((x) => k.autoApprove && !s.forkShas.includes(x) && s.trustedShas.includes(x)),
+  PolicyApprovalAuthorAndSenderTrusted: (_k, s) => byPolicyApprovals(s).every((x) => s.trustedShas.includes(x) && s.senderShas.includes(x)),
+  PolicyApprovalWriterTrusted: (_k, s) => byPolicyApprovals(s).every((x) => s.writerShas.includes(x)),
+  NoForkExecWithoutMaintainer: (_k, s) => !(s.state === 'running' && s.forkShas.includes(s.head)) || s.approvals.some((x) => shaOf(x) === s.head && approverOf(x) !== POLICY_APPROVER),
 };
 
 /* ----------------------------------------------- formal/execution/Execution.tla */

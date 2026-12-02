@@ -12,12 +12,39 @@ your money. Everything below exists to keep that contained.
 
 ## Approval bound to the exact commit
 
-- **No review runs without an approval**, for every author including
-  maintainers. There is no setting that turns this off.
+- **No review runs without an approval** of its exact commit. The one
+  exception is opt-in: with `trust.autoApproveAuthors` set to `write`,
+  `maintain` or `admin`, a pull request whose head branch is in the same
+  repository (never a fork) is approved by policy when both its author's
+  permission and the permission of whoever opened the pull request or pushed
+  that commit (the event's sender), each read live from GitHub for that head
+  commit, meet the setting. A collaborator below the setting who pushes to a
+  maintainer's branch therefore waits for a maintainer. The sender is the
+  pusher only for a push: on opened, reopened and ready for review it is
+  whoever clicked, and the commit may have been pushed earlier by someone else
+  (a collaborator's commits on a draft a maintainer marks ready). Anyone who can
+  push to a branch of the repository holds `write`, so with `write` every one
+  of these events may be approved by policy; with `maintain` or `admin` only a
+  push is, and the others wait for a maintainer. Pushes by bots such as
+  Dependabot do not meet the setting and wait. The approval names
+  the author, the sender, the permissions read and the SHA, is audited like
+  any other, and never covers another commit; an unreadable permission means
+  the review waits for a maintainer.
 - An approval names the commit: `/yomorai approve <sha>` with at least 7 hex
   characters, matched against the pull request's **current** head only, and
   stored as the full 40-character SHA. Other channels: the check run's
-  approval button, the dashboard, `yomorai approve`, the API.
+  approval button, the approval checkbox in Yomorai's pull-request comment,
+  the dashboard, `yomorai approve`, the API.
+- The comment's checkbox (GH-006) is the same command, given by the person
+  who ticks it. Anyone who can edit the comment can tick it, but it approves
+  only if that person's permission, read live from GitHub when the edit
+  arrives, meets the minimum approver permission, and self-approval is
+  refused as for the command. It is bound to the exact SHA written next to
+  it: a box for a commit that is no longer the head is ignored, since the
+  comment already shows the newer commit. Only an edit of the App's own
+  comment counts; a look-alike comment written by someone else, or an edit
+  made by the App itself, is ignored. A refused tick is unticked again and
+  the refusal is explained and audited.
 - The approver's repository permission is fetched live from GitHub at that
   moment. Default minimum: `maintain` on organization repositories, `admin` on
   user-owned ones (`trust.minApproverPermission` can set `write`, `maintain`
@@ -98,11 +125,34 @@ guarded at all.
   contains a configured secret value is **not sent** (`prompt_blocked`).
 - Model output never decides policy: it is schema-validated, may cite only
   stored evidence, and passes the deterministic gate.
+- A pull request description can instruct the model that links differences
+  to intent. Its proposals count only when code finds the quote in the
+  cited item, the element in the difference, and a content word shared by
+  the two; never for a pull request from a fork, never over a classifier's
+  `confirmed_regression`, and never as the cause of another difference.
 - Logs, traces, CLI output, MCP results and published comments pass the
   redactor; published text is escaped against Markdown, HTML and mention
   injection.
 - `models.retention` controls what is kept of model calls (default
   `metadata_only`: no prompts or responses).
+
+## Images in pull request comments
+
+With `report.commentImages` on (the default) and a deployment that serves
+them, the comment embeds production and preview crops of up to 10 findings.
+
+- Each crop is served at a capability URL: anyone who has the URL can view
+  that one image, without signing in, until the evidence it was cut from
+  expires. GitHub's image proxy fetches it, and caches (the proxy's among
+  them) may keep it for up to 5 minutes.
+- Masked, redaction-selected and secret-bearing regions are filled before
+  cropping; a screenshot whose regions cannot be determined gets no crop.
+- A finding from a scenario that ran with an authentication profile, in
+  either environment, gets no crop: a signed-in page shows content no mask
+  is known to cover. Its finding keeps links that need a dashboard session.
+- `report.commentImages: false` turns crops off for the repository.
+- The URL tokens are derived from `SESSION_SECRET`: rotating it breaks
+  every existing image link (the comments then show broken images).
 
 ## Audit chain
 

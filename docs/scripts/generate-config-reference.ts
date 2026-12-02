@@ -60,8 +60,10 @@ export const DESCRIPTIONS: Record<string, string> = {
   'triggers.labels': 'The pull request must carry at least one of these labels. Empty: no label filter.',
   'triggers.includeDrafts': 'Create reviews for draft pull requests.',
 
-  trust: 'Who may approve a review. There is no setting that runs a review without an approval.',
+  trust: 'Who may approve a review. Only `autoApproveAuthors` runs a review without a maintainer approving it, and never for a fork.',
   'trust.minApproverPermission': 'Lowest repository permission that may approve. When omitted: `maintain` on organization repositories, `admin` on user-owned ones.',
+  'trust.autoApproveAuthors':
+    "A pull request from a branch of the repository itself starts without a separate approval when its author and the event's sender (who opened it, or the pusher of the commit) hold at least this permission, read live from GitHub; the run is recorded as an approval by policy. With `maintain` or `admin`, only a push is approved this way: opening, reopening or marking ready for review waits, because that sender may not be who pushed the commit (anyone who can push holds `write`). Pushes by bots such as Dependabot do not meet it and wait. Never for forks. Unset: every review waits for an approval. `yomorai init` writes `write`.",
   'trust.allowSelfApproval': 'Let the author of a pull request approve its review.',
   'trust.forks': 'Policy for pull requests from forks.',
   'trust.forks.allow': 'Allow reviews of fork pull requests (they still need approval). `false` refuses the approval.',
@@ -69,7 +71,8 @@ export const DESCRIPTIONS: Record<string, string> = {
 
   environments: 'The two environments a review compares. Both are required.',
   'environments.<env>': "One environment: `production` (the baseline, read-only) or `preview` (the pull request's deployment).",
-  'environments.<env>.origins': 'Origin allowlist: `https://host[:port]` with no path (`http` only for `localhost` and `127.0.0.1`). A deployment URL or top-level navigation outside it is refused.',
+  'environments.<env>.origins':
+    "Origin allowlist: `https://host[:port]` with no path (`http` only for `localhost` and `127.0.0.1`). A deployment URL or top-level navigation outside it is refused. Under `preview` an entry may also be a pattern `https://*.<host>` (`<host>` of at least two labels), for hosts that change with every deployment such as Cloudflare Pages: `*` matches exactly one DNS label, and the review then allows only the discovered deployment's own origin. A pattern on a shared hosting domain or on any name under it (`*.vercel.app`, `*.github.io`, `*.s3.us-east-1.amazonaws.com`; the list is `SHARED_HOSTING_SUFFIXES` in packages/schemas) or on a country registry suffix (`*.co.uk`) is refused. Cloudflare Pages and Workers are the exception one level down: `*.pages.dev` is refused, `https://*.<project>.pages.dev` is accepted. Vercel previews are single labels under `vercel.app`, so no Vercel pattern is accepted: list the preview origins exactly, or give previews a custom domain of your own and use a pattern on it. Other public suffixes are not recognised, since the full Public Suffix List is not used. Production origins must be exact.",
   'environments.<env>.discovery': 'How the deployment is found. Sources are tried in order.',
   'environments.<env>.discovery[].type': 'The discovery source.',
   'environments.<env>.discovery[].environment': 'Glob over the GitHub deployment environment name. Omitted: any environment.',
@@ -82,7 +85,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'environments.<env>.readiness': 'How a discovered deployment is checked before it is used.',
   'environments.<env>.readiness.paths': 'Paths that must respond before the review starts.',
   'environments.<env>.readiness.timeoutSeconds': 'How long to wait for the deployment to become ready.',
-  'environments.<env>.readiness.buildIdPath': 'Path returning the deployed commit SHA as text or as JSON `{"sha": "..."}`. Lets a review confirm that the preview is the pull request\'s head commit.',
+  'environments.<env>.readiness.buildIdPath':
+    'Path returning the deployed commit SHA as text or as JSON `{"sha": "..."}`. Lets a review confirm that the preview is the pull request\'s head commit. Required with `static` preview discovery on a deployment, which refuses the configuration without it; a local review warns.',
   'environments.<env>.safeRequests':
     'State-changing requests that are known to change nothing and may be sent in production. Every other non-GET/HEAD/OPTIONS request to production is blocked. Has no effect in preview.',
   'environments.<env>.safeRequests[].method': 'HTTP method of the allowed request.',
@@ -136,7 +140,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'authProfiles.<name>': 'One profile.',
   'authProfiles.<name>.mode': '`authenticated`: a scripted login with stored credentials. `human_assisted`: the review pauses until a person signs in.',
   'authProfiles.<name>.environment': 'The environment the profile belongs to. It is never used in the other one.',
-  'authProfiles.<name>.origins': "Origins the credentials and the resulting browser state may be used on. Each must be in that environment's `origins`.",
+  'authProfiles.<name>.origins':
+    "Origins the credentials and the resulting browser state may be used on, exactly. Each must be in that environment's `origins`; one a preview pattern allows is accepted (a stable branch alias such as `https://main.shop.pages.dev`). A scenario whose deployment is at any other host, such as a new `https://<hash>.shop.pages.dev` found through the pattern, is not run signed out: the review fails with `origin_not_allowed`, saying the host was matched by a pattern. Review a signed-in scenario on a stable origin.",
   'authProfiles.<name>.readOnly': 'Declares that the identity cannot change data. A production profile must set `true`.',
   'authProfiles.<name>.login': 'The scripted login. Required when `mode` is `authenticated`.',
   'authProfiles.<name>.login.path': 'Path of the sign-in page.',
@@ -181,14 +186,16 @@ export const DESCRIPTIONS: Record<string, string> = {
   'analysis.destructiveDenylist': 'Fragments of accessible names. A control whose name contains one is never activated in production.',
 
   models: 'Optional models. Without any, findings rest on deterministic analysis only.',
-  'models.<role>': 'One model role: `visual` describes visual differences from screenshots; `reasoning` infers intent and proposes classifications.',
+  'models.<role>':
+    "One model role: `visual` describes visual differences from screenshots; `reasoning` infers intent and proposes classifications; `linker` proposes links from differences still unlinked after the deterministic steps to intent items, each with a verbatim quote that code verifies before the link counts (call site `intent_link`, at most one call per scenario, reserved against `budgets.perReviewUsd`). When `linker` is not configured: on a deployment with a plan (`YOMORAI_PLAN`), it is `@cf/google/gemma-4-26b-a4b-it` on Workers AI, also when `visual` or `reasoning` is configured; without a plan (local reviews), it is the `reasoning` model with its fallback, called with the linker's own profile and priced like any other model.",
   'models.<role>.provider': 'Which adapter talks to the model.',
   'models.<role>.model': "The provider's model identifier. There is no default: `yomorai doctor` checks that it exists.",
   'models.<role>.endpoint': 'Base URL of the API. Required for `openai-compatible`; optional for the others.',
   'models.<role>.apiKeySecret':
     'Name of the secret (or environment variable) that holds the API key. Never the key itself. Defaults by provider: `DEEPSEEK_API_KEY`, `CLOUDFLARE_API_TOKEN`, `MODEL_API_KEY`.',
   'models.<role>.maxOutputTokens': "Upper limit of generated tokens per call of this role; a call profile's limit (`models.profiles`) takes precedence.",
-  'models.<role>.fallback': "A model used only after this role's model is unavailable through all its attempts. Every finding, intent record and model I/O record it produces names it.",
+  'models.<role>.fallback':
+    "A model used only after this role's model is unavailable through all its attempts. Every finding, intent record and model I/O record it produces names it. For `linker`, a call neither model can answer is an evidence gap.",
   'models.<role>.fallback.provider': 'Which adapter talks to the fallback model.',
   'models.<role>.fallback.model': "The fallback model's identifier. It needs a price (`budgets.prices`) like any other.",
   'models.<role>.fallback.endpoint': "Base URL of the fallback model's API.",
@@ -199,7 +206,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'models.judge.endpoint': "Base URL of the judge's API.",
   'models.judge.apiKeySecret': "Name of the secret holding the judge's API key.",
   'models.profiles':
-    'How each call site calls its model: `intent`, `visual`, `classify`, `draft`, `judge`, `repair` (retries after invalid output) and `fallback`. Anything left out uses the defaults, which favour speed.',
+    'How each call site calls its model: `intent`, `visual`, `classify`, `draft`, `judge`, `repair` (retries after invalid output), `fallback` and `intent_link` (the linker; default output limit 512 tokens). Anything left out uses the defaults, which favour speed.',
   'models.profiles.<name>': 'The settings of one call site.',
   'models.profiles.<name>.effort':
     'Reasoning effort as the model documents it, e.g. `low` for `@cf/qwen/qwen3.8-27b` or `none` for `@cf/google/gemma-4-26b-a4b-it`; `none` for a model without reasoning control. A value the model does not document is a configuration error. Default: the lowest documented effort.',
@@ -227,6 +234,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'report.minConfidenceForHigh': 'Confidence below which a `high` or `critical` severity is lowered to `medium`.',
   'report.costFooter':
     "Add one line with the review's estimated cost (by category, at the dated price table, with the statement that the provider's billing is authoritative) to the pull-request comment.",
+  'report.commentImages':
+    'Show production and preview crops of each visual finding in the pull-request comment, with masked regions kept masked. The deployment serves each crop at a URL that grants that one image and expires with the evidence. `false`: links only.',
 
   retention: 'How long stored data is kept, in days.',
   'retention.screenshotsDays': 'Screenshots and diff images.',
@@ -387,8 +396,9 @@ export function referenceRows(): Row[] {
       rows.push({ key: name, type: 'object', required, default: undefined, hasDefault: false, when: null });
       walk(production, 'environments.<env>', true, null, rows);
     } else if (name === 'models') {
-      const { visual, reasoning, ...rest } = child.properties as Record<string, Node>;
-      if (!visual || !reasoning || !same(visual, reasoning)) throw new Error('the visual and reasoning roles no longer share one schema; document them separately');
+      const { visual, reasoning, linker, ...rest } = child.properties as Record<string, Node>;
+      if (!visual || !reasoning || !linker || !same(visual, reasoning) || !same(visual, linker))
+        throw new Error('the visual, reasoning and linker roles no longer share one schema; document them separately');
       rows.push({ key: name, type: 'object', required, default: undefined, hasDefault: false, when: null });
       walk(visual, 'models.<role>', false, null, rows);
       for (const [k, v] of Object.entries(rest)) walk(v, 'models.' + k, (child.required ?? []).includes(k), null, rows);
@@ -477,7 +487,7 @@ export function renderReference(): string {
   const L: string[] = [];
   L.push('_Generated from `packages/schemas/src/config.ts`. Do not edit this block by hand; run `tsx docs/scripts/generate-config-reference.ts`._', '');
   L.push(
-    'Notation: `[]` is an item of a list, `<name>` an entry of a map, `<env>` is `production` or `preview`, `<role>` is `visual` or `reasoning`. A key marked **required** has no default; every other key may be left out. Unknown top-level keys are rejected.',
+    'Notation: `[]` is an item of a list, `<name>` an entry of a map, `<env>` is `production` or `preview`, `<role>` is `visual`, `reasoning` or `linker`. A key marked **required** has no default; every other key may be left out. Unknown top-level keys are rejected.',
     '',
   );
   L.push('Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-Z a-z 0-9 _ . : -`; `date` is `YYYY-MM-DD`; `URL` is an absolute URL.', '');

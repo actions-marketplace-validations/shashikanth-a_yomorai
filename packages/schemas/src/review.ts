@@ -51,12 +51,26 @@ export const ReviewTarget = z.strictObject({
 });
 export type ReviewTarget = z.infer<typeof ReviewTarget>;
 
+/** An `owner/name` repository as GitHub spells it; also what local reviews record (CLI-010). */
+export const RepositoryName = z.string().regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/);
+
+/**
+ * CLI-010: what a local review was run on, read from git: the branch (null on a detached HEAD) and the head
+ * commit's subject (null without commits). It names the review where a pull request would; it is not intent.
+ */
+export const LocalSource = z.strictObject({
+  branch: z.string().min(1).max(255).nullable(),
+  subject: z.string().min(1).max(500).nullable(),
+});
+export type LocalSource = z.infer<typeof LocalSource>;
+
 export const Approval = z.strictObject({
   id: Id,
   headSha: Sha,
   approver: z.string(),
   permission: Permission,
-  channel: z.enum(['comment', 'check_run', 'dashboard', 'cli', 'api']),
+  /** `policy`: granted by `trust.autoApproveAuthors` (AUTHZ-009); `approver` is then the author whose live permission met it. */
+  channel: z.enum(['comment', 'check_run', 'dashboard', 'cli', 'api', 'policy']),
   approvedAt: IsoTime,
   revokedAt: IsoTime.nullable().default(null),
 });
@@ -119,7 +133,27 @@ export type PerfComparison = z.infer<typeof PerfComparison>;
 /** `pending`: still running when the report was first published; the report is updated when it finishes (PERF-006). */
 export const AnalysisStatus = z.enum(['completed', 'partial', 'failed', 'not_requested', 'skipped', 'pending']);
 
+/** CLASS-020: one model link proposal and what code made of it. */
+export const IntentLinkProposalRecord = z.strictObject({
+  scenarioId: Id,
+  findingId: z.string(),
+  intentItemId: z.string(),
+  quote: z.string(),
+  elementRef: z.string(),
+  model: z.string(),
+  accepted: z.boolean(),
+  /** Why code refused it, e.g. `quote_not_in_intent_item`; null when accepted. */
+  reason: z.string().nullable(),
+});
+export type IntentLinkProposalRecord = z.infer<typeof IntentLinkProposalRecord>;
+
 /** The consolidated result of a review (GH-002, DASH-003). */
+/** GH-008: one stored crop, with the expiry its capability URL carries. */
+export const CommentImageRef = z.strictObject({ evidenceId: Id, expiresAt: IsoTime });
+export type CommentImageRef = z.infer<typeof CommentImageRef>;
+export const CommentImages = z.strictObject({ findingId: Id, production: CommentImageRef.nullable(), preview: CommentImageRef });
+export type CommentImages = z.infer<typeof CommentImages>;
+
 export const ReviewReport = z.strictObject({
   reviewId: Id,
   target: ReviewTarget,
@@ -144,6 +178,15 @@ export const ReviewReport = z.strictObject({
   pendingDescriptions: z.boolean().optional(),
   /** Informational notes that do not make the review partial, such as what vision could not describe (VISUAL-008). */
   notes: z.array(z.string()).optional(),
+  /**
+   * GH-008: masked crops of the affected region, per finding, stored as `image_crop` evidence that expires with
+   * the screenshots it was cut from. Absent when `report.commentImages` is false or no crop could be made.
+   */
+  commentImages: z.array(CommentImages).optional(),
+  /** GH-009: the configured origins of each environment; a link to a deployment is shown only within them. */
+  allowedOrigins: z.strictObject({ production: z.array(z.string()), preview: z.array(z.string()) }).optional(),
+  /** CLASS-020: every link a model proposed, with whether code verified it and, if not, why it was refused. */
+  intentLinkProposals: z.array(IntentLinkProposalRecord).optional(),
 });
 export type ReviewReport = z.infer<typeof ReviewReport>;
 

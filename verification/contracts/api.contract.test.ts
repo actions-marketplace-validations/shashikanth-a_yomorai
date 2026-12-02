@@ -165,6 +165,8 @@ async function world(opts: { migrations?: typeof MIGRATIONS; heartbeatMs?: numbe
   const profileKey = generateKeyHex();
 
   const host: ApiHost = {
+    // A deployment that discovers previews itself, as the Worker is (DEPLOY-008).
+    hosted: true,
     store,
     blobs,
     clock,
@@ -684,6 +686,31 @@ describe('API contract: settings', () => {
     expect((await auditOf(w)).some((r) => r.action === 'config_changed')).toBe(false);
   });
 
+  it('[DEPLOY-008] a static preview without a build identifier path is refused by the deployment, naming the field and the fix', async () => {
+    const blind = sampleConfig();
+    blind.environments.preview.discovery = [{ type: 'static', url: 'https://preview.example.com' }];
+    const validated = await json<{ ok: false; issues: { path: string; message: string }[] }>(await w.call('maint-mia', 'POST', '/api/repos/acme/shop/config/validate', { config: blind }));
+    expect(validated).toEqual({ ok: false, issues: [{ path: 'environments.preview.discovery.0', message: expect.stringContaining('readiness.buildIdPath') }] });
+    const res = await w.call('maint-mia', 'PUT', '/api/repos/acme/shop/config', { config: blind });
+    expect(res.status).toBe(422);
+    expect((await errorOf(res)).details!.issues).toEqual(validated.issues);
+    expect((await w.store.getConfig(REPO))!.version).toBe('cfg-1');
+    // With the build identifier path the same discovery is accepted.
+    blind.environments.preview.readiness = { buildIdPath: '/build-id' };
+    expect(await json(await w.call('maint-mia', 'POST', '/api/repos/acme/shop/config/validate', { config: blind }))).toEqual({ ok: true });
+  });
+
+  it('[DEPLOY-008] a local server (yomorai serve) accepts a static preview without a build identifier path; only a hosted deployment refuses it', async () => {
+    const blind = sampleConfig();
+    blind.environments.preview.discovery = [{ type: 'static', url: 'https://preview.example.com' }];
+    const local = createApi({ ...w.host, hosted: undefined });
+    const call = (method: string, path: string, body: unknown) =>
+      local.request('http://yomorai.test' + path, { method, headers: { 'x-test-user': 'maint-mia', 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    expect(await json(await call('POST', '/api/repos/acme/shop/config/validate', { config: blind }))).toEqual({ ok: true });
+    expect((await call('PUT', '/api/repos/acme/shop/config', { config: blind })).status).toBe(200);
+    expect((await w.store.getConfig(REPO))!.config.environments.preview.discovery).toEqual([{ type: 'static', url: 'https://preview.example.com' }]);
+  });
+
   it('[AUTH-004] configuration that carries secret material is refused, naming the field', async () => {
     const withSecret = { ...sampleConfig(), models: { reasoning: { provider: 'deepseek', model: 'deepseek-flash', apiKey: 'sk-live-123456' } } };
     const res = await w.call('maint-mia', 'PUT', '/api/repos/acme/shop/config', { config: withSecret });
@@ -965,6 +992,15 @@ describe('local server', () => {
       const me = await json<MeResponse>(await get('/api/me', server.token));
       expect(me).toEqual({ user: { login: 'local:tester', avatarUrl: null }, via: 'local', repositories: [{ repository: REPO, permission: 'admin', canApprove: true }] });
       expect(await json(await get('/api/repos/acme/shop/reviews', server.token))).toEqual({ items: [], nextCursor: null });
+      // DEPLOY-008: the local server is not a hosted deployment; a static preview without buildIdPath is only warned about locally.
+      const blind = sampleConfig();
+      blind.environments.preview.discovery = [{ type: 'static', url: 'https://preview.example.com' }];
+      const validated = await fetch(server.url + '/api/repos/acme/shop/config/validate', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + server.token, 'content-type': 'application/json' },
+        body: JSON.stringify({ config: blind }),
+      });
+      expect(await json(validated)).toEqual({ ok: true });
       expect((await get('/api/repos/acme/other', server.token)).status).toBe(404);
       expect((await get('/webhooks/github', server.token)).status).toBe(404);
       // The dashboard shell is static and holds no data; unknown paths fall back to it, files outside the folder do not exist.

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import type { Command } from 'commander';
-import { probeRole, providerForRole, resolveProfile } from '@yomorai/ai';
+import { probeRole, providerForRole, resolveProfile, withPlanDefaults } from '@yomorai/ai';
 import { modelPrice, priceBook } from '@yomorai/core';
 import { CallSite, modelForCallSite, modelProfileWarnings } from '@yomorai/schemas';
 import type { RepoConfig } from '@yomorai/schemas';
@@ -10,7 +10,9 @@ import { loadLighthouse } from '../optional.ts';
 import { abs, findConfigFile, readConfigFile, readProject } from '../project.ts';
 import { RemoteClient } from '../remote.ts';
 import { capturingRunner } from '../system.ts';
+import { DEFAULT_OUT, deployConfigDrift } from '../deploy-config.ts';
 import { checkWorkerConfig } from '../worker-config.ts';
+import { ACCOUNT_ID_PLACEHOLDER } from './init.ts';
 import type { Ctx } from './context.ts';
 
 export interface Check {
@@ -42,7 +44,10 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
       const loaded = await readConfigFile(path);
       config = loaded.config;
       const placeholder = [...config.environments.production.origins, ...config.environments.preview.origins].some((o) => o.endsWith('.example.com'));
-      add('config', placeholder ? 'warn' : 'pass', path + ' is valid (version ' + loaded.version + ')' + (placeholder ? ' but still has placeholder origins (example.com); edit them' : ''));
+      // CLI-008: a value `init` could not detect is left as a marked placeholder.
+      const account = [...config.environments.production.discovery, ...config.environments.preview.discovery].some((d) => 'accountId' in d && d.accountId === ACCOUNT_ID_PLACEHOLDER);
+      const left = [placeholder ? 'placeholder origins (example.com)' : null, account ? 'the placeholder accountId ' + ACCOUNT_ID_PLACEHOLDER : null].filter(Boolean);
+      add('config', left.length ? 'warn' : 'pass', path + ' is valid (version ' + loaded.version + ')' + (left.length ? ' but still has ' + left.join(' and ') + '; edit them' : ''));
     }
   } catch (error) {
     add('config', 'fail', errorMessage(error));
@@ -105,12 +110,16 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
   // MODEL-014: the call profiles in force; VERIFY-012: the judge's family; BUDGET-007: every model is priced.
   if (config) {
     const book = priceBook(config.budgets.prices ?? null);
+    // CLASS-020: the linker as a local review resolves it (no plan): `models.linker`, else the reasoning model.
+    const models = withPlanDefaults(config.models, null);
     for (const [name, role] of [
-      ['visual', config.models.visual],
-      ['reasoning', config.models.reasoning],
-      ['judge', config.models.judge],
-      ['reasoning fallback', config.models.reasoning?.fallback],
-      ['visual fallback', config.models.visual?.fallback],
+      ['visual', models.visual],
+      ['reasoning', models.reasoning],
+      ['judge', models.judge],
+      ['linker', models.linker],
+      ['linker fallback', models.linker?.fallback],
+      ['reasoning fallback', models.reasoning?.fallback],
+      ['visual fallback', models.visual?.fallback],
     ] as const) {
       if (!role) continue;
       if (!modelPrice(book, role.provider, role.model))
@@ -120,11 +129,11 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
           'model "' + role.model + '" has no price in price table ' + book.version + ' (' + book.date + '); it would not be called (unpriced_operation). Add it under budgets.prices.',
         );
     }
-    const sites = CallSite.options.filter((site) => modelForCallSite(config.models, site));
+    const sites = CallSite.options.filter((site) => modelForCallSite(models, site));
     if (sites.length) {
       const lines = sites.map((site) => {
-        const m = modelForCallSite(config.models, site)!;
-        const p = resolveProfile(config.models, site, m.model);
+        const m = modelForCallSite(models, site)!;
+        const p = resolveProfile(models, site, m.model);
         return site + ': ' + m.model + ' effort ' + p.effort + ', ' + p.maxOutputTokens + ' output tokens, ' + p.structuredOutput;
       });
       add('model:profiles', 'pass', lines.join('; '));
@@ -175,6 +184,21 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
     const plan = io.env.CLOUDFLARE_PLAN === 'free' ? 'free' : 'paid';
     const c = checkWorkerConfig(readFileSync(workerConfig, 'utf8'), plan);
     add('worker-config', c.status, workerConfig + ' (' + plan + ' plan): ' + c.reason, true);
+    // DEPLOYOPS-012: the deployment's own configuration against what the template requires.
+    const deployConfig = io.env.YOMORAI_DEPLOY_CONFIG ?? abs(io, DEFAULT_OUT);
+    if (existsSync(deployConfig)) {
+      const drift = deployConfigDrift(readFileSync(workerConfig, 'utf8'), readFileSync(deployConfig, 'utf8'));
+      const status = drift.some((d) => d.status === 'fail') ? 'fail' : drift.length ? 'warn' : 'pass';
+      add(
+        'deploy-config',
+        status,
+        deployConfig +
+          (drift.length
+            ? ' differs from ' + workerConfig + ': ' + drift.map((d) => d.message).join('; ') + (status === 'fail' ? '. Run `yomorai deploy-config` to regenerate it.' : '')
+            : ' has the routing, bindings and Durable Object migrations ' + workerConfig + ' requires'),
+        true,
+      );
+    }
   }
 
   // Contributors only: the formal models need Java and the TLA+ tools.

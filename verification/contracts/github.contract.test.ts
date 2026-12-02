@@ -307,7 +307,7 @@ describe('GitHub REST client', () => {
     expect(await c.getPermission(REPO, 'legacy')).toBe('admin');
     expect(await c.getPermission(REPO, 'odd')).toBe('none');
     expect(await c.getPermission(REPO, 'stranger')).toBe('none');
-    expect(await c.getRepository(REPO)).toEqual({ defaultBranch: 'main', isOrgRepo: true, private: false });
+    expect(await c.getRepository(REPO)).toEqual({ defaultBranch: 'main', isOrgRepo: true, private: false, homepage: null });
   });
 
   it('[GH-003] reads file content and the recursive tree, and refuses a truncated tree', async () => {
@@ -354,6 +354,35 @@ describe('GitHub REST client', () => {
       [700001, 'dev-ada', false],
       [700002, 'cloudflare-workers-and-pages[bot]', true],
     ]);
+  });
+
+  it('[DEPLOYOPS-011] reads the newest deployments of any commit with only their latest status, and the homepage', async () => {
+    const gh = fakeGitHub();
+    const c = client(gh);
+    gh.on('GET /repos/acme/shop/deployments', deployments);
+    gh.on('GET /repos/acme/shop/deployments/880002/statuses', deploymentStatuses);
+    gh.on('GET /repos/acme/shop', { ...repository, homepage: 'https://shop.example.com' });
+    expect(await c.listRecentDeployments(REPO, 5)).toEqual([
+      {
+        id: 880002,
+        sha: SHA_B,
+        environment: 'Preview',
+        createdAt: '2026-11-30T09:31:00Z',
+        statuses: [{ state: 'success', environmentUrl: 'https://preview.example.com', createdAt: '2026-11-30T09:33:00Z' }],
+      },
+    ]);
+    const list = new URL(gh.calls[0]!.url);
+    expect(list.searchParams.get('sha')).toBeNull();
+    expect(list.searchParams.get('per_page')).toBe('5');
+    expect(new URL(gh.calls[1]!.url).searchParams.get('per_page')).toBe('1');
+    expect((await c.getRepository(REPO)).homepage).toBe('https://shop.example.com');
+    // Without statuses: one request; a status is then read for one deployment at a time.
+    const before = gh.calls.length;
+    expect((await c.listRecentDeployments(REPO, 5, { statuses: false })).map((d) => [d.id, d.statuses])).toEqual([[880002, []]]);
+    expect(gh.calls.length).toBe(before + 1);
+    expect(await c.latestDeploymentStatus(REPO, 880002)).toEqual({ state: 'success', environmentUrl: 'https://preview.example.com', createdAt: '2026-11-30T09:33:00Z' });
+    expect(gh.calls.length).toBe(before + 2);
+    expect(new URL(gh.calls.at(-1)!.url).searchParams.get('per_page')).toBe('1');
   });
 
   it('[GH-001] creates the check run, then updates the same one for the same external id', async () => {
@@ -734,13 +763,31 @@ describe('webhook intake', () => {
       comment(`/yomorai approve ${SHA_B}`, (p) => {
         p.action = 'edited';
       }),
-    ).toEqual({ kind: 'ignored', reason: 'comment_action_not_handled' });
+    ).toEqual({ kind: 'ignored', reason: 'edit_of_a_person_comment' });
     expect(
       comment(`/yomorai approve ${SHA_B}`, (p) => {
         delete (p.issue as { pull_request?: unknown }).pull_request;
       }),
     ).toEqual({ kind: 'ignored', reason: 'comment_not_on_pull_request' });
     expect(parseCommand('/yomorai\tapprove\t' + SHA_B)).toEqual({ command: 'approve', sha: SHA_B });
+  });
+
+  it('[GH-006] parses an edit by a person of a bot comment as data; edits by bots and of unchanged bodies are ignored', () => {
+    type Payload = { action: string; comment: { body: string; user: unknown }; sender: unknown; changes?: unknown; issue: { pull_request?: unknown } };
+    const payload = (over: (p: Payload) => void = () => {}) => {
+      const p = structuredClone(hookComment) as unknown as Payload;
+      p.action = 'edited';
+      p.comment.body = '- [x] Approve';
+      p.comment.user = { login: 'yomorai[bot]', type: 'Bot' };
+      p.sender = { login: 'maint-grace', type: 'User' };
+      p.changes = { body: { from: '- [ ] Approve' } };
+      over(p);
+      return parseWebhook('issue_comment', 'd-9', p);
+    };
+    expect(payload()).toMatchObject({ kind: 'comment_edited', repository: REPO, prNumber: 7, actor: 'maint-grace', body: '- [x] Approve', previousBody: '- [ ] Approve' });
+    expect(payload((p) => (p.sender = { login: 'yomorai[bot]', type: 'Bot' }))).toEqual({ kind: 'ignored', reason: 'edit_by_bot' });
+    expect(payload((p) => delete p.changes)).toEqual({ kind: 'ignored', reason: 'comment_body_unchanged' });
+    expect(payload((p) => delete p.issue.pull_request)).toEqual({ kind: 'ignored', reason: 'comment_not_on_pull_request' });
   });
 
   it('[AUTHZ-006] parses a check run action as an approval channel', () => {

@@ -79,7 +79,16 @@ export interface EngineDeps {
   browser: BrowserProvider;
   performance: PerformanceProvider | null;
   /** MODEL-011: `*Fallback` answer only after the role's own model is unavailable through all its attempts. */
-  models: { visual: ModelProvider | null; reasoning: ModelProvider | null; visualFallback?: ModelProvider | null; reasoningFallback?: ModelProvider | null };
+  models: {
+    visual: ModelProvider | null;
+    reasoning: ModelProvider | null;
+    visualFallback?: ModelProvider | null;
+    reasoningFallback?: ModelProvider | null;
+    /** CLASS-020: proposes intent links for differences still unlinked after the deterministic steps. */
+    linker?: ModelProvider | null;
+    /** MODEL-011 for the linker: answers only after the linker is unavailable through all its attempts. */
+    linkerFallback?: ModelProvider | null;
+  };
   coordinator: EngineCoordinator;
   ledger: LedgerPort;
   auth: AuthResolver | null;
@@ -103,6 +112,8 @@ export interface EngineDeps {
    * takes precedence.
    */
   concurrency?: { executions?: number };
+  /** GH-008: the host serves comment images (capability URLs), so crops for the comment are worth storing. */
+  commentImages?: boolean;
   /** VISUAL-006: compare screenshots inside the browser (`BrowserProvider.diffImages`) to keep the host's CPU free. */
   comparePixelsInBrowser?: boolean;
   /** Produces test candidates from verified scenarios; returns how many it stored (TESTGEN-001). */
