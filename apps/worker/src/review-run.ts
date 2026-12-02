@@ -15,13 +15,15 @@ import {
 } from '@yomorai/core';
 import { runReview, type EngineCoordinator, type EngineDeps, type LedgerPort, type ReviewInput, type ReviewOutcome } from '@yomorai/engine';
 import { publisher } from '@yomorai/reporting';
-import { RepoConfig, YomoraiError, type ModelRole, type PullRequestInfo, type Review, type Scenario, type StageName } from '@yomorai/schemas';
+import { RepoConfig, YomoraiError, type ErrorCode, type ModelRole, type PullRequestInfo, type Review, type Scenario, type StageName } from '@yomorai/schemas';
 import { discoverDeployment } from '@yomorai/deployments';
 import { createRedactor } from '@yomorai/security';
 import { putVerified, readVerified } from '@yomorai/storage';
 import { createTracer, exporterFromEnv, Metrics, scoreExporterFromEnv, type Logger } from '@yomorai/telemetry';
 import { createTestGenerator } from '@yomorai/testgen';
+import { configurationFailure, CREDENTIALS_NOT_SET } from './app-credentials.ts';
 import { effectiveConfig } from './repo-config.ts';
+import type { ProbeAnswer } from './review-steps.ts';
 
 /**
  * What the review workflow does, without the Workflows runtime around it.
@@ -159,7 +161,130 @@ export const SECRET_NAMES = [
   'LANGFUSE_PUBLIC_KEY',
   'OTEL_EXPORTER_OTLP_HEADERS',
   'PERF_RUNNER_TOKEN',
+  // DEPLOYOPS-008, DEPLOYOPS-010: the setup page's token and the key of the stored App credentials.
+  'SETUP_TOKEN',
+  'YOMORAI_CREDENTIALS_KEY',
 ] as const;
+
+/**
+ * DEPLOYOPS-010: the one resolver of the App's GitHub client in a review run. The credentials may now come from
+ * D1 (the setup page's stored record), so resolving can fail; every failure becomes a `YomoraiError` here, through
+ * the same mapping the API uses (`configurationFailure`): a database that cannot be read is `provider_unavailable`
+ * (retryable), a record that does not decrypt is `invalid_config` (permanent). Missing credentials are `null`, as
+ * on main. Steps resolve the client eagerly, once, as main did.
+ */
+export async function githubClient(resolve: () => Promise<GitHubPort | null>): Promise<GitHubPort | null> {
+  try {
+    return await resolve();
+  } catch (error) {
+    const failure = configurationFailure(error);
+    throw new YomoraiError(failure.code, failure.message, { retryable: failure.retryable, cause: error });
+  }
+}
+
+/**
+ * The client for a step that decides itself what a credential problem means (`prepare`, `precapture`, the
+ * deployment probe, `finish`): a permanent failure is returned for the step to answer as main answers missing
+ * credentials; anything else is thrown, so the step retries it.
+ */
+export async function stepGithub(resolve: () => Promise<GitHubPort | null>): Promise<{ github: GitHubPort | null } | { failure: { code: ErrorCode; message: string } }> {
+  try {
+    return { github: await githubClient(resolve) };
+  } catch (error) {
+    if (isPermanent(error)) return { failure: { code: (error as YomoraiError).code, message: (error as YomoraiError).message } };
+    throw error;
+  }
+}
+
+/**
+ * A step's ports with the GitHub client resolved first (eagerly, once): ports built after the resolution carry
+ * stored credentials read by it in their `secretValues`, even in an isolate that had read nothing before. Permanent
+ * failures, of the resolution or of `run`, become `wrap(error)`; anything else is thrown for the step to retry.
+ */
+export async function withResolvedGithub<P, T>(
+  resolve: () => Promise<GitHubPort | null>,
+  build: (github: GitHubPort | null) => { ports: P; done: () => Promise<void> },
+  run: (ports: P) => Promise<T>,
+  wrap: (error: YomoraiError) => Error,
+): Promise<T> {
+  const github = await permanentlyFailing(() => githubClient(resolve), wrap);
+  const { ports, done } = build(github);
+  try {
+    return await permanentlyFailing(() => run(ports), wrap);
+  } finally {
+    await done();
+  }
+}
+
+/** The resolver a step is given: `githubClient` over the deployment's credentials, or no client for a self-test. */
+export type ResolveGithub = () => Promise<GitHubPort | null>;
+
+export { CREDENTIALS_NOT_SET };
+
+/**
+ * `prepare`: missing credentials and a permanent credential problem are answered `invalid_config`, so `fail` and
+ * `finish` run; a transient problem is thrown, so the step retries. `run` gets the resolved client.
+ */
+export async function prepareStep(resolve: ResolveGithub, run: (github: GitHubPort) => Promise<Prepared>): Promise<Prepared> {
+  const resolved = await stepGithub(resolve);
+  if ('failure' in resolved) return { ok: false, code: 'invalid_config', message: resolved.failure.message };
+  if (!resolved.github) return { ok: false, code: 'invalid_config', message: CREDENTIALS_NOT_SET };
+  return run(resolved.github);
+}
+
+/**
+ * `precapture`: missing credentials and a permanent credential problem fail the pre-capture with their reason; a
+ * transient problem is thrown, so the step retries. `run` gets the client, resolved once for the whole step.
+ */
+export async function precaptureStep<R>(resolve: ResolveGithub, run: (github: GitHubPort) => Promise<R>): Promise<R | { status: 'failed'; reason: string }> {
+  const resolved = await stepGithub(resolve);
+  if ('failure' in resolved) return { status: 'failed', reason: resolved.failure.message };
+  if (!resolved.github) return { status: 'failed', reason: CREDENTIALS_NOT_SET };
+  return run(resolved.github);
+}
+
+export type { ProbeAnswer };
+
+/** How long the durable wait sleeps between two deployment probes. */
+export const PROBE_RETRY_MS = 10_000;
+
+/**
+ * The deployment probe. Missing credentials or a permanent credential problem probe without a client, as main
+ * probes without credentials (logged as `probe_without_client`). A transient one is "not ready yet": the durable wait
+ * polls again after PROBE_RETRY_MS and the next poll resolves the client afresh, until the readiness `deadline`
+ * (`readinessDeadlineOf`). Any error that is not a YomoraiError counts as transient (a driver error cannot be told
+ * from a bug), bounded by that deadline.
+ */
+export async function probeStep(resolve: ResolveGithub, logger: Logger, probe: (github: GitHubPort | null) => Promise<ProbeAnswer>, deadline: () => Promise<number>): Promise<ProbeAnswer> {
+  let github: GitHubPort | null;
+  try {
+    github = await githubClient(resolve);
+  } catch (error) {
+    const code = (error as YomoraiError).code;
+    if (!isPermanent(error)) {
+      logger.warn('probe_credentials_unavailable', { code });
+      return { ready: false, retryInMs: PROBE_RETRY_MS, deadlineMs: await deadline() };
+    }
+    logger.warn('probe_without_client', { code });
+    github = null;
+  }
+  return probe(github);
+}
+
+/**
+ * The final check of `finish`, after its cleanup. A transient credential problem is thrown, so the `finish` step's
+ * own retries cover an outage; a permanent one gives the check up (`check_not_published`) and never throws.
+ */
+export async function finishStep(resolve: ResolveGithub, logger: Logger, publish: (github: GitHubPort) => Promise<unknown>): Promise<void> {
+  let github: GitHubPort | null;
+  try {
+    github = await githubClient(resolve);
+  } catch (error) {
+    if (!isPermanent(error)) throw error;
+    return void logger.warn('check_not_published', { code: (error as YomoraiError).code });
+  }
+  if (github) await publish(github);
+}
 
 export interface EnginePorts {
   store: MetadataStore;
@@ -356,6 +481,29 @@ export async function runPreparedBatch(
 }
 
 /**
+ * When the durable wait for deployments ends: the longer of the two readiness timeouts after `anchorMs`, the time of
+ * the first probe (which runs after `prepare` and the steps before it). Computed once, inside the first probe's step,
+ * and recorded with its answer.
+ */
+export const readinessDeadline = (config: RepoConfig, anchorMs: number): number =>
+  anchorMs + Math.max(config.environments.preview.readiness.timeoutSeconds, config.environments.production.readiness.timeoutSeconds) * 1000;
+
+/** The readiness deadline of a prepared review whose first probe runs at `anchorMs`. */
+export async function probeDeadline(inputs: BlobStore, inputKey: string, anchorMs: number): Promise<number> {
+  return readinessDeadline((await loadPrepared(inputs, inputKey)).config, anchorMs);
+}
+
+/**
+ * The readiness deadline in its one form, for the probe and the deployment check alike: the value the first probe
+ * recorded (`recordedMs`, given by `runReviewSteps` to every later probe, on every replay), or, for the first probe,
+ * `compute()`, called at most once.
+ */
+export function readinessDeadlineOf(recordedMs: number | undefined, compute: () => Promise<number>): () => Promise<number> {
+  let computed: Promise<number> | undefined;
+  return () => (recordedMs !== undefined ? Promise.resolve(recordedMs) : (computed ??= compute()));
+}
+
+/**
  * Are both deployments ready? One check, no waiting: discovery is run with a sleep that ends the check,
  * and the Workflow sleeps durably before the next one (LIFE-013).
  */
@@ -363,14 +511,15 @@ export async function probeDeployments(
   p: Pick<EnginePorts, 'github' | 'secrets' | 'fetch' | 'clock'>,
   inputs: BlobStore,
   inputKey: string,
-  startedAtMs: number,
-): Promise<{ ready: true } | { ready: false; retryInMs: number; deadlineMs: number }> {
+  /** The readiness deadline (`readinessDeadlineOf`). */
+  deadline: () => Promise<number>,
+): Promise<ProbeAnswer> {
   const input = await loadPrepared(inputs, inputKey);
   const { target, config } = input;
   // Deployments given with the input (an operator self-test) are not discovered; without GitHub the stage decides.
   if (input.deployments || !p.github) return { ready: true };
   const github = p.github;
-  const deadlineMs = startedAtMs + Math.max(config.environments.preview.readiness.timeoutSeconds, config.environments.production.readiness.timeoutSeconds) * 1000;
+  const deadlineMs = await deadline();
   class NotYet extends Error {}
   for (const environment of ['preview', 'production'] as const) {
     try {
@@ -394,7 +543,7 @@ export async function probeDeployments(
         },
       );
     } catch (error) {
-      if (error instanceof NotYet) return { ready: false, retryInMs: 10_000, deadlineMs };
+      if (error instanceof NotYet) return { ready: false, retryInMs: PROBE_RETRY_MS, deadlineMs };
       // Anything else is decided by the stage itself, which records it properly.
       return { ready: true };
     }

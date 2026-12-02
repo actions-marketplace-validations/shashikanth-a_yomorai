@@ -1,4 +1,5 @@
 import type { Scenario, StageName } from '@yomorai/schemas';
+import type { Logger } from '@yomorai/telemetry';
 
 /**
  * How one review runs as Workflow steps (LIFE-013, LIFE-014), without the Workflows runtime around it.
@@ -12,7 +13,10 @@ import type { Scenario, StageName } from '@yomorai/schemas';
  * - Scenarios derived from what the first wave's visits found run in a second wave; which ones run is
  *   decided from the first wave's results by the same rule the engine applies (SCEN-007, SCEN-010).
  * - Deployments that are not ready yet are polled between steps with durable sleep: no step stays open
- *   while waiting.
+ *   while waiting. The readiness deadline is fixed by the first probe, a step result, so it is the same on
+ *   every replay of the Workflow; later probes are given it.
+ * - `finish` cleans up in one step and publishes the final check in another, `finish:check`; they are
+ *   independent, and either failing after its retries is logged: the Workflow still ends with its outcome.
  * - Performance measurement runs in its own step beside the browser work (PERF-006). When the other
  *   stages are done first, the report is published with performance pending, and a final publication
  *   step updates it once the measurement step has finished.
@@ -35,9 +39,15 @@ export interface StepRuntime {
 
 export type StageRun = { status: 'paused' | 'succeeded' | 'stopped' | 'failed'; reason?: string };
 
+/** A deployment probe's answer: ready, or poll again after `retryInMs`, until `deadlineMs`. */
+export type ProbeAnswer = { ready: true } | { ready: false; retryInMs: number; deadlineMs: number };
+
 export interface ReviewSteps {
-  /** Are both deployments discoverable and ready? Checked once, never waited for inside the step. */
-  probeDeployments(): Promise<{ ready: true } | { ready: false; retryInMs: number; deadlineMs: number }>;
+  /**
+   * Are both deployments discoverable and ready? Checked once, never waited for inside the step. The first probe
+   * fixes the readiness deadline (`deadlineMs` undefined); every later probe is given the first one's deadline.
+   */
+  probeDeployments(deadlineMs?: number): Promise<ProbeAnswer>;
   /** Run the engine up to and including `stage`. */
   runUntil(stage: StageName): Promise<StageRun>;
   /**
@@ -78,15 +88,58 @@ const VISION_RETRIES: StepConfig['retries'] = STAGE_RETRIES;
 
 export const chunk = <T>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 
+const FINISH_CONFIG: StepConfig = { retries: { limit: 4, delay: '5 seconds', backoff: 'exponential' }, timeout: '2 minutes' };
+
+/**
+ * An error as it may cross the Workflows step boundary, which keeps only `name` and `message`: its code goes in a
+ * `[yomorai:<code>]` prefix of the message.
+ */
+export function withCodeInMessage(error: unknown): Error {
+  const code = (error as { code?: unknown } | null)?.code;
+  const message = error instanceof Error ? error.message : String(error);
+  if (typeof code !== 'string' || message.startsWith('[yomorai:')) return error instanceof Error ? error : new Error(message);
+  return new Error('[yomorai:' + code + '] ' + message);
+}
+
+/** The code of an error that crossed the step boundary (`withCodeInMessage`); `error` when it has none. */
+export const codeOfStepError = (error: unknown): string => /^\[yomorai:([a-z_]+)\]/.exec(error instanceof Error ? error.message : '')?.[1] ?? 'error';
+
+/**
+ * The end of every review, as two independent steps. `finish` cleans up (idempotent, so a retried step is safe);
+ * `finish:check` publishes the final check, with its own retries for a transient failure, and runs whether or not the
+ * cleanup succeeded. Either one still failing after its retries is logged (`release_failed`, `check_not_published`):
+ * the Workflow ends with its outcome either way.
+ */
+export async function finishReview(step: StepRuntime, r: { cleanup(): Promise<void>; check(): Promise<void> }, logger: Logger): Promise<void> {
+  await step
+    .do('finish', FINISH_CONFIG, async () => {
+      await r.cleanup().catch((error: unknown) => {
+        throw withCodeInMessage(error);
+      });
+    })
+    .catch((error: unknown) => logger.warn('release_failed', { code: codeOfStepError(error) }));
+  await step
+    .do('finish:check', FINISH_CONFIG, async () => {
+      await r.check().catch((error: unknown) => {
+        throw withCodeInMessage(error);
+      });
+    })
+    .catch((error: unknown) => logger.warn('check_not_published', { code: codeOfStepError(error) }));
+}
+
 export async function runReviewSteps(step: StepRuntime, r: ReviewSteps): Promise<StageRun> {
   const stage = (name: StageName) => step.do('stage:' + name, { retries: STAGE_RETRIES, timeout: STEP_TIMEOUT }, () => r.runUntil(name));
   const stopped = (o: StageRun) => o.status === 'stopped' || o.status === 'failed' || o.status === 'succeeded';
 
-  // Deployments: poll with durable sleep until ready or the readiness deadline; then the stage decides.
+  // Deployments: poll with durable sleep until ready or the readiness deadline; then the stage decides. The deadline
+  // comes from the first probe's recorded result, so a replay after a sleep does not move it.
+  let deadlineMs: number | undefined;
   for (let n = 1; ; n++) {
-    const probe = await step.do('deployments:probe:' + n, { retries: STAGE_RETRIES, timeout: '2 minutes' }, () => r.probeDeployments());
-    if (probe.ready || r.now() >= probe.deadlineMs) break;
-    await step.sleep('deployments:wait:' + n, Math.min(probe.retryInMs, Math.max(1000, probe.deadlineMs - r.now())));
+    const probe = await step.do('deployments:probe:' + n, { retries: STAGE_RETRIES, timeout: '2 minutes' }, () => r.probeDeployments(deadlineMs));
+    if (probe.ready) break;
+    deadlineMs ??= probe.deadlineMs;
+    if (r.now() >= deadlineMs) break;
+    await step.sleep('deployments:wait:' + n, Math.min(probe.retryInMs, Math.max(1000, deadlineMs - r.now())));
   }
   const discovered = await stage('discover_deployments');
   if (stopped(discovered)) return discovered;

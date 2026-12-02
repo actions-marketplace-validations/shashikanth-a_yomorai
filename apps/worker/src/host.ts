@@ -3,6 +3,7 @@ import { iso, randomIds, type BlobStore, type Clock, type GitHubPort, type Metad
 import { YomoraiError, permissionAtLeast, type Permission, type PullRequestInfo, type RepositoryDetail, type Review, type TestExportRequest, type TestExportResponse } from '@yomorai/schemas';
 import { exporterFromEnv, type Logger } from '@yomorai/telemetry';
 import { exportCandidates } from '@yomorai/testgen';
+import { CREDENTIALS_NOT_SET } from './app-credentials.ts';
 import { publishReviewCheck } from './checks.ts';
 import { effectiveConfig, installationKey, setupFrom } from './repo-config.ts';
 import type { Sessions } from './session.ts';
@@ -25,7 +26,7 @@ export interface WorkerHostParts {
   agent(repository: string): RepoAgentPort;
   ledgerUsage(installationId: string, scopes: string[]): Promise<Record<string, ScopeUsage | null>>;
   /** A GitHub client acting as the App installation; null when the App is not configured. */
-  githubFor(installationId: string): GitHubPort | null;
+  githubFor(installationId: string): Promise<GitHubPort | null>;
   /** Which bindings exist. */
   has: { browser: boolean; ai: boolean; performance: boolean };
   dashboardUrl: string | null;
@@ -56,14 +57,14 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
   const installationOf = (repository: string): Promise<string | null> => store.getState(installationKey(repository));
   async function githubOf(repository: string): Promise<GitHubPort | null> {
     const installation = await installationOf(repository);
-    return installation ? p.githubFor(installation) : null;
+    return installation ? await p.githubFor(installation) : null;
   }
 
   /** Give the agent the configuration in force before it decides anything. */
   async function ensure(repository: string): Promise<{ agent: RepoAgentPort; github: GitHubPort | null }> {
     const agent = p.agent(repository);
     const installation = await installationOf(repository);
-    const github = installation ? p.githubFor(installation) : null;
+    const github = installation ? await p.githubFor(installation) : null;
     if (github) {
       await cached('setup:' + repository, 30_000, async () => {
         const effective = await effectiveConfig(github, store, repository);
@@ -169,7 +170,7 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
         name: 'github',
         available: appReady && installation !== null,
         detail: !appReady
-          ? 'The GitHub App credentials are not set.'
+          ? CREDENTIALS_NOT_SET
           : installation === null
             ? 'No webhook from this repository has been received yet, so its installation is unknown.'
             : 'GitHub App installation ' + installation + '.',
@@ -349,9 +350,9 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
             const agent = p.agent(input.repository);
             if (agent.startPrecapture) await agent.startPrecapture(input);
           },
-          githubFor: (installationId) => {
-            const github = p.githubFor(installationId);
-            if (!github) throw new YomoraiError('invalid_config', 'The GitHub App credentials are not set.');
+          githubFor: async (installationId) => {
+            const github = await p.githubFor(installationId);
+            if (!github) throw new YomoraiError('invalid_config', CREDENTIALS_NOT_SET);
             return github;
           },
         },

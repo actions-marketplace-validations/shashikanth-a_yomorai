@@ -53,6 +53,10 @@ export interface Env {
   LANGFUSE_SECRET_KEY?: string;
   OTEL_EXPORTER_OTLP_HEADERS?: string;
   PERF_RUNNER_TOKEN?: string;
+  /** DEPLOYOPS-008: opens the setup page (/setup) while no GitHub App is configured; exactly 64 lower-case hex characters (`openssl rand -hex 32`). */
+  SETUP_TOKEN?: string;
+  /** DEPLOYOPS-010: 64 hex characters; AES-256-GCM key of the GitHub App credentials the setup page stores in D1. */
+  YOMORAI_CREDENTIALS_KEY?: string;
   /** Enables GET /healthz/deep (the in-deployment self-test) when set. */
   SELFTEST_TOKEN?: string;
 }
