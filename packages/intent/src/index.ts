@@ -10,6 +10,7 @@ export * from './source-graph.ts';
 export * from './routes.ts';
 export * from './impact.ts';
 export * from './intent.ts';
+export * from './undescribed.ts';
 export { cssPatchChanges, cssVarNames, scanCss } from './css.ts';
 export type { CssFacts, CssTokenUse } from './css.ts';
 export { tokenize } from './scan.ts';
@@ -38,6 +39,6 @@ export function analyzePullRequest(input: AnalyzePullRequestInput): PullRequestA
   const graph = buildImportGraph(input.files, input.aliases ? { aliases: input.aliases } : {});
   const routes = discoverRoutes(input.files, input.routesConfig, { graph, ...(input.sitemapPaths ? { sitemapPaths: input.sitemapPaths } : {}) });
   const impact = analyzeImpact({ files: input.files, changed: input.pr.files, routes, graph });
-  const intent = buildIntentRecord({ pr: input.pr, impact, routes, modelOutput: input.modelOutput ?? null, model: input.model ?? null });
+  const intent = buildIntentRecord({ pr: input.pr, impact, routes, modelOutput: input.modelOutput ?? null, model: input.model ?? null, graph });
   return { routes, impact, intent };
 }

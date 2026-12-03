@@ -8,12 +8,15 @@
  * but can never lower it or invent routes. Every item records its source and
  * the verbatim text it rests on (INTENT-007).
  */
-import type { AffectedRoute, IntentItem, IntentModelOutput, PullRequestInfo } from '@yomorai/schemas';
+import { MIN_MODEL_QUOTE_CHARS, normaliseQuoteText, quoteLength, quoteOrigin } from '@yomorai/core';
+import type { AffectedRoute, IntentDiagnostic, IntentItem, IntentModelOutput, PullRequestInfo } from '@yomorai/schemas';
 import { IntentRecord } from '@yomorai/schemas';
 import type { ImpactAnalysis } from './impact.ts';
 import type { DiscoveredRoute } from './routes.ts';
 import { bestRouteFor, normalizeRoutePath } from './routes.ts';
+import type { ImportGraph } from './source-graph.ts';
 import { isStylePath } from './source-graph.ts';
+import { affirmedText, mentions, undescribedChanges } from './undescribed.ts';
 
 export type IntentItemDraft = Omit<IntentItem, 'id'>;
 export interface SuspiciousContent {
@@ -122,13 +125,6 @@ function meaningfulLength(body: string): number {
   return count;
 }
 
-const mentions = (text: string, route: string): boolean => {
-  if (route.length > 1 && text.includes(route.toLowerCase())) return true;
-  const words = route.split('/').filter((s) => s !== '' && !s.startsWith(':') && s !== '*');
-  const last = words[words.length - 1];
-  return last !== undefined && last.length > 2 && new RegExp(`\\b${last.replace(/[^\w-]/g, '').toLowerCase()}\\b`).test(text);
-};
-
 /**
  * Conservative intent items derived without a model: what the title says, the
  * visual change implied by stylesheet edits, and the affected routes the pull
@@ -179,7 +175,8 @@ export function deterministicIntent(pr: PullRequestInfo, impact: ImpactAnalysis)
     });
   }
 
-  const text = `${pr.title}\n${pr.body}`.toLowerCase();
+  // A route the author says the change does not touch is not mentioned: it must remain unchanged.
+  const text = affirmedText(`${pr.title}\n${pr.body}`).toLowerCase();
   const unmentioned = impact.affectedRoutes.map((r) => r.path).filter((path) => !mentions(text, path));
   for (const path of unmentioned.slice(0, MAX_UNCHANGED_ITEMS)) {
     items.push({
@@ -218,7 +215,71 @@ export interface BuildIntentInput {
   /** Schema-validated model output, or null when no model was consulted. */
   modelOutput: IntentModelOutput | null;
   model: { model: string; promptVersion: string } | null;
+  /** The head commit's import graph, so a stylesheet can follow the component that uses it (INTENT-010). */
+  graph?: ImportGraph;
 }
+
+/** Bases that say the author wrote the item: the title, the description or a label. */
+const AUTHOR_BASES: ReadonlySet<IntentItem['basis']> = new Set(['title', 'description', 'labels']);
+/** Text a statement presents as quoted: "…" or “…”. */
+const QUOTED_IN_STATEMENT = /"([^"\n]{1,500})"|“([^”\n]{1,500})”/g;
+
+/**
+ * INTENT-007, rule 5 (no invented evidence): the basis a model's item may keep. An item that claims the author's
+ * text (basis title, description or labels) must quote it: its quote must occur in the title, a block of the
+ * visible description or a label, normalised as INTENT-007 normalises, and be long enough to ground a model
+ * item. A quotation in its statement must occur there too. Otherwise the item is the model's inference: its
+ * basis becomes `diff` when its quote is text of the diff, else `inferred`, so no reader takes it for the
+ * author's words. Deterministic: the model's own claim is never trusted.
+ */
+export function modelItemBasis(item: { basis: IntentItem['basis']; quote: string | null; statement: string }, pr: PullRequestInfo): IntentItem['basis'] {
+  if (item.basis === 'inferred' || item.basis === 'configuration') return item.basis;
+  const origin = item.quote && quoteLength(item.quote) >= MIN_MODEL_QUOTE_CHARS ? quoteOrigin(item.quote, pr) : null;
+  const statementQuotes = [...item.statement.matchAll(QUOTED_IN_STATEMENT)].map((m) => m[1] ?? m[2] ?? '').filter((q) => normaliseQuoteText(q) !== '');
+  const quotesHold = statementQuotes.every((q) => quoteOrigin(q, pr) === 'author');
+  if (AUTHOR_BASES.has(item.basis)) {
+    if (origin === 'author' && quotesHold) return item.basis;
+    return origin === 'diff' && quotesHold ? 'diff' : 'inferred';
+  }
+  // Basis diff: the quote must be the diff's (or the author's) text, and a quotation must be the author's.
+  return origin !== null && quotesHold ? item.basis : 'inferred';
+}
+
+/**
+ * INTENT-011: model-written reasons and questions about Yomorai's own analysis (routes, modules, the import
+ * graph, the analysis or the model itself) rather than about the change. Only Yomorai's maintainers can act on
+ * them; the pull request's author cannot answer them.
+ */
+const INTERNAL_TOPIC =
+  /\b(routes? (reached|could not|cannot|can ?not)|no routes?\b|route list|import (graph|chain)|changed modules|render(s|ed)? the changed|could not be (linked|traced|resolved)|deterministic(ally)?|model[- ]inferred|speculative routes?|affected ?routes|affectedRoutes|(files|routes?|list) (is|are) empty)\b/i;
+/**
+ * The words a sentence about the analysis itself is made of. A sentence with any other word names something of
+ * this pull request (a path, a route such as /login, an identifier, a component, "the checkout flow", "rate
+ * limiting") and is for the author, however much it also talks about the analysis.
+ */
+const ANALYSIS_WORDS = new Set(
+  (
+    'a an the this that these those it its they them their there which what whether how is are was were be been being by to of for in on at ' +
+    'from with into as so but and or no not any all some none one only also yet because since thus therefore could can cannot may might ' +
+    'should would will do does did has have had unclear clear known unknown s t ' +
+    'route routes page pages module modules file files application applications app code source sources component components ' +
+    'change changes changed changing render renders rendered rendering reach reaches reached reachable link links linked ' +
+    'trace traces traced resolve resolves resolved map maps mapped place placed import imports imported graph chain chains list ' +
+    'empty infer inferred inference deterministic deterministically model speculative affect affects affected affectedroutes ' +
+    'analysis analyse analysed analyze analyzed yomorai tell determine determined identify identified find found include includes included'
+  ).split(' '),
+);
+export const audienceOf = (raw: string): IntentDiagnostic['audience'] => {
+  const text = raw.replace(/\baffectedRoutes\b/g, 'affected routes');
+  if (!INTERNAL_TOPIC.test(text)) return 'author';
+  // A path, a route or an identifier names a subject of the pull request even when its words are the analysis's.
+  if (/[/\\`]|\w\.\w|[a-z][A-Z]|\w_\w/.test(text)) return 'author';
+  const words = text
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter((w) => w !== '');
+  return words.every((w) => ANALYSIS_WORDS.has(w)) ? 'internal' : 'author';
+};
 
 const LEVELS: UncertaintyLevel[] = ['low', 'medium', 'high'];
 const atLeast = (a: UncertaintyLevel, b: UncertaintyLevel): UncertaintyLevel => (LEVELS.indexOf(a) >= LEVELS.indexOf(b) ? a : b);
@@ -235,8 +296,9 @@ export function buildIntentRecord(input: BuildIntentInput): IntentRecord {
     const key = `${item.kind}\u0000${item.statement}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    // The model cannot claim a deterministic origin; the gate checks its quote (CLASS-013).
-    drafts.push({ ...item, source: 'model' });
+    // The model cannot claim a deterministic origin; the gate checks its quote (CLASS-013). Nor can it claim the
+    // author's words it did not quote (rule 5): its basis is checked here, where the item enters the record.
+    drafts.push({ ...item, basis: modelItemBasis(item, pr), source: 'model' });
   }
   const items = drafts.map((draft, index) => ({ id: `I-${index + 1}`, ...draft }));
 
@@ -258,44 +320,54 @@ export function buildIntentRecord(input: BuildIntentInput): IntentRecord {
   affectedRoutes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
   // Uncertainty: computed from the evidence. Model text can add reasons and raise the level only.
+  // INTENT-011: every entry is a sentence a reader of the pull request understands, marked with who can act on
+  // it: the author, or only Yomorai's maintainers (a limit of the analysis the author cannot answer).
   let level: UncertaintyLevel = 'low';
-  const reasons: string[] = [];
-  const openQuestions: string[] = [];
+  const diagnostics: IntentDiagnostic[] = [];
+  const note = (kind: IntentDiagnostic['kind'], text: string, audience: IntentDiagnostic['audience'], source: IntentDiagnostic['source'] = 'deterministic') => {
+    if (!diagnostics.some((d) => d.kind === kind && d.text === text)) diagnostics.push({ kind, text, audience, source });
+  };
   const noDescription = meaningfulLength(pr.body) < MIN_DESCRIPTION_CHARS;
   const large = impact.appFilesChanged > LARGE_DIFF_FILES;
   if (noDescription) {
     level = atLeast(level, 'medium');
-    reasons.push('The pull request has no meaningful description; intent is inferred from the title and the diff only.');
-    openQuestions.push('What user-visible effect is this change meant to have?');
+    note('reason', 'The pull request has no meaningful description; intent is inferred from the title and the diff only.', 'author');
+    note('question', 'What user-visible effect is this change meant to have?', 'author');
   }
   if (large) {
     level = atLeast(level, 'medium');
-    reasons.push(`The diff touches ${impact.appFilesChanged} application files.`);
-    if (noDescription) openQuestions.push('Is this a pure refactor, or are behaviour or appearance changes expected?');
+    note('reason', `The diff touches ${impact.appFilesChanged} application files.`, 'author');
+    if (noDescription) note('question', 'Is this a pure refactor, or are behaviour or appearance changes expected?', 'author');
   }
   if (modelOutput === null) {
     level = atLeast(level, 'medium');
-    reasons.push('No model-inferred intent is available; only deterministic analysis was used.');
+    note('reason', 'No model-inferred intent is available; only deterministic analysis was used.', 'internal');
   }
   if (noDescription && (large || modelOutput === null)) level = 'high';
   if (impact.appFilesChanged > 0 && impact.affectedRoutes.length === 0) {
     level = atLeast(level, 'medium');
-    reasons.push('Application files changed but no route could be linked to them.');
-    openQuestions.push('Which routes render the changed modules?');
+    note('reason', 'Yomorai could not trace the changed application files to any page, so it cannot tell which pages they change.', 'internal');
+    note('question', 'Which pages render the changed modules?', 'internal');
   }
   if (impact.affectedRoutes.length > 1 && noDescription) {
-    openQuestions.push(`Which of the ${impact.affectedRoutes.length} affected routes are expected to change?`);
+    note('question', `Which of the ${impact.affectedRoutes.length} affected routes are expected to change?`, 'author');
   }
   if (impact.unresolvedDataModules.length > 0) {
     level = atLeast(level, 'medium');
-    reasons.push(`Request targets are built at run time and could not be resolved in: ${impact.unresolvedDataModules.join(', ')}.`);
-    openQuestions.push('Which endpoints do the changed modules request at run time?');
+    note('reason', `Request targets are built at run time and could not be resolved in: ${impact.unresolvedDataModules.join(', ')}.`, 'internal');
+    note('question', 'Which endpoints do the changed modules request at run time?', 'internal');
   }
+  // INTENT-010: what the author's text does not cover, and the question only the author can answer about it.
+  const undescribed = undescribedChanges(pr, impact, input.graph);
+  // Without a description every change is undescribed, and the question above already asks for all of it.
+  if (!noDescription) for (const question of undescribed.questions) note('question', question, 'author');
   if (modelOutput) {
     level = atLeast(level, modelOutput.uncertainty.level);
-    for (const reason of modelOutput.uncertainty.reasons) if (!reasons.includes(reason)) reasons.push(reason);
-    for (const question of modelOutput.uncertainty.openQuestions) if (!openQuestions.includes(question)) openQuestions.push(question);
+    for (const reason of modelOutput.uncertainty.reasons) note('reason', reason, audienceOf(reason), 'model');
+    for (const question of modelOutput.uncertainty.openQuestions) note('question', question, audienceOf(question), 'model');
   }
+  const reasons = diagnostics.filter((d) => d.kind === 'reason').map((d) => d.text);
+  const openQuestions = diagnostics.filter((d) => d.kind === 'question').map((d) => d.text);
 
   const routeCount = impact.affectedRoutes.length;
   const summary =
@@ -310,7 +382,8 @@ export function buildIntentRecord(input: BuildIntentInput): IntentRecord {
     ...(impact.changeScope ? { changeScope: impact.changeScope } : {}),
     dataDependencies: impact.dataDependencies,
     navigation: impact.navigation,
-    uncertainty: { level, reasons, openQuestions },
+    uncertainty: { level, reasons, openQuestions, diagnostics: [...diagnostics.filter((d) => d.kind === 'reason'), ...diagnostics.filter((d) => d.kind === 'question')] },
+    undescribedChanges: undescribed.changes,
     suspiciousContent,
     inferredBy: modelOutput && input.model ? { model: input.model.model, promptVersion: input.model.promptVersion } : { model: null, promptVersion: null },
   });

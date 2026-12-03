@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Observation } from '@yomorai/schemas';
-import { compareDom } from './dom.ts';
+import { compareDom, MAX_COUNTED_PATHS } from './dom.ts';
 import { CONTEXT, EVIDENCE, snapshot } from './testing.ts';
 import type { NodeSpec } from './testing.ts';
 
@@ -80,6 +80,32 @@ describe('compareDom', () => {
     expect(kinds(r)).toEqual(['structure_change']);
     expect(r.observations[0]!.facts).toMatchObject({ removed: 1, added: 2 });
     expect(r.observations[0]!.severityHint).toBe('info');
+  });
+
+  it('[CLASS-021] records the paths of the elements it counts, up to a maximum, so the count can be traced to them', () => {
+    const r = run(page, [...page.filter((n) => n.tag !== 'p'), { tag: 'div', path: 'body/div[1]' }, { tag: 'span', path: 'body/div[1]/span[1]' }]);
+    expect(r.observations[0]!.facts).toMatchObject({ removed: 1, added: 2, removedPaths: ['body/p[1]'], addedPaths: ['body/div[1]', 'body/div[1]/span[1]'] });
+    const many: NodeSpec[] = Array.from({ length: MAX_COUNTED_PATHS + 5 }, (_, i) => ({ tag: 'div', path: `body/div[${i + 1}]` }));
+    const big = run(page, [...page, ...many]).observations[0]!.facts;
+    expect(big.added).toBe(MAX_COUNTED_PATHS + 5);
+    expect((big.addedPaths as string[]).length).toBe(MAX_COUNTED_PATHS);
+  });
+
+  it('[CLASS-021] a count from a truncated snapshot is marked incomplete, so it cannot be linked as an aggregate', () => {
+    const preview = [...page, { tag: 'div', path: 'body/div[1]' }];
+    expect(run(page, preview).observations[0]!.completeness).toBe(1);
+    for (const truncated of ['production', 'preview'] as const) {
+      const r = compareDom({
+        production: snapshot(page, { truncated: truncated === 'production' }),
+        preview: snapshot(preview, { truncated: truncated === 'preview' }),
+        context: CONTEXT,
+        evidence: EVIDENCE,
+        idPrefix: 'dom',
+      });
+      const counted = r.observations.find((o) => o.kind === 'structure_change')!;
+      expect(counted.completeness).toBe(0.5);
+      expect(r.gaps.map((g) => g.environment)).toEqual([truncated]);
+    }
   });
 
   it('[CLASS-004] returns a gap and no observation when a snapshot is missing', () => {

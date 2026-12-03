@@ -17,9 +17,10 @@
  * `<details>` and `<summary>` wrappers written here. Image URLs are the
  * deployment's own capability URLs, validated by `safeUrl`.
  */
-import { originAllowed, type EvidenceGap, type Finding, type ReviewReport, type Scenario, type SpendView } from '@yomorai/schemas';
+import { originAllowed, type EvidenceGap, type Finding, type IntentDiagnostic, type IntentItem, type ReviewReport, type Scenario, type SpendView, type UndescribedChange } from '@yomorai/schemas';
 import { code, findingLink, link, md, modelName, reviewLink, safeUrl, type LinkOptions } from './markdown.ts';
 import { classificationLabel, formatCost, formatDelta, formatNumber, perfVerdictLabel, plural, scenarioStatusLabel, severityLabel, shortSha, viewOf, type ReportView } from './model.ts';
+import { describeObservation, plainAuthorText, plainLocation } from './wording.ts';
 
 /** Below GitHub's comment limit, with room for the hidden marker appended on publication. */
 export const COMMENT_MAX_LENGTH = 60_000;
@@ -99,12 +100,53 @@ const andList = (items: readonly string[]): string => (items.length <= 1 ? (item
  * replaced, since the breadcrumb says where the element is. Deterministic.
  */
 export function humanize(text: string): string {
-  return text
-    .replace(/(-?\d+\.\d+)\s?px\b/g, (_, n: string) => `about ${Math.round(Number(n))} px`)
-    .replace(/(\d+)px\b/g, '$1 px')
-    .replace(/<\/?([a-z][a-z0-9-]{0,20})>/gi, (_, tag: string) => `${tag.toLowerCase()} element`)
-    .replace(/\b(?:html|body)(?:\/[a-z][a-z0-9-]*(?:\[\d+\])?)+/gi, 'the element');
+  return (
+    text
+      .replace(/(-?\d+\.\d+)\s?px\b/g, (_, n: string) => `about ${Math.round(Number(n))} px`)
+      .replace(/(\d+)px\b/g, '$1 px')
+      .replace(/\b(\d+) ([a-z]+)\(s\)(?: (were|are|have)\b)?/g, (_, n: string, noun: string, verb?: string) => {
+        const one = n === '1';
+        const said = verb ? ' ' + (one ? ({ were: 'was', are: 'is', have: 'has' } as Record<string, string>)[verb] : verb) : '';
+        return `${n} ${noun}${one ? '' : 's'}${said}`;
+      })
+      // SCEN-004's note ("steps 6 activate a destructive control …"), in grammatical words.
+      .replace(/\bsteps (\d+(?:, \d+)*) activate a destructive control and are not executed in production\b/g, (_, list: string) => {
+        const n = list.split(', ');
+        return n.length === 1
+          ? `step ${n[0]} would activate a destructive control, so it was not run in production`
+          : `steps ${andList(n)} would activate a destructive control, so they were not run in production`;
+      })
+      .replace(/<\/?([a-z][a-z0-9-]{0,20})>/gi, (_, tag: string) => TAG_WORDS[tag.toLowerCase()] ?? 'an element')
+      .replace(/\b(?:html|body)(?:\/[a-z][a-z0-9-]*(?:\[\d+\])?)+/gi, 'the element')
+  );
 }
+/** A bare tag in analysis text, in words (GH-011): "a block", never "div element". */
+const TAG_WORDS: Record<string, string> = {
+  div: 'a block',
+  span: 'an inline element',
+  p: 'a paragraph',
+  section: 'a section',
+  a: 'a link',
+  button: 'a button',
+  img: 'an image',
+  svg: 'an image',
+  ul: 'a list',
+  ol: 'a list',
+  li: 'a list item',
+  nav: 'the navigation',
+  header: 'the header',
+  footer: 'the footer',
+  main: 'the main content',
+  form: 'a form',
+  input: 'a field',
+  label: 'a label',
+  h1: 'a heading',
+  h2: 'a heading',
+  h3: 'a heading',
+  h4: 'a heading',
+  h5: 'a heading',
+  h6: 'a heading',
+};
 /** Analysis text, shortened at a word (never mid-word, GH-009), then escaped. */
 const prose = (text: string, max: number): string => md(clipWords(humanize(text), max), max * 2);
 /** Sentences from analysis and models, each ending once with a full stop. */
@@ -112,6 +154,10 @@ const sentence = (text: string, max: number): string => {
   const t = prose(text.trim().replace(/[\s.;,:]+$/, ''), max);
   return t ? t[0]!.toUpperCase() + t.slice(1) + (/[.!?…]$/.test(t) ? '' : '.') : '';
 };
+/** GH-011: what an author or a model wrote, as it reads rendered (no Markdown syntax, entities decoded once). */
+const authored = (text: string, max: number): string => sentence(plainAuthorText(text), max);
+/** GH-011: what was observed, in a reader's words. */
+const observed = (f: Finding, max: number): string => sentence(describeObservation(f.observation.summary, f.observation.kind, f.observation.location), max);
 
 /* -------------------------------------------------------------- grouping */
 
@@ -121,6 +167,8 @@ interface Group {
   findings: Finding[];
   lead: Finding;
   viewports: string[];
+  /** CLASS-021: DOM counts made only of this change's elements, shown on its line rather than as changes of their own. */
+  folded: Finding[];
 }
 
 /**
@@ -130,7 +178,13 @@ interface Group {
  */
 function groupKey(f: Finding): string {
   const o = f.observation;
-  const summary = f.category === 'visual' ? humanize(o.summary).replace(/\d+(\.\d+)?/g, '#') : o.summary;
+  // "16 px" on one viewport and "about 16 px" on another are the same measurement, rounded.
+  const summary =
+    f.category === 'visual'
+      ? humanize(o.summary)
+          .replace(/\babout (?=\d)/g, '')
+          .replace(/\d+(\.\d+)?/g, '#')
+      : o.summary;
   return [f.classification, f.category, o.kind, f.route, o.location ?? o.selector ?? '', summary].join('|');
 }
 
@@ -146,21 +200,69 @@ function groupFindings(findings: readonly Finding[]): Group[] {
       g.viewports.push(f.viewport);
       continue;
     }
-    const created: Group = { key, findings: [f], lead: f, viewports: [f.viewport] };
+    const created: Group = { key, findings: [f], lead: f, viewports: [f.viewport], folded: [] };
     groups.push(created);
     open.set(key, created);
   }
   return groups;
 }
 
-const findingCount = (groups: readonly Group[]): number => groups.reduce((n, g) => n + g.findings.length, 0);
-const idsOf = (g: Group): string => g.findings.map((x) => code(x.id, 64)).join(', ');
+/** CLASS-021: an intended DOM count made only of the elements of an intended addition, linked to it as its aggregate. */
+const isAggregateCount = (f: Finding): boolean =>
+  f.classification === 'intended_change' && f.observation.kind === 'structure_change' && f.intentLink?.method === 'aggregate' && Boolean(f.intentLink.cause);
+
+/**
+ * Intended changes as a reader counts them (GH-011, CLASS-021): a DOM count that counts only an intended addition's
+ * elements is part of that addition, so it is folded into the addition's line, and its findings are listed with
+ * the addition's evidence. A count whose cause is not among the intended findings keeps a line of its own.
+ */
+function intendedGroups(findings: readonly Finding[]): Group[] {
+  const intended = findings.filter((f) => f.classification === 'intended_change');
+  const causes = new Map(intended.filter((f) => !isAggregateCount(f)).map((f) => [f.observation.id, f]));
+  const folded = intended.filter((f) => isAggregateCount(f) && causes.has(f.intentLink!.cause!));
+  const groups = groupFindings(intended.filter((f) => !folded.includes(f)));
+  for (const f of folded) {
+    const cause = causes.get(f.intentLink!.cause!)!;
+    groups.find((g) => g.findings.includes(cause))!.folded.push(f);
+  }
+  return groups;
+}
+
+const findingCount = (groups: readonly Group[]): number => groups.reduce((n, g) => n + g.findings.length + g.folded.length, 0);
+/** A finding id as text: generated ids (`F-001`) as they are, anything else escaped. */
+const idText = (id: string): string => (/^[A-Z]{1,3}-\d{1,6}$/.test(id) ? id : md(id, 64));
+/**
+ * GH-011: a change's findings as a reader can use them: a link to each finding's evidence in the dashboard,
+ * labelled by viewport ("[desktop F-002](…) · [mobile F-005](…)"), or the plain ids when no dashboard URL is
+ * known. Every finding id appears either way (RUNTIME-003, DOM-004 accounting).
+ */
+function findingRefs(g: Group, report: ReviewReport, opts: LinkOptions): string {
+  const refs = (list: readonly Finding[]): string => {
+    const urls = list.map((x) => findingLink(report.reviewId, x.id, opts));
+    if (urls.every((u): u is string => u !== null)) return list.map((x, i) => `[${viewportWord(x.viewport)} ${idText(x.id)}](${urls[i]})`).join(' · ');
+    return list.map((x) => code(x.id, 64)).join(', ');
+  };
+  // CLASS-021: the DOM counts folded into this change follow its own findings, labelled as what they are.
+  return refs(g.findings) + (g.folded.length ? '; DOM count: ' + refs(g.folded) : '');
+}
+
+const capital = (s: string): string => (s ? s[0]!.toUpperCase() + s.slice(1) : s);
+
+/** GH-011: the element a change is about, by the last part of its breadcrumb ("Text “Free while in beta…”"), else its page. */
+function elementName(f: Finding): string {
+  const parts = plainLocation(f.observation.location ?? '').split(' › ');
+  const last = parts.length > 1 ? parts.at(-1)!.trim() : '';
+  // A change placed on the page alone is named by that page, which may not be the scenario's route.
+  if (!last && parts[0]?.trim()) return md(parts[0].trim(), 160);
+  if (!last) return f.route === '/' ? 'Home' : code(f.route);
+  return md(capital(last.replace(/"([^"]*)"/g, (_, t: string) => '“' + clipWords(t, 30) + '”')), 160);
+}
 
 const onViewports = (g: Group): string => 'on ' + andList([...new Set(g.viewports.map(viewportWord))]);
 
 const locationOf = (f: Finding): string => {
   const o = f.observation;
-  if (o.location) return md(o.location, 200);
+  if (o.location) return md(plainLocation(o.location), 200);
   const parts = [o.route === '/' ? 'Home' : code(f.route)];
   if (f.component && f.component !== 'unknown') parts.push(code(f.component, 120));
   return parts.join(' › ');
@@ -199,7 +301,10 @@ export function elementUrl(report: ReviewReport, f: Finding, environment: 'produ
     const base = new URL(deployment.url);
     // DEPLOY-007: the configuration's own matching, so a link is never allowed where a review would not be.
     if (!originAllowed(base.origin, allowed)) return null;
-    page = new URL(f.route.startsWith('/') ? f.route : '/', base.origin);
+    // GH-011: a scenario that navigated records the page it ended on (`facts.page`); the link goes there.
+    const recorded = f.observation.facts?.['page'];
+    const route = typeof recorded === 'string' && recorded.startsWith('/') && !recorded.startsWith('//') ? recorded : f.route;
+    page = new URL(route.startsWith('/') ? route : '/', base.origin);
     if (page.origin !== base.origin) return null;
   } catch {
     return null;
@@ -230,16 +335,16 @@ const changes = (n: number) => plural(n, 'change');
  */
 /** GH-009: changes counted as a reader counts them (one change on two viewports is one), for the verdict and the check title. */
 export function readerCounts(report: ReviewReport, view: ReportView = viewOf(report)): { attention: number; intended: number } {
-  return { attention: groupFindings(view.primary).length, intended: groupFindings(view.secondary.filter((f) => f.classification === 'intended_change')).length };
+  return { attention: groupFindings(view.primary).length, intended: intendedGroups(view.secondary).length };
 }
 
 export function verdictSentence(report: ReviewReport, view: ReportView = viewOf(report)): string {
   const c = view.counts;
   // Counted as a reader counts them: one change seen on two viewports is one change.
   const attention = groupFindings(view.primary);
-  const intendedGroups = groupFindings(view.secondary.filter((f) => f.classification === 'intended_change'));
+  const intended = intendedGroups(view.secondary);
   const n = (cls: string) => attention.filter((g) => g.lead.classification === cls).length;
-  const described = intendedGroups.length ? ` The ${plural(intendedGroups.length, 'change')} it describes ${intendedGroups.length === 1 ? 'looks' : 'look'} as intended.` : '';
+  const described = intended.length ? ` The ${plural(intended.length, 'change')} it describes ${intended.length === 1 ? 'looks' : 'look'} as intended.` : '';
   if (report.conclusion === 'failure') {
     if (n('confirmed_regression') > 0)
       return `**❌ Regression:** ${plural(n('confirmed_regression'), 'confirmed regression')}${n('unintended_change') ? ` and ${plural(n('unintended_change'), 'unintended change')}` : ''}, serious enough to fail the check.${described}`;
@@ -255,20 +360,34 @@ export function verdictSentence(report: ReviewReport, view: ReportView = viewOf(
   }
   const compared = view.compared.length;
   if (compared === 0) return `**◌ No verdict:** no page was compared in both production and preview, so this review says nothing about the change.`;
-  const minorNote = view.secondary.length - c.intended_change - c.environmental_difference > 0 ? ' Minor differences are listed under Details.' : '';
+  // GH-011: informational differences are named as such everywhere (the Details label, the counts and here).
+  const informational = groupFindings(view.secondary.filter(isInformational)).length;
+  const minorNote = informational
+    ? ` ${capital(plural(informational, 'informational difference'))}, which ${informational === 1 ? "doesn't" : "don't"} affect the verdict, ${informational === 1 ? 'is' : 'are'} listed under Details.`
+    : '';
+  // GH-011: what the diff changes besides the pages is said here, so "nothing else" is never contradicted below.
+  const undeclared = undeclaredCount(report);
+  const alsoNote = undeclared
+    ? ` The pull request also makes ${plural(undeclared, 'change')} its description doesn't mention; ${undeclared === 1 ? 'it is' : 'they are'} listed under “Also in this PR”.`
+    : '';
   if (report.partial || report.conclusion === 'neutral') {
-    return `**◌ No verdict:** nothing unexpected in what was compared, but the review covers only part of what was planned (see Details).${minorNote}`;
+    return `**◌ No verdict:** nothing unexpected in what was compared, but the review covers only part of what was planned (see Details).${alsoNote}${minorNote}`;
   }
+  const nothingElse = informational ? 'nothing else needs a look' : `nothing else changed on the ${plural(compared, 'page view')} compared`;
   if (c.intended_change > 0) {
-    const intended = intendedGroups;
-    const what = intended
-      .slice(0, 2)
-      .map((g) => locationOf(g.lead))
-      .join('; ');
-    return `**✅ Looks as intended:** ${plural(intended.length, 'change')} that the pull request describes${what ? ` (${what}${intended.length > 2 ? '; …' : ''})` : ''}, and nothing else changed visibly.${minorNote}`;
+    const n = intended.length;
+    const which = n === 1 ? 'the change the pull request describes appears as described' : `the ${n} changes the pull request describes appear as described`;
+    return `**✅ Looks as intended:** ${which}, and ${nothingElse}.${alsoNote}${minorNote}`;
   }
-  return `**✅ No visible change:** production and preview matched in the ${plural(compared, 'page view')} compared.${minorNote}`;
+  return `**✅ No visible change:** production and preview matched in the ${plural(compared, 'page view')} compared.${alsoNote}${minorNote}`;
 }
+
+/**
+ * GH-011: an unintended change the rules decided is of severity `info`: shown as "Informational", never as an
+ * unexplained unintended change next to a green verdict. Only that: an undecided (inconclusive) difference or a
+ * regression is never called informational, whatever its severity (see `isSecondary`).
+ */
+export const isInformational = (f: Finding): boolean => f.severity === 'info' && f.classification === 'unintended_change';
 
 /* -------------------------------------------------------------- sections */
 
@@ -327,7 +446,7 @@ const RULE_WORDS: Record<string, string> = {
 function describedAs(report: ReviewReport, intentRef: string): string | null {
   const item = report.intent?.items.find((i) => i.id === intentRef);
   if (!item) return null;
-  return '“' + md(clipWords(item.quote ?? item.statement, 80), 100) + '”';
+  return '“' + md(clipWords(plainAuthorText(item.quote ?? item.statement), 80), 100) + '”';
 }
 
 /** Shortens at a word boundary with an ellipsis (GH-009): quoted text is never cut mid-word. */
@@ -339,29 +458,50 @@ export function clipWords(text: string, max: number): string {
   return (space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.—–-]+$/, '') + '…';
 }
 
+/**
+ * GH-011: what a section has already said, so the same AI text on ten changes is written once: a later change
+ * refers to the first one that said it. Keyed by the kind of text and its words.
+ */
+type Said = Map<string, string>;
+
+/** The text itself the first time; after that, which change above said it. */
+function onceIn(said: Said, g: Group, kind: string, text: string, render: () => string): string {
+  const key = kind + '|' + plainAuthorText(text).toLowerCase();
+  const first = said.get(key);
+  if (first !== undefined) return `the same as for ${first} above.`;
+  const name = elementName(g.lead);
+  // In a sentence: "the same as for text “A” above", but a page keeps its name ("Home").
+  said.set(key, name === 'Home' ? name : name[0]!.toLowerCase() + name.slice(1));
+  return render();
+}
+
 /** CLASS-006: the AI's part, only where it adds something, and any disagreement with the decision said plainly. */
-function aiLines(g: Group, caps: Caps): string[] {
+function aiLines(g: Group, caps: Caps, said: Said): string[] {
   const f = g.lead;
   const a = f.assessment;
   const lines: string[] = [];
-  const observed = f.observation.summary.trim().toLowerCase();
-  if (a?.explanation.trim() && a.explanation.trim().toLowerCase() !== observed) lines.push(`- **AI assessment:** ${sentence(a.explanation, caps.text)}`);
-  if (a?.visualDescription?.trim()) lines.push(`- **AI visual description:** ${sentence(a.visualDescription, caps.text)}`);
-  const proposed = f.gate.proposed;
-  if (proposed && proposed !== f.classification) {
-    // Rule names stay in the technical details; the reader gets the reason in words, when there is one.
-    const reasons = [...new Set(f.gate.rules.map((r) => RULE_WORDS[r]).filter((r): r is string => Boolean(r)))];
-    const why = reasons.length ? ': ' + andList(reasons) : '';
-    lines.push(
-      proposed === 'intended_change'
-        ? `- The AI thinks this matches the pull request's intent, but Yomorai couldn't confirm it${why}.`
-        : `- The AI proposed ${CLASSIFICATION_WORDS[proposed] ?? md(proposed, 40)}, but Yomorai's rules labelled it ${classificationLabel(f.classification).label.toLowerCase()}${why}.`,
-    );
-  }
+  const summary = f.observation.summary.trim().toLowerCase();
+  if (a?.explanation.trim() && a.explanation.trim().toLowerCase() !== summary)
+    lines.push(`- **AI assessment:** ${onceIn(said, g, 'assessment', a.explanation, () => authored(a.explanation, caps.text))}`);
+  if (a?.visualDescription?.trim()) lines.push(`- **AI visual description:** ${authored(a.visualDescription, caps.text)}`);
+  const disagreement = disagreementSentence(f);
+  if (disagreement) lines.push(`- ${disagreement}`);
   // A suggestion is shown only for a change no intent item accounts for.
   if (f.intentRef === 'none' && f.classification !== 'intended_change' && f.recommendedAction.trim())
-    lines.push(`- **${a?.explanation.trim() ? 'AI suggested action' : 'Suggested action'}:** ${sentence(f.recommendedAction, caps.text)}`);
+    lines.push(`- **${a?.explanation.trim() ? 'AI suggested action' : 'Suggested action'}:** ${onceIn(said, g, 'action', f.recommendedAction, () => authored(f.recommendedAction, caps.text))}`);
   return lines;
+}
+
+/** CLASS-006: when the AI's proposal and the decided label differ, the disagreement in words; else empty. */
+function disagreementSentence(f: Finding): string {
+  const proposed = f.gate.proposed;
+  if (!proposed || proposed === f.classification) return '';
+  // Rule names stay in the technical details; the reader gets the reason in words, when there is one.
+  const reasons = [...new Set(f.gate.rules.map((r) => RULE_WORDS[r]).filter((r): r is string => Boolean(r)))];
+  const why = reasons.length ? ': ' + andList(reasons) : '';
+  return proposed === 'intended_change'
+    ? `The AI thinks this matches the pull request's intent, but Yomorai couldn't confirm it${why}.`
+    : `The AI proposed ${CLASSIFICATION_WORDS[proposed] ?? md(proposed, 40)}, but Yomorai's rules labelled it ${CLASSIFICATION_WORDS[f.classification] ?? classificationLabel(f.classification).label.toLowerCase()}${why}.`;
 }
 
 function imagesBlock(g: Group, opts: CommentOptions): string {
@@ -376,22 +516,22 @@ function imagesBlock(g: Group, opts: CommentOptions): string {
   return '';
 }
 
-function attentionBlock(g: Group, report: ReviewReport, opts: CommentOptions, caps: Caps, mode: Mode): string {
+function attentionBlock(g: Group, report: ReviewReport, opts: CommentOptions, caps: Caps, mode: Mode, said: Said): string {
   const f = g.lead;
   const c = classificationLabel(f.classification);
   const lines = [`**${c.glyph} ${c.label} · ${severityLabel(f.severity)}** · ${categoryText(f.category)} — ${locationLinks(f, report)}`, ''];
-  lines.push(`**Observed:** ${sentence(f.observation.summary, caps.text)} Seen ${onViewports(g)}.`);
-  lines.push(...aiLines(g, caps));
+  lines.push(`**Observed:** ${observed(f, caps.text)} Seen ${onViewports(g)}.`);
+  lines.push(...aiLines(g, caps, said));
   const described = f.intentRef !== 'none' ? describedAs(report, f.intentRef) : null;
   if (described) lines.push(`- Related to the description: ${described}`);
   if (f.evidenceCompleteness < 1) lines.push(`- Evidence completeness: ${Math.round(f.evidenceCompleteness * 100)}%`);
-  const url = findingLink(report.reviewId, f.id, opts);
-  if (url) lines.push(`- ${link('Evidence in the dashboard', url)}`);
+  // GH-011: with a dashboard, each viewport's finding links to its evidence; the ids are the links' labels.
+  const linked = g.findings.every((x) => findingLink(report.reviewId, x.id, opts) !== null);
+  if (linked) lines.push(`- Evidence in the dashboard: ${findingRefs(g, report, opts)}`);
   const images = mode === 'comment' ? imagesBlock(g, opts) : '';
   if (images) lines.push('', images);
   // Identifiers and the raw selector are for whoever debugs the review, so they stay folded.
-  const tech = [`${g.findings.length > 1 ? 'Findings' : 'Finding'} ${idsOf(g)} · confidence ${Math.round(f.confidence * 100)}%`];
-  if (f.intentRef !== 'none') tech.push(`intent ${code(f.intentRef, 64)}`);
+  const tech = [`${linked ? '' : `${g.findings.length > 1 ? 'Findings' : 'Finding'} ${findingRefs(g, report, opts)} · `}${linked ? 'Confidence' : 'confidence'} ${Math.round(f.confidence * 100)}%`];
   if (f.gate.rules.length) tech.push(`rules ${f.gate.rules.map((r) => code(r, 60)).join(', ')}`);
   if (f.observation.selector) tech.push(`Selector: ${code(f.observation.selector, 160)}`);
   lines.push(...(mode === 'comment' ? ['', '<details>', '<summary>Technical details</summary>', '', tech.join(' · '), '', '</details>'] : [`- ${tech.join(' · ')}`]));
@@ -408,7 +548,16 @@ function attentionSection(blocks: readonly string[], count: number, total: numbe
 }
 
 /** An AI explanation that only says the change matches the description adds nothing to "As intended". */
-const onlyConfirmsIntent = (text: string): boolean => /\b(descri\w*|intent\w*|intended|asks? for|as (expected|planned)|the (pull request|pr) (says|states|adds|wants))\b/i.test(text);
+const onlyConfirmsIntent = (text: string): boolean => /\b(descri\w*|intent\w*|intend\w*|asks? for|as (expected|planned)|the (pull request|pr) (says|states|adds|wants))\b/i.test(text);
+
+/**
+ * GH-011: an AI explanation that only restates the analysis's own bookkeeping ("the changed files reach no
+ * route") tells the reader nothing about the change; the Details say what the analysis could not trace.
+ */
+const restatesAnalysis = (text: string): boolean =>
+  /\b(changed files? (reach(es)?|maps? to|touch(es)?) no (route|page)s?|no route (is|was|could be) (reached|linked|traced|found)|reach(es)? no route|routes? reached by the changed files)\b/i.test(
+    text,
+  );
 
 /**
  * CLASS-018, CLASS-020: how an intended change was linked, in words, when it is not simply quoted from the pull
@@ -417,57 +566,125 @@ const onlyConfirmsIntent = (text: string): boolean => /\b(descri\w*|intent\w*|in
 function linkedBy(f: Finding, described: string | null, caps: Caps): string {
   const l = f.intentLink;
   if (!l) return '';
-  if (l.method === 'text') return !described && l.quote ? ` Its text appears in the pull request: ${md('“' + l.quote + '”', caps.text)}.` : '';
+  if (l.method === 'text') return !described && l.quote ? ` Its text appears in the pull request: ${md('“' + clipWords(plainAuthorText(l.quote), caps.text) + '”', caps.text * 2)}.` : '';
   if (l.method === 'consequence') return ' It moved by exactly the height of an intended addition, so it follows from it.';
+  if (l.method === 'aggregate') return ' It counts only the elements of an intended addition.';
   if (l.method === 'model') return ` ${modelName(l.proposer ?? 'A model')} matched it to the description, and Yomorai checked the quote.`;
   return '';
 }
 
-function intendedLine(g: Group, report: ReviewReport, opts: CommentOptions, caps: Caps): string {
+function intendedLine(g: Group, report: ReviewReport, opts: CommentOptions, caps: Caps, said: Said): string {
   const f = g.lead;
   const dashboard = findingLink(report.reviewId, f.id, opts);
   const described = f.intentRef !== 'none' ? describedAs(report, f.intentRef) : null;
-  const line = `- ● ${locationLinks(f, report)}${dashboard ? ` · [dashboard](${dashboard})` : ''} — ${sentence(f.observation.summary, caps.text)} Seen ${onViewports(g)}.${described ? ` Described in the PR: ${described}.` : ''}${linkedBy(f, described, caps)}`;
-  // CLASS-006, DOM-004: the AI's words, labelled apart from what was observed, when they add something.
+  const line = `- ● ${locationLinks(f, report)}${dashboard ? ` · [dashboard](${dashboard})` : ''} — ${observed(f, caps.text)} Seen ${onViewports(g)}.${described ? ` Described in the PR: ${described}${/[.!?…]”$/.test(described) ? '' : '.'}` : ''}${linkedBy(f, described, caps)}`;
+  // CLASS-006, DOM-004: the AI's words, labelled apart from what was observed, when they add something; and, when
+  // the AI proposed another label than the rules decided, that disagreement in words (docs/concepts.md).
   const a = f.assessment?.explanation.trim();
-  return a && a.toLowerCase() !== f.observation.summary.trim().toLowerCase() && !onlyConfirmsIntent(a) ? `${line}\n  - **AI assessment:** ${sentence(a, caps.text)}` : line;
+  const shown = a && a.toLowerCase() !== f.observation.summary.trim().toLowerCase() && !onlyConfirmsIntent(a) && !restatesAnalysis(a);
+  const sub: string[] = [];
+  if (shown) sub.push(`  - **AI assessment:** ${onceIn(said, g, 'assessment', a, () => authored(a, caps.text))}`);
+  const disagreement = disagreementSentence(f);
+  if (disagreement) sub.push(`  - ${disagreement}`);
+  return [line, ...sub].join('\n');
+}
+
+/**
+ * GH-011: one label per change in the evidence list, each told apart from the others: the element's name, else
+ * its whole location (page included), else that and its viewports.
+ */
+function distinctLabels(groups: readonly Group[]): string[] {
+  const names = groups.map((g) => elementName(g.lead));
+  const located = names.map((n, i) => (names.filter((x) => x === n).length > 1 ? capital(locationOf(groups[i]!.lead)) : n));
+  return located.map((n, i) => (located.filter((x) => x === n).length > 1 ? `${n} (${onViewports(groups[i]!)})` : n));
 }
 
 function intendedSection(groups: readonly Group[], count: number, report: ReviewReport, opts: CommentOptions, caps: Caps, mode: Mode): string {
   // Items left out to fit are counted in the omitted line.
   if (groups.length === 0 || count === 0) return '';
-  const lines = groups.slice(0, count).map((g) => intendedLine(g, report, opts, caps));
-  // Finding ids are for whoever debugs the review: folded, one entry per change, in the order above.
-  const ids = groups
-    .slice(0, count)
-    .map((g) => idsOf(g))
-    .join(' · ');
-  const tech = mode === 'comment' ? ['', '<details>', '<summary>Technical details</summary>', '', `Findings, in order: ${ids}`, '', '</details>'] : ['', `Findings, in order: ${ids}`];
+  const said: Said = new Map();
+  const lines = groups.slice(0, count).map((g) => intendedLine(g, report, opts, caps, said));
+  // GH-011: each change's findings, named by the element and linked per viewport; folded, in the order above.
+  const labels = distinctLabels(groups.slice(0, count));
+  const refs = groups.slice(0, count).map((g, i) => `- ${labels[i]}: ${findingRefs(g, report, opts)}`);
+  const title = findingLink(report.reviewId, groups[0]!.lead.id, opts) ? 'Evidence for each viewport' : 'Finding ids';
+  const tech = mode === 'comment' ? ['', '<details>', `<summary>${title}</summary>`, '', ...refs, '', '</details>'] : ['', `${title}:`, '', ...refs];
   if (groups.length > INTENDED_OPEN_MAX)
     return ['### ● As intended', '', '<details>', `<summary>${plural(groups.length, 'change')} the pull request describes</summary>`, '', ...lines, '', '</details>', ...tech].join('\n');
   return ['### ● As intended', '', ...lines, ...tech].join('\n');
 }
 
-/** What the intent analysis found only in the diff: changes the title and description do not mention. */
-function undeclaredSection(report: ReviewReport, caps: Caps): string {
-  // Changes only: "must remain unchanged" items and invariants are constraints the diff implies, not changes.
-  const items = (report.intent?.items ?? []).filter((i) => i.basis === 'diff' && i.kind !== 'must_remain_unchanged' && i.kind !== 'invariant');
+/**
+ * Older reports (no `undescribedChanges`, INTENT-010): what the intent analysis found only in the diff. Changes
+ * only: "must remain unchanged" items and invariants are constraints the diff implies, not changes.
+ */
+const undeclaredItems = (report: ReviewReport) => (report.intent?.items ?? []).filter((i) => i.basis === 'diff' && i.kind !== 'must_remain_unchanged' && i.kind !== 'invariant');
+
+/** GH-011, INTENT-010: how many changes the description doesn't mention, as "Also in this PR" lists them. */
+const undeclaredCount = (report: ReviewReport): number => report.intent?.undescribedChanges?.length ?? undeclaredItems(report).length;
+
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** RUNTIME-003: at most this many files are listed after an entry; the rest are counted. */
+export const FILES_PER_ROW = 6;
+
+/**
+ * Deterministic text that names files (an undescribed change's summary), as a reader reads it: the prose made
+ * plain and escaped, every file path it names set in code, and the files it does not name listed after it, at
+ * most `FILES_PER_ROW` of them and the rest counted, so one entry of a large pull request stays one line.
+ */
+function withPaths(text: string, files: readonly string[], max: number): string {
+  const plain = plainAuthorText(text).trim();
+  const paths = [...new Set(files)].filter(Boolean).sort((a, b) => b.length - a.length);
+  const named = paths.length ? new RegExp(`(?<![\\w/.-])(${paths.map(escapeRegExp).join('|')})(?![\\w/-]|\\.\\w)`, 'g') : null;
+  const parts = named ? plain.split(named) : [plain];
+  // `split` with one capture group alternates prose (even indexes) and paths (odd indexes).
+  let out = parts.map((part, i) => (i % 2 === 1 ? code(part, 160) : md(humanize(part), max))).join('');
+  out = capital(out);
+  if (!/[.!?]$/.test(plain)) out += '.';
+  const unnamed = paths.filter((f) => !parts.some((part, i) => i % 2 === 1 && part === f));
+  if (!unnamed.length) return out;
+  const listed = unnamed.slice(0, FILES_PER_ROW).map((f) => code(f, 160));
+  const rest = unnamed.length - listed.length;
+  return `${out} (${listed.join(', ')}${rest ? ` and ${plural(rest, 'more file')}` : ''})`;
+}
+
+/** How many rows "Also in this PR" has before it is shortened to fit (RUNTIME-003). */
+const undeclaredRows = (report: ReviewReport): number => report.intent?.undescribedChanges?.length ?? undeclaredItems(report).length;
+
+/**
+ * "Also in this PR, not in the description", with at most `rows` rows (and the bounded list's own cap); the rest
+ * are counted. It is the first section shortened when the comment is too long (RUNTIME-003): the changes that
+ * need attention and the intended ones are kept before it.
+ */
+function undeclaredSection(report: ReviewReport, caps: Caps, rows: number): string {
+  const changes = report.intent?.undescribedChanges;
+  const cap = Math.min(rows, Math.max(caps.list, 3));
+  // INTENT-010: the deterministic list, one line per area; older reports fall back to the diff's intent items.
+  if (changes) {
+    if (changes.length === 0) return '';
+    const row = (c: UndescribedChange) => `- ${withPaths(c.summary, c.files, caps.text)}`;
+    return ['### Also in this PR, not in the description', '', ...capped(changes, cap, row, 'items')].join('\n');
+  }
+  const items = undeclaredItems(report);
   if (items.length === 0) return '';
   // The quoted file or text is set in code where the statement names it, so a path reads as a path.
   const row = (i: (typeof items)[number]) => {
-    const q = i.quote;
-    if (!q || !i.statement.includes(q) || i.statement.length > caps.text) return `- ${sentence(i.statement, caps.text)}${q ? ` (${code(q, 120)})` : ''}`;
-    const [head, ...rest] = i.statement.split(q);
+    // The quote is author or model text: decoded once, like the statement it is found in, then shown verbatim.
+    const q = i.quote === null || i.quote === undefined ? i.quote : plainAuthorText(i.quote);
+    const statement = plainAuthorText(i.statement);
+    if (!q || !statement.includes(q) || statement.length > caps.text) return `- ${authored(i.statement, caps.text)}${q ? ` (${code(q, 120)})` : ''}`;
+    const [head, ...rest] = statement.split(q);
     const tail = rest.join(q).replace(/[\s.;,:]+$/, '');
-    return `- ${md(humanize(head!), caps.text)}${code(q, 120)}${md(humanize(tail), caps.text)}.`;
+    return `- ${md(capital(humanize(head!)), caps.text)}${code(q, 120)}${md(humanize(tail), caps.text)}.`;
   };
-  return ['### Also in this PR, not in the description', '', ...capped(items, Math.max(caps.list, 3), row, 'items')].join('\n');
+  return ['### Also in this PR, not in the description', '', ...capped(items, cap, row, 'items')].join('\n');
 }
 
 /* --------------------------------------------------------------- details */
 
 /** Known diagnostic phrasings, said plainly. */
-const PLAIN: [RegExp, string][] = [[/^routes reached by the changed files (is|are) empty$/i, 'No route is reached by the changed files']];
+const PLAIN: [RegExp, string][] = [[/\broutes reached by the changed files (is|are) empty\b/gi, 'no route is reached by the changed files']];
 
 /** Reasons as separate plain sentences: joined reasons ("….; …") are split, known phrasings rewritten. */
 export function diagnostics(reasons: readonly string[]): string[] {
@@ -476,21 +693,28 @@ export function diagnostics(reasons: readonly string[]): string[] {
     for (const part of r.split(/\.?;\s+|\.\s*;\s*/)) {
       const t = part.trim().replace(/[.;]+$/, '');
       if (!t) continue;
-      const plain = PLAIN.find(([re]) => re.test(t))?.[1] ?? t;
+      const said = PLAIN.reduce((x, [re, words]) => x.replace(re, words), t);
+      const plain = said[0]!.toUpperCase() + said.slice(1);
       if (!out.some((x) => x.toLowerCase() === plain.toLowerCase())) out.push(plain);
     }
   return out;
 }
 
+/** GH-011: informational differences are counted apart, so no class count includes something the verdict ignores. */
 function countsLine(view: ReportView): string {
-  const c = view.counts;
-  return `Counts, each viewport separately: ${plural(c.confirmed_regression, 'confirmed regression')} · ${plural(c.unintended_change, 'unintended change')} · ${c.inconclusive} inconclusive · ${plural(c.intended_change, 'intended change')} · ${plural(c.environmental_difference, 'environmental difference')}.`;
+  const c = { ...view.counts };
+  const informational = view.secondary.filter(isInformational);
+  for (const f of informational) if (Object.hasOwn(c, f.classification)) c[f.classification]--;
+  return `Counts, each viewport separately: ${plural(c.confirmed_regression, 'confirmed regression')} · ${plural(c.unintended_change, 'unintended change')} · ${c.inconclusive} inconclusive · ${plural(c.intended_change, 'intended change')} · ${plural(c.environmental_difference, 'environmental difference')}${informational.length ? ` · ${plural(informational.length, 'informational difference')}` : ''}.`;
 }
 
-function otherLine(g: Group, caps: Caps): string {
+function otherLine(g: Group, report: ReviewReport, opts: LinkOptions, caps: Caps): string {
   const f = g.lead;
   const c = classificationLabel(f.classification);
-  return `- ${c.glyph} ${c.label} · ${severityLabel(f.severity)} · ${categoryText(f.category)} · ${idsOf(g)} · ${locationOf(f)} (${onViewports(g)}) — **Observed:** ${sentence(f.observation.summary, caps.text)}${f.assessment?.explanation.trim() ? ` **AI assessment:** ${sentence(f.assessment.explanation, caps.text)}` : ''}`;
+  const label = isInformational(f) ? 'ℹ Informational' : `${c.glyph} ${c.label} · ${severityLabel(f.severity)}`;
+  const ai = f.assessment?.explanation.trim() ? ` **AI assessment:** ${authored(f.assessment.explanation, caps.text)}` : '';
+  const disagreement = disagreementSentence(f);
+  return `- ${label} · ${categoryText(f.category)} · ${locationOf(f)} (${onViewports(g)}) — **Observed:** ${observed(f, caps.text)}${ai}${disagreement ? ' ' + disagreement : ''} ${findingRefs(g, report, opts)}`;
 }
 
 /** Pages not compared: one line per reason, listing the pages. */
@@ -501,23 +725,49 @@ function notCheckedLines(view: ReportView, caps: Caps): string[] {
   for (const [status, list] of byStatus) {
     const pages = [...new Set(list.map((s) => (s.name.includes(s.route) ? code(s.route) : `${md(s.name, 80)} (${code(s.route)})`)))];
     const shown = pages.slice(0, Math.max(caps.list, 3));
-    const label = scenarioStatusLabel(status).toLowerCase();
-    // A note that only repeats the label adds nothing.
-    const notes = [...new Set(list.flatMap((s) => (s.notes ?? []).map((n) => n.replace(/^not (run|compared|planned): /i, '').trim())).filter((n) => n && !label.includes(n.toLowerCase())))];
+    const pageList = shown.join(', ') + (pages.length > shown.length ? ` and ${pages.length - shown.length} more` : '');
+    let notes = [...new Set(list.flatMap((s) => (s.notes ?? []).map((n) => n.replace(/^not (run|compared|planned): /i, '').trim())).filter(Boolean))];
+    // GH-011: a page the pull request does not touch, said once, with the critical-route note folded in.
+    if (status === 'not_affected') {
+      const critical = notes.some((n) => UNTOUCHED.exec(n)?.[1]);
+      notes = notes.filter((n) => !UNTOUCHED.test(n));
+      // The status's label (`scenarioStatusLabel`), in the plural for several pages.
+      const label = pages.length === 1 ? scenarioStatusLabel(status) : scenarioStatusLabel(status).replace(/ it$/, ' them');
+      const head = `${label}${critical ? ` and ${pages.length === 1 ? "it isn't" : "they aren't"} marked critical` : ''}`;
+      lines.push(`- **${head}**: ${pageList}${notes.length ? ' — ' + reasonsText(notes, caps) : ''}`);
+      continue;
+    }
+    // A note that only repeats the label adds nothing; a note that restates the label's reason replaces it, so the
+    // reason is said once (GH-011).
+    const label = scenarioStatusLabel(status);
+    const labelReason = /\((.+)\)$/.exec(label)?.[1]?.toLowerCase() ?? '';
+    notes = notes.filter((n) => !label.toLowerCase().includes(n.toLowerCase()));
+    const restated = labelReason !== '' && notes.some((n) => n.toLowerCase().includes(labelReason));
+    const head = restated ? label.replace(/\s*\(.+\)$/, '') : label;
     const recorded = list.some((s) => (s.notes ?? []).length > 0);
-    const why = notes.length
-      ? ' — ' +
-        notes
-          .slice(0, 2)
-          .map((n) => md(n, Math.min(caps.text, 240)))
-          .join('; ') +
-        (notes.length > 2 ? `; and ${notes.length - 2} more reasons` : '')
-      : recorded
-        ? ''
-        : ' — no reason was recorded';
-    lines.push(`- **${scenarioStatusLabel(status)}**: ${shown.join(', ')}${pages.length > shown.length ? ` and ${pages.length - shown.length} more` : ''}${why}`);
+    const why = notes.length ? ' — ' + reasonsText(notes, caps) : recorded ? '' : ' — no reason was recorded';
+    lines.push(`- **${head}**: ${pageList}${why}`);
   }
   return lines;
+}
+
+/** The scenario planner's note for a route the pull request does not affect (SCEN), with its critical-route part. */
+const UNTOUCHED = /^the pull request does not affect this route( and it is not configured as critical)?\.?$/i;
+
+function reasonsText(notes: readonly string[], caps: Caps): string {
+  return (
+    notes
+      .slice(0, 2)
+      .map((n) => reasonText(n, Math.min(caps.text, 240)))
+      .join('; ') + (notes.length > 2 ? `; and ${notes.length - 2} more reasons` : '')
+  );
+}
+
+/** A recorded reason in words, with the configuration key it names (`budgets.limits.deriveOn: changed_routes`) set in code. */
+function reasonText(note: string, max: number): string {
+  const text = clipWords(humanize(note), max);
+  const keyed = /^(.*?)\s*\(([a-z][A-Za-z]*(?:\.[A-Za-z]+)+(?:: [\w-]+)?)\)(.*)$/.exec(text);
+  return keyed ? `${md(keyed[1]!, max * 2)} (${code(keyed[2]!, 120)})${md(keyed[3]!, max * 2)}` : md(text, max * 2);
 }
 
 function gapsLines(report: ReviewReport, caps: Caps): string[] {
@@ -534,18 +784,157 @@ function gapsLines(report: ReviewReport, caps: Caps): string[] {
   ];
 }
 
-function intentLines(report: ReviewReport, caps: Caps): string[] {
+/** Where an intent item came from in the author's own words; anything else (the diff) is Yomorai's inference. */
+const AUTHOR_BASIS = new Set<IntentItem['basis']>(['title', 'description', 'labels', 'configuration']);
+const isConstraint = (item: IntentItem): boolean => item.kind === 'must_remain_unchanged' || item.kind === 'invariant';
+
+/** Whether a text names a file: by its path, or by its file name when that is distinctive (has an extension). */
+function namesFile(text: string, file: string): boolean {
+  const base = file.split('/').at(-1) ?? file;
+  const has = (needle: string) => new RegExp(`(?<![\\w/.-])${escapeRegExp(needle.toLowerCase())}(?![\\w/-]|\\.\\w)`).test(text.toLowerCase());
+  return has(file) || (base.includes('.') && has(base));
+}
+
+/**
+ * GH-011: an intent item as the reader should read it. What the author stated keeps its kind ("Intended change: …").
+ * An item inferred from the diff is labelled as such, never as something the author intended, and is left out
+ * when "Also in this PR" already lists it as a change the description doesn't mention (null).
+ */
+function intentItemLine(item: IntentItem, report: ReviewReport, caps: Caps): string | null {
+  const kind = capital(INTENT_KIND_TEXT[item.kind] ?? md(item.kind, 40));
+  // INTENT: a model item whose quote is in neither the author's text nor the diff is the model's inference: said as
+  // such, never with the author's kind label. (String compare: older schemas lack the value.)
+  if ((item.basis as string) === 'inferred') return `- Inferred by the model: ${authored(item.statement, caps.text)}`;
+  if (AUTHOR_BASIS.has(item.basis) || isConstraint(item)) return `- ${kind}: ${authored(item.statement, caps.text)}`;
+  const changes = report.intent?.undescribedChanges;
+  const text = plainAuthorText([item.quote ?? '', item.statement].join(' '));
+  const listed = changes ? changes.some((c) => c.files.some((f) => namesFile(text, f))) : undeclaredItems(report).includes(item);
+  return listed ? null : `- From the diff: ${authored(item.statement, caps.text)}`;
+}
+
+/** Words that carry no topic, left out when two questions are compared. */
+const FUNCTION_WORDS = new Set(
+  'a an and or but the to of in on at for as by with from into is are was were be been being it its this that these those there which what who whom whose how why when where should would could will can may might do does did has have had not no any some'.split(
+    ' ',
+  ),
+);
+/** Words that mean the same to a question's topic, said one way. */
+const SYNONYMS: Record<string, string> = { intended: 'meant', intentional: 'meant', intend: 'meant', deliberate: 'meant', pr: 'pr', pull: 'pr', request: '' };
+
+/**
+ * A question's topic words: lowercased, plain singular, synonyms said one way, function words dropped, and
+ * neither file paths nor quoted text (a command, a file's contents) counted: two questions about the same files
+ * are told apart by what they ask about them.
+ */
+function topicWords(text: string, files: readonly string[]): Set<string> {
+  let t = plainAuthorText(text)
+    .toLowerCase()
+    .replace(/"[^"]*"|“[^”]*”|`[^`]*`/g, ' ');
+  for (const f of [...files].sort((a, b) => b.length - a.length)) t = t.split(f.toLowerCase()).join(' ');
+  const words = (t.match(/[a-z0-9](?:[a-z0-9._/-]*[a-z0-9])?/g) ?? [])
+    .filter((w) => !/[./]/.test(w))
+    .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w))
+    .map((w) => (Object.hasOwn(SYNONYMS, w) ? SYNONYMS[w]! : w))
+    .filter((w) => w && !FUNCTION_WORDS.has(w));
+  return new Set(words);
+}
+
+/** What a question asks about files: whether they belong in the pull request, or something else about them. */
+const questionIntent = (text: string): 'scope' | 'other' =>
+  /\b(meant|intend\w*|intentional\w*|on purpose|deliberate\w*|part of (this|the) (pull request|pr|change)|belong\w*|leftover|by accident|accidental\w*)\b/i.test(plainAuthorText(text))
+    ? 'scope'
+    : 'other';
+
+/**
+ * GH-011, INTENT-011: a model's question repeats a deterministic one when both ask about the same undescribed
+ * files, ask the same thing about them (`questionIntent`), and share at least this share of the topic words of
+ * the longer of the two (file paths and quoted text not counted), so a narrower question is never dropped for a
+ * broader one ("Does package.json add a postinstall script?" is kept next to "Is the build script change meant
+ * to be part of this pull request?").
+ */
+export const QUESTION_OVERLAP = 0.6;
+
+/** The share of the longer text's topic words that the other shares. */
+function overlap(a: string, b: string, files: readonly string[]): number {
+  const aw = topicWords(a, files);
+  const bw = topicWords(b, files);
+  const shared = [...aw].filter((w) => bw.has(w)).length;
+  return shared / Math.max(1, aw.size, bw.size);
+}
+
+/** Whether `question` (a model's) asks what `asked` (a deterministic question about `changes`) already asks. */
+export function duplicatesQuestion(question: string, asked: string, changes: readonly UndescribedChange[]): boolean {
+  const q = plainAuthorText(question);
+  const a = plainAuthorText(asked);
+  const files = changes.flatMap((c) => c.files).filter((f) => namesFile(q, f) && namesFile(a, f));
+  if (files.length === 0 || questionIntent(q) !== questionIntent(a)) return false;
+  return (
+    overlap(
+      q,
+      a,
+      changes.flatMap((c) => c.files),
+    ) >= QUESTION_OVERLAP
+  );
+}
+
+/**
+ * GH-011, INTENT-010: a model's reason that only restates an entry of "Also in this PR": it names that entry's
+ * files and shares as much of its words as a repeated question does.
+ */
+export function repeatsUndescribed(reason: string, changes: readonly UndescribedChange[]): boolean {
+  const r = plainAuthorText(reason);
+  return changes.some((c) => c.files.some((f) => namesFile(r, f)) && overlap(r, plainAuthorText(c.summary), c.files) >= QUESTION_OVERLAP);
+}
+
+/**
+ * INTENT-011: the uncertainty a pull request comment shows: reasons and questions for the author only (a report
+ * without `diagnostics` treats every entry as for the author), no model question that repeats a deterministic
+ * one about the same undescribed files, and no model reason that repeats an entry of "Also in this PR". `hidden`
+ * counts every reason and question kept for the dashboard (audience `internal`).
+ */
+export function authorDiagnostics(intent: NonNullable<ReviewReport['intent']>): { reasons: string[]; questions: string[]; hidden: number } {
+  const all: readonly IntentDiagnostic[] | undefined = intent.uncertainty.diagnostics;
+  if (!all) return { reasons: intent.uncertainty.reasons, questions: intent.uncertainty.openQuestions ?? [], hidden: 0 };
+  const forAuthor = all.filter((d) => d.audience === 'author');
+  const asked = forAuthor.filter((d) => d.kind === 'question' && d.source === 'deterministic').map((d) => d.text);
+  const changes = intent.undescribedChanges ?? [];
+  return {
+    reasons: forAuthor.filter((d) => d.kind === 'reason' && (d.source === 'deterministic' || !repeatsUndescribed(d.text, changes))).map((d) => d.text),
+    questions: forAuthor.filter((d) => d.kind === 'question' && (d.source === 'deterministic' || !asked.some((a) => duplicatesQuestion(d.text, a, changes)))).map((d) => d.text),
+    hidden: all.filter((d) => d.audience === 'internal').length,
+  };
+}
+
+function intentLines(report: ReviewReport, caps: Caps, hasDashboard: boolean): string[] {
   const intent = report.intent;
   const lines = ['#### What this PR intends', ''];
   if (!intent) return [...lines, 'No intent analysis is available for this review.'];
-  if (intent.summary.trim()) lines.push(sentence(intent.summary, caps.text * 2), '');
+  if (intent.summary.trim()) lines.push(authored(intent.summary, caps.text * 2), '');
   if (intent.items.length === 0) lines.push('No specific intent could be derived from the pull request.');
-  lines.push(...capped(intent.items, caps.list, (item) => `- ${code(item.id, 64)} (${INTENT_KIND_TEXT[item.kind] ?? md(item.kind, 40)}) ${sentence(item.statement, caps.text)}`, 'intent items'));
+  // GH-011: intent items by what they are, without internal ids (findings quote the description instead).
+  const items = intent.items.map((item) => intentItemLine(item, report, caps)).filter((l): l is string => l !== null);
+  lines.push(...capped(items, caps.list, (l) => l, 'intent items'));
   if (intent.uncertainty.level !== 'low') {
     const level = intent.uncertainty.level === 'high' ? 'high' : 'medium';
+    const { reasons, questions, hidden } = authorDiagnostics(intent);
     lines.push('', `**◌ Uncertainty: ${level}**`);
-    lines.push(...capped(diagnostics(intent.uncertainty.reasons), Math.max(caps.list, 1), (r) => `- ${sentence(r, caps.text)}`, 'reasons'));
-    lines.push(...capped(intent.uncertainty.openQuestions ?? [], Math.min(caps.list, 5), (q) => `- Open question: ${md(q, caps.text)}`, 'open questions'));
+    lines.push(...capped(diagnostics(reasons.map(plainAuthorText)), Math.max(caps.list, 1), (r) => `- ${authored(r, caps.text)}`, 'reasons'));
+    // INTENT-011: the reasons and questions kept for the dashboard are counted here, in neutral words: the record
+    // marks them `internal` (not for the author), which says nothing more about what they are.
+    const where = hasDashboard ? 'in the dashboard' : 'in the full report';
+    if (hidden) lines.push(`- ${capital(plural(hidden, 'note'))} about how this review was analysed ${hidden === 1 ? 'is' : 'are'} ${where}.`);
+    else if (reasons.length === 0) lines.push('- No reason was recorded.');
+    // GH-011: questions only the author can answer, put to the author; questions about the analysis are not shown.
+    if (questions.length && Math.min(caps.list, 5) > 0) {
+      lines.push('', "What Yomorai couldn't determine from the pull request, for its author to answer:", '');
+      // A file the question names by its path reads as a path.
+      const files = (intent.undescribedChanges ?? []).flatMap((c) => c.files);
+      const question = (q: string) => {
+        const named = files.filter((f) => plainAuthorText(q).includes(f));
+        return named.length && plainAuthorText(q).length <= caps.text ? withPaths(q, named, caps.text) : authored(q, caps.text);
+      };
+      lines.push(...capped(questions, Math.min(caps.list, 5), (q) => `- ${question(q)}`, 'questions'));
+    }
   }
   const suspicious = intent.suspiciousContent ?? [];
   if (suspicious.length > 0) {
@@ -615,7 +1004,7 @@ function howLines(report: ReviewReport, view: ReportView): string[] {
   return lines;
 }
 
-function detailsSection(report: ReviewReport, view: ReportView, others: readonly Group[], otherCount: number, caps: Caps, open: boolean): string {
+function detailsSection(report: ReviewReport, view: ReportView, others: readonly Group[], otherCount: number, caps: Caps, open: boolean, opts: LinkOptions): string {
   const lines: string[] = [countsLine(view)];
   if (report.partial) {
     const reasons = report.partialReasons ?? [];
@@ -626,7 +1015,7 @@ function detailsSection(report: ReviewReport, view: ReportView, others: readonly
   if (notes.length) lines.push('', ...capped(notes, Math.max(caps.list, 3), (n) => `- Note: ${sentence(n, caps.text)}`, 'notes'));
   if (others.length) {
     lines.push('', `#### Other differences (${others.length})`, '', 'Environmental and informational differences; they do not affect the verdict.', '');
-    lines.push(...others.slice(0, otherCount).map((g) => otherLine(g, caps)));
+    lines.push(...others.slice(0, otherCount).map((g) => otherLine(g, report, opts, caps)));
   }
   const viewports = [...new Set(view.compared.map((s) => viewportWord(s.viewport)))];
   lines.push(
@@ -641,7 +1030,7 @@ function detailsSection(report: ReviewReport, view: ReportView, others: readonly
   if (notChecked.length) lines.push('', ...notChecked);
   const gaps = gapsLines(report, caps);
   if (gaps.length) lines.push('', ...gaps);
-  lines.push('', ...intentLines(report, caps));
+  lines.push('', ...intentLines(report, caps, reviewLink(report.reviewId, opts) !== null));
   const perf = performanceLines(report, caps);
   if (perf.length) lines.push('', ...perf);
   lines.push('', ...howLines(report, view));
@@ -652,9 +1041,18 @@ function detailsSection(report: ReviewReport, view: ReportView, others: readonly
 
 function footerSection(report: ReviewReport, opts: CommentOptions): string {
   const url = reviewLink(report.reviewId, opts);
-  const parts = [`Review ${code(report.reviewId, 64)}`, `generated ${md(report.generatedAt, 40)}`];
+  const parts = [`Review ${code(report.reviewId, 64)}`, `generated ${generatedAt(report.generatedAt)}`];
   if (url) parts.unshift(link('Open the review and its evidence in the dashboard', url));
   return [parts.join(' · '), costFooter(opts.spend ?? null)].filter(Boolean).join('\n\n');
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** GH-011: "2 Dec 2026, 21:08 UTC" instead of an ISO timestamp; text that is not a date is escaped as it is. */
+export function generatedAt(iso: string): string {
+  const d = new Date(iso);
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(iso) || Number.isNaN(d.getTime())) return md(iso, 40);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())} UTC`;
 }
 
 /** BUDGET-008: one line, only when the repository turned the footer on. */
@@ -679,25 +1077,26 @@ function compose(report: ReviewReport, given: CommentOptions, mode: Mode, limit:
   const view = viewOf(report);
   const hasDashboard = reviewLink(report.reviewId, opts) !== null;
   const attention = groupFindings(view.primary);
-  const intended = groupFindings(view.secondary.filter((f) => f.classification === 'intended_change'));
+  const intended = intendedGroups(view.secondary);
   const others = groupFindings(view.secondary.filter((f) => f.classification !== 'intended_change'));
   for (const caps of CAP_LEVELS) {
-    const blocks = attention.map((g) => attentionBlock(g, report, opts, caps, mode));
-    const before =
-      mode === 'comment' ? [waitingSection(report, opts), headerSection(report), verdictSentence(report, view), partialLine(report), pendingLine(report)] : [partialLine(report), pendingLine(report)];
-    const assemble = (a: number, i: number, o: number): string =>
+    const said: Said = new Map();
+    const blocks = attention.map((g) => attentionBlock(g, report, opts, caps, mode, said));
+    const before = mode === 'comment' ? [waitingSection(report, opts), headerSection(report), verdictSentence(report, view), partialLine(report), pendingLine(report)] : [pendingLine(report)]; // The check's summary already says the review is partial, with its reasons.
+    const rows = undeclaredRows(report);
+    const assemble = (a: number, i: number, o: number, u = 0): string =>
       [
         ...before,
         attentionSection(blocks, a, attention.length),
         intendedSection(intended, i, report, opts, caps, mode),
-        undeclaredSection(report, caps),
+        undeclaredSection(report, caps, u),
         omittedLine(findingCount(attention.slice(a)) + findingCount(intended.slice(i)) + findingCount(others.slice(o)), hasDashboard),
-        detailsSection(report, view, others, o, caps, mode === 'check'),
+        detailsSection(report, view, others, o, caps, mode === 'check', opts),
         ...(mode === 'comment' ? [footerSection(report, opts)] : []),
       ]
         .filter((part) => part !== '')
         .join('\n\n');
-    const fits = (a: number, i: number, o: number) => assemble(a, i, o).length <= limit;
+    const fits = (a: number, i: number, o: number, u = 0) => assemble(a, i, o, u).length <= limit;
     /** Largest count in [0, max] that fits; whole items only, so markup is never cut. */
     const largest = (max: number, test: (n: number) => boolean): number => {
       if (test(max)) return max;
@@ -710,11 +1109,13 @@ function compose(report: ReviewReport, given: CommentOptions, mode: Mode, limit:
       }
       return lo;
     };
-    // The collapsed, lowest-severity detail goes first; changes that need attention go last.
+    // The collapsed, lowest-severity detail goes first; changes that need attention go last. "Also in this PR"
+    // is shortened before any finding is left out (RUNTIME-003): it is counted, never dropped, at zero rows.
     const a = largest(attention.length, (n) => fits(n, 0, 0));
     const i = a === attention.length ? largest(intended.length, (n) => fits(a, n, 0)) : 0;
-    const o = a === attention.length && i === intended.length ? largest(others.length, (n) => fits(a, i, n)) : 0;
-    const out = assemble(a, i, o);
+    const u = a === attention.length && i === intended.length ? largest(rows, (n) => fits(a, i, 0, n)) : 0;
+    const o = a === attention.length && i === intended.length && u === rows ? largest(others.length, (n) => fits(a, i, n, u)) : 0;
+    const out = assemble(a, i, o, u);
     if (out.length > limit) continue;
     // Shorten the bounded lists before giving up items that need attention.
     if (a === attention.length || caps === CAP_LEVELS.at(-1) || assemble(0, 0, 0).length <= limit / 2) return out;

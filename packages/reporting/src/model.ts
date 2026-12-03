@@ -37,7 +37,7 @@ export const SCENARIO_STATUS_LABELS: Record<ScenarioStatus, string> = {
   precondition_unavailable: 'Skipped (a precondition was unavailable)',
   not_authorized: 'Skipped (not authorized)',
   skipped_limit: 'Skipped (left out by the scenario limit)',
-  not_affected: 'Not planned (the pull request does not affect this route)',
+  not_affected: "Not checked, because this pull request doesn't touch it",
   per_route_limit: 'Not run (beyond the derived scenarios allowed per route)',
   route_not_changed: "Not run (the pull request does not change this route's own source)",
   failed: 'Did not complete',
@@ -64,8 +64,13 @@ export function sortFindings(findings: readonly Finding[]): Finding[] {
   );
 }
 
-/** Intended, environmental and informational items are listed collapsed. */
-export const isSecondary = (f: Finding): boolean => f.classification === 'intended_change' || f.classification === 'environmental_difference' || f.severity === 'info';
+/**
+ * Intended, environmental and informational items (an unintended change of severity `info`) are listed collapsed.
+ * GH-011: an undecided (inconclusive) difference or a regression is never collapsed, whatever its severity: it
+ * needs a look, so no verdict says nothing else does.
+ */
+export const isSecondary = (f: Finding): boolean =>
+  f.classification === 'intended_change' || f.classification === 'environmental_difference' || (f.severity === 'info' && f.classification === 'unintended_change');
 
 export interface ReportView {
   /** Findings shown in full, most severe first. */

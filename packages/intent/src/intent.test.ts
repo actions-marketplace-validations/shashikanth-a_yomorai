@@ -44,7 +44,7 @@ const modelOutput = (over: Partial<IntentModelOutput> = {}): IntentModelOutput =
       kind: 'expected_visual_change',
       statement: 'Totals in the cart summary are right-aligned',
       basis: 'description',
-      quote: 'Totals in the cart summary are right-aligned',
+      quote: 'Reworks the cart summary layout',
       routes: ['/cart'],
       components: ['Cart'],
       categories: ['visual'],
@@ -84,7 +84,7 @@ describe('intent record', () => {
       ['intended_change', 'title', 'Tidy the cart summary'],
       ['expected_visual_change', 'diff', 'src/styles/cart.css'],
       ['must_remain_unchanged', 'diff', null],
-      ['expected_visual_change', 'model', 'Totals in the cart summary are right-aligned'],
+      ['expected_visual_change', 'model', 'Reworks the cart summary layout'],
     ]);
     // An empty title supports nothing.
     expect(buildIntentRecord({ pr: pullRequest({ title: '  ' }), impact: impact(), routes, modelOutput: null, model }).items[0]).toMatchObject({ source: 'title', quote: null });
@@ -101,6 +101,41 @@ describe('intent record', () => {
       items: [{ id: 'I-1', kind: 'intended_change', statement: 'x', basis: 'title' }],
     });
     expect(legacy.items[0]).toMatchObject({ source: 'model', quote: null });
+  });
+
+  it("[INTENT-007] a model item that claims the author's words without quoting them verbatim is recorded as inferred", () => {
+    const pr = pullRequest({ body: 'Reworks the cart summary layout on the cart page so totals line up.\n\n- Totals **line up** in one column' });
+    const claim = (over: Partial<IntentModelOutput['items'][number]>) => {
+      const out = modelOutput({ items: [{ ...modelOutput().items[0]!, ...over }] });
+      return buildIntentRecord({ pr, impact: impact(), routes, modelOutput: out, model }).items.find((i) => i.source === 'model')!;
+    };
+    // Verbatim, after INTENT-007's normalisation (case, markup, punctuation): the author's.
+    expect(claim({ quote: 'totals line up in one column' }).basis).toBe('description');
+    expect(claim({ basis: 'title', quote: 'Tidy the cart summary' }).basis).toBe('title');
+    // The trial's invented item: no such sentence in the pull request.
+    expect(claim({ statement: 'In-page scrolling becomes smooth.', quote: 'Also makes in-page scrolling smooth' }).basis).toBe('inferred');
+    // A quote of the diff is the diff's, not the author's; a stray word grounds nothing.
+    const withPatch = pullRequest({ files: [file('src/Cart.tsx', '@@\n+const align = "right-aligned totals";')] });
+    const out = modelOutput({ items: [{ ...modelOutput().items[0]!, quote: 'const align = "right-aligned totals"' }] });
+    expect(buildIntentRecord({ pr: withPatch, impact: impact(), routes, modelOutput: out, model }).items.at(-1)!.basis).toBe('diff');
+    expect(claim({ quote: 'cart' }).basis).toBe('inferred');
+    // A statement that quotes the author must quote what the author wrote.
+    expect(claim({ statement: 'The author says "totals are right-aligned"', quote: 'totals line up in one column' }).basis).toBe('inferred');
+    expect(claim({ statement: 'The author says "totals line up in one column"', quote: 'totals line up in one column' }).basis).toBe('description');
+    // A diff item must rest on some text of the pull request too.
+    expect(claim({ basis: 'diff', quote: 'a sentence nobody wrote anywhere' }).basis).toBe('inferred');
+    expect(
+      IntentRecord.safeParse(buildIntentRecord({ pr, impact: impact(), routes, modelOutput: modelOutput({ items: [{ ...modelOutput().items[0]!, quote: 'x'.repeat(20) }] }), model })).success,
+    ).toBe(true);
+  });
+
+  it('[INTENT-010] a route the description says the change does not touch must remain unchanged', () => {
+    const unchanged = (body: string) =>
+      deterministicIntent(pullRequest({ body }), impact())
+        .filter((i) => i.kind === 'must_remain_unchanged')
+        .flatMap((i) => i.routes);
+    expect(unchanged('Reworks the cart summary on /cart and /checkout.')).toEqual([]);
+    expect(unchanged("Reworks the cart summary on /cart. It doesn't change /checkout.")).toEqual(['/checkout']);
   });
 
   it('[INTENT-001] works without a model and records that nothing was inferred by one', () => {
@@ -176,7 +211,15 @@ describe('uncertainty', () => {
 
     const doubtful = modelOutput({ uncertainty: { level: 'high', reasons: ['Title and diff disagree'], openQuestions: ['Is the checkout change intended?'] } });
     const raised = buildIntentRecord({ pr: pullRequest(), impact: impact(), routes, modelOutput: doubtful, model });
-    expect(raised.uncertainty).toEqual({ level: 'high', reasons: ['Title and diff disagree'], openQuestions: ['Is the checkout change intended?'] });
+    expect(raised.uncertainty).toEqual({
+      level: 'high',
+      reasons: ['Title and diff disagree'],
+      openQuestions: ['Is the checkout change intended?'],
+      diagnostics: [
+        { kind: 'reason', text: 'Title and diff disagree', audience: 'author', source: 'model' },
+        { kind: 'question', text: 'Is the checkout change intended?', audience: 'author', source: 'model' },
+      ],
+    });
   });
 
   it('[INTENT-003] states what could not be determined: unlinked changes and unresolved request targets', () => {
@@ -188,7 +231,10 @@ describe('uncertainty', () => {
       impact: impact({ affectedRoutes: [], dataDependencies: 'undiscoverable', unresolvedDataModules: ['src/api.ts'] }),
     });
     expect(record.uncertainty.level).toBe('medium');
-    expect(record.uncertainty.reasons).toEqual(['Application files changed but no route could be linked to them.', 'Request targets are built at run time and could not be resolved in: src/api.ts.']);
+    expect(record.uncertainty.reasons).toEqual([
+      'Yomorai could not trace the changed application files to any page, so it cannot tell which pages they change.',
+      'Request targets are built at run time and could not be resolved in: src/api.ts.',
+    ]);
     expect(record.dataDependencies).toBe('undiscoverable');
     expect(record.uncertainty.openQuestions).toHaveLength(2);
   });

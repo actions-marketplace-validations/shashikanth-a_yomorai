@@ -3,8 +3,8 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 241
-critical: 85
+count: 245
+critical: 86
 requirements:
   - id: AUDIT-001
     title: Audited events
@@ -1275,6 +1275,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[CLASS-006]"
     tasks:
+      - "5.6"
       - "14.1"
       - "14.2"
       - "21.4"
@@ -1641,6 +1642,38 @@ requirements:
         ref: "[CLASS-020]"
     tasks:
       - "7.2"
+  - id: CLASS-021
+    title: DOM counts made of intended elements
+    capability: finding-classification
+    critical: true
+    statement: A DOM count of elements removed and added SHALL be classified as intended, with the cause recorded, when every element it counts is recorded and is, or lies inside, an intended added (for a removed one, missing) element of the same route, viewport, scenario and checkpoint. An element intended only through a model's link SHALL explain nothing. Any other count SHALL be classified as before.
+    spec: openspec/changes/intent-precision/specs/finding-classification/spec.md
+    acceptance:
+      - The note counted
+      - More counted than recorded
+      - Something else counted too
+      - A truncated snapshot
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLASS-021]"
+      - kind: model
+        where: formal/classification/IntentLink.tla
+        ref: AggregateNeedsIntendedElements, ConsequenceNotFromModelLink, IntendedHasLink
+      - kind: property
+        where: verification/model-based/
+        ref: "[CLASS-021]"
+    tasks:
+      - "2.1"
+      - "2.2"
+      - "2.3"
+      - "3.1"
+      - "3.2"
+      - "4.3"
   - id: GH-001
     title: Check run per reviewed SHA
     capability: github-reporting
@@ -1701,6 +1734,9 @@ requirements:
         where: verification/contracts/, verification/conformance/
         ref: "[GH-003]"
     tasks:
+      - "1.1"
+      - "1.3"
+      - "5.4"
       - "14.2"
       - "17.3"
   - id: GH-004
@@ -1876,6 +1912,78 @@ requirements:
       - "5.3"
       - "5.4"
       - "5.5"
+  - id: GH-011
+    title: Comment and check texts read cleanly
+    capability: github-reporting
+    critical: false
+    statement: "Text Yomorai writes to GitHub (the comment, every check run's title, summary and text, and the status comment) SHALL read as plain prose: author and model text without markup and decoded once; elements, times and places in words; finding ids only as links when a dashboard URL is known; a verdict nothing below contradicts; each thing said once; and a bounded length that keeps every finding. GH-003 SHALL still hold."
+    spec: openspec/changes/comment-polish/specs/github-reporting/spec.md
+    acceptance:
+      - Author Markdown in a quote
+      - A character reference in model text
+      - A reference decoded only once
+      - Hostile text
+      - Finding ids
+      - An element without text or role
+      - The verdict and what the pull request does not describe
+      - An informational difference under a green verdict
+      - An undecided difference of severity info
+      - Routes not checked
+      - The analysis's own questions
+      - Diagnostics with an audience
+      - A model repeats the author question
+      - A model asks something else about the same file
+      - A model reason repeats an undescribed change
+      - A large pull request
+      - The AI disagrees on an intended change
+      - The same AI text on many changes
+      - Elements by role
+      - A change to the whole page after navigating
+      - Times, coordinates and template notes
+      - Undescribed changes listed
+      - Items Yomorai inferred
+      - The DOM count of an intended addition
+      - The live trial
+      - Every check text
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[GH-011]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[GH-011]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.3"
+      - "2.1"
+      - "2.2"
+      - "2.3"
+      - "2.4"
+      - "2.5"
+      - "2.6"
+      - "2.7"
+      - "3.1"
+      - "3.2"
+      - "3.3"
+      - "3.4"
+      - "4.1"
+      - "4.2"
+      - "4.3"
+      - "4.4"
+      - "4.5"
+      - "5.1"
+      - "5.2"
+      - "5.3"
+      - "5.4"
+      - "5.5"
+      - "5.6"
+      - "5.7"
+      - "5.8"
+      - "5.9"
   - id: INTENT-001
     title: Structured intent record
     capability: intent-analysis
@@ -1989,6 +2097,7 @@ requirements:
       - Quote not in the pull request
       - Hidden comment
       - Deterministic items record their origin
+      - Model invents what the author said
       - Model claims a deterministic source
     methods:
       - acceptance
@@ -2011,6 +2120,7 @@ requirements:
       - "1.5"
       - "1.7"
       - "1.12"
+      - "3.2"
   - id: INTENT-008
     title: Quoted intent from the model, with one repair
     capability: intent-analysis
@@ -2053,6 +2163,58 @@ requirements:
         ref: "[INTENT-009]"
     tasks:
       - "1.12"
+  - id: INTENT-010
+    title: Undescribed changes
+    capability: intent-analysis
+    critical: false
+    statement: The intent record SHALL list, by area and with a summary, the changed files the title, description and labels do not cover. A file SHALL be covered when what the author affirms names it (its path, file name, a distinctive word of its name, component, changed selectors, scripts or dependencies) or a route it reaches, or, for a stylesheet, when a covered component changed with it imports or uses it. Documentation and tests SHALL NOT be listed; model output SHALL NOT change the list.
+    spec: openspec/changes/intent-precision/specs/intent-analysis/spec.md
+    acceptance:
+      - A build script the description leaves out
+      - A file the build script runs
+      - A diff-derived item
+      - A stylesheet changed with a described component
+      - An unrelated stylesheet changed with a described page
+      - Common code words
+      - A file reaching several routes
+      - What the change does not touch
+      - A declaration-only style change
+      - A file named by its path
+      - A model claims the change is described
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[INTENT-010]"
+    tasks:
+      - "1.1"
+      - "1.3"
+      - "3.1"
+      - "4.1"
+  - id: INTENT-011
+    title: Audience of uncertainty diagnostics
+    capability: intent-analysis
+    critical: false
+    statement: "Every uncertainty reason and open question SHALL be recorded with its audience: `internal` only when it concerns Yomorai's own analysis and names no subject of the pull request (a path, route, identifier, component or user-facing concept), else `author`, whoever wrote it. Deterministic diagnostics SHALL be complete sentences. Each undescribed area SHALL add one question for the author, unless the pull request has no description."
+    spec: openspec/changes/intent-precision/specs/intent-analysis/spec.md
+    acceptance:
+      - Unplaced files and a build script
+      - A model's question about routes
+      - A model's sentence about the analysis that names the change
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[INTENT-011]"
+    tasks:
+      - "1.2"
+      - "1.4"
+      - "3.1"
+      - "4.2"
+      - "5.2"
+      - "5.5"
   - id: LAND-001
     title: Content coverage
     capability: landing-site
@@ -3857,6 +4019,7 @@ requirements:
         where: verification/adversarial/
         ref: "[RUNTIME-003]"
     tasks:
+      - "5.1"
       - "13.5"
   - id: SCEN-001
     title: Scenario definition

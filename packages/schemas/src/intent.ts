@@ -12,8 +12,12 @@ export const IntentItem = z.strictObject({
   id: Id,
   kind: z.enum(['intended_change', 'expected_visual_change', 'expected_functional_change', 'must_remain_unchanged', 'invariant']),
   statement: z.string().min(1),
-  /** Where the item came from in the PR, quoted or summarized. */
-  basis: z.enum(['title', 'description', 'labels', 'diff', 'configuration']),
+  /**
+   * Where the item came from in the PR, quoted or summarized. `inferred`: a model's reading that rests on no
+   * text of the pull request; a model item that claims the author's text without quoting it gets this basis
+   * (INTENT-007), so no reader takes it for the author's words.
+   */
+  basis: z.enum(['title', 'description', 'labels', 'diff', 'configuration', 'inferred']),
   /**
    * Who produced the item (INTENT-007): a deterministic derivation from the
    * title, description, diff or configuration, or a model. A record without
@@ -55,6 +59,39 @@ export const DataDependency = z.strictObject({
   impact: ImpactKind,
 });
 
+/** Uncertainty as a model may state it: a level, reasons and open questions (all untrusted text). */
+export const IntentUncertainty = z.strictObject({
+  level: z.enum(['low', 'medium', 'high']),
+  reasons: z.array(z.string()),
+  openQuestions: z.array(z.string()).default([]),
+});
+
+/**
+ * INTENT-011: one uncertainty reason or open question with who it is for. `author`: the pull request's author
+ * can act on it or answer it ("Is the build-id script meant to ship with this change?"). `internal`: it is about
+ * Yomorai's own analysis (an import graph that reaches no route, a missing model) and the author cannot answer
+ * it; a pull request comment may leave it out, the dashboard shows it.
+ */
+export const IntentDiagnostic = z.strictObject({
+  kind: z.enum(['reason', 'question']),
+  text: z.string().min(1),
+  audience: z.enum(['author', 'internal']),
+  source: z.enum(['deterministic', 'model']),
+});
+export type IntentDiagnostic = z.infer<typeof IntentDiagnostic>;
+
+/**
+ * INTENT-010: changed files the title, description and labels do not cover, grouped by area. Derived
+ * deterministically; a model can neither add nor remove one.
+ */
+export const UndescribedChange = z.strictObject({
+  area: z.enum(['application', 'styles', 'tooling', 'dependencies', 'configuration']),
+  /** One reader-facing sentence naming what changed, e.g. "The build script in package.json changes, and tools/build-id.mjs is added." */
+  summary: z.string().min(1),
+  files: z.array(z.string()).min(1),
+});
+export type UndescribedChange = z.infer<typeof UndescribedChange>;
+
 export const IntentRecord = z.strictObject({
   summary: z.string(),
   items: z.array(IntentItem),
@@ -79,11 +116,18 @@ export const IntentRecord = z.strictObject({
   /** `undiscoverable` when endpoints cannot be resolved statically (INTENT-006). */
   dataDependencies: z.union([z.array(DataDependency), z.literal('undiscoverable')]),
   navigation: z.array(z.strictObject({ from: z.string(), to: z.string() })).default([]),
-  uncertainty: z.strictObject({
-    level: z.enum(['low', 'medium', 'high']),
-    reasons: z.array(z.string()),
-    openQuestions: z.array(z.string()).default([]),
+  uncertainty: IntentUncertainty.extend({
+    /**
+     * INTENT-011: every reason and open question above, in the same order, with its audience and who wrote it.
+     * Absent in older records: treat every entry as for the author.
+     */
+    diagnostics: z.array(IntentDiagnostic).optional(),
   }),
+  /**
+   * INTENT-010: what the pull request changes that its title, description and labels do not mention. Absent in
+   * older records (computed before this field existed); an empty list means every change is described.
+   */
+  undescribedChanges: z.array(UndescribedChange).optional(),
   /** Content in the PR that tries to instruct the reviewer (INTENT-004). */
   suspiciousContent: z.array(z.strictObject({ where: z.string(), excerpt: z.string() })).default([]),
   inferredBy: z.strictObject({ model: z.string().nullable(), promptVersion: z.string().nullable() }),
@@ -95,7 +139,7 @@ export const IntentModelOutput = z.strictObject({
   summary: z.string(),
   // A model never states its own provenance; code records it as `model`. It must quote the PR verbatim.
   items: z.array(IntentItem.omit({ id: true, source: true }).extend({ quote: z.string().min(1).max(500) })).max(30),
-  uncertainty: IntentRecord.shape.uncertainty,
+  uncertainty: IntentUncertainty,
   speculativeRoutes: z
     .array(z.strictObject({ path: z.string().startsWith('/'), reason: z.string() }))
     .max(20)

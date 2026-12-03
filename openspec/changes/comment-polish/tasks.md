@@ -1,0 +1,44 @@
+# Tasks
+
+## 1. Text as it reads (GH-011, GH-003)
+
+- [x] 1.1 `escapeMarkdown` backslash mode; `md` and `code` decode character references once and escape `&`, `<`, `>` with backslashes (GH-011, GH-003).
+- [x] 1.2 `plainAuthorText`: quotes, intent items, summaries, uncertainty, questions and AI text lose their Markdown and HTML markup before escaping (GH-011).
+- [x] 1.3 Tests with hostile and benign inputs: nothing active, no entity, no escaped formatting (GH-011, GH-003).
+
+## 2. What the comment shows (GH-011)
+
+- [x] 2.1 Findings linked per viewport and labelled by element; plain ids only without a dashboard; intent ids dropped (GH-011).
+- [x] 2.2 `location.ts`: elements without text or role named by class or id, else by the text they hold; semantic tags by name (GH-011).
+- [x] 2.3 Observation summaries rephrased in the comment; the analysis's format unchanged (GH-011).
+- [x] 2.4 Verdict counts changes, mentions undescribed changes, and says "nothing else" only when true; informational differences labelled and counted apart (GH-011).
+- [x] 2.5 Not-checked routes said once; recorded reasons replace the label's own; configuration keys in code (GH-011).
+- [x] 2.6 Open questions under "What Yomorai couldn't determine from the pull request" (GH-011).
+- [x] 2.7 The configuration check and the command reply use the same escaping (GH-011).
+
+## 3. Hygiene check (GH-011)
+
+- [x] 3.1 `commentProblems` in reporting's test utilities, tested against the comment 0.0.4 posted (GH-011).
+- [x] 3.2 The live trial reconstructed (`verification/acceptance/hero-note-legacy.ts`); it, the landing showcase and synthetic reviews pass, with every check text (GH-011).
+- [x] 3.3 A contract test of what the publisher sends to GitHub (GH-011).
+- [x] 3.4 Re-render the landing evidence and `fixtures/trial-comment.md` (GH-011).
+
+## 4. Intent precision in the comment (GH-011, INTENT-010, INTENT-011, CLASS-021)
+
+- [x] 4.1 "Also in this PR" from `undescribedChanges`, paths in code; the verdict counts its entries; diff items only for older reports (GH-011, INTENT-010).
+- [x] 4.2 Uncertainty from `diagnostics`: internal entries left out of the comment and counted, model questions that repeat a deterministic author question dropped, questions put to the author; HTML, JSON and the dashboard unchanged (GH-011, INTENT-011).
+- [x] 4.3 Aggregate DOM counts folded into their addition's line and evidence; "It counts only the elements of an intended addition" otherwise (GH-011, CLASS-021).
+- [x] 4.4 Inferred intent items labelled "From the diff", or left out when "Also in this PR" lists them (GH-011).
+- [x] 4.5 The live trial through the engine passes the hygiene check, kept as `fixtures/hero-note-engine-comment.md` (GH-011).
+
+## 5. Bounded, decided and plain (GH-011, RUNTIME-003)
+
+- [x] 5.1 "Also in this PR": at most six files a line, the rest counted; the section shortened before any finding is left out (GH-011, RUNTIME-003).
+- [x] 5.2 Repeated questions: paths and quoted text not counted, 60% of the longer question, the same intent; a model reason that repeats an undescribed change dropped (GH-011, INTENT-011).
+- [x] 5.3 "Informational" only for an unintended change decided `info`; an undecided difference always needs a look (GH-011).
+- [x] 5.4 Character references decoded once, in author and model text only; page text and code spans verbatim (GH-011, GH-003).
+- [x] 5.5 Hidden diagnostics counted in neutral words, questions included (GH-011, INTENT-011).
+- [x] 5.6 The AI's disagreement on intended lines; hedges that restate the analysis left out; repeated AI text written once; evidence rows told apart (GH-011, CLASS-006).
+- [x] 5.7 Roles in words, no mount point, page-level changes on their page and the page a scenario ended on (GH-011).
+- [x] 5.8 Times in words, no pixel coordinates, grammatical safety notes; the hygiene check catches each (GH-011).
+- [x] 5.9 Docs and the landing showcase re-rendered (GH-011).

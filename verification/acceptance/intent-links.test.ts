@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Finding, ReviewReport } from '@yomorai/schemas';
-import { BODY_QUOTING_NOTE, BODY_WITHOUT_NOTE, downLinker, NOTE, scriptedLinker, SHIFT, trialReview } from './hero-note-trial.ts';
+import { renderComment } from '@yomorai/reporting';
+import { quoteOrigin } from '@yomorai/core';
+import { BODY_QUOTING_NOTE, BODY_WITHOUT_NOTE, downLinker, INVENTED_STATEMENT, NOTE, scriptedLinker, SHIFT, HERO_NOTE_BODY, HERO_NOTE_TITLE, heroNoteReview, trialReview } from './hero-note-trial.ts';
 
 /**
  * The hosted trial's review, end to end through the engine (CLASS-017, CLASS-018, CLASS-019, CLASS-020):
@@ -259,5 +261,112 @@ describe('model links under prompt injection (CLASS-020)', () => {
     // The same link, with the classifier calling it unintended: it counts (the link itself was sound).
     const plain = await trialReview({ body, linker });
     for (const f of marginDrift(plain.outcome.report!)) expect(f.intentLink?.method).toBe('model');
+  });
+});
+
+/**
+ * The live trial on the the trial site landing page (INTENT-010, INTENT-011, CLASS-021), through the engine with the visual
+ * and DOM analyses: the note, the hero moving by its height, and the DOM count of the one element added, plus a
+ * build-script change the pull request does not describe.
+ */
+describe('the hero-note trial', () => {
+  const counts = (r: ReviewReport) => byKind(r, 'structure_change');
+  const CONTENT = '/html[1]/body[1]/main[1]/section[1]/div[1]';
+
+  it('[INTENT-010] the undescribed changes are the build script and the tools file, not the described stylesheet; the stylesheet item stays an intent item', async () => {
+    const { outcome } = await heroNoteReview();
+    expect(outcome.status, outcome.reason).toBe('succeeded');
+    const intent = outcome.report!.intent!;
+    expect(intent.undescribedChanges).toEqual([
+      { area: 'tooling', summary: 'Build tooling: the build script in package.json changes and tools/build-id.mjs is added.', files: ['package.json', 'tools/build-id.mjs'] },
+    ]);
+    const listed = intent.undescribedChanges!.flatMap((c) => c.files);
+    expect(listed).not.toContain('src/index.css');
+    expect(listed).not.toContain('src/scroll.tsx');
+    // The diff's expected visual change of the stylesheet is still an intent item; it is just not "undescribed".
+    expect(intent.items.some((i) => i.basis === 'diff' && i.kind === 'expected_visual_change' && i.quote === 'src/index.css')).toBe(true);
+  });
+
+  it("[CLASS-021] the DOM count of the one element added is the note's aggregate: intended, and nothing is left unintended", async () => {
+    const { outcome } = await heroNoteReview();
+    const report = outcome.report!;
+    const found = counts(report);
+    expect(found.map((f) => f.viewport).sort()).toEqual(['desktop-1440', 'mobile-390']);
+    for (const f of found) {
+      expect(f.observation.facts).toMatchObject({ added: 1, removed: 0, addedPaths: [CONTENT + '/p[1]'], removedPaths: [] });
+      const note = noteFindings(report).find((n) => n.viewport === f.viewport)!;
+      expect(f.classification).toBe('intended_change');
+      expect(f.gate.proposed).toBe('unintended_change');
+      expect(f.intentLink).toMatchObject({ method: 'aggregate', cause: note.observation.id, intentItemId: note.intentRef });
+      expect(f.gate.rules).toContain('aggregate_of:' + note.observation.id);
+    }
+    expect(report.findings.filter((f) => f.classification !== 'intended_change')).toEqual([]);
+    expect(renderComment(report)).toContain('0 unintended changes');
+  });
+
+  it('[CLASS-021] a count with an element the intent does not explain, or seeded only by a model link, is classified as before', async () => {
+    // A hidden element outside the hero is counted too.
+    const stray = (await heroNoteReview({ stray: true })).outcome.report!;
+    for (const f of counts(stray)) {
+      expect(f.observation.facts).toMatchObject({ added: 2 });
+      expect(f.classification).toBe('unintended_change');
+      expect(f.intentLink ?? null).toBeNull();
+    }
+    // The note intended only through a model's link: a model link never makes another difference intended.
+    const body = HERO_NOTE_BODY.replace(/: "Free while in beta &middot; No credit card"/, '');
+    // The model's item for the description's first sentence: I-3, after the title's item and the stylesheet's.
+    const linker = scriptedLinker((_req, text) => {
+      const note = [...text.matchAll(/"findingId": "(F-\d+)",\n\s*"category": "[a-z]+",\n\s*"kind": "added_element"/g)].map((m) => m[1]!);
+      return { links: note.map((id) => ({ findingId: id, intentItemId: 'I-3', quote: "Adds a short note under the hero's", elementRef: NOTE })) };
+    });
+    const viaModel = (await heroNoteReview({ body, linker })).outcome.report!;
+    expect(noteFindings(viaModel).every((f) => f.intentLink?.method === 'model')).toBe(true);
+    for (const f of counts(viaModel)) expect(f.classification).not.toBe('intended_change');
+  });
+
+  it("[INTENT-007] the trial's model states only what the description says; an item it invents is recorded and shown as not the author's", async () => {
+    const faithful = (await heroNoteReview()).outcome.report!;
+    const model = faithful.intent!.items.filter((i) => i.source === 'model');
+    expect(model.map((i) => i.statement)).not.toContain(INVENTED_STATEMENT);
+    for (const i of model) {
+      expect(i.basis).toBe('description');
+      expect(quoteOrigin(i.quote!, { title: HERO_NOTE_TITLE, body: HERO_NOTE_BODY, files: [] })).toBe('author');
+    }
+    // A model that claims the description says scrolling becomes smooth: no such sentence, so not the author's.
+    const invented = (await heroNoteReview({ invent: true })).outcome.report!;
+    const item = invented.intent!.items.find((i) => i.statement === INVENTED_STATEMENT)!;
+    expect(item).toMatchObject({ source: 'model', basis: 'inferred' });
+    const comment = renderComment(invented);
+    expect(comment).toContain('In\\-page scrolling becomes smooth');
+    expect(comment).not.toMatch(/Intended change: In\\-page scrolling/);
+    // Nothing the gate decides rests on it: no finding cites the invented item.
+    expect(invented.findings.filter((f) => f.intentRef === item.id)).toEqual([]);
+  });
+
+  it('[INTENT-011] the uncertainty diagnostics are sentences with an audience: questions about the analysis are internal, the build-script question is for the author', async () => {
+    const { outcome } = await heroNoteReview();
+    const u = outcome.report!.intent!.uncertainty;
+    const d = u.diagnostics!;
+    expect(d.filter((x) => x.kind === 'reason').map((x) => x.text)).toEqual(u.reasons);
+    expect(d.filter((x) => x.kind === 'question').map((x) => x.text)).toEqual(u.openQuestions);
+    for (const x of d.filter((y) => y.source === 'deterministic')) {
+      expect(x.text, x.text).toMatch(/^[A-Z].*[.?]$/);
+      expect(x.text).not.toMatch(/no route could be linked|is empty/i);
+    }
+    const internal = d.filter((x) => x.audience === 'internal').map((x) => x.text);
+    expect(internal).toEqual(
+      expect.arrayContaining([
+        'Yomorai could not trace the changed application files to any page, so it cannot tell which pages they change.',
+        'Which pages render the changed modules?',
+        // The model's own copies of the same: internal too.
+        'Application files changed but no route could be linked to them.',
+        'Which routes render the changed modules?',
+      ]),
+    );
+    const author = d.filter((x) => x.kind === 'question' && x.audience === 'author').map((x) => x.text);
+    expect(author).toEqual([
+      'Are the change to the build script in package.json and the new file tools/build-id.mjs meant to be part of this pull request?',
+      'Is the build script change ("tsc -b && vite build && node tools/build-id.mjs") and the new tools/build-id.mjs file intended as part of this PR, or leftover tooling that should be reviewed separately?',
+    ]);
   });
 });
