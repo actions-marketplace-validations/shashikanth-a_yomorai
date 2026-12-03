@@ -354,15 +354,15 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
         if (req.sink) {
           const sink = req.sink;
           const meta = { checkpoint: cp.name, browserProvider: o.name, browserVersion: b.version() };
-          if (cp.screenshot) {
-            await sink.put({ ...meta, kind: 'screenshot', data: cp.screenshot, ...(cp.screenshotNote ? { note: cp.screenshotNote } : {}) });
-            cp.screenshot = null;
-            (cp.streamed ??= []).push('screenshot');
-          }
-          if (cp.dom) {
-            await sink.put({ ...meta, kind: 'dom_snapshot', data: cp.dom, ...(cp.dom.truncated ? { note: 'snapshot truncated at the node limit' } : {}) });
-            cp.dom = null;
-            (cp.streamed ??= []).push('dom_snapshot');
+          const items: Parameters<typeof sink.put>[0][] = [];
+          if (cp.screenshot) items.push({ ...meta, kind: 'screenshot', data: cp.screenshot, ...(cp.screenshotNote ? { note: cp.screenshotNote } : {}) });
+          if (cp.dom) items.push({ ...meta, kind: 'dom_snapshot', data: cp.dom, ...(cp.dom.truncated ? { note: 'snapshot truncated at the node limit' } : {}) });
+          if (sink.putAll) await sink.putAll(items);
+          else for (const item of items) await sink.put(item);
+          for (const item of items) {
+            if (item.kind === 'screenshot') cp.screenshot = null;
+            else cp.dom = null;
+            (cp.streamed ??= []).push(item.kind);
           }
         }
         // BROWSER-013: the second production pass captures only what self-variance compares.
@@ -419,6 +419,7 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
       let stoppedBefore: number | null = null;
       let completed = true;
       const before = new Set(req.checkpointBefore ?? []);
+      let navigated = false;
 
       for (let i = 0; i < steps.length; i++) {
         if (req.signal?.aborted) throw new YomoraiError('cancelled', 'The execution was cancelled.');
@@ -482,6 +483,15 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
           ...(stepReadiness ? { readiness: stepReadiness } : {}),
         });
         authChallenge ??= await inPage(page, detectChallenge).catch(() => null);
+        if (step.action === 'navigate' && !navigated) {
+          navigated = true;
+          // BROWSER-017: the caller learns whether the route opened without waiting for the rest of the execution.
+          try {
+            req.onNavigated?.(outcome === 'succeeded');
+          } catch {
+            // A failure of the caller's own callback is not the execution's.
+          }
+        }
         if (guardHit) {
           // The page is now in a state production data could not have produced; stop here.
           completed = false;

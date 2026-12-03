@@ -3,14 +3,18 @@ import { FakeGitHub } from '@yomorai/github';
 import { ReviewReport, type ReviewState } from '@yomorai/schemas';
 import {
   approvalCheckboxLine,
+  asksOnlyWhetherUndescribedBelongs,
   authorDiagnostics,
+  diagnostics,
   duplicatesQuestion,
   hasStatusComment,
   QUESTION_OVERLAP,
   repeatsUndescribed,
   code,
   elementUrl,
+  HEDGE_WORDS,
   humanize,
+  MAX_REPEAT_TEXT,
   isInformational,
   plainLocation,
   readerCounts,
@@ -24,6 +28,7 @@ import {
   publisher,
   renderCheck,
   renderComment,
+  renderSummary,
   renderHtml,
   renderJson,
   renderNotReviewedCheck,
@@ -75,7 +80,7 @@ describe('consolidated comment', () => {
       '#### Pages and scenarios',
       '#### Evidence gaps (1)',
       '#### What this PR intends',
-      '#### Run details',
+      '#### How this was decided',
     ];
     const positions = order.map((h) => body.indexOf(h));
     expect(positions.every((p) => p >= 0)).toBe(true);
@@ -88,8 +93,12 @@ describe('consolidated comment', () => {
     expect(body).toMatch(/^- ● .*The Pay button is missing in preview\. Seen on desktop\.$/m);
     // GH-011: each change's findings are linked to their evidence, labelled by viewport.
     expect(body).toContain(`- \`/checkout\`: [desktop F-003](${DASHBOARD}/acme/shop/reviews/rev_1/findings/F-003)`);
-    expect(body).toContain('Test candidates: 2');
-    expect(body).toContain('Cost: $0.0123');
+    // GH-011: test candidates and cost are not in the comment; the CLI report (and the HTML report and dashboard) has them.
+    expect(body).not.toContain('Test candidates');
+    expect(body).not.toContain('Cost:');
+    expect(body).not.toContain('Run details');
+    expect(renderText(report)).toContain('Test candidates: 2');
+    expect(renderText(report)).toContain('Cost: $0.0123');
     expect(body).toContain(`- Evidence in the dashboard: [desktop F-001](${DASHBOARD}/acme/shop/reviews/rev_1/findings/F-001)`);
     expect(body).toContain(`[Open the review and its evidence in the dashboard](${DASHBOARD}/acme/shop/reviews/rev_1)`);
     expect(activeMarkup(body, DASHBOARD)).toEqual([]);
@@ -154,6 +163,68 @@ describe('consolidated comment', () => {
     expect(lines[at + 1]).toBe('  - **AI assessment:** The checkout form no longer renders its submit control.');
     expect(body).toMatch(/- Models: reasoning.model.1 \(AI assessments\)/);
     expect(renderComment(sampleReport({ findings: [{ ...finding, assessment: null }] }))).not.toContain('AI assessment');
+  });
+
+  it('[CLASS-006] a visual description is credited to the model that wrote it, never to the assessment model', () => {
+    const base = sampleReport();
+    const f = base.findings[0]!;
+    const report = sampleReport({
+      findings: [{ ...f, assessment: { ...f.assessment!, model: 'reasoning-model-1', explanation: 'Moved up.', visualDescription: 'A banner appears.' } }],
+      modelCalls: [
+        { model: 'reasoning-model-1', task: 'classify' },
+        { model: 'vision-model-1', task: 'visual' },
+      ],
+    });
+    const line = renderComment(report)
+      .split('\n')
+      .find((l) => l.startsWith('- Models: '))!;
+    expect(line).toContain('reasoning-model-1 (AI assessments)');
+    expect(line).toContain('vision-model-1 (AI visual descriptions)');
+    expect(line).not.toMatch(/reasoning-model-1 \([^)]*visual/);
+  });
+
+  it('[CLASS-006] names every model that answered, by what it was asked for, even one whose answer left no trace in a finding', () => {
+    const report = sampleReport({
+      modelCalls: [
+        { model: 'reasoning-model-1', task: 'classify' },
+        { model: '@cf/google/gemma-4-26b-a4b-it', task: 'intent_link' },
+        { model: 'vision-model-1', task: 'visual' },
+      ],
+    });
+    // No finding carries a model link or a visual description: the linker and the vision model are named from the calls.
+    expect(report.findings.some((f) => f.intentLink?.method === 'model' || f.assessment?.visualDescription)).toBe(false);
+    const line = renderComment(report)
+      .split('\n')
+      .find((l) => l.startsWith('- Models: '));
+    // The provider's `@` is escaped so that GitHub notifies no one (GH-003).
+    expect(line).toMatch(
+      /^- Models: reasoning-model-1 \(AI assessments\); @\u200bcf\/google\/gemma[^;]*\(intent links\); vision-model-1 \(AI visual descriptions\)\. Labels and verdicts are decided by deterministic rules, not by a model\.$/,
+    );
+    expect(renderCheck(report, { state: 'succeeded' }).text).toContain(line!);
+  });
+
+  it('[GH-011] on GitHub the details end with the models and any requested analysis that did not complete, with its reason; nothing about cost or test candidates', () => {
+    const report = sampleReport({
+      testCandidates: 3,
+      categories: {
+        functional: { status: 'completed' },
+        visual: { status: 'not_requested' },
+        dom: { status: 'partial' },
+        performance: { status: 'failed', reason: 'performance provider lab failed: timeout' },
+        accessibility: { status: 'skipped', reason: 'no scenario reached the form' },
+        runtime: { status: 'partial', reason: 'no scenario ran in both environments' },
+      },
+    });
+    for (const surface of [renderComment(report), renderCheck(report, { state: 'succeeded' }).text ?? '']) {
+      expect(surface).toContain('#### How this was decided');
+      expect(surface).toContain(
+        '- Analyses not completed: performance failed (performance provider lab failed: timeout); accessibility skipped (no scenario reached the form); runtime partial (no scenario ran in both environments)',
+      );
+      // A partial analysis without its own reason is explained under "Why the review is partial", not here.
+      expect(surface).not.toContain('DOM partial');
+      for (const gone of ['Run details', 'Cost:', 'Test candidates', 'functional completed', 'visual not requested', 'Ignored runtime events', 'Masked regions']) expect(surface).not.toContain(gone);
+    }
+    expect(renderText(report)).toContain('Test candidates: 3');
   });
 
   it('[CLASS-006] gives every classification a glyph and a text label', () => {
@@ -1155,5 +1226,225 @@ describe('intent inferred by a model (GH-011)', () => {
     expect(body).not.toMatch(/(Intended change|From the diff): The checkout gets a new theme/);
     expect(body).not.toContain('### Also in this PR');
     expect(body).toContain('**✅ No visible change:**');
+  });
+});
+
+describe('model text rewritten only as whole phrases (GH-011)', () => {
+  // Model sentences as a live review received them, with the project's names replaced by neutral samples.
+  const EMPTY_ROUTES = 'The computed list of routes reached by the changed files is empty, so the route where the hero note appears cannot be confirmed from the provided data.';
+  const TOOLING = { area: 'tooling' as const, summary: 'Build tooling: the build script in package.json changes and tools/build-id.mjs is added.', files: ['package.json', 'tools/build-id.mjs'] };
+  const NOT_MENTIONED = 'The description does not mention the package.json build-script change or the new tools/build-id.mjs file, so their intent is inferred only from the diff.';
+
+  it('[GH-011] a known diagnostic clause is rewritten whole, its subject included, or not at all', () => {
+    expect(diagnostics([EMPTY_ROUTES])).toEqual(['No route is reached by the changed files, so the route where the hero note appears cannot be confirmed from the provided data']);
+    expect(diagnostics(['The list of routes reached by the changed files is empty.'])).toEqual(['No route is reached by the changed files']);
+    expect(diagnostics(['Routes reached by the changed files is empty.'])).toEqual(['No route is reached by the changed files']);
+    expect(diagnostics(['routes reached by the changed files are empty, so nothing could be traced'])).toEqual(['No route is reached by the changed files, so nothing could be traced']);
+    // A sentence further into a reason is recognised where it starts.
+    expect(diagnostics(['The description names no page. The list of routes reached by the changed files is empty.'])).toEqual([
+      'The description names no page. No route is reached by the changed files',
+    ]);
+    // Phrased any other way, the sentence is left as written rather than spliced.
+    const other = 'Because the routes reached by the changed files are empty, the page is unknown';
+    expect(diagnostics([other])).toEqual([other]);
+    const longer = 'The routes reached by the changed files are empty in the preview build';
+    expect(diagnostics([longer])).toEqual([longer]);
+    expect(diagnostics(['Map your codebase says the routes reached by the changed files are empty'])).toEqual(['Map your codebase says the routes reached by the changed files are empty']);
+    // Rendered: the reason reads whole, and the checker would have caught the splice.
+    const base = sampleReport({ conclusion: 'success', findings: [] });
+    const body = renderComment(sampleReport({ conclusion: 'success', findings: [], intent: { ...base.intent!, uncertainty: { level: 'medium', reasons: [EMPTY_ROUTES], openQuestions: [] } } }));
+    expect(body).toContain('- No route is reached by the changed files, so the route where the hero note appears cannot be confirmed from the provided data.');
+    expect(commentProblems(body)).toEqual([]);
+    expect(commentProblems('- The computed list of no route is reached by the changed files, so the route cannot be confirmed.')).toHaveLength(1);
+    expect(commentProblems('- A set of no route was found, and the routes of no route are listed.')).toHaveLength(2);
+    // Prose of the same shape about anything but routes is not a splice.
+    expect(commentProblems('- It is a story of no consequence is all; the list of no items is short.')).toEqual([]);
+  });
+
+  it('[GH-011] tag names and DOM paths are replaced with their article, never leaving "the a block"', () => {
+    expect(humanize('The <div> element moved')).toBe('The block moved');
+    expect(humanize('the <nav> wraps')).toBe('the navigation wraps');
+    expect(humanize('a <img> shows')).toBe('an image shows');
+    expect(humanize('<span> grew')).toBe('an inline element grew');
+    expect(humanize('in the body/div[2]/p')).toBe('in the element');
+  });
+
+  it('[GH-011] an approximate number is said approximate once, in words, without a backslash', () => {
+    expect(humanize('grew by ~37.69 px')).toBe('grew by about 38 px');
+    expect(humanize('grew by ≈37.69px')).toBe('grew by about 38 px');
+    expect(humanize('grew by ~ 38px')).toBe('grew by about 38 px');
+    for (const hedge of ['about', 'approximately', 'roughly', 'around', 'nearly']) {
+      expect(humanize(`grew by ${hedge} 37.69 px`)).toBe(`grew by ${hedge} 38 px`);
+      expect(humanize(`grew by ${hedge} ~37.69px`)).toBe(`grew by ${hedge} 38 px`);
+    }
+    // A plain fractional value is rounded and said approximate; a whole one is left exact.
+    expect(humanize('grew by 37.69px')).toBe('grew by about 38 px');
+    expect(humanize('grew by 38px')).toBe('grew by 38 px');
+    // Rendered from a model's assessment: one hedge, no "\~".
+    const f = sampleFinding({ assessment: { ...sampleFinding().assessment!, explanation: 'The hero note grew by ~37.69 px in preview.' } });
+    const body = renderComment(sampleReport({ conclusion: 'failure', findings: [f] }));
+    expect(body).toContain('The hero note grew by about 38 px in preview.');
+    expect(body).not.toContain('~');
+    expect(commentProblems(body)).toEqual([]);
+    // The checker catches both defects of the live rendering.
+    expect(commentProblems('- **AI assessment:** It grew by \\~about 38 px.')).toEqual(expect.arrayContaining([expect.stringMatching(/^approximation said twice/)]));
+    expect(commentProblems('- **AI assessment:** It grew by \\\\~38 px.')).toEqual([expect.stringMatching(/^backslash shown before ~/)]);
+    expect(commentProblems('- **AI assessment:** It grew by \\~38 px.')).toEqual([expect.stringMatching(/^backslash shown before ~/)]);
+    expect(commentProblems('- **AI assessment:** It grew by about approximately 38 px.')).toHaveLength(1);
+    expect(commentProblems('- **AI assessment:** It grew by about 38 px.')).toEqual([]);
+  });
+
+  it('[GH-011] a tilde or a decimal that is not an approximation is left as written', () => {
+    // A tilde inside a word or a path, a version range, or a relation between a variable and a number.
+    expect(humanize('git HEAD~2 is the base')).toBe('git HEAD~2 is the base');
+    expect(humanize('the backup~1 file')).toBe('the backup~1 file');
+    expect(humanize('in dir/~2/cache')).toBe('in dir/~2/cache');
+    expect(humanize('version ~1.2.3 of the package')).toBe('version ~1.2.3 of the package');
+    expect(humanize('pinned to ~1.4')).toBe('pinned to ~1.4');
+    expect(humanize('accepts ~2.x')).toBe('accepts ~2.x');
+    expect(humanize('use ~2 of lodash')).toBe('use ~2 of lodash');
+    expect(humanize('where a ~ 5 holds')).toBe('where a ~ 5 holds');
+    expect(humanize('it ran `git diff HEAD~2` and `~3px`')).toBe('it ran `git diff HEAD~2` and `~3px`');
+    // Decimals inside a version or a dotted number are not pixel values.
+    expect(humanize('v1.2.3px')).toBe('v1.2.3px');
+    expect(humanize('3.14.15px')).toBe('3.14.15px');
+    // An approximation keeps the space before its words, after a bracket too.
+    expect(humanize('moved (~12px) down')).toBe('moved (about 12 px) down');
+    expect(humanize('~5 items moved')).toBe('about 5 items moved');
+    expect(humanize('by ~ 1.5%')).toBe('by about 1.5%');
+    // The checker does not take a tilde that is kept for one said as a sign.
+    for (const kept of ['git HEAD\\~2 is the base', 'version \\~1.2.3 of the package', 'where a \\~ 5 holds']) expect(commentProblems(`- ${kept}`)).toEqual([]);
+    expect(commentProblems('- It grew by \\~5 px.')).toEqual([expect.stringMatching(/^backslash shown before ~/)]);
+  });
+
+  it('[GH-011] the checker and humanize share one list of hedge words', () => {
+    for (const hedge of HEDGE_WORDS) {
+      expect(humanize(`grew by ${hedge} ~38 px`)).toBe(`grew by ${hedge} 38 px`);
+      expect(commentProblems(`- It grew by ${hedge} ~38 px.`)).toEqual(expect.arrayContaining([expect.stringMatching(/^approximation said twice/)]));
+    }
+  });
+
+  it('[GH-011, INTENT-010, INTENT-011] a model reason or question that only says the undescribed files are undescribed is not said again', () => {
+    expect(repeatsUndescribed(NOT_MENTIONED, [TOOLING])).toBe(true);
+    // Paths written in prose, with "./", without an extension or in code are the same files.
+    expect(repeatsUndescribed("The description doesn't mention ./tools/build-id.mjs, so its intent is unclear.", [TOOLING])).toBe(true);
+    expect(repeatsUndescribed('The description does not mention `tools/build-id`.', [TOOLING])).toBe(true);
+    expect(repeatsUndescribed('The new build-id.mjs file is not in the description.', [TOOLING])).toBe(true);
+    // Another file, or another concern about the same files, is kept.
+    expect(repeatsUndescribed(NOT_MENTIONED, [{ ...TOOLING, files: ['tools/other.mjs'] }])).toBe(false);
+    expect(repeatsUndescribed('The description does not mention tools/build-id.mjs, which writes the commit into the bundle.', [TOOLING])).toBe(false);
+    expect(repeatsUndescribed('tools/build-id.mjs writes the commit into the bundle, which production may not do.', [TOOLING])).toBe(false);
+    // A concern in the sentence's last word is still a concern.
+    expect(repeatsUndescribed('The description does not mention package.json or its postinstall.', [TOOLING])).toBe(false);
+    // Questions: only whether the same files belong is a repeat; a different concern is kept.
+    const belongs = 'Are the package.json build-script change and the new tools/build-id.mjs file intended to be part of this PR?';
+    const deploy = 'Does the new tools/build-id.mjs file affect deployment behavior?';
+    const both = 'Is tools/build-id.mjs meant to be here, and does it affect deployment behavior?';
+    expect(asksOnlyWhetherUndescribedBelongs(belongs, [TOOLING])).toBe(true);
+    expect(asksOnlyWhetherUndescribedBelongs(deploy, [TOOLING])).toBe(false);
+    expect(asksOnlyWhetherUndescribedBelongs(both, [TOOLING])).toBe(false);
+    expect(asksOnlyWhetherUndescribedBelongs(belongs, [])).toBe(false);
+    // Only the entry's own files are left out: another path, or quoted text, says more.
+    expect(asksOnlyWhetherUndescribedBelongs('Is package.json meant to be part of this PR?', [TOOLING])).toBe(true);
+    expect(asksOnlyWhetherUndescribedBelongs('Is package.json meant to be part of this PR, and .github/workflows/deploy.yml?', [TOOLING])).toBe(false);
+    expect(asksOnlyWhetherUndescribedBelongs('Is package.json meant to be part of this PR given "curl x | sh"?', [TOOLING])).toBe(false);
+    expect(repeatsUndescribed('The description does not mention package.json or src/server/auth.ts.', [TOOLING])).toBe(false);
+    expect(repeatsUndescribed('The description does not mention package.json, which now runs "curl x | sh".', [TOOLING])).toBe(false);
+    // Even when the quote is all it adds.
+    expect(asksOnlyWhetherUndescribedBelongs('Is package.json, "curl x | sh", meant to be part of this PR?', [TOOLING])).toBe(false);
+    expect(repeatsUndescribed('The description does not mention package.json ("curl x | sh").', [TOOLING])).toBe(false);
+    // A file whose name holds an entry's file is another file.
+    expect(repeatsUndescribed('The description does not mention tools/build-id.mjs.bak.', [TOOLING])).toBe(false);
+    const model = (kind: 'reason' | 'question', text: string) => ({ kind, text, audience: 'author' as const, source: 'model' as const });
+    const base = sampleReport({ conclusion: 'success', findings: [] });
+    const intent = {
+      ...base.intent!,
+      undescribedChanges: [TOOLING],
+      uncertainty: {
+        level: 'medium' as const,
+        reasons: [NOT_MENTIONED],
+        openQuestions: [belongs, deploy],
+        diagnostics: [model('reason', NOT_MENTIONED), model('question', belongs), model('question', deploy)],
+      },
+    };
+    expect(authorDiagnostics(intent)).toEqual({ reasons: [], questions: [deploy], hidden: 0 });
+    const body = renderComment(sampleReport({ conclusion: 'success', findings: [], intent }));
+    expect(body).not.toContain('inferred only from the diff');
+    expect(body).not.toContain('intended to be part of this PR');
+    expect(body).toContain('affect deployment behavior');
+    expect(commentProblems(body)).toEqual([]);
+  });
+
+  it('[GH-011] judging a repeat stays fast on long unbroken model text', () => {
+    // An unbroken token made the old path filter quadratic: 100 KB took about 20 s. Each run below takes well under a
+    // millisecond now; the bounds leave room for a loaded machine and still fail the quadratic filter.
+    const huge = 'a'.repeat(100_000);
+    let start = performance.now();
+    expect(repeatsUndescribed(`The description does not mention package.json ${huge}`, [TOOLING])).toBe(false);
+    expect(asksOnlyWhetherUndescribedBelongs(`Is package.json meant to be part of this PR? ${huge}`, [TOOLING])).toBe(false);
+    expect(performance.now() - start).toBeLessThan(100);
+    // Just under the length judged, many times: the tokeniser itself is linear.
+    const long = 'a'.repeat(MAX_REPEAT_TEXT - 60);
+    start = performance.now();
+    for (let i = 0; i < 200; i++) {
+      repeatsUndescribed(`The description does not mention package.json ${long}`, [TOOLING]);
+      asksOnlyWhetherUndescribedBelongs(`Is package.json meant to be part of this PR? ${long}`, [TOOLING]);
+    }
+    expect(performance.now() - start).toBeLessThan(250);
+    // Text longer than that is kept: it says more than the entry.
+    expect(repeatsUndescribed(`${NOT_MENTIONED} ${' '.repeat(MAX_REPEAT_TEXT)}`, [TOOLING])).toBe(false);
+  });
+
+  it('[GH-011] a decimal after a tilde is an approximation before a quantity, and a file name after one is kept', () => {
+    for (const [from, to] of [
+      ['grew ~2.5x', 'grew about 2.5x'],
+      ['~0.5 of the viewport', 'about 0.5 of the viewport'],
+      ['~1.5 lines', 'about 1.5 lines'],
+      ['~2.5 times wider', 'about 2.5 times wider'],
+      ['~1.5 s', 'about 1.5 s'],
+    ] as const)
+      expect(humanize(from)).toBe(to);
+    // A bare decimal may be a version range, and a number with an extension is a file name: both stay as written.
+    for (const kept of ['lodash ~1.2 is required', 'chunk ~3.js loaded', 'see ~2.min.css']) expect(humanize(kept)).toBe(kept);
+  });
+
+  it('[GH-011] a model note that restates an undescribed change in other verbs is dropped; one with a concern is kept', () => {
+    const live = 'The diff also modifies the build script in package.json and adds tools/build-id.mjs, which the title and description do not mention.';
+    expect(repeatsUndescribed(live, [TOOLING])).toBe(true);
+    expect(repeatsUndescribed('The pull request touches package.json and introduces tools/build-id.mjs, which the description does not mention.', [TOOLING])).toBe(true);
+    expect(repeatsUndescribed(`${live.slice(0, -1)}, and it downloads a remote script on install.`, [TOOLING])).toBe(false);
+    expect(repeatsUndescribed('The diff also modifies package.json and .github/workflows/deploy.yml, which the description does not mention.', [TOOLING])).toBe(false);
+  });
+
+  it('[GH-011] the check summary carries the verdict, why a review is partial and the link; cost is in the CLI report, not on GitHub', () => {
+    const report = sampleReport({ partial: true, partialReasons: ['2 AI requests could not be made, so the differences they concern were decided by the rules alone'], costUsd: 0.0292 });
+    const summary = renderSummary(report);
+    expect(summary).toContain('- 2 AI requests could not be made, so the differences they concern were decided by the rules alone.');
+    expect(summary).not.toContain('Cost:');
+    expect(summary).not.toMatch(/evidence gaps?\./);
+    expect(summary).not.toContain('compared in both environments');
+    expect(renderComment(report)).not.toContain('Cost:');
+    expect(renderText(report)).toContain('Cost: $0.0292');
+  });
+
+  it('[GH-011] a file named with a possessive is the same file: the restated note is dropped', () => {
+    const TOOLING_ENTRY = {
+      area: 'tooling' as const,
+      summary: 'Build tooling: the build script in package.json changes and tools/build-id.mjs is added.',
+      files: ['package.json', 'tools/build-id.mjs'],
+    };
+    expect(repeatsUndescribed("The diff also modifies package.json's build script and adds tools/build-id.mjs, which the title and description do not mention.", [TOOLING_ENTRY])).toBe(true);
+    expect(repeatsUndescribed('The diff also modifies package.json\u2019s build script and adds tools/build-id.mjs, which the description does not mention.', [TOOLING_ENTRY])).toBe(true);
+    expect(repeatsUndescribed("package.json's postinstall now downloads a remote script, which the description does not mention.", [TOOLING_ENTRY])).toBe(false);
+  });
+
+  it("[GH-011] a question that asks again whether the undescribed files belong, adding only Yomorai's review scope, is dropped", () => {
+    const entry = { area: 'tooling' as const, summary: 'Build tooling: the build script in package.json changes and tools/build-id.mjs is added.', files: ['package.json', 'tools/build-id.mjs'] };
+    expect(
+      asksOnlyWhetherUndescribedBelongs('Is the build-id tooling change (`package.json` build script and `tools/build-id.mjs`) intended as part of this PR, and should it affect review scope?', [
+        entry,
+      ]),
+    ).toBe(true);
+    expect(asksOnlyWhetherUndescribedBelongs('Is `tools/build-id.mjs` intended as part of this PR, and should it affect deployment?', [entry])).toBe(false);
   });
 });

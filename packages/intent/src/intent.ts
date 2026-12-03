@@ -153,10 +153,15 @@ export function deterministicIntent(pr: PullRequestInfo, impact: ImpactAnalysis)
   if (styleFiles.length > 0 || impact.changedTokens.length > 0) {
     const tokens = impact.changedTokens.slice(0, 8);
     const subject = names.length > 0 ? names.join(', ') : 'the affected components';
-    const cause = tokens.length > 0 ? `design tokens ${tokens.join(', ')}${impact.changedTokens.length > tokens.length ? ' and others' : ''}` : `stylesheets ${styleFiles.slice(0, 4).join(', ')}`;
+    const files = styleFiles.slice(0, 4);
+    const cause =
+      tokens.length > 0
+        ? `the design ${tokens.length === 1 ? 'token' : 'tokens'} ${tokens.join(', ')}${impact.changedTokens.length > tokens.length ? ' and others' : ''} changed`
+        : `the ${files.length === 1 ? 'stylesheet' : 'stylesheets'} ${files.join(', ')}${styleFiles.length > files.length ? ' and others' : ''} changed`;
     items.push({
       kind: 'expected_visual_change',
-      statement: `The appearance of ${subject} is expected to change wherever rendered, following the change to ${cause}: "${title}"`,
+      // INTENT-010: a sentence a reader can follow; the title is its own item and is not repeated here.
+      statement: `The appearance of ${subject} may change wherever ${names.length === 1 ? 'it is' : 'they are'} rendered, because ${cause}.`,
       basis: 'diff',
       source: 'diff',
       // A changed stylesheet path is text of the diff itself.
@@ -269,8 +274,57 @@ const ANALYSIS_WORDS = new Set(
     'analysis analyse analysed analyze analyzed yomorai tell determine determined identify identified find found include includes included'
   ).split(' '),
 );
+/**
+ * A note that is solely about Yomorai's own mapping: which route or page renders, mounts, imports or includes one
+ * component, module or file. Yomorai's route map answers it, not the author, so it is internal even when it names
+ * the component, file or route it asks about. It fails safe: the whole sentence must be one such question (or
+ * "it is unclear which ..."), its verb structural, and its subject a short code-like name (at most three words
+ * whose head is a path, a file name, an identifier, or a phrase ending in "component", "module" and the like),
+ * followed by nothing but "containing <identifier>" and a guessed route such as (likely "/"). Any other word (a
+ * relative clause, a condition, a preposition, an adverb, a plain noun such as "the login form") makes the note
+ * one the author can answer.
+ */
+const anyCase = (...words: string[]): string => `(?:${words.map((w) => w.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`)).join('|')})`;
+const END = String.raw`(?![\w./@~-])`;
+/** A path, a file name, or a PascalCase, camelCase, snake_case or BEM identifier. Case-sensitive on purpose. */
+const IDENTIFIER =
+  String.raw`(?:[\w.@~-]*\/[\w.@~/[\]-]*` +
+  String.raw`|[\w-]+\.[A-Za-z]{1,6}` +
+  String.raw`|[A-Z][A-Za-z0-9]*` +
+  String.raw`|[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*` +
+  String.raw`|[A-Za-z][\w-]*_[\w-]*)${END}`;
+/** A kebab-case name such as hero-banner: a head only, since as a modifier it is as likely a condition (signed-out). */
+const KEBAB = String.raw`[a-z][a-z0-9]*(?:-[a-z0-9]+)+${END}`;
+const MODIFIER = String.raw`(?:${IDENTIFIER}|(?:changed|new|modified|updated|edited|existing|shared)${END})`;
+const KIND = String.raw`(?:components?|modules?|files?|templates?|layouts?|views?)${END}`;
+const SUBJECT = String.raw`(?:the\s+)?(?:(?:${MODIFIER}\s+){0,2}(?:${IDENTIFIER}|${KEBAB})|(?:${MODIFIER}\s+){1,2}${KIND})` + String.raw`(?:\s+containing\s+(?:${IDENTIFIER}|${KEBAB}))?`;
+const PLACES = String.raw`(?:routes?|pages?|urls?|screens?|views?)`;
+const ACTIVE = String.raw`(?:renders?|mounts?|imports?|includes?|contains?|uses?)`;
+const BASE = String.raw`(?:render|mount|import|include|contain|use|appear)`;
+const PASSIVE = String.raw`(?:rendered|mounted|imported|included|used)`;
+const WHICH = String.raw`${anyCase('which', 'what')}\s+(?:known\s+|existing\s+|specific\s+)?${PLACES}`;
+/** A guessed route, quoted or bare: (likely "/"), (probably /pricing). */
+const GUESS = String.raw`\(\s*(?:(?:likely|probably|possibly|perhaps|maybe)\s+)?(?:"\/[\w./:[\]-]*"|\/[\w./:[\]-]*)\s*\)`;
+/**
+ * A clause that only restates why Yomorai has to ask (", given the computed route list is empty"): its words are all
+ * about Yomorai's own mapping, so it leaves the question about that mapping. Any other clause keeps it for the author.
+ */
+const BOOKKEEPING =
+  String.raw`,?\s+(?:given|since|as|because)\s+(?:that\s+)?the\s+(?:computed\s+|resolved\s+)?` +
+  String.raw`(?:route\s+list|list\s+of\s+routes|routes?\s+reached\s+by\s+the\s+changed\s+files|import\s+graph)\s+(?:is|was|are|were)\s+(?:empty|unavailable|incomplete|unknown)`;
+const MAPPING_NOTE = new RegExp(
+  String.raw`^(?:(?:${anyCase('it')}\s+is\s+|${anyCase("it's")}\s+)?(?:${anyCase('unclear', 'unknown')}|${anyCase('not')}\s+known)\s+)?(?:` +
+    String.raw`${WHICH}\s+${ACTIVE}\s+${SUBJECT}` +
+    String.raw`|${WHICH}\s+(?:is|are)\s+${SUBJECT}\s+${PASSIVE}(?:\s+(?:on|in|at|by))?` +
+    String.raw`|${WHICH}\s+(?:is|are)\s+${PASSIVE}\s+by\s+${SUBJECT}` +
+    String.raw`|${WHICH}\s+(?:does|do)\s+${SUBJECT}\s+${BASE}(?:\s+(?:on|in|at))?` +
+    String.raw`|${anyCase('on', 'in', 'at')}\s+${WHICH}\s+(?:is|are)\s+${SUBJECT}\s+${PASSIVE})` +
+    String.raw`(?:\s*${GUESS})?(?:${BOOKKEEPING})?\s*[?.]?$`,
+);
+
 export const audienceOf = (raw: string): IntentDiagnostic['audience'] => {
   const text = raw.replace(/\baffectedRoutes\b/g, 'affected routes');
+  if (MAPPING_NOTE.test(text.trim())) return 'internal';
   if (!INTERNAL_TOPIC.test(text)) return 'author';
   // A path, a route or an identifier names a subject of the pull request even when its words are the analysis's.
   if (/[/\\`]|\w\.\w|[a-z][A-Z]|\w_\w/.test(text)) return 'author';

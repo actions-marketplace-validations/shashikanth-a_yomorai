@@ -283,7 +283,6 @@ describe('uncertainty diagnostics', () => {
     expect(audienceOf('No route for /login enforces auth.')).toBe('author');
     expect(audienceOf('Affected routes may include the checkout flow, which the description does not mention.')).toBe('author');
     expect(audienceOf('The change removes deterministic rate limiting from the sign-up form.')).toBe('author');
-    expect(audienceOf('Which routes render the changed HeroZoom component?')).toBe('author');
     expect(audienceOf('The import graph could not be resolved for src/api/client.ts.')).toBe('author');
     // A route or identifier made of the analysis's own words is still a subject of the pull request.
     expect(audienceOf('No route could be linked to /pages/list.')).toBe('author');
@@ -292,5 +291,133 @@ describe('uncertainty diagnostics', () => {
     expect(audienceOf('Which routes render the changed modules?')).toBe('internal');
     expect(audienceOf('The import graph could not be resolved, so the affected routes are speculative.')).toBe('internal');
     expect(audienceOf('affectedRoutes is empty.')).toBe('internal');
+  });
+
+  it("[INTENT-011] a question about Yomorai's mapping of routes to components or files is internal even when it names them", () => {
+    // Which route renders a component is Yomorai's route map to work out, not a decision for the author.
+    expect(audienceOf('Which known route renders the Hero component containing hero__badge (likely "/")?')).toBe('internal');
+    expect(audienceOf('Which page renders src/components/Hero.tsx?')).toBe('internal');
+    expect(audienceOf('What route is the Pricing component mounted on?')).toBe('internal');
+    expect(audienceOf('Which routes render the changed HeroZoom component?')).toBe('internal');
+    expect(audienceOf('It is unclear which pages import src/lib/format.ts.')).toBe('internal');
+    expect(audienceOf('On which page is src/widgets/Banner.tsx rendered?')).toBe('internal');
+    expect(audienceOf('Which page does the Pricing component appear on?')).toBe('internal');
+    expect(audienceOf('Which routes include src/lib/format.ts?')).toBe('internal');
+    expect(audienceOf('Which route renders Checkout?')).toBe('internal');
+    expect(audienceOf('Which page renders the hero-banner?')).toBe('internal');
+    // About the product's behaviour, or about what the author wants: for the author.
+    expect(audienceOf('No route for /login enforces auth.')).toBe('author');
+    expect(audienceOf("Affected routes may include the checkout flow, which the description doesn't mention.")).toBe('author');
+    expect(audienceOf('The change removes deterministic rate limiting.')).toBe('author');
+    expect(audienceOf('Does it affect deployment behavior beyond writing the build id?')).toBe('author');
+    expect(audienceOf('Which page should show the new Banner component?')).toBe('author');
+    expect(audienceOf('Which routes are meant to render the Hero component?')).toBe('author');
+  });
+
+  it("[INTENT-011] a sentence that mixes Yomorai's mapping with a concern about the product is for the author", () => {
+    expect(audienceOf('Which route renders the checkout form, and does it still validate the card number?')).toBe('author');
+    expect(audienceOf('Which page renders the Banner component if the user is signed out?')).toBe('author');
+    expect(audienceOf('Which page renders the Banner if signed out?')).toBe('author');
+    expect(audienceOf('Which route renders the checkout form, given the card field moved?')).toBe('author');
+    expect(audienceOf('Which page is broken when the cart uses coupons?')).toBe('author');
+    expect(audienceOf('Which routes render the Hero component? Does the new copy fit on small screens?')).toBe('author');
+    expect(audienceOf('Since validation moved to the server, which route renders the form?')).toBe('author');
+  });
+
+  it('[INTENT-011] a mapping question whose subject is not a short code-like name, or that says more, is for the author', () => {
+    // A security, performance or behaviour concern phrased as "which route renders ..." is the author's to answer.
+    for (const question of [
+      'Which route renders the login form without authentication?',
+      'Which page renders the admin panel that leaks the API key?',
+      'Which page does the payment form that skips csrf validation render?',
+      'Which routes reach the payment API without auth?',
+      'Which page loads slowly?',
+      'Which route renders the checkout form given the card field moved?',
+      'Which page renders the Banner for signed-out users?',
+      // A plain noun phrase is not a component, module or file name.
+      'Which route renders the login form?',
+      'Which page renders the admin panel?',
+      // More than three words in the subject.
+      'Which page renders the new Hero Pricing Banner component?',
+      'Which page renders the new shared Hero Banner?',
+      // Only structural verbs: reaching or loading a route is behaviour.
+      'Which routes are reached by src/lib/format.ts?',
+      'Which page loads src/lib/format.ts?',
+      // A guess that is not a route.
+      'Which page renders the Hero component (likely broken for guests)?',
+    ]) {
+      expect([question, audienceOf(question)]).toEqual([question, 'author']);
+    }
+  });
+
+  it('[INTENT-011] appending any clause to an internal mapping question makes it a question for the author', () => {
+    const internal = [
+      'Which known route renders the Hero component containing hero__badge (likely "/")?',
+      'Which page renders src/components/Hero.tsx?',
+      'What route is the Pricing component mounted on?',
+      'Which route renders Checkout?',
+      'Which routes render the changed HeroZoom component?',
+      'It is unclear which pages import src/lib/format.ts.',
+      'On which page is src/widgets/Banner.tsx rendered?',
+      'Which page does the Pricing component appear on?',
+    ];
+    const clauses = [
+      'that',
+      'which',
+      'who',
+      'with',
+      'without',
+      'for',
+      'to',
+      'given',
+      'while',
+      'unless',
+      'until',
+      'except',
+      'once',
+      'after',
+      'before',
+      'when',
+      'if',
+      'because',
+      'and',
+      'or',
+      'but',
+      'so',
+      'although',
+      'where',
+    ];
+    const phrases = ['signed-out users', 'the cart is empty', 'auth', 'BetaFlag'];
+    for (const base of internal) {
+      expect([base, audienceOf(base)]).toEqual([base, 'internal']);
+      const stem = base.replace(/[?.]$/, '');
+      const unguessed = stem.replace(/\s*\([^()]*\)$/, '');
+      for (const clause of clauses) {
+        for (const phrase of phrases) {
+          for (const variant of [`${stem} ${clause} ${phrase}?`, `${unguessed} ${clause} ${phrase}?`, `${stem}, ${clause} ${phrase}?`]) {
+            expect([variant, audienceOf(variant)]).toEqual([variant, 'author']);
+          }
+        }
+      }
+      // A trailing adverb or adjective about behaviour is a clause too.
+      for (const word of ['slowly', 'incorrectly', 'twice', 'broken', 'insecurely']) {
+        const variant = `${unguessed} ${word}?`;
+        expect([variant, audienceOf(variant)]).toEqual([variant, 'author']);
+      }
+    }
+  });
+
+  it('[INTENT-011] a phrasing the mapping rule does not know defaults to the author', () => {
+    expect(audienceOf('Where does the Hero component show up?')).toBe('author');
+    expect(audienceOf('Is the Pricing component on the home page?')).toBe('author');
+    expect(audienceOf('Which route is slower after this change?')).toBe('author');
+    expect(audienceOf('Please confirm the landing page still renders the Hero component.')).toBe('author');
+  });
+
+  it('[INTENT-011] a mapping question that only adds why Yomorai asks is still internal; any other clause keeps it for the author', () => {
+    expect(audienceOf('Which known route renders the HeroContent component, given the computed route list is empty?')).toBe('internal');
+    expect(audienceOf('Which route renders Checkout, since the import graph is incomplete?')).toBe('internal');
+    expect(audienceOf('Which route renders Checkout, given the card field moved?')).toBe('author');
+    expect(audienceOf('Which route renders Checkout, given the computed route list is empty and the form leaks the key?')).toBe('author');
   });
 });

@@ -10,7 +10,10 @@ export const ReviewState = z.enum(['pending_approval', 'queued', 'running', 'awa
 export type ReviewState = z.infer<typeof ReviewState>;
 export const TERMINAL_STATES: ReviewState[] = ['succeeded', 'failed', 'cancelled', 'superseded', 'budget_exhausted'];
 
-/** The durable stages of the review pipeline, in order (design D2). */
+/**
+ * The durable stages of the review pipeline, in order (design D2). Test candidates follow the publication
+ * (TESTGEN-005): they never change the verdict, so the pull request does not wait for them.
+ */
 export const STAGES = [
   'discover_deployments',
   'analyze_intent',
@@ -21,9 +24,9 @@ export const STAGES = [
   'measure_performance',
   'describe_visual',
   'classify',
-  'generate_tests',
   'report',
   'publish',
+  'generate_tests',
 ] as const;
 export const StageName = z.enum(STAGES);
 export type StageName = z.infer<typeof StageName>;
@@ -193,6 +196,11 @@ export const ReviewReport = z.strictObject({
   allowedOrigins: z.strictObject({ production: z.array(z.string()), preview: z.array(z.string()) }).optional(),
   /** CLASS-020: every link a model proposed, with whether code verified it and, if not, why it was refused. */
   intentLinkProposals: z.array(IntentLinkProposalRecord).optional(),
+  /**
+   * CLASS-006: every model that answered a call in this review, once per task it answered for (from the spend
+   * ledger), so the report names each model, the linker's included, even when its answer left no trace in a finding.
+   */
+  modelCalls: z.array(z.strictObject({ model: z.string(), task: z.enum(['intent', 'classify', 'visual', 'intent_link']) })).optional(),
 });
 export type ReviewReport = z.infer<typeof ReviewReport>;
 

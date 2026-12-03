@@ -1,5 +1,6 @@
 /** Sample reports and a Markdown inertness check for tests. Not used by production code. */
 import type { Finding, ReviewReport, Scenario } from '@yomorai/schemas';
+import { HEDGE, keepsApproximationSign } from './comment.ts';
 import { decodeEntities } from './wording.ts';
 
 export const HEAD_SHA = 'b'.repeat(40);
@@ -342,6 +343,10 @@ function clauses(line: string): string[] {
     .filter((c) => c.split(' ').length >= 5);
 }
 
+/** A hedge word (the list `humanize` uses) or an approximation sign. */
+const HEDGE_OR_SIGN = String.raw`(?:[~≈]|\b${HEDGE}(?![\w.]))`;
+const APPROXIMATION_TWICE = new RegExp(String.raw`${HEDGE_OR_SIGN}\s*${HEDGE_OR_SIGN}\s*\d`, 'gi');
+
 /**
  * GH-011: what a person reading a rendered comment or check output would trip over. One entry per problem; an
  * empty list means the text passes:
@@ -360,6 +365,8 @@ function clauses(line: string): string[] {
  * - ARIA roles used as nouns ("contentinfo", "› region", "› banner") and a mount point's "Root" in a breadcrumb;
  * - ISO timestamps (`2026-12-02T21:00:00.000Z`) and pixel coordinates ("area at 774, 643") in prose;
  * - grammar left by templates: "(s)", "steps 6 activate", a doubled full stop;
+ * - a rewrite spliced into a clause ("list of no route is"), an approximation said twice ("~about 38 px"), and a
+ *   backslash shown before "~" (an escaped escape, or an approximation sign escaped instead of said in words);
  * - empty sections, and a reason said twice on one line.
  */
 export function commentProblems(markdown: string, opts: CommentHygieneOptions = {}): string[] {
@@ -394,6 +401,15 @@ export function commentProblems(markdown: string, opts: CommentHygieneOptions = 
   for (const m of all.matchAll(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?\b/g)) add('ISO timestamp in prose', m[0]);
   for (const m of all.matchAll(/\barea at \d+,\s?\d+|\bdiffer at \d+,\s?\d+|\bat \(?x\s?=\s?\d+/gi)) add('pixel coordinates in prose', m[0]);
   for (const m of all.matchAll(/\b[A-Za-z]+\(s\)|\bsteps \d+ (?!and\b|to\b)[a-z]+|[A-Za-z)”"]\.\.(?!\.)/g)) add('template grammar', m[0]);
+  // A rewrite spliced into the middle of a clause: "The computed list of no route is reached …".
+  for (const m of all.matchAll(/\b(?:list|set) of no route\b|\bof no route (?:is|are)\b/gi)) add('rewrite spliced into a clause', m[0]);
+  // An approximation said twice ("~about 38 px", "about approximately 38 px"), with the hedge words `humanize` knows.
+  for (const m of all.matchAll(APPROXIMATION_TWICE)) add('approximation said twice', m[0]);
+  // A backslash a reader sees before "~": an escaped escape ("\\~"), or an approximation sign kept as a sign where
+  // `humanize` says it in words (not "HEAD~2", a version range or a relation such as "a ~ 5").
+  const plain = withoutCode(markdown);
+  for (const m of plain.matchAll(/\\\\~/g)) add('backslash shown before ~', around(m.index));
+  for (const line of plain.split('\n')) if (/\\~\s?\d/.test(line) && keepsApproximationSign(line.replace(/\\~/g, '~'))) add('backslash shown before ~', line.slice(0, 70));
 
   if (opts.sources) {
     const words = new Set<string>();

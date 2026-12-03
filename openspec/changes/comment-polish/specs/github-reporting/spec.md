@@ -65,6 +65,18 @@ ID GH-011. Text Yomorai writes to GitHub (the comment, every check run's title, 
 - **WHEN** a model's reason names the files of an entry of "Also in this PR" and says what that entry says
 - **THEN** the reason is not shown again under the uncertainty
 
+#### Scenario: A model note on an undescribed change says more
+- **WHEN** a model's reason or question names the files of an entry of "Also in this PR" and also names another path, quotes text, or raises a concern of its own ("does it affect deployment?"), or is longer than 2,000 characters
+- **THEN** it is shown; only a note that says no more than that the entry's files are undescribed, or asks only whether they belong, is left out
+
+#### Scenario: A model clause rewritten
+- **WHEN** a model's reason says "The computed list of routes reached by the changed files is empty, so …"
+- **THEN** the comment rewrites the whole clause, subject included ("No route is reached by the changed files, so …"), never part of it ("The computed list of no route is …"), and leaves a clause it does not recognise as written
+
+#### Scenario: An approximate number
+- **WHEN** model text says "~37.69 px", "about ~38px" or "roughly 37.69px"
+- **THEN** the comment says "about 38 px", "about 38 px" and "roughly 38 px": one hedge word, no "~" and no backslash; a tilde that is not an approximation ("HEAD~2", "version ~1.2.3", one in code) and a decimal inside a version ("v1.2.3px") are left as written
+
 #### Scenario: A large pull request
 - **WHEN** a pull request changes 2000 files its description doesn't mention and has findings that need attention
 - **THEN** each line of "Also in this PR" lists at most six files and counts the rest, the section is shortened before any finding is left out, and every finding id is in the comment (RUNTIME-003)
@@ -108,3 +120,19 @@ ID GH-011. Text Yomorai writes to GitHub (the comment, every check run's title, 
 #### Scenario: Every check text
 - **WHEN** a check is written for a waiting, queued, running, failed, cancelled, superseded, budget-exhausted, not-reviewed, unconfigured or misconfigured commit
 - **THEN** its title and summary pass the same hygiene check
+
+#### Scenario: The check summary
+- **WHEN** a partial review is published
+- **THEN** the check run's summary carries the commit, the verdict, why the review is partial and the dashboard link, and no scenario or gap counts or cost, which stay in the details
+
+#### Scenario: A model that could not be asked
+- **WHEN** 2 intent link calls are refused by the provider
+- **THEN** the review says 2 AI requests could not be made and the differences they concern were decided by the rules alone, never that evidence could not be captured
+
+#### Scenario: A model that could not be asked about what does not affect the verdict
+- **WHEN** the only AI requests that could not be made concern differences on a page and checkpoint where every difference is intended, environmental or informational
+- **THEN** the review is not partial, the evidence gaps are still listed, and a note says the requests could not be made and that the differences they concern do not affect the verdict
+
+#### Scenario: Run details on GitHub
+- **WHEN** a review is published as a comment and a check run
+- **THEN** their details end with every model that answered and what it was asked for (the intent linker included), configured ignore rules and masked regions when any applied, and each requested analysis that did not complete with its reason; cost and test candidates are only in the CLI, HTML and dashboard reports

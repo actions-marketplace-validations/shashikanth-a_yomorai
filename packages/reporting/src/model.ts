@@ -39,7 +39,7 @@ export const SCENARIO_STATUS_LABELS: Record<ScenarioStatus, string> = {
   skipped_limit: 'Skipped (left out by the scenario limit)',
   not_affected: "Not checked, because this pull request doesn't touch it",
   per_route_limit: 'Not run (beyond the derived scenarios allowed per route)',
-  route_not_changed: "Not run (the pull request does not change this route's own source)",
+  route_not_changed: 'Not run (links and controls are run only on pages the change reaches)',
   failed: 'Did not complete',
   invalid: 'Not run (invalid scenario)',
 };
@@ -100,6 +100,19 @@ export function viewOf(report: ReviewReport): ReportView {
 }
 
 export const plural = (n: number, one: string, many = one + 's'): string => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * GH-011: what was compared, said plainly. Scenarios skipped because the pull request does not touch their page are
+ * counted apart from those that could not be compared, so a deliberate skip never reads as a gap.
+ */
+export function scenarioSummary(view: ReportView): string {
+  const skipped = view.notCompared.filter((s) => s.status === 'not_affected').length;
+  const gaps = view.notCompared.length - skipped;
+  const parts = [`${plural(view.compared.length, 'scenario')} compared in both environments`];
+  if (skipped) parts.push(`${skipped} skipped because this pull request doesn't touch ${skipped === 1 ? 'its page' : 'their pages'}`);
+  if (gaps) parts.push(`${gaps} not fully compared`);
+  return parts.join('; ') + '.';
+}
 
 export function formatNumber(v: number | null | undefined): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return '—';

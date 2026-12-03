@@ -63,9 +63,9 @@ export interface GateInput {
   /**
    * Why there is no proposal, when it is known (recorded as the rule instead of `no_assessment`):
    * `no_assessment_needed` (MODEL-012: the gate fixes the outcome, so no model was asked),
-   * `model_output_truncated` or `model_refused` (MODEL-009), `invalid_model_output` (MODEL-003).
+   * `model_output_truncated` or `model_refused` (MODEL-009), `invalid_model_output` (MODEL-003), `provider_unavailable` (MODEL-016).
    */
-  noAssessmentReason?: 'no_assessment_needed' | 'model_output_truncated' | 'model_refused' | 'invalid_model_output';
+  noAssessmentReason?: 'no_assessment_needed' | 'model_output_truncated' | 'model_refused' | 'invalid_model_output' | 'provider_unavailable';
   /** CLASS-014: a maintainer-created memory entry matching this observation, applied as `masked_dynamic`. */
   memory?: { id: string; createdBy: string; expiresAt: string } | null;
   /**
@@ -403,6 +403,14 @@ export function buildFinding(input: {
     },
   };
 }
+
+/**
+ * CLASS-007: whether a finding counts toward the verdict. Intended changes, environmental differences and
+ * informational items (an unintended change of severity `info`) do not; everything else, an undecided
+ * (inconclusive) difference included, does. The reports list the ones that do not collapsed (`isSecondary`).
+ */
+export const affectsVerdict = (f: Pick<Finding, 'classification' | 'severity'>): boolean =>
+  !(f.classification === 'intended_change' || f.classification === 'environmental_difference' || (f.severity === 'info' && f.classification === 'unintended_change'));
 
 /**
  * GH-001: the check conclusion. `failure` needs a regression or unintended

@@ -3,8 +3,8 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 245
-critical: 86
+count: 252
+critical: 87
 requirements:
   - id: AUDIT-001
     title: Audited events
@@ -360,6 +360,9 @@ requirements:
         ref: "[BROWSER-009]"
     tasks:
       - "2.1"
+      - "11.1"
+      - "11.2"
+      - "13.2"
   - id: BROWSER-010
     title: Event-driven readiness
     capability: browser-execution
@@ -485,6 +488,7 @@ requirements:
         ref: "[BROWSER-015]"
     tasks:
       - "9.4"
+      - "14.1"
   - id: BROWSER-016
     title: Wide fan-out within the launch rate
     capability: browser-execution
@@ -506,6 +510,47 @@ requirements:
         ref: "[BROWSER-016]"
     tasks:
       - "9.3"
+  - id: BROWSER-017
+    title: Production passes overlap, a gap apart
+    capability: browser-execution
+    critical: false
+    statement: A scenario's second production pass (CLASS-010) SHALL start when its first pass has finished, or once the first pass has opened the route and one second has passed since its browser execution started, whichever comes first; never before its preview has finished (BROWSER-009, SCEN-008). A second pass started while the first runs SHALL be remembered for reuse only if the first was (STORE-006). The report SHALL not depend on when the second pass started.
+    spec: openspec/changes/comment-polish/specs/browser-execution/spec.md
+    acceptance:
+      - Slow production page
+      - Fast production page
+      - Route missing in production
+      - A browser that does not report its navigation
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BROWSER-017]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[BROWSER-017]"
+    tasks:
+      - "13.1"
+  - id: CLASS-022
+    title: A difference is on the page shown
+    capability: classification
+    critical: false
+    statement: A difference captured after a scenario clicked, pressed, submitted or navigated SHALL be recorded on the page the preview then showed (the deployment's base path removed), not the page the scenario started on, and decided against the intent for that page. A plain visit SHALL stay on its route even when the server answers with another page. The same difference seen on the same page and viewport by several scenarios SHALL be reported once.
+    spec: openspec/changes/comment-polish/specs/classification/spec.md
+    acceptance:
+      - Back to the home page
+      - A redirected visit
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLASS-022]"
+    tasks:
+      - "8.1"
+      - "8.2"
   - id: CLI-001
     title: Command set
     capability: cli
@@ -989,6 +1034,8 @@ requirements:
     tasks:
       - "2.1"
       - "10.2"
+      - "14.1"
+      - "14.2"
       - "21.4"
   - id: STORE-003
     title: Evidence immutability within a review
@@ -1010,6 +1057,7 @@ requirements:
         ref: "[STORE-003]"
     tasks:
       - "10.2"
+      - "14.1"
   - id: STORE-004
     title: Retention policies
     capability: evidence-storage
@@ -1086,6 +1134,7 @@ requirements:
       - "2.4"
       - "3.1"
       - "3.5"
+      - "13.1"
   - id: STORE-007
     title: Report summaries stored with the report
     capability: evidence-storage
@@ -1276,6 +1325,7 @@ requirements:
         ref: "[CLASS-006]"
     tasks:
       - "5.6"
+      - "10.4"
       - "14.1"
       - "14.2"
       - "21.4"
@@ -1298,6 +1348,9 @@ requirements:
         where: verification/adversarial/
         ref: "[CLASS-007]"
     tasks:
+      - "6.3"
+      - "10.1"
+      - "10.2"
       - "14.1"
   - id: CLASS-008
     title: Explanations cite only collected evidence
@@ -1359,6 +1412,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[CLASS-010]"
     tasks:
+      - "13.1"
       - "14.1"
   - id: CLASS-011
     title: Unexplained differences
@@ -1934,6 +1988,9 @@ requirements:
       - A model repeats the author question
       - A model asks something else about the same file
       - A model reason repeats an undescribed change
+      - A model note on an undescribed change says more
+      - A model clause rewritten
+      - An approximate number
       - A large pull request
       - The AI disagrees on an intended change
       - The same AI text on many changes
@@ -1945,6 +2002,10 @@ requirements:
       - The DOM count of an intended addition
       - The live trial
       - Every check text
+      - The check summary
+      - A model that could not be asked
+      - A model that could not be asked about what does not affect the verdict
+      - Run details on GitHub
     methods:
       - acceptance
       - integration
@@ -1984,6 +2045,10 @@ requirements:
       - "5.7"
       - "5.8"
       - "5.9"
+      - "6.3"
+      - "8.3"
+      - "9.3"
+      - "10.3"
   - id: INTENT-001
     title: Structured intent record
     capability: intent-analysis
@@ -2196,11 +2261,16 @@ requirements:
     title: Audience of uncertainty diagnostics
     capability: intent-analysis
     critical: false
-    statement: "Every uncertainty reason and open question SHALL be recorded with its audience: `internal` only when it concerns Yomorai's own analysis and names no subject of the pull request (a path, route, identifier, component or user-facing concept), else `author`, whoever wrote it. Deterministic diagnostics SHALL be complete sentences. Each undescribed area SHALL add one question for the author, unless the pull request has no description."
+    statement: "Every uncertainty reason and open question SHALL carry its audience: `internal` when solely about Yomorai's own analysis, either only asking which route or page renders, mounts, imports or includes a short code-like component, module or file name, or naming no subject of the pull request; else `author`, whoever wrote it. Deterministic diagnostics SHALL be complete sentences. Each undescribed area SHALL add one question for the author, unless the pull request has no description."
     spec: openspec/changes/intent-precision/specs/intent-analysis/spec.md
     acceptance:
       - Unplaced files and a build script
       - A model's question about routes
+      - A model's question about which route renders a component
+      - A model's question about where the author wants a component
+      - A model's question that mixes the mapping with the product
+      - A concern phrased as a mapping question
+      - A phrasing the rule does not know
       - A model's sentence about the analysis that names the change
     methods:
       - acceptance
@@ -2567,6 +2637,7 @@ requirements:
         where: verification/contracts/, verification/conformance/
         ref: "[MODEL-003]"
     tasks:
+      - "7.2"
       - "8.3"
   - id: MODEL-004
     title: Secrets never reach models
@@ -2816,6 +2887,33 @@ requirements:
         ref: "[MODEL-015]"
     tasks:
       - "4.8"
+  - id: MODEL-016
+    title: A provider that cannot answer never fails a review
+    capability: model-adapters
+    critical: false
+    statement: A model call refused for a documented transient reason (out of capacity, timeout, aborted) or without a code SHALL be tried again a bounded number of times with a wait; other refusals SHALL not be. When the provider still cannot answer, intent, classification, visual description and intent link SHALL continue without the model, the differences decided by the rules and recorded as a gap with the adapter's short account of the error, never the provider's text.
+    spec: openspec/changes/comment-polish/specs/model-adapters/spec.md
+    acceptance:
+      - Capacity exceeded once
+      - The provider stays unavailable during classification
+      - A refused input
+      - The linker unavailable for an informational difference
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[MODEL-016]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[MODEL-016]"
+    tasks:
+      - "7.1"
+      - "7.2"
+      - "8.3"
+      - "8.4"
+      - "10.1"
   - id: PERF-001
     title: Lighthouse measurement
     capability: performance-analysis
@@ -3676,6 +3774,7 @@ requirements:
         ref: "[LIFE-008]"
     tasks:
       - "6.4"
+      - "15.1"
       - "17.1"
   - id: LIFE-009
     title: Authenticated webhook intake
@@ -3765,10 +3864,11 @@ requirements:
     title: Durable step granularity
     capability: review-lifecycle
     critical: false
-    statement: On the Cloudflare deployment each engine stage SHALL run as its own named Workflow step, and browser stages SHALL be split into steps per scenario batch that run in parallel. Step names SHALL be deterministic. Waiting for deployments or for human-assisted authentication SHALL use the platform's durable sleep and event waiting, never waiting inside a step. Every step's timeout SHALL be 30 minutes or less. After a restart only unfinished steps SHALL run again (LIFE-008).
+    statement: On Cloudflare engine stages SHALL run in named Workflow steps; consecutive stages with nothing to wait for between them MAY share one, which SHALL run only stages not yet recorded. Browser stages SHALL run as parallel per-batch steps. Step names SHALL be deterministic. Waiting for deployments or human-assisted authentication SHALL use durable sleep and events, never a waiting step. Step timeouts SHALL be 30 minutes at most. Restarts SHALL rerun only unfinished steps (LIFE-008).
     spec: openspec/changes/review-speed-and-hardening/specs/review-lifecycle/spec.md
     acceptance:
       - Eviction during production execution
+      - Eviction inside a shared step
       - Deployment not ready
     methods:
       - acceptance
@@ -3780,6 +3880,10 @@ requirements:
       - "3.1"
       - "3.11"
       - "10.1"
+      - "11.1"
+      - "11.2"
+      - "12.3"
+      - "15.1"
       - "17.1"
   - id: LIFE-014
     title: Permanent errors and deterministic operation keys
@@ -3829,6 +3933,7 @@ requirements:
         ref: must be killed
     tasks:
       - "9.1"
+      - "15.1"
       - "17.1"
   - id: LIFE-016
     title: Trace sampling per review
@@ -4187,6 +4292,7 @@ requirements:
         ref: "[SCEN-008]"
     tasks:
       - "12.3"
+      - "13.2"
   - id: SCEN-009
     title: Test identities and seeded data
     capability: scenario-planning
@@ -4227,6 +4333,8 @@ requirements:
         ref: "[SCEN-010]"
     tasks:
       - "2.4"
+      - "11.1"
+      - "11.2"
   - id: SCEN-011
     title: Opt-in interaction scenarios only on changed routes
     capability: scenario-planning
@@ -4299,6 +4407,50 @@ requirements:
     tasks:
       - "2.1"
       - "2.2"
+  - id: SCEN-014
+    title: Untouched only when outside the change's scope
+    capability: scenario-planning
+    critical: false
+    statement: The planner SHALL list a known route as `not_affected` only when it lies outside the change's scope. A route inside the scope SHALL be planned for a visit; a global change (a stylesheet, design tokens, the application shell, configuration, or files the import graph cannot place) reaches every route. In-scope routes beyond the scenario limit SHALL be omitted by the limit, which makes the review partial (CLASS-007), never listed as untouched.
+    spec: openspec/changes/comment-polish/specs/scenario-planning/spec.md
+    acceptance:
+      - A stylesheet change traced to no page
+      - A scoped change
+      - More in-scope routes than the limit
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[SCEN-014]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[SCEN-014]"
+    tasks:
+      - "6.1"
+      - "6.2"
+  - id: SCEN-015
+    title: Interactions only where the change reaches
+    capability: scenario-planning
+    critical: false
+    statement: On a page visited only because a stylesheet or design tokens may change how every page looks, the planner SHALL run the visit and SHALL list the scenarios derived from the page's links and controls as not run, with that reason; they run on pages the change reaches, critical pages and configured scenarios' pages. When any reason the change is global is code, configuration or an unplaceable module, they SHALL run on every visited page.
+    spec: openspec/changes/comment-polish/specs/scenario-planning/spec.md
+    acceptance:
+      - A stylesheet change
+      - A global change in code
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[SCEN-015]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[SCEN-015]"
+    tasks:
+      - "9.1"
   - id: DEPLOYOPS-001
     title: No central service
     capability: self-hosted-deployment
@@ -4763,6 +4915,7 @@ requirements:
         where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[TESTGEN-001]"
     tasks:
+      - "12.2"
       - "15.1"
   - id: TESTGEN-002
     title: Candidate contents
@@ -4825,6 +4978,32 @@ requirements:
         ref: "[TESTGEN-004]"
     tasks:
       - "15.2"
+  - id: TESTGEN-005
+    title: Test candidates after the verdict
+    capability: test-generation
+    critical: true
+    statement: Test candidates SHALL be generated, for the runs TESTGEN-001 allows, only after the verdict is published (LIFE-015); the check run and comment SHALL NOT wait for them or depend on them, and SHALL NOT be published again for them. The review SHALL end only once test generation has ended. A failure SHALL be recorded on the `generate_tests` stage, not retried, and SHALL NOT fail the review. A retried attempt SHALL store no candidate twice.
+    spec: openspec/changes/comment-polish/specs/test-generation/spec.md
+    acceptance:
+      - The pull request does not wait for test candidates
+      - Test generation fails
+      - A test step retried after its attempt died
+      - Performance holds the verdict back
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[TESTGEN-005]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[TESTGEN-005]"
+    tasks:
+      - "12.1"
+      - "12.2"
+      - "12.3"
+      - "12.4"
   - id: BUDGET-001
     title: Usage metering
     capability: usage-budget
@@ -5452,3 +5631,19 @@ requirements:
         ref: "[VISUAL-008]"
     tasks:
       - "9.1"
+  - id: VISUAL-009
+    title: Spacing that moved nothing
+    capability: visual-analysis
+    critical: false
+    statement: Equal left and right margin differences on an element whose box is the same in both environments (auto-centring read differently) SHALL be reported only when pixels changed on the element. A vertical margin, padding, colour, typography or radius difference SHALL not be held to this.
+    spec: openspec/changes/comment-polish/specs/visual-analysis/spec.md
+    acceptance:
+      - A centred sticky block
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[VISUAL-009]"
+    tasks:
+      - "9.2"

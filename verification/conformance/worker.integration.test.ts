@@ -17,10 +17,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ManualClock, monthKey, SequentialIds, type BlobStore, type BrowserProvider, type ExecutionRequest, type ExecutionResult } from '@yomorai/core';
 import { encodePng } from '@yomorai/analysis-visual';
 import { createApi } from '@yomorai/api';
-import { chooseDerived, type LedgerPort } from '@yomorai/engine';
+import { chooseDerived, sureDerived, type LedgerPort } from '@yomorai/engine';
 import { FakeGitHub } from '@yomorai/github';
 import { CHECK_NAME, runActionIdentifier, runAgainAction } from '@yomorai/reporting';
-import { STAGES, YomoraiError, type AuditRecord, type Review, type ReviewEvent, type StartReviewResponse } from '@yomorai/schemas';
+import { STAGES, YomoraiError, type AuditRecord, type DomNode, type Review, type ReviewEvent, type StartReviewResponse, type TestCandidate } from '@yomorai/schemas';
 import { signWebhookBody } from '@yomorai/security';
 import { SqlMetadataStore } from '@yomorai/storage';
 import { noopLogger } from '@yomorai/telemetry';
@@ -43,7 +43,7 @@ import {
   runPreparedUntil,
   type EnginePorts,
 } from '../../apps/worker/src/review-run.ts';
-import { BATCH_SIZE, chunk, runReviewSteps, type ReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
+import { BATCH_SIZE, chunk, runReviewSteps, STAGE_STEPS, type ReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
 import { BrowserSlots, browserLimitOf, launchIntervalOf } from '../../apps/worker/src/browser-slots.ts';
 import { openSession, sealSession } from '../../apps/worker/src/session.ts';
 import { handleWebhook, type WebhookContext, type WebhookResponse } from '../../apps/worker/src/webhook.ts';
@@ -888,8 +888,9 @@ const CONFIG_MANY = CONFIG.replace(
 );
 
 describe('worker: review as Workflow steps', () => {
-  async function approvedMany(): Promise<{ review: Review; inputKey: string }> {
-    w.github.setFiles(REPO, 'main', { 'yomorai.config.yaml': CONFIG_MANY });
+  const approvedMany = () => approvedWith(CONFIG_MANY);
+  async function approvedWith(config: string): Promise<{ review: Review; inputKey: string }> {
+    w.github.setFiles(REPO, 'main', { 'yomorai.config.yaml': config });
     const review = await opened(w, 1);
     w.github.setFiles(REPO, sha(1), { 'src/App.tsx': 'export const App = () => null;\n' });
     expect((await w.deliver('issue_comment', commentPayload('maint-mia', '/yomorai approve ' + sha(1)))).body.outcome).toBe('approved_and_started');
@@ -912,10 +913,11 @@ describe('worker: review as Workflow steps', () => {
     },
     runBatch: (name, scenarios) => (batches.push(name), runPreparedBatch(portsFor('exec:' + name), w.inputs, inputKey, scenarios, 'batch:' + name)),
     chooseDerived: (planned, found, limits) => chooseDerived(planned, found, limits).run,
+    sureDerived,
     now: () => w.clock.now(),
   });
 
-  it('[LIFE-013] each stage is its own named step, browser work runs as parallel batch steps, and after eviction only the unfinished batch runs again', async () => {
+  it('[LIFE-013] stages run as named steps (those with nothing between them share one), browser work runs as parallel batch steps, and after eviction only the unfinished batch runs again', async () => {
     const { review, inputKey } = await approvedMany();
     const s = stepRuntime();
     // First life: the last batch's browser never answers, and the instance is evicted once the other batches finished.
@@ -959,14 +961,323 @@ describe('worker: review as Workflow steps', () => {
     const reviewed = new Set(planned.scenarios.map((x) => x.id));
     // (Self-checks of generated tests run without audits; review executions always audit, BROWSER-004.)
     expect(new Set(fresh.executions.filter((e) => reviewed.has(e.scenario.id) && e.audits?.axe !== false).map((e) => e.scenario.id))).toEqual(lastBatch);
-    // Deterministic step names, one per stage, in order, after the deployment probe.
-    const stageSteps = [...s.memory.keys()].filter((k) => k.startsWith('stage:')).map((k) => k.slice(6));
-    expect(stageSteps).toEqual([...STAGES]);
-    expect([...s.memory.keys()][0]).toBe('deployments:probe:1');
     const done2 = (await w.agent.getReview(review.id))!;
+    // Deterministic step names, in stage order, after the deployment probe: one per stage, except the stages that only
+    // assemble what the batches recorded (the step `stage:compare`) and classification, report and publication (the
+    // step `stage:publish`), which share the step of their last stage.
+    const stageSteps = [...s.memory.keys()].filter((k) => k.startsWith('stage:')).map((k) => k.slice(6));
+    expect(stageSteps).toEqual(['discover_deployments', 'analyze_intent', 'plan_scenarios', 'compare', 'measure_performance', 'describe_visual', 'publish', 'generate_tests']);
+    // The groups cover the stages after the browser work, each once and in order; every stage ran, once.
+    expect(['discover_deployments', 'analyze_intent', 'plan_scenarios', ...STAGE_STEPS.flat()]).toEqual([...STAGES]);
+    expect(done2.stages.map((st) => [st.stage, st.status, st.attempts])).toEqual(STAGES.map((st) => [st, expect.stringMatching(/succeeded|skipped/), expect.any(Number)]));
+    for (const st of done2.stages) expect(st.attempts).toBeLessThanOrEqual(1);
+    expect([...s.memory.keys()][0]).toBe('deployments:probe:1');
     expect(done2.state).toBe('succeeded');
     expect((await w.audit()).filter((r) => r.action === 'result_published')).toHaveLength(1);
   });
+
+  /** A browser whose pages offer a disclosure button and a select to derive scenarios from, with a timeline of executions. */
+  function controlsBrowser(delays: { visitPreview: number; visitProduction: number; derived: number }) {
+    // A page with a disclosure button and a select to derive scenarios from.
+    const node = (id: number, parent: number | null, tag: string, extra: Partial<DomNode> = {}): DomNode => ({
+      id,
+      parent,
+      depth: parent === null ? 0 : 1,
+      tag,
+      attrs: {},
+      text: '',
+      box: { x: 0, y: id * 20, width: 200, height: 18 },
+      visible: true,
+      interactive: false,
+      role: null,
+      name: null,
+      styles: {},
+      path: 'html>' + tag + ':' + id,
+      ...extra,
+    });
+    const nodes = [
+      node(0, null, 'body'),
+      node(1, 0, 'button', { attrs: { 'aria-expanded': 'false' }, interactive: true, role: 'button', name: 'Open filters' }),
+      node(2, 0, 'select', { attrs: { id: 'sort' }, interactive: true, role: 'combobox', name: 'Sort' }),
+      node(3, 2, 'option', { attrs: { value: 'name' }, text: 'Name' }),
+      node(4, 2, 'option', { attrs: { value: 'price' }, text: 'Price' }),
+    ];
+    const timeline: { id: string; environment: string; start: number; end: number }[] = [];
+    let visitId = '';
+    const base = scriptedBrowser();
+    const browser: BrowserProvider = {
+      name: 'scripted',
+      execute: async (request) => {
+        const start = performance.now();
+        const visit = request.scenario.id === visitId;
+        await new Promise((resolve) => setTimeout(resolve, visit ? (request.environment === 'production' ? delays.visitProduction : delays.visitPreview) : delays.derived));
+        const out = await base.execute(request);
+        timeline.push({ id: request.scenario.id, environment: request.environment, start, end: performance.now() });
+        return { ...out, checkpoints: out.checkpoints.map((c) => ({ ...c, dom: { ...c.dom!, nodes } })) };
+      },
+      close: async () => {},
+    };
+    return { browser, timeline, watch: (id: string) => void (visitId = id) };
+  }
+
+  it("[SCEN-010, BROWSER-009, LIFE-013] a visit's derived scenarios run in its own batch beside its production passes, so the batch takes about as long as the longer of the two, not their sum", async () => {
+    const { inputKey } = await approvedWith(CONFIG);
+    // The visit's production passes are slow (300 ms each, its preview 10 ms); every derived execution takes 100 ms.
+    const { browser, timeline, watch } = controlsBrowser({ visitPreview: 10, visitProduction: 300, derived: 100 });
+    const planned = (await plannedScenarios(w.ports({ browser }), w.inputs, inputKey)).scenarios;
+    const visit = planned.find((s) => s.steps.length === 1)!;
+    watch(visit.id);
+    const begun = performance.now();
+    const out = await runPreparedBatch(w.ports({ browser }), w.inputs, inputKey, [visit], 'batch:w1:0');
+    const ended = performance.now();
+    const found = (out.derived[visit.id] ?? []).map((s) => s.id);
+    expect(found.length).toBeGreaterThan(0);
+    // Everything the visit found fits, so the batch ran all of it itself.
+    expect(out.ranDerived).toEqual(found);
+    const of = (id: string, environment?: string) => timeline.filter((t) => t.id === id && (!environment || t.environment === environment));
+    const visitPreview = of(visit.id, 'preview')[0]!;
+    const visitProduction = of(visit.id, 'production');
+    expect(visitProduction.length).toBeGreaterThan(0);
+    const visitEnd = Math.max(...visitProduction.map((t) => t.end));
+    for (const id of found) {
+      const [preview] = of(id, 'preview');
+      const production = of(id, 'production');
+      // Finished within the batch; its preview after the visit's preview, its production after its own preview (BROWSER-009).
+      expect(preview).toBeDefined();
+      expect(production.length).toBeGreaterThan(0);
+      expect(preview!.start).toBeGreaterThanOrEqual(visitPreview.end);
+      for (const p of production) {
+        expect(p.start).toBeGreaterThanOrEqual(preview!.end);
+        expect(p.end).toBeLessThanOrEqual(ended);
+      }
+      // Beside the visit's production passes, not after them.
+      expect(preview!.start).toBeLessThan(visitEnd);
+    }
+    // The batch's length is about the longer of the two chains, well under their sum.
+    const visitChain = visitEnd - visitPreview.start;
+    const derivedChain = Math.max(...found.map((id) => Math.max(...of(id).map((t) => t.end)) - of(id, 'preview')[0]!.start));
+    expect(ended - begun).toBeLessThan(visitChain + derivedChain / 2);
+  });
+
+  it('[SCEN-010, SCEN-005, LIFE-013] under the scenario limit a batch runs only what its visit alone makes sure, and returns only once their production passes have finished', async () => {
+    // One visit, room for only one of what it finds: the batch runs the best one and leaves the other to the choice.
+    const { inputKey } = await approvedWith(CONFIG + 'budgets: { limits: { maxScenarios: 2 } }\n');
+    // Here the derived executions are the slow ones (200 ms each), the visit's quick.
+    const { browser, timeline, watch } = controlsBrowser({ visitPreview: 10, visitProduction: 20, derived: 200 });
+    const { scenarios: planned, config } = await plannedScenarios(w.ports({ browser }), w.inputs, inputKey);
+    expect(planned).toHaveLength(1);
+    const visit = planned[0]!;
+    watch(visit.id);
+    const out = await runPreparedBatch(w.ports({ browser }), w.inputs, inputKey, [visit], 'batch:w1:0');
+    const ended = performance.now();
+    const found = out.derived[visit.id] ?? [];
+    expect(found.length).toBeGreaterThan(1);
+    const best = chooseDerived(planned, out.derived, config.budgets.limits).run.map((x) => x.id);
+    expect(best).toHaveLength(1);
+    expect(out.ranDerived).toEqual(best);
+    // Only that one ran, and all of it (preview and production) before the batch returned.
+    const derivedRuns = timeline.filter((t) => t.id !== visit.id);
+    expect(new Set(derivedRuns.map((t) => t.id))).toEqual(new Set(best));
+    expect(derivedRuns.filter((t) => t.environment === 'production').length).toBeGreaterThan(0);
+    for (const t of derivedRuns) expect(t.end).toBeLessThanOrEqual(ended);
+  });
+
+  it('[TESTGEN-005, LIFE-013, LIFE-008] the verdict step publishes before the test step generates candidates; a test step that dies mid-way runs again, stores no candidate twice and counts them all', async () => {
+    const { review, inputKey } = await approvedMany();
+    const s = stepRuntime();
+    const botComments = () => w.github.commentsOn(REPO, 7).filter((c) => c.authorIsBot).length;
+    let atFirstSave: { history: string[]; conclusion: string | null | undefined; comments: number } | null = null;
+    // The test step's isolate is evicted after the generator stored its candidates and before the stage recorded its result.
+    const dying = new Proxy(w.store, {
+      get(target, key) {
+        if (key === 'saveTestCandidates')
+          return async (candidates: TestCandidate[]) => {
+            await target.saveTestCandidates(candidates);
+            const check = checksOn(w, sha(1))[0]!;
+            atFirstSave ??= { history: check.history.map((h) => h.status), conclusion: check.conclusion, comments: botComments() };
+            setTimeout(s.evict, 0);
+            return new Promise<void>(() => {});
+          };
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    await expect(
+      runReviewSteps(
+        s.runtime,
+        steps(inputKey, (holder) => (holder === 'stage:generate_tests' ? w.ports({ store: dying }) : w.ports())),
+      ),
+    ).rejects.toBeInstanceOf(s.Evicted);
+    const names = [...s.memory.keys()];
+    // The verdict's step (classification, report and publication) is the last one recorded; the test step never finished.
+    expect(names.filter((n) => n.startsWith('stage:')).at(-1)).toBe('stage:publish');
+    expect(names).not.toContain('stage:generate_tests');
+    // When the candidates were stored, the check run was already completed with the verdict and the comment posted.
+    expect(atFirstSave).toEqual({ history: ['completed', 'in_progress', 'completed'], conclusion: expect.stringMatching(/success|neutral|failure/), comments: 1 });
+    const stored = await w.store.listTestCandidates({ reviewId: review.id });
+    expect(stored.length).toBeGreaterThan(0);
+    expect((await w.agent.getReview(review.id))!.state).toBe('running');
+
+    s.resume();
+    const outcome = await runReviewSteps(
+      s.runtime,
+      steps(inputKey, () => w.ports()),
+    );
+    expect(outcome.status).toBe('succeeded');
+    const after = await w.store.listTestCandidates({ reviewId: review.id });
+    expect(after.map((c) => c.scenarioId).sort()).toEqual(stored.map((c) => c.scenarioId).sort());
+    expect((await w.store.getReport(review.id))!.testCandidates).toBe(after.length);
+    const done = (await w.agent.getReview(review.id))!;
+    expect(done.state).toBe('succeeded');
+    expect(done.stages.find((st) => st.stage === 'generate_tests')).toMatchObject({ status: 'succeeded', attempts: 2 });
+    // Nothing was published again: one verdict, one comment, the check run as it was.
+    expect((await w.audit()).filter((r) => r.action === 'result_published')).toHaveLength(1);
+    expect(botComments()).toBe(1);
+    expect(checksOn(w, sha(1))[0]!.history).toHaveLength(3);
+  });
+
+  it('[TESTGEN-005, PERF-006, LIFE-013] when performance holds the verdict back, test candidates are generated in a step after the final publication', async () => {
+    const s = stepRuntime();
+    const order: string[] = [];
+    let measured!: () => void;
+    const perfDone = new Promise<void>((resolve) => (measured = resolve));
+    let verdict = false;
+    let tests = false;
+    const r: ReviewSteps = {
+      sureDerived: () => [],
+      probeDeployments: async () => ({ ready: true }),
+      runUntil: async (stage) => {
+        order.push(stage);
+        if (stage === 'publish') {
+          // The first publish step publishes the interim results and waits; the final one publishes the verdict.
+          if (order.filter((x) => x === 'publish').length === 1) {
+            measured();
+            return { status: 'paused' };
+          }
+          verdict = true;
+          return { status: 'paused' };
+        }
+        // The engine generates candidates only once the verdict is out; then the review ends.
+        if (stage === 'generate_tests') return verdict ? ((tests = true), { status: 'succeeded' }) : { status: 'paused' };
+        return { status: 'paused' };
+      },
+      runPerformance: async () => (await perfDone, { status: 'paused' }),
+      planned: async () => ({ scenarios: [], maxScenarios: 25, maxDerivedPerRoute: 2 }),
+      runBatch: async () => ({ derived: {} }),
+      chooseDerived: () => [],
+      now: () => 0,
+    };
+    const outcome = await runReviewSteps(s.runtime, r);
+    expect(outcome.status).toBe('succeeded');
+    expect(tests).toBe(true);
+    const names = [...s.memory.keys()].filter((n) => n.startsWith('stage:'));
+    // Steps in the order they finished: the measurement, then the final publication, then the test step after it.
+    expect(names.slice(-2)).toEqual(['stage:publish:final', 'stage:generate_tests:final']);
+    expect(names.indexOf('stage:measure_performance')).toBeLessThan(names.indexOf('stage:publish:final'));
+    expect(names.indexOf('stage:publish')).toBeLessThan(names.indexOf('stage:generate_tests'));
+  });
+
+  /** The store, except that `when(method, args)` evicts the instance and never answers that call. */
+  const dyingStore = (s: ReturnType<typeof stepRuntime>, when: (method: string, args: unknown[]) => boolean) =>
+    new Proxy(w.store, {
+      get(target, key) {
+        const value: unknown = Reflect.get(target, key, target);
+        if (typeof value !== 'function') return value;
+        return (...args: unknown[]) => {
+          if (when(String(key), args)) {
+            setTimeout(s.evict, 0);
+            return new Promise<never>(() => {});
+          }
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+
+  for (const cut of [
+    { group: 'compare', at: 'put', stage: 'compare', recorded: ['execute_preview', 'execute_production'], again: 'compare' },
+    { group: 'publish', at: 'getPart', stage: 'publish', recorded: ['classify', 'report'], again: null },
+  ] as const) {
+    it(`[LIFE-013, LIFE-008, LIFE-015] a stage:${cut.group} step that dies mid-way runs again and repeats none of the stages it had recorded`, async () => {
+      const { review, inputKey } = await approvedMany();
+      const s = stepRuntime();
+      // The step dies after its first stages were recorded: before the comparison is stored, or before the verdict is read.
+      const dying = dyingStore(s, (method, args) => method === cut.at && args[1] === cut.stage);
+      await expect(
+        runReviewSteps(
+          s.runtime,
+          steps(inputKey, (holder) => (holder === 'stage:' + cut.group ? w.ports({ store: dying }) : w.ports())),
+        ),
+      ).rejects.toBeInstanceOf(s.Evicted);
+      expect(s.memory.has('stage:' + cut.group)).toBe(false);
+      for (const st of cut.recorded) expect(await w.store.get(review.id, st)).not.toBeNull();
+      expect((await w.audit()).filter((r) => r.action === 'result_published')).toHaveLength(0);
+
+      w.evict();
+      s.resume();
+      const fresh = scriptedBrowser();
+      const outcome = await runReviewSteps(
+        s.runtime,
+        steps(inputKey, () => w.ports({ browser: fresh })),
+      );
+      expect(outcome.status).toBe('succeeded');
+      const done = (await w.agent.getReview(review.id))!;
+      expect(done.state).toBe('succeeded');
+      // The stages the step had recorded ran once; only the one it was in ran again.
+      for (const st of cut.recorded) expect(done.stages.find((x) => x.stage === st)).toMatchObject({ status: 'succeeded', attempts: 1 });
+      if (cut.again) expect(done.stages.find((x) => x.stage === cut.again)).toMatchObject({ status: 'succeeded', attempts: 2 });
+      // No browser work again, and the verdict published once.
+      const reviewed = new Set((await w.store.listScenarios(review.id)).map((x) => x.id));
+      expect(fresh.executions.filter((e) => reviewed.has(e.scenario.id) && e.audits?.axe !== false)).toEqual([]);
+      expect((await w.audit()).filter((r) => r.action === 'result_published')).toHaveLength(1);
+    });
+  }
+
+  for (const cut of [
+    { before: 'compare', old: ['execute_preview', 'execute_production'] },
+    { before: 'publish', old: ['execute_preview', 'execute_production', 'compare', 'classify', 'report'] },
+  ] as const) {
+    it(`[LIFE-013, LIFE-008] an instance started with one step per stage resumes after the grouping, its stage steps up to ${cut.old.at(-1)} recorded under their old names`, async () => {
+      const { review, inputKey } = await approvedMany();
+      const s = stepRuntime();
+      const base = steps(inputKey, () => w.ports());
+      // The steps as they were before the grouping: one per stage. The instance is evicted before `cut.before`'s step.
+      const legacy: StepRuntime = {
+        sleep: (name, ms) => s.runtime.sleep(name, ms),
+        async do(name, config, run) {
+          const group = STAGE_STEPS.find((g) => g.length > 1 && name === 'stage:' + g.at(-1));
+          if (!group) return s.runtime.do(name, config, run);
+          let last: unknown;
+          for (const st of group) {
+            if (st === cut.before) {
+              s.evict();
+              throw new s.Evicted();
+            }
+            last = await s.runtime.do('stage:' + st, config, () => base.runUntil(st));
+          }
+          return last as never;
+        },
+      };
+      await expect(runReviewSteps(legacy, base)).rejects.toBeInstanceOf(s.Evicted);
+      for (const st of cut.old) expect(s.memory.has('stage:' + st)).toBe(true);
+
+      // After the deploy: the same memory, the grouped steps.
+      w.evict();
+      s.resume();
+      const fresh = scriptedBrowser();
+      const outcome = await runReviewSteps(
+        s.runtime,
+        steps(inputKey, () => w.ports({ browser: fresh })),
+      );
+      expect(outcome.status).toBe('succeeded');
+      const done = (await w.agent.getReview(review.id))!;
+      expect(done.state).toBe('succeeded');
+      for (const st of STAGES) expect(done.stages.find((x) => x.stage === st)!.attempts).toBeLessThanOrEqual(1);
+      expect(s.memory.has('stage:' + cut.before)).toBe(true);
+      const reviewed = new Set((await w.store.listScenarios(review.id)).map((x) => x.id));
+      expect(fresh.executions.filter((e) => reviewed.has(e.scenario.id) && e.audits?.axe !== false)).toEqual([]);
+      expect((await w.audit()).filter((r) => r.action === 'result_published')).toHaveLength(1);
+    });
+  }
 
   it('[LIFE-013, BROWSER-012] with a batch limit, no more batch steps run at once than the limit, and every batch still runs', async () => {
     const { inputKey } = await approvedMany();
@@ -1407,13 +1718,17 @@ describe('worker: visual description beside classification', () => {
       planned: async () => ({ scenarios: [], maxScenarios: 25, maxDerivedPerRoute: 2 }),
       runBatch: async () => ({ derived: {} }),
       chooseDerived: () => [],
+      sureDerived: () => [],
       now: () => 0,
     };
     const outcome = await runReviewSteps(s.runtime, r);
     expect(outcome.status).toBe('succeeded');
-    // Classification, tests, report and the verdict all ran before the description step finished.
-    expect(order.indexOf('vision:start')).toBeLessThan(order.indexOf('classify'));
+    // The description step started before the step that classifies, reports and publishes the verdict, and that step
+    // finished before the description did.
+    expect(order.indexOf('vision:start')).toBeGreaterThan(-1);
+    expect(order.indexOf('vision:start')).toBeLessThan(order.indexOf('publish'));
     expect(order.indexOf('publish')).toBeLessThan(order.indexOf('vision:end'));
+    expect(order.filter((x) => x === 'classify' || x === 'report')).toEqual([]);
     expect(order.filter((x) => x === 'describe_visual')).toEqual([]);
     const names = [...s.memory.keys()];
     expect(names).toContain('stage:describe_visual');
@@ -1428,6 +1743,8 @@ describe('worker: wide fan-out', () => {
     const sc = (id: string) => ({ id }) as unknown as Parameters<ReviewSteps['runBatch']>[1][number];
     const planned = ['a', 'b', 'c', 'd', 'e', 'f'].map(sc);
     const derived = Array.from({ length: 12 }, (_, i) => sc('d' + i));
+    // Each visit finds two of them, and all of them fit.
+    const foundBy = (id: string) => derived.slice(planned.findIndex((p) => p.id === id) * 2).slice(0, 2);
     const sizes: Record<string, number> = {};
     let inFlight = 0;
     let peak = 0;
@@ -1441,9 +1758,10 @@ describe('worker: wide fan-out', () => {
         peak = Math.max(peak, inFlight);
         await new Promise((resolve) => setTimeout(resolve, 5));
         inFlight--;
-        return { derived: name.startsWith('w1') ? { [list[0]!.id]: [] } : {} };
+        return { derived: name.startsWith('w1') ? { [list[0]!.id]: foundBy(list[0]!.id) } : {} };
       },
-      chooseDerived: () => derived,
+      chooseDerived: (from, found) => from.flatMap((p) => found[p.id] ?? []),
+      sureDerived: (_, found, seen) => seen.flatMap((id) => found[id] ?? []),
       now: () => 0,
       maxParallelBatches: 12,
     };
@@ -1459,6 +1777,172 @@ describe('worker: wide fan-out', () => {
         .map(([, n]) => n),
     ).toEqual(Array.from({ length: 12 }, () => 1));
     expect(peak).toBe(12);
+  });
+});
+
+describe('worker: derived scenarios start with the batch that found them', () => {
+  type Sc = Parameters<ReviewSteps['runBatch']>[1][number];
+  const visitOf = (route: string) => ({ id: 'visit' + route, route, viewport: 'desktop-1280', steps: [{ action: 'visit' }], priority: 50 }) as unknown as Sc;
+  const derivedOf = (route: string, n: number, priority: number) => ({ id: 'derived' + route + '-' + n, route, viewport: 'desktop-1280', steps: [{}, {}], priority }) as unknown as Sc;
+  const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  /**
+   * Review steps over a scripted batch runner: `found` per visit id, and how long each first-wave batch takes. With
+   * `inBatch`, a batch runs what each of its visits alone makes sure itself, as the engine does, and reports it.
+   */
+  function scripted(planned: Sc[], found: Record<string, Sc[]>, limits: { maxScenarios: number; maxDerivedPerRoute: number }, delayOf: (name: string) => Promise<unknown>, inBatch = false) {
+    const ran: Record<string, string[]> = {};
+    const ranInBatch: Record<string, string[]> = {};
+    const events: string[] = [];
+    const r: ReviewSteps = {
+      probeDeployments: async () => ({ ready: true }),
+      runUntil: async (stage) => ({ status: stage === 'publish' ? 'succeeded' : 'paused' }),
+      planned: async () => ({ scenarios: planned, ...limits }),
+      runBatch: async (name, list) => {
+        ran[name] = list.map((s) => s.id);
+        events.push('start:' + name);
+        await delayOf(name);
+        events.push('end:' + name);
+        const derived = Object.fromEntries(list.filter((s) => found[s.id]).map((s) => [s.id, found[s.id]!]));
+        if (!inBatch || !name.startsWith('w1:')) return { derived };
+        ranInBatch[name] = list.flatMap((s) => sureDerived(planned, { [s.id]: found[s.id] ?? [] }, [s.id], limits).map((x) => x.id));
+        return { derived, ranDerived: ranInBatch[name] };
+      },
+      chooseDerived: (from, f, l) => chooseDerived(from, f, l).run,
+      sureDerived,
+      now: () => 0,
+      maxParallelBatches: 12,
+    };
+    return { r, ran, ranInBatch, events };
+  }
+
+  it('[SCEN-010, BROWSER-009, LIFE-013] a derived scenario starts as soon as the batch that found it has finished, while a slow unrelated first-wave batch still runs', async () => {
+    const planned = ['/a', '/b', '/c'].map(visitOf);
+    const found: Record<string, Sc[]> = { 'visit/a': [derivedOf('/a', 1, 60), derivedOf('/a', 2, 40)], 'visit/b': [derivedOf('/b', 1, 60)], 'visit/c': [derivedOf('/c', 1, 60)] };
+    let release!: () => void;
+    // The batch visiting /c finishes only once the scenarios /a and /b found have run (or, failing that, after 300 ms).
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+      setTimeout(resolve, 300);
+    });
+    const s = stepRuntime();
+    const { r, ran, events } = scripted(planned, found, { maxScenarios: 25, maxDerivedPerRoute: 2 }, async (name) => {
+      if (name === 'w1:2') return slow;
+      await settle(2);
+      if (['end:w2:0:0', 'end:w2:0:1', 'end:w2:1:0'].every((e) => events.includes(e))) release();
+    });
+    expect((await runReviewSteps(s.runtime, r)).status).toBe('succeeded');
+    // The derived scenarios ran in steps named after the batch that found them, before the slow batch ended.
+    expect(ran['w2:0:0']!.length + ran['w2:0:1']!.length + ran['w2:1:0']!.length).toBe(3);
+    for (const name of ['w2:0:0', 'w2:0:1', 'w2:1:0']) expect(events.indexOf('end:' + name)).toBeLessThan(events.indexOf('end:w1:2'));
+    // /c's own derived scenario started once /c had been visited, never before (BROWSER-009).
+    expect(events.indexOf('start:w2:2:0')).toBeGreaterThan(events.indexOf('end:w1:2'));
+    // Every derived scenario that is chosen ran exactly once.
+    const second = Object.entries(ran)
+      .filter(([name]) => name.startsWith('w2:'))
+      .flatMap(([, ids]) => ids);
+    expect(second.sort()).toEqual(
+      Object.values(found)
+        .flat()
+        .map((x) => x.id)
+        .sort(),
+    );
+  });
+
+  it('[SCEN-010, SCEN-005, LIFE-013] under the scenario limit the same derived scenarios run in the same named steps whatever order the batches finish in, and a replay runs none again', async () => {
+    // Four visits find two each; room for 7 of the 8. Each visit's best runs whatever the others find; the rest
+    // compete by priority once every visit has been seen.
+    const routes = ['/a', '/b', '/c', '/d'];
+    const planned = routes.map(visitOf);
+    const found: Record<string, Sc[]> = Object.fromEntries(routes.map((route, i) => ['visit' + route, [derivedOf(route, 1, 90 - 10 * i), derivedOf(route, 2, 10 + 10 * i)]]));
+    const limits = { maxScenarios: planned.length + 7, maxDerivedPerRoute: 2 };
+    const chosen = chooseDerived(planned, found, limits).run.map((x) => x.id);
+    expect(chosen).toHaveLength(7);
+    expect(chosen).not.toContain('derived/a-2');
+    const orders = [
+      [0, 1, 2, 3],
+      [3, 2, 1, 0],
+      [2, 0, 3, 1],
+      [1, 3, 0, 2],
+    ];
+    const finishing = (order: number[]) => (name: string) => settle(name.startsWith('w1:') ? 4 * (order.indexOf(Number(name.slice(3))) + 1) : 1);
+    let reference: Record<string, string[]> | null = null;
+    for (const order of orders) {
+      const s = stepRuntime();
+      const { r, ran, events } = scripted(planned, found, limits, finishing(order));
+      expect((await runReviewSteps(s.runtime, r)).status).toBe('succeeded');
+      const second = Object.entries(ran).filter(([name]) => name.startsWith('w2:'));
+      // Exactly the chosen set, each once.
+      expect(second.flatMap(([, ids]) => ids).sort()).toEqual([...chosen].sort());
+      // Each batch's best started before the last first-wave batch finished; the rest only after it.
+      const lastEnd = events.indexOf('end:w1:' + order[3]);
+      for (const i of order.slice(0, 3)) expect(events.indexOf('start:w2:' + i + ':0')).toBeLessThan(lastEnd);
+      for (const [name] of second.filter(([n]) => n.startsWith('w2:all:'))) expect(events.indexOf('start:' + name)).toBeGreaterThan(lastEnd);
+      // The same steps, with the same scenarios, whatever the order.
+      reference ??= ran;
+      expect(ran).toEqual(reference);
+      // A replay of the finished Workflow, its batches finishing in another order, runs no batch again.
+      const replay = scripted(planned, found, limits, finishing([...order].reverse()));
+      expect((await runReviewSteps(s.runtime, replay.r)).status).toBe('succeeded');
+      expect(replay.ran).toEqual({});
+    }
+    expect(Object.keys(reference!).sort()).toEqual(['w1:0', 'w1:1', 'w1:2', 'w1:3', 'w2:0:0', 'w2:1:0', 'w2:2:0', 'w2:3:0', 'w2:all:0', 'w2:all:1', 'w2:all:2']);
+  });
+
+  it('[SCEN-010, SCEN-005, LIFE-013] what batches ran themselves is not run again: further sure ones of the batch stream, and the remainder is exactly the choice minus what already started', async () => {
+    // Two batches of two visits, each visit finding two; room for 7 of the 8. A visit alone makes its best sure (run in
+    // its batch); a batch's two visits together make its best three sure (one more streams); the last one chosen
+    // competes until every visit has been seen.
+    const routes = ['/a', '/b', '/c', '/d'];
+    const planned = routes.map(visitOf);
+    const found: Record<string, Sc[]> = Object.fromEntries(routes.map((route, i) => ['visit' + route, [derivedOf(route, 1, 90 - 10 * i), derivedOf(route, 2, 10 + 10 * i)]]));
+    const limits = { maxScenarios: planned.length + 7, maxDerivedPerRoute: 2 };
+    const chosen = chooseDerived(planned, found, limits).run.map((x) => x.id);
+    let reference: unknown = null;
+    for (const order of [
+      [0, 1],
+      [1, 0],
+    ]) {
+      const s = stepRuntime();
+      const { r, ran, ranInBatch, events } = scripted(planned, found, limits, (name) => settle(name.startsWith('w1:') ? 5 * (order.indexOf(Number(name.slice(3))) + 1) : 1), true);
+      expect((await runReviewSteps(s.runtime, { ...r, maxParallelBatches: 2 })).status).toBe('succeeded');
+      expect(ranInBatch).toEqual({ 'w1:0': ['derived/a-1', 'derived/b-1'], 'w1:1': ['derived/c-1', 'derived/d-1'] });
+      const second = Object.fromEntries(Object.entries(ran).filter(([name]) => name.startsWith('w2:')));
+      expect(second).toEqual({ 'w2:0:0': ['derived/b-2'], 'w2:1:0': ['derived/d-2'], 'w2:all:0': ['derived/c-2'] });
+      // In the batches, streamed or after every visit: exactly the choice, each once.
+      expect([...Object.values(ranInBatch).flat(), ...Object.values(second).flat()].sort()).toEqual([...chosen].sort());
+      // The streamed one started before the other first-wave batch finished.
+      const firstDone = order[0]!;
+      expect(events.indexOf('start:w2:' + firstDone + ':0')).toBeLessThan(events.indexOf('end:w1:' + order[1]));
+      reference ??= second;
+      expect(second).toEqual(reference);
+    }
+  });
+
+  it('[BROWSER-012, LIFE-013] first-wave batches and the derived batches started beside them share the browser limit', async () => {
+    const routes = ['/a', '/b', '/c', '/d', '/e'];
+    const planned = routes.map(visitOf);
+    const found: Record<string, Sc[]> = Object.fromEntries(routes.map((route) => ['visit' + route, [derivedOf(route, 1, 60), derivedOf(route, 2, 50)]]));
+    let inFlight = 0;
+    let peak = 0;
+    const s = stepRuntime();
+    const { r, ran } = scripted(planned, found, { maxScenarios: 25, maxDerivedPerRoute: 2 }, async (name) => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await settle(name === 'w1:0' ? 2 : 6);
+      inFlight--;
+    });
+    expect((await runReviewSteps(s.runtime, { ...r, maxParallelBatches: 2 })).status).toBe('succeeded');
+    expect(peak).toBe(2);
+    // Every derived scenario still ran, once.
+    const second = Object.entries(ran)
+      .filter(([name]) => name.startsWith('w2:'))
+      .flatMap(([, ids]) => ids);
+    expect(second.sort()).toEqual(
+      Object.values(found)
+        .flat()
+        .map((x) => x.id)
+        .sort(),
+    );
   });
 });
 
