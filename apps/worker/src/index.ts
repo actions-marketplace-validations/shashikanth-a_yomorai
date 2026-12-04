@@ -12,6 +12,7 @@ import { PerfRunner } from './perf-container.ts';
 import { runRetention } from './retention-run.ts';
 import { d1Driver } from '@yomorai/adapters-cloudflare';
 import { agentName, appEnvOf, appEnvOrBase, clock, forgetStoredApp, evidenceOf, githubOf, inputsOf, loggerOf, storeOf } from './platform.ts';
+import { modelCallsOf } from './model-provider.ts';
 import { handleSetup, isSetupPath, type SetupDeps } from './setup.ts';
 import { COMMENT_IMAGE_PATH, commentImageKey, serveCommentImage } from './comment-images.ts';
 import { appInSecrets, configurationFailure } from './app-credentials.ts';
@@ -129,6 +130,7 @@ function partsOf(env: Env): Omit<WorkerHostParts, 'dashboardUrl'> {
     ledgerUsage: async (installationId, scopes) => env.LEDGER.get(env.LEDGER.idFromName(installationId)).usage(scopes) as Promise<Awaited<ReturnType<WorkerHostParts['ledgerUsage']>>>,
     githubFor: (installationId) => githubOf(env, installationId),
     has: { browser: Boolean(env.BROWSER), ai: Boolean(env.AI), performance: Boolean(env.PERF_RUNNER_TOKEN && (env.PERF_RUNNER_URL || env.PERF_RUNNER)) },
+    modelCalls: modelCallsOf(env, settings),
     // The caller was authorized by the API; the socket then receives this repository's review and stage events.
     // https://developers.cloudflare.com/agents/api-reference/routing/
     upgradeEvents: async (request, review) => {

@@ -1,10 +1,13 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
 import { readFile, stat } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { userInfo } from 'node:os';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { serve } from '@hono/node-server';
-import { createApi, reviewEvents, ReviewEventHub, startReviewResponse, type ApiHost, type ApiOptions, type CoordinatorFacade, type Identity } from '@yomorai/api';
+import { providerForRole } from '@yomorai/ai';
+import { createApi, reviewEvents, ReviewEventHub, startReviewResponse, type ApiHost, type ApiOptions, type CoordinatorFacade, type Identity, type ModelCalls } from '@yomorai/api';
+import type { ModelProvider } from '@yomorai/core';
 import { iso, type PullRequestSnapshot } from '@yomorai/core';
 import {
   TERMINAL_STATES,
@@ -52,6 +55,19 @@ export interface LocalServerOptions {
    * read-only: their reviews stay readable, nothing new runs under them.
    */
   readOnlyRepositories?: string[];
+  /** MODEL-015, DASH-013: the plan whose default models apply to a repository that configures none. Default: none. */
+  plan?: 'free' | 'paid' | null;
+  /**
+   * DASH-014: how a model test reaches a model. Default: the provider for the reference with the engine's secrets
+   * (the environment of `yomorai serve`) and `CLOUDFLARE_ACCOUNT_ID` for Workers AI.
+   */
+  modelProvider?: ModelCalls['provider'];
+  /**
+   * DASH-014: whether a model test may call an endpoint on a private, loopback or link-local address (a model
+   * served on this machine or its network). Default: only while the server listens on loopback, so no one but
+   * this machine's user can make it call such an address.
+   */
+  privateModelEndpoints?: boolean;
 }
 
 export interface LocalServer {
@@ -367,6 +383,22 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
         engine.store,
         reviews.map((r) => r.id),
       ),
+  };
+
+  // DASH-014: model tests from the dashboard, with this machine's keys and the engine's ledger.
+  const secrets = engine.deps.secrets;
+  const defaultProvider: ModelCalls['provider'] = async (ref, gateway): Promise<ModelProvider> => {
+    const accountId = await secrets.get('CLOUDFLARE_ACCOUNT_ID');
+    return providerForRole(ref, { secrets, fetch: engine.deps.fetch, ...(accountId ? { cloudflareAccountId: accountId } : {}), ...(gateway ? { gateway } : {}) });
+  };
+  host.modelPlan = () => o.plan ?? null;
+  const loopback = hostname === 'localhost' || hostname === '::1' || /^127\./.test(hostname);
+  host.modelCalls = {
+    provider: o.modelProvider ?? defaultProvider,
+    privateEndpoints: o.privateModelEndpoints ?? loopback,
+    resolveHost: async (name) => (await lookup(name, { all: true })).map((a) => a.address),
+    reserve: async (_installation, input) => engine.ledger.reserve(input),
+    settle: async (_installation, opId, usd) => void engine.ledger.settle(opId, usd),
   };
 
   const api = createApi(host, o.api);

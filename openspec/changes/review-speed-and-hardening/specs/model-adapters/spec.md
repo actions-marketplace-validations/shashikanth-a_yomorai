@@ -23,6 +23,10 @@ ID MODEL-009. A model reply cut off by the output limit SHALL never be parsed as
 - **WHEN** a classification reply ends because it reached the output token limit
 - **THEN** the batch is retried once with a doubled limit or split in two, and the first reply is recorded as `truncated`
 
+#### Scenario: Reasoning used the whole limit
+- **WHEN** a reasoning model's reply reaches the output token limit before any answer text, its reasoning in a separate field and no content
+- **THEN** the reply is recorded as `truncated` with empty text, never parsed from its reasoning, and repaired once with a doubled limit like any cut-off reply
+
 ### Requirement: Repair retry includes the previous reply
 ID MODEL-010. A retry after invalid structured output SHALL include the model's previous reply and the validation errors, within the retry bound of MODEL-003.
 
@@ -56,22 +60,34 @@ ID MODEL-013. On the Cloudflare deployment, model requests routed through the AI
 - **THEN** no proposal is parsed from it and the batch's observations are decided as `inconclusive` with reason `model_output_truncated`
 
 ### Requirement: Per-call model profiles
-ID MODEL-014. Every model call site (intent, vision, classification, drafting, judging, repair, fallback) SHALL use an explicit configurable profile: model id, reasoning effort or thinking budget (none where unsupported), output token limit, temperature, timeout, retries and structured-output mode. Defaults SHALL favour speed: the lowest effort passing the evaluation thresholds, output limits near 1.5 × measured p95. Each call SHALL record its profile.
+ID MODEL-014. Every model call site (intent, vision, classification, drafting, judging, repair, fallback) SHALL use an explicit configurable profile: model id, reasoning effort or thinking budget (none where unsupported), output token limit, sampling (MODEL-017), timeout, retries and structured-output mode. Defaults SHALL favour speed: the lowest effort passing the evaluation thresholds, output limits near 1.5 × measured p95, per model where they differ. Each call SHALL record its profile.
 
 #### Scenario: Profile recorded
 - **WHEN** a classification batch is sent with the default profile
-- **THEN** its model I/O record names the model, the effort, the output limit, the temperature and the structured-output mode that were used
+- **THEN** its model I/O record names the model, the effort, the output limit, the sampling (temperature, and top-p and top-k when sent) and the structured-output mode that were used
+
+#### Scenario: A model with its own measured limit
+- **WHEN** the intent call site uses `@cf/qwen/qwen3.8-27b`, whose measured intent replies are longer than the default model's, and the profile sets no output limit
+- **THEN** the request carries the limit measured for that model at that call site, not the default model's
 
 #### Scenario: Unsupported setting
 - **WHEN** a profile sets a reasoning effort for a model whose page documents no reasoning control
 - **THEN** `doctor` and review start report the profile as invalid instead of sending the parameter silently
 
 ### Requirement: Default Workers AI models per plan
-ID MODEL-015. The Cloudflare deployment SHALL ship default model profiles per account plan, configurable per repository, using a model id only after its needed capabilities (image input, structured output, reasoning control) are confirmed in provider documentation and recorded with the date. Defaults SHALL be confirmed or replaced by the bake-off (VERIFY-015). An unavailable configured model SHALL fail `doctor` and review start, never be substituted silently.
+ID MODEL-015. The Cloudflare deployment SHALL ship default model profiles per account plan, configurable per repository, using a model id only after its needed capabilities are confirmed in provider documentation and recorded with the date. Defaults SHALL be confirmed or replaced by the bake-off (VERIFY-015). An unavailable configured model SHALL fail `doctor` and review start, never be substituted silently. Profiles SHALL be checked against the plan's defaults in effect.
 
 #### Scenario: Paid plan defaults
 - **WHEN** an installation on a paid plan has not configured models
 - **THEN** the paid-plan profile's models are used for vision, intent and classification, and judging, and each call records the model id
+
+#### Scenario: One describer on both plans
+- **WHEN** an installation on either plan has not configured models
+- **THEN** visual differences are described by `@cf/mistralai/mistral-small-3.1-24b-instruct`, which is on the Workers AI free tier, accepts images and `json_schema`, has no reasoning control and has a recorded price
+
+#### Scenario: A profile the plan's default does not document
+- **WHEN** a repository on the Free plan configures no reasoning model and sets `models.profiles.classify.effort: high`, which the plan's `qwen3.8-27b` does not document
+- **THEN** validating or saving the configuration in the dashboard is refused at `models.profiles.classify.effort`, naming the plan's model and its accepted efforts; a configuration on the default branch is reported on the pull request's check and no review runs
 
 #### Scenario: Judge family validated
 - **WHEN** a repository configures a judge of the same model family as its classifier

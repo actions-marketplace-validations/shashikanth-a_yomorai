@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 258
+count: 267
 critical: 88
 requirements:
   - id: AUDIT-001
@@ -566,6 +566,69 @@ requirements:
         ref: "[BROWSER-017]"
     tasks:
       - "13.1"
+  - id: BROWSER-018
+    title: Browser sessions end with the review's browser work
+    capability: browser-execution
+    critical: false
+    statement: On Cloudflare, a remote browser session SHALL belong to the review that acquired it and SHALL be reused only by that review's later batches. When the review's browser work ends, and whenever the review ends (finished, failed, cancelled, superseded, or its Workflow terminated), every session it acquired, a dropped one included, SHALL be closed, not only disconnected, and SHALL NOT be offered again. A session's record SHALL NOT be deleted before the session is closed and metered.
+    spec: openspec/changes/browser-session-cost/specs/browser-execution/spec.md
+    acceptance:
+      - Reuse between waves of one review
+      - Another review of the repository
+      - Review finishes
+      - Cancelled mid-wave
+      - Dropped session
+      - No closer comes back
+    methods:
+      - acceptance
+      - e2e
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BROWSER-018]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[BROWSER-018]"
+      - kind: model
+        where: formal/budget/Sessions.tla
+        ref: NoOfferAfterDrain, NoReuseAcrossReviews, ForgottenNotOpen, EveryAcquiredClosedAndMetered
+      - kind: property
+        where: verification/model-based/
+        ref: "[BROWSER-018]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.3"
+      - "2.1"
+      - "2.2"
+      - "4.1"
+      - "4.2"
+  - id: BROWSER-019
+    title: Session keep-alive as a safety net
+    capability: browser-execution
+    critical: false
+    statement: The keep-alive of a remote browser session SHALL be at most 90 seconds, so a session that a crashed step or Worker leaves open closes within that time of its last use, and a warm session SHALL NOT be offered once idle for 80% of its keep-alive.
+    spec: openspec/changes/browser-session-cost/specs/browser-execution/spec.md
+    acceptance:
+      - Crashed step
+      - Stale warm session
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BROWSER-019]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[BROWSER-019]"
+    tasks:
+      - "1.1"
+      - "1.4"
+      - "4.1"
+      - "4.2"
   - id: CLASS-022
     title: A difference is on the page shown
     capability: classification
@@ -2770,6 +2833,7 @@ requirements:
         where: verification/contracts/, verification/conformance/
         ref: "[MODEL-003]"
     tasks:
+      - "1.3"
       - "7.2"
       - "8.3"
   - id: MODEL-004
@@ -2780,6 +2844,7 @@ requirements:
     spec: openspec/changes/yomorai-v0-0-1/specs/model-adapters/spec.md
     acceptance:
       - Token in captured network URL
+      - Model key under a name of the repository's choosing
     methods:
       - acceptance
       - integration
@@ -2795,6 +2860,8 @@ requirements:
         where: verification/mutations/remove-prompt-redaction.patch
         ref: must be killed
     tasks:
+      - "4.1"
+      - "4.4"
       - "8.2"
   - id: MODEL-005
     title: Prompt and response retention policy
@@ -2884,6 +2951,7 @@ requirements:
     spec: openspec/changes/review-speed-and-hardening/specs/model-adapters/spec.md
     acceptance:
       - Truncated reply
+      - Reasoning used the whole limit
     methods:
       - acceptance
       - integration
@@ -2897,6 +2965,8 @@ requirements:
     tasks:
       - "4.2"
       - "4.9"
+      - "5.2"
+      - "5.4"
   - id: MODEL-010
     title: Repair retry includes the previous reply
     capability: model-adapters
@@ -2982,10 +3052,11 @@ requirements:
     title: Per-call model profiles
     capability: model-adapters
     critical: false
-    statement: "Every model call site (intent, vision, classification, drafting, judging, repair, fallback) SHALL use an explicit configurable profile: model id, reasoning effort or thinking budget (none where unsupported), output token limit, temperature, timeout, retries and structured-output mode. Defaults SHALL favour speed: the lowest effort passing the evaluation thresholds, output limits near 1.5 × measured p95. Each call SHALL record its profile."
+    statement: "Every model call site (intent, vision, classification, drafting, judging, repair, fallback) SHALL use an explicit configurable profile: model id, reasoning effort or thinking budget (none where unsupported), output token limit, sampling (MODEL-017), timeout, retries and structured-output mode. Defaults SHALL favour speed: the lowest effort passing the evaluation thresholds, output limits near 1.5 × measured p95, per model where they differ. Each call SHALL record its profile."
     spec: openspec/changes/review-speed-and-hardening/specs/model-adapters/spec.md
     acceptance:
       - Profile recorded
+      - A model with its own measured limit
       - Unsupported setting
     methods:
       - acceptance
@@ -2998,15 +3069,24 @@ requirements:
         where: verification/contracts/, verification/conformance/
         ref: "[MODEL-014]"
     tasks:
+      - "2.2"
+      - "3.1"
+      - "4.1"
+      - "4.3"
       - "4.7"
+      - "5.1"
+      - "5.2"
+      - "5.4"
   - id: MODEL-015
     title: Default Workers AI models per plan
     capability: model-adapters
     critical: false
-    statement: The Cloudflare deployment SHALL ship default model profiles per account plan, configurable per repository, using a model id only after its needed capabilities (image input, structured output, reasoning control) are confirmed in provider documentation and recorded with the date. Defaults SHALL be confirmed or replaced by the bake-off (VERIFY-015). An unavailable configured model SHALL fail `doctor` and review start, never be substituted silently.
+    statement: The Cloudflare deployment SHALL ship default model profiles per account plan, configurable per repository, using a model id only after its needed capabilities are confirmed in provider documentation and recorded with the date. Defaults SHALL be confirmed or replaced by the bake-off (VERIFY-015). An unavailable configured model SHALL fail `doctor` and review start, never be substituted silently. Profiles SHALL be checked against the plan's defaults in effect.
     spec: openspec/changes/review-speed-and-hardening/specs/model-adapters/spec.md
     acceptance:
       - Paid plan defaults
+      - One describer on both plans
+      - A profile the plan's default does not document
       - Judge family validated
     methods:
       - acceptance
@@ -3019,15 +3099,25 @@ requirements:
         where: verification/contracts/, verification/conformance/
         ref: "[MODEL-015]"
     tasks:
+      - "1.2"
+      - "3.1"
+      - "4.1"
+      - "4.3"
+      - "4.4"
       - "4.8"
   - id: MODEL-016
     title: A provider that cannot answer never fails a review
     capability: model-adapters
     critical: false
-    statement: A model call refused for a documented transient reason (out of capacity, timeout, aborted) or without a code SHALL be tried again a bounded number of times with a wait; other refusals SHALL not be. When the provider still cannot answer, intent, classification, visual description and intent link SHALL continue without the model, the differences decided by the rules and recorded as a gap with the adapter's short account of the error, never the provider's text.
+    statement: A model call refused for a documented transient reason, a rate limit or no code SHALL be tried again a bounded number of times with a wait, all within one deadline; other refusals SHALL not be. When the provider still cannot answer, intent, classification, visual description and intent link SHALL continue without the model, the differences decided by the rules and recorded as a gap with the adapter's short account of the error, never the provider's text.
     spec: openspec/changes/comment-polish/specs/model-adapters/spec.md
     acceptance:
       - Capacity exceeded once
+      - One deadline per call
+      - The caller aborts during a wait
+      - A structured call has a time budget
+      - A profile whose worst case cannot fit a step
+      - The stage deadline
       - The provider stays unavailable during classification
       - A refused input
       - The linker unavailable for an informational difference
@@ -3042,11 +3132,111 @@ requirements:
         where: verification/contracts/, verification/conformance/
         ref: "[MODEL-016]"
     tasks:
+      - "3.1"
+      - "3.2"
+      - "3.3"
+      - "3.4"
+      - "3.5"
+      - "3.6"
       - "7.1"
       - "7.2"
       - "8.3"
       - "8.4"
       - "10.1"
+  - id: MODEL-017
+    title: Recommended sampling per model
+    capability: model-adapters
+    critical: false
+    statement: "The model catalogue SHALL record per model the sampling fields its provider accepts, checked live and dated, and its default temperature, top-p and top-k with their source: the vendor's, unless a recorded measurement chose otherwise. Each sampling field of a call profile SHALL come from configuration, else the model's default, else temperature 0 and nothing. A field the model does not accept SHALL be a configuration error, never sent. Each call SHALL record its sampling."
+    spec: openspec/changes/model-defaults-sampling/specs/model-adapters/spec.md
+    acceptance:
+      - A model with a recommendation
+      - Configuration overrides one field
+      - top_k for a model that does not take it
+      - A model without a recommendation
+      - Sampling does not decide
+      - Out of range
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[MODEL-017]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[MODEL-017]"
+    tasks:
+      - "1.1"
+      - "2.1"
+      - "2.2"
+      - "2.3"
+      - "2.4"
+      - "3.2"
+      - "3.3"
+      - "4.1"
+  - id: MODEL-018
+    title: Reply schemas the provider can compile
+    capability: model-adapters
+    critical: false
+    statement: A JSON Schema sent as a `json_schema` response format SHALL contain no keyword combination that the grammar engines in use refuse to compile. The sent schema SHALL only widen the validation schema, and every reply SHALL still be validated against the full validation schema (MODEL-003).
+    spec: openspec/changes/compilable-reply-schema/specs/model-adapters/spec.md
+    acceptance:
+      - Combinations xgrammar refuses
+      - A node without a type
+      - An id with a pattern and a length
+      - Validation is unchanged
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[MODEL-018]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[MODEL-018]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.3"
+      - "1.4"
+      - "2.1"
+      - "2.2"
+      - "2.3"
+  - id: MODEL-019
+    title: Model keys go only to model providers
+    capability: model-adapters
+    critical: false
+    statement: "No model reference SHALL name a deployment secret as `apiKeySecret`, send a key over plain HTTP except to loopback, or put credentials in its endpoint. On a deployment it SHALL be an allowlist: only default key names and `MODEL_KEY_NAMES` resolve; the Cloudflare token goes only to its own account's Workers AI API and gateway, `DEEPSEEK_API_KEY` only to DeepSeek, other keys only to defaults or `MODEL_ENDPOINTS`. Config checks, provider build and model test apply it."
+    spec: openspec/changes/dashboard-model-settings/specs/model-adapters/spec.md
+    acceptance:
+      - A deployment secret as a model key
+      - The Cloudflare token to another host
+      - Plain HTTP
+      - Shared keys to an unlisted host
+      - The Cloudflare token to a foreign gateway or account
+      - A key name the deployment does not list
+      - Saved or checked on a deployment
+      - A local run
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[MODEL-019]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[MODEL-019]"
+    tasks:
+      - "1.5"
+      - "1.6"
+      - "3.3"
+      - "4.2"
+      - "5.1"
+      - "5.4"
+      - "5.5"
   - id: PERF-001
     title: Lighthouse measurement
     capability: performance-analysis
@@ -3706,6 +3896,70 @@ requirements:
       - "1.3"
       - "2.2"
       - "2.4"
+  - id: DASH-013
+    title: Models in effect and the model catalogue
+    capability: review-dashboard
+    critical: false
+    statement: "The dashboard SHALL show, per role (reasoning, visual, linker, judge), the model a review would use and its source: configured, plan default, derived from the reasoning model, or none. It SHALL offer the documented models with their capabilities and price where known, or a custom model with its price. Enabling a role SHALL NOT set an output limit; profiles SHALL offer only documented efforts. The data SHALL reach the dashboard through the API as a typed response."
+    spec: openspec/changes/dashboard-model-settings/specs/review-dashboard/spec.md
+    acceptance:
+      - Plan defaults shown
+      - Catalogue model chosen
+      - Custom model without a price
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DASH-013]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[DASH-013]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "2.1"
+      - "2.2"
+      - "3.1"
+      - "3.2"
+  - id: DASH-014
+    title: Test a model from the dashboard
+    capability: review-dashboard
+    critical: false
+    statement: A maintainer SHALL be able to send one tiny request to a model with the deployment's keys and see if it answered, its latency and a stable error code. Closed to API tokens; limited a minute to 6 per repository, 10 per person, 20 per installation; reserved, priced and recorded; a reservation SHALL be released if settling fails. A sent price only fills an unpriced model. No call to a non-public address unless a loopback-bound local run. No key or provider text in the answer.
+    spec: openspec/changes/dashboard-model-settings/specs/review-dashboard/spec.md
+    acceptance:
+      - A model answers
+      - A model fails
+      - The test takes the review's route
+      - Too many tests
+      - Limits per person and installation
+      - A private endpoint
+      - A price sent with the test
+      - Settlement fails
+      - The dashboard reads the answer through its schema
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DASH-014]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[DASH-014]"
+    tasks:
+      - "1.1"
+      - "1.3"
+      - "2.1"
+      - "3.1"
+      - "3.2"
+      - "4.2"
+      - "4.4"
+      - "5.2"
+      - "5.3"
+      - "5.4"
   - id: LIFE-001
     title: Review is bound to an immutable target
     capability: review-lifecycle
@@ -5289,6 +5543,8 @@ requirements:
         where: verification/adversarial/
         ref: "[BUDGET-007]"
     tasks:
+      - "1.3"
+      - "4.1"
       - "8.2"
   - id: BUDGET-008
     title: Spend visibility
@@ -5298,6 +5554,8 @@ requirements:
     spec: openspec/changes/review-speed-and-hardening/specs/usage-budget/spec.md
     acceptance:
       - CLI summary
+      - Entries priced by an older table
+      - Entries priced by several tables
       - Comment footer off by default
     methods:
       - acceptance
@@ -5307,6 +5565,8 @@ requirements:
         ref: "[BUDGET-008]"
     tasks:
       - "2.4"
+      - "5.3"
+      - "5.4"
       - "8.3"
       - "8.4"
   - id: BUDGET-009
@@ -5342,6 +5602,62 @@ requirements:
     tasks:
       - "1.2"
       - "2.3"
+  - id: BUDGET-011
+    title: Browser time metered as billed
+    capability: usage-budget
+    critical: false
+    statement: "Remote browser time SHALL be metered as the browser service bills it: per session, wall time from acquisition to close, idle included. Each closed session SHALL produce one browser-category ledger entry for its wall time not metered by its executions (BUDGET-006), priced from the review's price table (BUDGET-007). A session found already closed SHALL be metered until its keep-alive after its last use; a dropped session was last used when it was dropped."
+    spec: openspec/changes/browser-session-cost/specs/usage-budget/spec.md
+    acceptance:
+      - Idle session
+      - Dropped session
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BUDGET-011]"
+      - kind: model
+        where: formal/budget/Sessions.tla
+        ref: NoDoubleMetering, SettledWithEntry, EveryAcquiredClosedAndMetered
+      - kind: property
+        where: verification/model-based/
+        ref: "[BUDGET-011]"
+    tasks:
+      - "3.1"
+      - "4.1"
+      - "4.2"
+  - id: BUDGET-012
+    title: Session time reserved before acquisition
+    capability: usage-budget
+    critical: false
+    statement: The session time beyond its executions SHALL be reserved under the review's budgets before a session is acquired, kept by the repository's coordinator (not a step's memory) until the session registers under it, and settled with the session's entry when it closes; a session the budget cannot cover SHALL NOT be acquired. Concurrent or repeated metering of a session SHALL add one entry, in one transaction, and a reservation no session used SHALL be settled at nothing.
+    spec: openspec/changes/browser-session-cost/specs/usage-budget/spec.md
+    acceptance:
+      - Budget cannot cover a session
+      - Closed twice
+      - Two closers at once
+      - Isolate evicted before the session registers
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BUDGET-012]"
+      - kind: model
+        where: formal/budget/Sessions.tla
+        ref: NoDoubleMetering, NoUnsettledAfterClose, MeteredUnderReservation
+      - kind: property
+        where: verification/model-based/
+        ref: "[BUDGET-012]"
+    tasks:
+      - "1.2"
+      - "3.1"
+      - "4.1"
   - id: VERIFY-001
     title: Requirements registry
     capability: verification-assurance

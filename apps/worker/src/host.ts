@@ -1,6 +1,7 @@
-import { reviewEvents, ReviewEventHub, startReviewResponse, type ApiHost, type CoordinatorFacade, type Identity, type ScopeUsage } from '@yomorai/api';
+import { reviewEvents, ReviewEventHub, startReviewResponse, type ApiHost, type CoordinatorFacade, type Identity, type ModelCalls, type ScopeUsage } from '@yomorai/api';
 import { iso, randomIds, type BlobStore, type Clock, type GitHubPort, type MetadataStore, type PullRequestSnapshot } from '@yomorai/core';
 import {
+  deploymentKeyPolicy,
   hostedConfigIssues,
   YomoraiError,
   permissionAtLeast,
@@ -17,6 +18,7 @@ import { exportCandidates } from '@yomorai/testgen';
 import { CREDENTIALS_NOT_SET } from './app-credentials.ts';
 import { createSuggestionCache, dashboardUrlOf, markRerun, publishReviewCheck, publishStatusComment } from './checks.ts';
 import { effectiveConfig, installationKey, setupFrom } from './repo-config.ts';
+import { planOf } from './plan.ts';
 import type { Sessions } from './session.ts';
 import { handleWebhook, type RepoAgentPort } from './webhook.ts';
 
@@ -43,6 +45,8 @@ export interface WorkerHostParts {
   /** GH-007: `DASHBOARD_URL`, or the origin this host serves (index.ts builds one host per origin). */
   dashboardUrl: string | null;
   upgradeEvents?: (request: Request, review: Review) => Promise<Response>;
+  /** DASH-014: model tests from the dashboard, with the deployment's keys and the installation's ledger. */
+  modelCalls?: ModelCalls;
   /** Longest time a permission answer from GitHub may be reused. At most 60 s; default 30 s. */
   permissionCacheMs?: number;
   eventPollMs?: number;
@@ -261,6 +265,10 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
   return {
     // DEPLOY-008: the Worker discovers previews itself; configurations it could never verify are refused.
     hosted: true,
+    // MODEL-015, DASH-013: the plan whose defaults apply to a repository that configures no models.
+    modelPlan: () => planOf(p.settings),
+    modelKeyPolicy: () => deploymentKeyPolicy(p.settings),
+    ...(p.modelCalls ? { modelCalls: p.modelCalls } : {}),
     store,
     blobs: p.blobs,
     clock,
@@ -419,6 +427,8 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
           clock,
           logger: p.logger,
           dashboardUrl: p.dashboardUrl,
+          plan: planOf(p.settings),
+          keyPolicy: deploymentKeyPolicy(p.settings),
           suggestions,
           agent: p.agent,
           startPrecapture: async (input) => {

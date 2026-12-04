@@ -54,11 +54,13 @@ key; measurements with different keys are never compared.
 ## Models
 
 Models are optional. Without them, findings rest on deterministic analysis and
-anything the gate cannot decide alone is `inconclusive`. Two roles:
+anything the gate cannot decide alone is `inconclusive`. Which models to use,
+with complete configuration examples for each provider, is in
+[Choosing models](models.md). Two roles:
 
 | Role | Does | Typical provider |
 |---|---|---|
-| `visual` | Describes visual differences from screenshots. Its output has no verdict field. | Workers AI: `@cf/qwen/qwen3.8-27b` (Workers Paid default) or `@cf/google/gemma-4-26b-a4b-it` (Free default) |
+| `visual` | Describes visual differences from screenshots. Its output has no verdict field. | Workers AI: `@cf/mistralai/mistral-small-3.1-24b-instruct` (default on both plans) |
 | `reasoning` | Adds intent items and proposes classifications, which the gate checks | Workers AI: `@cf/zai-org/glm-5.3` (Workers Paid default) or `@cf/qwen/qwen3.8-27b` (Free default); or DeepSeek (`deepseek-flash` or `deepseek-v4-pro`) |
 
 All three providers are reached through one OpenAI-compatible
@@ -90,8 +92,48 @@ schema-constrained output is assumed unavailable; output is validated
 client-side and an invalid answer is retried `models.maxRetries` times, then
 discarded.
 
+**Reply schemas (MODEL-018), verified live on 2026-12-04 over Workers AI REST.**
+With `structuredOutput: json_schema` the reply schema is compiled into a
+grammar, and engines differ per model. `@cf/google/gemma-4-26b-a4b-it`
+refused every reply schema Yomorai sent before 0.0.6 with HTTP 400, error 8007:
+"pattern, minLength/maxLength cannot be enforced together" for the ids, and
+"Unknown format: starts_with" for the intent's routes. What is sent is now a
+projection of the validation schema (`compilableSchema`,
+`packages/ai/src/grammar-schema.ts`) without the combinations xgrammar
+refuses (the list vLLM's xgrammar backend checks: pattern or format with a
+length, unknown formats, `multipleOf`, `uniqueItems`/`contains`,
+`propertyNames` and `patternProperties` combinations, multi-branch `allOf`);
+an id's length is folded into its pattern (`^[A-Za-z0-9_.:-]{1,64}$`). Every
+reply is still validated against the full schema. With the projection, the
+intent, visual description, classification and intent link schemas (repair and
+fallback send the same ones) compiled and produced schema-valid replies on
+gemma-4-26b, `@cf/qwen/qwen3.8-27b`, `@cf/zai-org/glm-5.3`,
+`@cf/mistralai/mistral-small-3.1-24b-instruct` and
+`@cf/deepseek-ai/deepseek-v4.1-flash-1017`. Without the projection qwen
+also refused the intent schema ("Unknown format: starts_with"). The judge and
+draft call sites send no reply schema.
+
+**Rate limit.** Workers AI answered HTTP 429 with code 3021, "rate limiting:
+inference request per min rate reached", under about six parallel calls on one
+model (2026-12-04). The code is not in Cloudflare's error table; it is the
+per-minute limit of the limits page. The binding adapter tries it again with
+the same bounded waits as 3040 (1 s, 4 s, 15 s; MODEL-016). The
+OpenAI-compatible adapter waits out HTTP 429 (or a 3021 body) the same way,
+for as long as a `Retry-After` header asks, up to 30 s, and then reports the
+provider unavailable.
+`@cf/mistralai/mistral-small-3.1-24b-instruct`, the vision default since
+2026-12-04, was checked over Workers AI's REST API (image input, `json_schema`,
+the output limit, `top_p` and `top_k`) and benchmarked on real visual
+differences, but has not yet answered in a deployed review.
+
+Each model's default sampling (temperature, and `top_p` / `top_k` where the
+model accepts them) is recorded with its source in the model catalogue,
+`packages/schemas/src/models.ts`, and can be overridden per call site with
+`models.profiles.<site>.temperature`, `topP` and `topK`
+([Configuration](configuration.md)).
+
 Model identifiers and prices change; the names above are those listed by the
-providers on 2026-11-30.
+providers on 2026-11-30 (Mistral Small 3.1 on 2026-12-04).
 
 ## GitHub
 

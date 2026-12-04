@@ -1,12 +1,16 @@
 import { Hono, type Context } from 'hono';
+import { planProfileIssues } from '@yomorai/ai';
 import { stringify as toYaml } from 'yaml';
 import { DEFAULT_PRICES, iso, monthKey, priceBook, readSpendView, unitPrice, validateConfig, type ApiTokenRecord, type MetadataStore } from '@yomorai/core';
 import { acceptNoiseCandidate, dismissNoiseCandidate, rememberFinding, removeMemoryEntry, renewMemoryEntry, setPrecapture } from '@yomorai/engine';
 import { z } from 'zod';
 import {
   ApproveRequest,
+  BudgetConfig,
   CancelRequest,
+  ModelTestRequest,
   CreateTokenRequest,
+  deploymentModelKeyIssues,
   hostedConfigIssues,
   PutAuthProfileRequest,
   PutConfigRequest,
@@ -54,6 +58,7 @@ import { encryptBlob, profileAad, sha256Hex, toHex } from '@yomorai/security';
 import { blobStatus, evidenceExpiredAt, exportReview, readVerified, reusableEvidence, reviewEvidence, type ReviewDocumentReader } from '@yomorai/storage';
 import { decide } from '@yomorai/testgen';
 import type { ApiHost, Identity, StoredConfig } from './host.ts';
+import { endpointAddressRefusal, modelSettings, modelTestRefusal, runModelTest } from './models.ts';
 import { measuredIo, ServerTiming } from './timing.ts';
 
 /**
@@ -125,6 +130,7 @@ const STATUS: Partial<Record<ErrorCode, number>> = {
   model_unavailable: 503,
   deployment_not_ready: 409,
   preview_not_found_for_sha: 409,
+  rate_limited: 429,
 };
 
 /** An error with the HTTP status it should be answered with. */
@@ -153,6 +159,10 @@ const AUDIT_VERIFY_KEY = 'audit:verify';
 const AUDIT_VERIFY_TTL_MS = 10 * 60_000;
 /** AUDIT-005: the most repositories one verification request checks the caller's permission on. */
 const AUDIT_VERIFY_REPOSITORIES = 50;
+/** DASH-014: model tests a minute, across every instance of the API: per repository, per actor and per installation. */
+const MODEL_TESTS_PER_MINUTE = 6;
+const MODEL_TESTS_PER_ACTOR_MINUTE = 10;
+const MODEL_TESTS_PER_INSTALLATION_MINUTE = 20;
 
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
@@ -671,7 +681,13 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
       // DEPLOY-008: a deployment that discovers previews itself refuses a preview it could never verify; a local
       // server does not (a local review warns instead).
       const hosted = baseHost.hosted === true ? hostedConfigIssues(loaded.config) : [];
-      return hosted.length > 0 ? { ok: false, issues: hosted } : { ok: true, loaded };
+      // MODEL-014, MODEL-015: on a deployment with a plan, profiles are checked against the plan's default models too,
+      // so a setting the model in effect does not document is refused when it is saved, not when a review calls it.
+      const planned = planProfileIssues(loaded.config.models, baseHost.modelPlan?.() ?? null);
+      // MODEL-019: on a deployment, its own policy on where model keys go, so a refused key is refused when saved.
+      const keys = deploymentModelKeyIssues(loaded.config.models, baseHost.modelKeyPolicy?.() ?? null);
+      const issues = [...hosted, ...planned, ...keys];
+      return issues.length > 0 ? { ok: false, issues } : { ok: true, loaded };
     } catch (error) {
       if (error instanceof YomoraiError && error.code === 'invalid_config') {
         const issues = (error.details?.issues ?? []) as { path: string; message: string }[];
@@ -1169,6 +1185,84 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
     const config = await host.loadConfig(a.repository);
     const id = scope === 'installation' ? await host.installationId(a.repository) : a.repository;
     return c.json(await readSpendView(store, { kind: scope, id, period }, priceBook(config?.config.budgets.prices ?? null)));
+  });
+
+  /* ------------------------------------------------------------- models */
+
+  /**
+   * DASH-013: the models in effect per role (configured, the plan's default, derived from the reasoning model, or
+   * none), each call site's resolved profile, and the catalogue of documented models with their prices.
+   */
+  app.get('/api/repos/:owner/:repo/models', async (c) => {
+    const { host } = c.var.io;
+    const a = await access(c, repoOf(c), SETTINGS_READ);
+    const stored = await host.loadConfig(a.repository);
+    return c.json(modelSettings(stored?.config ?? null, baseHost.modelPlan?.() ?? null, baseHost.modelCalls !== undefined));
+  });
+
+  /**
+   * DASH-014: one tiny request to a chosen model with the deployment's own keys. Maintainers only, never API
+   * tokens (it spends money); at most MODEL_TESTS_PER_MINUTE a minute per repository, counted in the store so
+   * every instance shares the count; priced, reserved and recorded in the spend ledger like any model call.
+   * The answer carries a stable code and a fixed message, never a key or the provider's error text.
+   */
+  app.post('/api/repos/:owner/:repo/models/test', async (c) => {
+    const { host, store } = c.var.io;
+    const a = await access(c, repoOf(c), SETTINGS);
+    const request = await body(c, ModelTestRequest);
+    const calls = baseHost.modelCalls;
+    if (!calls) throw new HttpError(503, 'provider_unavailable', 'This deployment does not call models from the dashboard; use yomorai doctor.');
+    const stored = await host.loadConfig(a.repository);
+    const gateway = stored?.config.models.gateway;
+    // MODEL-019: the rule every configuration meets, then this deployment's own policy on where its keys go.
+    const refusal = modelTestRefusal(request.model) ?? calls.refusal?.(request.model, gateway) ?? null;
+    if (refusal) throw invalid('The model cannot be tested: ' + refusal.message + '.', { issues: [{ path: 'model.' + refusal.field, message: refusal.message }] });
+    const installationId = await host.installationId(a.repository);
+    // Limits per actor, per installation and per repository; a slot is a row in the store, shared by every instance.
+    const minute = Math.floor(clock.now() / 60_000);
+    const limits = [
+      { prefix: 'modeltest:actor:' + a.identity.login + ':', limit: MODEL_TESTS_PER_ACTOR_MINUTE, per: 'per person' },
+      { prefix: 'modeltest:installation:' + installationId + ':', limit: MODEL_TESTS_PER_INSTALLATION_MINUTE, per: 'per installation' },
+      { prefix: 'modeltest:' + a.repository + ':', limit: MODEL_TESTS_PER_MINUTE, per: 'per repository' },
+    ];
+    for (const l of limits) {
+      let slot = false;
+      for (let i = 0; i < l.limit && !slot; i++) slot = await store.claimState(l.prefix + minute + ':' + i, now());
+      if (!slot) {
+        throw new HttpError(429, 'rate_limited', 'At most ' + l.limit + ' model tests a minute ' + l.per + '; try again shortly.', {
+          retryAfterSeconds: 60 - Math.floor((clock.now() / 1000) % 60),
+        });
+      }
+    }
+    // Slots of earlier minutes are not needed again.
+    await background(c, Promise.all(limits.map((l) => store.pruneState(l.prefix, iso(clock.now() - 120_000), 50).catch(() => 0))));
+    // DASH-014: no request to an address inside the host's network (SSRF), unless the host is a local run that allows it.
+    const unreachable = await endpointAddressRefusal(request.model, calls);
+    if (unreachable) throw invalid('The model cannot be tested: ' + unreachable + '.', { issues: [{ path: 'model.endpoint', message: unreachable }] });
+    const result = await runModelTest(
+      {
+        calls,
+        repository: a.repository,
+        installationId,
+        config: stored?.config ?? null,
+        defaultBudgets: BudgetConfig.parse({}),
+        testId: host.ids.next('mt'),
+        now: () => clock.now(),
+        appendSpend: (entries) => store.appendSpend(entries),
+      },
+      request,
+    );
+    baseHost.logger.info('model_test', {
+      repository: a.repository,
+      actor: a.identity.login,
+      role: request.role,
+      provider: result.provider,
+      model: result.model,
+      ok: result.ok,
+      errorCode: result.errorCode,
+      latencyMs: result.latencyMs,
+    });
+    return c.json(result);
   });
 
   /* ------------------------------------------------- repository settings */

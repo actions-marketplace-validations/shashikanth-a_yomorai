@@ -1,6 +1,38 @@
+import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { completeJson, inferIntent, openAiCompatibleProvider, probeRole, providerForRole, resolveProfile, ScriptedModel, withPlanDefaults, type TaskContext } from '@yomorai/ai';
-import { RepoConfig } from '@yomorai/schemas';
+import {
+  callBudgetMs,
+  compilableSchema,
+  completeJson,
+  foldLength,
+  grammarProblems,
+  inferIntent,
+  openAiCompatibleProvider,
+  probeRole,
+  providerForRole,
+  RATE_LIMIT_DELAYS_MS,
+  RETRY_AFTER_CAP_MS,
+  retryAfterMs,
+  resolveProfile,
+  responseSchema,
+  samplingFields,
+  ScriptedModel,
+  withPlanDefaults,
+  type TaskContext,
+} from '@yomorai/ai';
+import {
+  ClassificationModelOutput,
+  defaultSamplingFor,
+  DOCUMENTED_MODELS,
+  IntentLinkModelOutput,
+  IntentModelOutput,
+  parseRepoConfig,
+  RepoConfig,
+  samplingParametersFor,
+  VisualModelOutput,
+  YomoraiError,
+} from '@yomorai/schemas';
+import type { ModelResponse as ModelResponseLike } from '@yomorai/core';
 import { createRedactor } from '@yomorai/security';
 import { z } from 'zod';
 import { redPixels, reviewWithToken, TOKEN } from './image-redaction-harness.ts';
@@ -36,7 +68,7 @@ function fakeApi(handlers: { models?: string[] | null; completion?: (body: Recor
 }
 
 const provider = (api: ReturnType<typeof fakeApi>, model = 'deepseek-flash') =>
-  openAiCompatibleProvider({ provider: 'deepseek', model, baseUrl: 'https://api.deepseek.com/', apiKey: 'key-123', fetch: api.fetch });
+  openAiCompatibleProvider({ provider: 'deepseek', model, baseUrl: 'https://api.deepseek.com/', apiKey: 'key-123', fetch: api.fetch, sleep: async () => {} });
 
 describe('OpenAI-compatible adapter', () => {
   it('[MODEL-001] sends the configured model, JSON mode and bearer key, and returns text with token usage', async () => {
@@ -132,6 +164,123 @@ describe('OpenAI-compatible adapter', () => {
     }
     const denied = fakeApi({ completion: () => ({ status: 401 }) });
     await expect(provider(denied).complete({ system: 's', messages: [], json: true, maxOutputTokens: 10 })).rejects.toMatchObject({ code: 'not_authorized', retryable: false });
+  });
+
+  it('[MODEL-016] a rate limit (HTTP 429, or Workers AI 3021 in the body) is waited out with the bounded backoff, honouring a capped Retry-After, then reported as provider_unavailable', async () => {
+    const limited = (status: number, body: string, retryAfter?: string) => new Response(body, { status, headers: retryAfter ? { 'retry-after': retryAfter } : {} });
+    const ok = () => Response.json({ model: 'm', choices: [{ finish_reason: 'stop', message: { content: '{"ok": true}' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
+    const run = async (responses: (() => Response)[]) => {
+      const waits: number[] = [];
+      let n = 0;
+      const p = openAiCompatibleProvider({
+        provider: 'workers-ai',
+        model: 'm',
+        baseUrl: 'https://api.example.com/ai/v1',
+        apiKey: 'k-0123456789',
+        fetch: (async () => responses[Math.min(n++, responses.length - 1)]!()) as unknown as typeof fetch,
+        sleep: async (ms) => void waits.push(ms),
+      });
+      const result = await p.complete({ system: 's', messages: [], json: true, maxOutputTokens: 10 }).catch((e: unknown) => e);
+      return { result, waits, calls: n };
+    };
+    // Rate limited twice, then answered: the backoff, or the provider's Retry-After when it says how long.
+    const once = await run([() => limited(429, '{"errors":[{"code":3021,"message":"rate limiting"}]}'), () => limited(429, '', '2'), ok]);
+    expect(once).toMatchObject({ result: { text: '{"ok": true}' }, waits: [RATE_LIMIT_DELAYS_MS[0], 2000], calls: 3 });
+    // Workers AI's 3021 counts as a rate limit whatever the status; a Retry-After beyond the cap is capped.
+    const coded = await run([() => limited(400, '{"success":false,"errors":[{"code": 3021,"message":"rate limiting: inference request per min rate reached"}]}', '3600'), ok]);
+    expect(coded).toMatchObject({ waits: [RETRY_AFTER_CAP_MS], calls: 2 });
+    // Still limited after every wait: provider_unavailable, retryable, without the body.
+    const always = await run([() => limited(429, '{"secret":"echoed request"}')]);
+    expect(always.calls).toBe(RATE_LIMIT_DELAYS_MS.length + 1);
+    expect(always.waits).toEqual([...RATE_LIMIT_DELAYS_MS]);
+    expect(always.result).toMatchObject({ code: 'provider_unavailable', retryable: true });
+    expect((always.result as Error).message).not.toContain('echoed');
+    // Other refusals are not waited out.
+    const refused = await run([() => limited(400, '{"errors":[{"code":8007}]}')]);
+    expect(refused).toMatchObject({ waits: [], calls: 1, result: { code: 'provider_unavailable' } });
+    expect(retryAfterMs('Wed, 21 Oct 2015 07:28:00 GMT', Date.parse('Wed, 21 Oct 2015 07:27:55 GMT'))).toBe(5000);
+    expect(retryAfterMs('soon')).toBeNull();
+  });
+
+  it('[MODEL-016] one deadline bounds a call: slow attempts and Retry-After waits together never pass the request timeout', async () => {
+    let t = 0;
+    const waits: number[] = [];
+    let calls = 0;
+    const p = openAiCompatibleProvider({
+      provider: 'workers-ai',
+      model: 'm',
+      baseUrl: 'https://api.example.com/ai/v1',
+      apiKey: 'k-0123456789',
+      now: () => t,
+      // Each attempt takes 20 s and is rate limited with a 10 s Retry-After.
+      fetch: (async () => {
+        calls++;
+        t += 20_000;
+        return new Response('', { status: 429, headers: { 'retry-after': '10' } });
+      }) as unknown as typeof fetch,
+      sleep: async (ms) => {
+        waits.push(ms);
+        t += ms;
+      },
+    });
+    const error = (await p.complete({ system: 's', messages: [], json: true, maxOutputTokens: 10, timeoutMs: 60_000 }).catch((e: unknown) => e)) as Error;
+    // 20 s, wait 10 s, 20 s: 10 s left, too little for the next 10 s wait, so no third attempt.
+    expect({ calls, waits, t }).toEqual({ calls: 2, waits: [10_000], t: 50_000 });
+    expect(error).toMatchObject({ code: 'provider_unavailable', retryable: true });
+    expect(error.message).toBe('workers-ai is rate limited (HTTP 429) after 2 attempts; the next wait would pass the deadline of the call.');
+  });
+
+  it('[MODEL-016] no retry is made when the wait is longer than what is left of the deadline', async () => {
+    const waits: number[] = [];
+    let calls = 0;
+    const p = openAiCompatibleProvider({
+      provider: 'deepseek',
+      model: 'm',
+      baseUrl: 'https://api.example.com',
+      apiKey: 'k-0123456789',
+      fetch: (async () => {
+        calls++;
+        return new Response('', { status: 429, headers: { 'retry-after': '30' } });
+      }) as unknown as typeof fetch,
+      sleep: async (ms) => void waits.push(ms),
+    });
+    const error = await p.complete({ system: 's', messages: [], json: true, maxOutputTokens: 10, timeoutMs: 20_000 }).catch((e: unknown) => e);
+    expect({ calls, waits }).toEqual({ calls: 1, waits: [] });
+    expect(error).toMatchObject({ code: 'provider_unavailable', message: expect.stringContaining('deadline') });
+  });
+
+  it('[MODEL-016] an abort during a rate-limit wait ends the call at once', async () => {
+    let calls = 0;
+    const p = openAiCompatibleProvider({
+      provider: 'deepseek',
+      model: 'm',
+      baseUrl: 'https://api.example.com',
+      apiKey: 'k-0123456789',
+      fetch: (async () => {
+        calls++;
+        return new Response('', { status: 429, headers: { 'retry-after': '25' } });
+      }) as unknown as typeof fetch,
+      // The real timer wait.
+    });
+    const controller = new AbortController();
+    const started = Date.now();
+    setTimeout(() => controller.abort(), 20);
+    const error = await p.complete({ system: 's', messages: [], json: true, maxOutputTokens: 10, signal: controller.signal }).catch((e: unknown) => e);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(calls).toBe(1);
+    expect(error).toMatchObject({ code: 'provider_unavailable', message: 'deepseek request failed: AbortError' });
+    // A sleep that ignores the signal is cut short all the same.
+    const stubborn = openAiCompatibleProvider({
+      provider: 'deepseek',
+      model: 'm',
+      baseUrl: 'https://api.example.com',
+      apiKey: 'k-0123456789',
+      fetch: (async () => new Response('', { status: 429, headers: { 'retry-after': '25' } })) as unknown as typeof fetch,
+      sleep: () => new Promise<void>(() => {}),
+    });
+    const again = new AbortController();
+    setTimeout(() => again.abort(), 20);
+    await expect(stubborn.complete({ system: 's', messages: [], json: true, maxOutputTokens: 10, signal: again.signal })).rejects.toMatchObject({ code: 'provider_unavailable' });
   });
 
   it('[MODEL-004] an error never echoes the request or the key', async () => {
@@ -269,6 +418,92 @@ describe('model I/O hardening against the chat-completions protocol', () => {
     await expect(call(provider(fakeApi({ completion: () => ({ status: 503 }) }), 'primary-m'))).rejects.toMatchObject({ code: 'provider_unavailable' });
   });
 
+  it('[MODEL-016] a structured call is bounded by its time budget, timeout × (1 + retries) per model, whatever mix of retries and repairs it makes', async () => {
+    let t = 0;
+    const timeouts: number[] = [];
+    // A provider that honours the request timeout: each answer takes 6 s, or fails at the timeout when that is shorter.
+    const slow = (name: string, answers: (() => ModelResponseLike | Error)[]) => ({
+      provider: 'deepseek',
+      model: name,
+      probe: async () => ({ reachable: true, modelFound: true, imageInput: false, jsonOutput: true, detail: '' }),
+      complete: async (request: { timeoutMs?: number }) => {
+        timeouts.push(request.timeoutMs!);
+        if (request.timeoutMs! < 6_000) {
+          t += request.timeoutMs!;
+          throw new YomoraiError('provider_unavailable', 'deepseek request failed: TimeoutError', { retryable: true });
+        }
+        t += 6_000;
+        const a = (answers.shift() ?? answers.at(-1) ?? (() => new Error('none')))();
+        if (a instanceof Error) throw a;
+        return a;
+      },
+    });
+    const answer = (text: string, finishReason: 'stop' | 'length' = 'stop'): ModelResponseLike => ({
+      text,
+      model: 'm',
+      usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0, reasoningTokens: 0 },
+      finishReason,
+      cached: false,
+    });
+    const unavailable = () => new YomoraiError('provider_unavailable', 'deepseek is unavailable (HTTP 503).', { retryable: true });
+    const p = profile({ timeoutMs: 10_000, retries: 1 });
+    const run = (fallback?: { provider: ReturnType<typeof slow>; profile: ReturnType<typeof profile> }) =>
+      completeJson({
+        task: 'classify findings',
+        promptVersion: 'classify-v1',
+        // Unavailable, then cut off, then invalid, then invalid: each allowed by the counts alone (five attempts, 30 s).
+        target: { provider: slow('primary-m', [unavailable, () => answer('{"answer"', 'length'), () => answer('nope'), () => answer('nope')]), profile: p },
+        ...(fallback ? { fallback } : {}),
+        request: { system: 's', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }], json: true, maxOutputTokens: 100 },
+        schema: Answer,
+        redactor: createRedactor([]),
+        retention: 'metadata_only',
+        now: () => t,
+      });
+    const error = await run().catch((e: unknown) => e);
+    // 6 + 6 + 6 s, each attempt given what is left (at most the 10 s timeout); then 2 s left: the last attempt gets
+    // those 2 s, fails at its timeout, and nothing follows.
+    expect(timeouts).toEqual([10_000, 10_000, 8_000, 2_000]);
+    expect(t).toBe(callBudgetMs(p));
+    expect(error).toMatchObject({ code: 'provider_unavailable' });
+    // The fallback starts a budget of its own, so the whole call is bounded by the two budgets together.
+    t = 0;
+    timeouts.length = 0;
+    const fp = profile({ callSite: 'fallback', timeoutMs: 8_000, retries: 0 });
+    const r = await run({ provider: slow('backup-m', [() => answer(okJson)]), profile: fp });
+    expect(r.value).toEqual({ answer: 'yes' });
+    expect(timeouts).toEqual([10_000, 10_000, 8_000, 2_000, 8_000]);
+    expect(t).toBeLessThanOrEqual(callBudgetMs(p) + callBudgetMs(fp));
+  });
+
+  it('[MODEL-016] a structured call the caller aborted is not tried again nor handed to the fallback', async () => {
+    const controller = new AbortController();
+    let primaryCalls = 0;
+    let backupCalls = 0;
+    const failing = (count: () => void) => ({
+      provider: 'deepseek',
+      model: 'm',
+      probe: async () => ({ reachable: true, modelFound: true, imageInput: false, jsonOutput: true, detail: '' }),
+      complete: async () => {
+        count();
+        controller.abort();
+        throw new YomoraiError('provider_unavailable', 'deepseek request failed: AbortError', { retryable: true });
+      },
+    });
+    const error = await completeJson({
+      task: 'classify findings',
+      promptVersion: 'classify-v1',
+      target: { provider: failing(() => primaryCalls++), profile: profile({ retries: 3 }) },
+      fallback: { provider: failing(() => backupCalls++), profile: profile({ callSite: 'fallback' }) },
+      request: { system: 's', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }], json: true, maxOutputTokens: 100, signal: controller.signal },
+      schema: Answer,
+      redactor: createRedactor([]),
+      retention: 'metadata_only',
+    }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: 'provider_unavailable' });
+    expect([primaryCalls, backupCalls]).toEqual([1, 0]);
+  });
+
   it('[MODEL-013] through the gateway, requests opt into caching with the time to live, skip it under retention none, and a hit is recorded', async () => {
     const seen: Record<string, string>[] = [];
     const f = (async (_url: string, init: RequestInit = {}) => {
@@ -335,10 +570,178 @@ describe('model I/O hardening against the chat-completions protocol', () => {
         expect(bodies[0]!.model, plan + ' ' + site).toBe(role.model);
         expect(bodies[0]!.response_format).toMatchObject({ type: 'json_schema' });
         if (role.model.includes('gemma')) expect(bodies[0]!.chat_template_kwargs).toEqual({ enable_thinking: false });
-        else expect(bodies[0]!.reasoning_effort).toBe(prof.effort);
+        else if (DOCUMENTED_MODELS[role.model]!.reasoning === null) {
+          // A model that does not reason gets no reasoning field at all.
+          expect(prof.effort).toBe('none');
+          expect(bodies[0]).not.toHaveProperty('reasoning_effort');
+          expect(bodies[0]).not.toHaveProperty('chat_template_kwargs');
+        } else expect(bodies[0]!.reasoning_effort).toBe(prof.effort);
+        // MODEL-017: the model's recommended sampling, and only the fields it accepts.
+        expect(bodies[0]!.temperature).toBe(prof.temperature);
+        expect(bodies[0]!.top_p).toBe(prof.topP);
+        expect(bodies[0]!.top_k).toBe(prof.topK);
         expect(r.io.calls[0]!.model).toBe('m');
         expect(r.io.profile.effort).toBe(prof.effort);
       }
     }
+  });
+});
+
+/* --------------------------------------------- reply schemas grammar engines compile (MODEL-018) */
+
+describe('reply schemas sent as json_schema', () => {
+  const SITES = { intent: IntentModelOutput, visual: VisualModelOutput, classify: ClassificationModelOutput, intent_link: IntentLinkModelOutput } as const;
+  const proposal = (observationId: string) => ({
+    observationId,
+    classification: 'confirmed_regression',
+    severity: 'low',
+    confidence: 0.5,
+    intentRef: null,
+    explanation: 'e',
+    recommendedAction: 'r',
+    evidenceRefs: [],
+  });
+  const classify = (model: ScriptedModel) =>
+    completeJson({
+      task: 'classify findings',
+      promptVersion: 'classify-v2',
+      target: { provider: model, profile: profile({ structuredOutput: 'json_schema' }) },
+      request: { system: 's', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }], json: true, maxOutputTokens: 100 },
+      schema: ClassificationModelOutput,
+      redactor: createRedactor([]),
+      retention: 'metadata_only',
+    });
+
+  it('[MODEL-018] no call site sends a keyword combination xgrammar refuses; the unprojected schemas did', () => {
+    for (const [site, schema] of Object.entries(SITES)) {
+      const raw = z.toJSONSchema(schema, { unrepresentable: 'any' }) as Record<string, unknown>;
+      expect(grammarProblems(raw).length, site + ' before the projection').toBeGreaterThan(0);
+      expect(grammarProblems(responseSchema(site, schema).schema), site).toEqual([]);
+    }
+    // The ids keep their length, folded into the pattern; the intent's route keeps its pattern without the unknown format.
+    const sent = responseSchema('classify', ClassificationModelOutput).schema as { properties: { proposals: { items: { properties: Record<string, unknown> } } } };
+    expect(sent.properties.proposals.items.properties.observationId).toEqual({ type: 'string', pattern: '^[A-Za-z0-9_.:-]{1,64}$' });
+    const intent = JSON.stringify(responseSchema('intent', IntentModelOutput).schema);
+    expect(intent).not.toContain('starts_with');
+    expect(intent).toContain(JSON.stringify({ type: 'string', pattern: '^\\/.*' }));
+  });
+
+  it('[MODEL-018] the projection only drops or folds what engines refuse, and finds keywords by position, not by property name', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        pattern: { type: 'string', pattern: '^(a|b)+$', minLength: 2, maxLength: 9 },
+        format: { type: 'string', format: 'email', maxLength: 50 },
+        n: { type: 'number', multipleOf: 0.5, minimum: 0 },
+        tags: { type: 'array', items: { type: 'string', format: 'starts_with' }, uniqueItems: true, minItems: 1 },
+        map: { type: 'object', propertyNames: { pattern: '^x', maxLength: 3 }, additionalProperties: { type: 'string' } },
+        plain: { type: 'string', minLength: 1, maxLength: 5 },
+      },
+      required: ['pattern'],
+      additionalProperties: false,
+    };
+    expect(grammarProblems(schema).map((p) => p.path + ' ' + p.problem)).toEqual([
+      '#/properties/pattern pattern with minLength/maxLength',
+      '#/properties/format format with minLength/maxLength',
+      '#/properties/n multipleOf',
+      '#/properties/tags uniqueItems',
+      '#/properties/tags/items format "starts_with"',
+      '#/properties/map propertyNames with a pattern and minLength/maxLength',
+      // The name schema has no type, and its string keywords are refused there too.
+      '#/properties/map/propertyNames pattern with minLength/maxLength',
+    ]);
+    const out = compilableSchema(schema);
+    expect(grammarProblems(out)).toEqual([]);
+    expect(out.properties).toEqual({
+      pattern: { type: 'string', pattern: '^(a|b)+$' },
+      format: { type: 'string', format: 'email' },
+      n: { type: 'number', minimum: 0 },
+      tags: { type: 'array', items: { type: 'string' }, minItems: 1 },
+      map: { type: 'object', additionalProperties: { type: 'string' } },
+      plain: { type: 'string', minLength: 1, maxLength: 5 },
+    });
+    // The input is not modified.
+    expect(schema.properties.pattern.minLength).toBe(2);
+    expect(foldLength('^[a-z]+$', 3, 8)).toBe('^[a-z]{3,8}$');
+    expect(foldLength('^[a-z]*$', undefined, 8)).toBe('^[a-z]{0,8}$');
+    expect(foldLength('^\\d+$', 1, undefined)).toBe('^\\d{1,}$');
+    expect(foldLength('^a[b-c]+$', 1, 8)).toBeNull();
+  });
+
+  it('[MODEL-018, MODEL-003] the reply is still validated by the full schema: a malformed or over-long id is invalid output', async () => {
+    for (const id of ['O 001', 'O'.repeat(65)]) {
+      const reply = JSON.stringify({ proposals: [proposal(id)] });
+      const model = new ScriptedModel('@cf/google/gemma-4-26b-a4b-it', [reply, reply]);
+      await expect(classify(model)).rejects.toMatchObject({ code: 'invalid_model_output' });
+      expect(model.requests[0]!.jsonSchema!.schema).toEqual(responseSchema('classify findings', ClassificationModelOutput).schema);
+      expect(grammarProblems(model.requests[0]!.jsonSchema!.schema)).toEqual([]);
+    }
+    const r = await classify(new ScriptedModel('m', [JSON.stringify({ proposals: [proposal('O-001')] })]));
+    expect(r.value.proposals[0]!.observationId).toBe('O-001');
+  });
+});
+
+/* ------------------------------------------------------------ sampling (MODEL-017) */
+
+describe('recommended sampling per model', () => {
+  const MISTRAL = '@cf/mistralai/mistral-small-3.1-24b-instruct';
+  const workersAi = (model: string, api: ReturnType<typeof fakeApi>) =>
+    openAiCompatibleProvider({ provider: 'workers-ai', model, baseUrl: 'https://api.example.com/ai/v1', apiKey: 'k-0123456789', fetch: api.fetch });
+
+  it('[MODEL-017] the catalogue records each recommendation with its source, only in fields the provider accepts', () => {
+    for (const d of Object.values(DOCUMENTED_MODELS)) {
+      if (d.unverified || !d.sampling) continue;
+      // The vendor's page, or the measurement in this repository that chose otherwise.
+      expect(d.sampling.source, d.id).toMatch(/^(https:\/\/|openspec\/changes\/[a-z-]+\/design\.md$)/);
+      if (!d.sampling.source.startsWith('https://')) expect(existsSync(new URL('../../' + d.sampling.source, import.meta.url)), d.id).toBe(true);
+      if (d.sampling.topP !== undefined) expect(samplingParametersFor(d.id), d.id).toContain('top_p');
+      if (d.sampling.topK !== undefined) expect(samplingParametersFor(d.id), d.id).toContain('top_k');
+    }
+    // Mistral's model card: "a relatively low temperature, such as temperature=0.15".
+    expect(DOCUMENTED_MODELS[MISTRAL]!.sampling).toMatchObject({ temperature: 0.15, source: 'https://huggingface.co/mistralai/Mistral-Small-3.1-24B-Instruct-2503' });
+    // A model outside the catalogue accepts the chat-completions protocol's own fields and has no recommendation.
+    expect(samplingParametersFor('some-undocumented-model')).toEqual(['temperature', 'top_p']);
+    expect(defaultSamplingFor('some-undocumented-model')).toEqual({ temperature: 0 });
+  });
+
+  it("[MODEL-017] a profile without sampling uses the model's recommendation; each field set in configuration replaces it; the call records what it used", async () => {
+    const own = RepoConfig.parse({ ...sampleConfig(), models: { visual: { provider: 'workers-ai', model: MISTRAL } } });
+    expect(resolveProfile(own.models, 'visual', MISTRAL)).toMatchObject({ temperature: 0.15 });
+    expect(resolveProfile(own.models, 'visual', MISTRAL)).not.toHaveProperty('topP');
+    expect(resolveProfile(own.models, 'visual', 'deepseek-flash')).toMatchObject({ temperature: 0 });
+    const set = RepoConfig.parse({ ...sampleConfig(), models: { visual: { provider: 'workers-ai', model: MISTRAL }, profiles: { visual: { temperature: 0, topP: 0.9, topK: 40 } } } });
+    const p = resolveProfile(set.models, 'visual', MISTRAL);
+    expect(p).toMatchObject({ temperature: 0, topP: 0.9, topK: 40 });
+    const bodies: Record<string, unknown>[] = [];
+    const api = fakeApi({ completion: (b) => (bodies.push(b), reply(okJson)) });
+    const r = await call(workersAi(MISTRAL, api), { target: { provider: workersAi(MISTRAL, api), profile: p } });
+    expect(bodies[0]).toMatchObject({ temperature: 0, top_p: 0.9, top_k: 40 });
+    expect(r.io.profile).toMatchObject({ temperature: 0, topP: 0.9, topK: 40 });
+  });
+
+  it('[MODEL-017] top_p and top_k are sent only when set, and a field the model is not recorded to accept is refused before anything is sent', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const api = fakeApi({ completion: (b) => (bodies.push(b), reply(okJson)) });
+    await call(workersAi(MISTRAL, api), { target: { provider: workersAi(MISTRAL, api), profile: profile({ temperature: 0.15 }) } });
+    expect(bodies[0]).toMatchObject({ temperature: 0.15 });
+    expect(bodies[0]).not.toHaveProperty('top_p');
+    expect(bodies[0]).not.toHaveProperty('top_k');
+    expect(samplingFields('deepseek-flash', { temperature: 0.3, topP: 0.8 })).toEqual({ temperature: 0.3, top_p: 0.8 });
+    const before = bodies.length;
+    await expect(call(provider(api, 'deepseek-flash'), { target: { provider: provider(api, 'deepseek-flash'), profile: profile({ topK: 20 }) } })).rejects.toMatchObject({ code: 'invalid_config' });
+    expect(bodies.length).toBe(before);
+  });
+
+  it('[MODEL-017] configuration refuses top_k for a model not recorded to accept it, and values outside the documented ranges', () => {
+    const parse = (models: Record<string, unknown>) => {
+      const r = parseRepoConfig({ ...sampleConfig(), models });
+      return r.ok ? [] : r.issues.map((i) => i.path + ': ' + i.message);
+    };
+    expect(parse({ reasoning: { provider: 'deepseek', model: 'deepseek-flash' }, profiles: { classify: { topK: 20 } } }).join()).toContain('is not documented to accept top_k');
+    expect(parse({ reasoning: { provider: 'deepseek', model: 'deepseek-flash' }, profiles: { classify: { topP: 0.9 } } })).toEqual([]);
+    expect(parse({ visual: { provider: 'workers-ai', model: MISTRAL }, profiles: { visual: { topK: 20, topP: 0.95 } } })).toEqual([]);
+    expect(parse({ visual: { provider: 'workers-ai', model: MISTRAL }, profiles: { visual: { topP: 0 } } })).not.toEqual([]);
+    expect(parse({ visual: { provider: 'workers-ai', model: MISTRAL }, profiles: { visual: { topP: 1.5 } } })).not.toEqual([]);
+    expect(parse({ visual: { provider: 'workers-ai', model: MISTRAL }, profiles: { visual: { topK: 0 } } })).not.toEqual([]);
   });
 });

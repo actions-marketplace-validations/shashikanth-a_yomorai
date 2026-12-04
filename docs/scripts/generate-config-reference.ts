@@ -185,26 +185,27 @@ export const DESCRIPTIONS: Record<string, string> = {
   'analysis.runtime.ignore[].reason': 'Why it is ignored. Required.',
   'analysis.destructiveDenylist': 'Fragments of accessible names. A control whose name contains one is never activated in production.',
 
-  models: 'Optional models. Without any, findings rest on deterministic analysis only.',
+  models: 'Optional models. Without any, findings rest on deterministic analysis only. Which models to use, the plan defaults and complete provider examples: [Choosing models](models.md).',
   'models.<role>':
     "One model role: `visual` describes visual differences from screenshots; `reasoning` infers intent and proposes classifications; `linker` proposes links from differences still unlinked after the deterministic steps to intent items, each with a verbatim quote that code verifies before the link counts (call site `intent_link`, at most one call per scenario, reserved against `budgets.perReviewUsd`). When `linker` is not configured: on a deployment with a plan (`YOMORAI_PLAN`), it is `@cf/google/gemma-4-26b-a4b-it` on Workers AI, also when `visual` or `reasoning` is configured; without a plan (local reviews), it is the `reasoning` model with its fallback, called with the linker's own profile and priced like any other model.",
   'models.<role>.provider': 'Which adapter talks to the model.',
   'models.<role>.model': "The provider's model identifier. There is no default: `yomorai doctor` checks that it exists.",
-  'models.<role>.endpoint': 'Base URL of the API. Required for `openai-compatible`; optional for the others.',
+  'models.<role>.endpoint':
+    "Base URL of the API. Required for `openai-compatible`; optional for the others. Must use `https` (plain `http` only to `localhost` or `127.0.0.1`) and carry no credentials; with `CLOUDFLARE_API_TOKEN` as the key, only `api.cloudflare.com` or `gateway.ai.cloudflare.com`. On a deployment the key goes only to its provider's default or an endpoint listed in the Worker variable `MODEL_ENDPOINTS`; the Cloudflare token only to the deployment's own account and `models.gateway.id`; `DEEPSEEK_API_KEY` only to `api.deepseek.com` (MODEL-019).",
   'models.<role>.apiKeySecret':
-    'Name of the secret (or environment variable) that holds the API key. Never the key itself. Defaults by provider: `DEEPSEEK_API_KEY`, `CLOUDFLARE_API_TOKEN`, `MODEL_API_KEY`.',
+    'Name of the secret (or environment variable) that holds the API key. Never the key itself. Defaults by provider: `DEEPSEEK_API_KEY`, `CLOUDFLARE_API_TOKEN`, `MODEL_API_KEY`. May not name a deployment secret that is not a model key (`GITHUB_*`, `SESSION_SECRET`, `YOMORAI_*`, `SETUP_TOKEN`, `SELFTEST_TOKEN`, `LANGFUSE_*`, `OTEL_*`, `PERF_RUNNER_*`): a configuration that does is refused. On a deployment only the defaults and the names in the Worker variable `MODEL_KEY_NAMES` resolve (MODEL-019).',
   'models.<role>.maxOutputTokens': "Upper limit of generated tokens per call of this role; a call profile's limit (`models.profiles`) takes precedence.",
   'models.<role>.fallback':
     "A model used only after this role's model is unavailable through all its attempts. Every finding, intent record and model I/O record it produces names it. For `linker`, a call neither model can answer is an evidence gap.",
   'models.<role>.fallback.provider': 'Which adapter talks to the fallback model.',
   'models.<role>.fallback.model': "The fallback model's identifier. It needs a price (`budgets.prices`) like any other.",
-  'models.<role>.fallback.endpoint': "Base URL of the fallback model's API.",
-  'models.<role>.fallback.apiKeySecret': "Name of the secret holding the fallback model's API key.",
+  'models.<role>.fallback.endpoint': "Base URL of the fallback model's API. Same rules as `models.<role>.endpoint`.",
+  'models.<role>.fallback.apiKeySecret': "Name of the secret holding the fallback model's API key. Same rules as `models.<role>.apiKeySecret`.",
   'models.judge': "The evaluation judge. Its model family must differ from the reasoning model's; when it shares the visual model's family its scores on visual descriptions are advisory.",
   'models.judge.provider': 'Which adapter talks to the judge.',
   'models.judge.model': "The judge's model identifier.",
-  'models.judge.endpoint': "Base URL of the judge's API.",
-  'models.judge.apiKeySecret': "Name of the secret holding the judge's API key.",
+  'models.judge.endpoint': "Base URL of the judge's API. Same rules as `models.<role>.endpoint`.",
+  'models.judge.apiKeySecret': "Name of the secret holding the judge's API key. Same rules as `models.<role>.apiKeySecret`.",
   'models.profiles':
     'How each call site calls its model: `intent`, `visual`, `classify`, `draft`, `judge`, `repair` (retries after invalid output), `fallback` and `intent_link` (the linker; default output limit 512 tokens). Anything left out uses the defaults, which favour speed.',
   'models.profiles.<name>': 'The settings of one call site.',
@@ -212,9 +213,14 @@ export const DESCRIPTIONS: Record<string, string> = {
     'Reasoning effort as the model documents it, e.g. `low` for `@cf/qwen/qwen3.8-27b` or `none` for `@cf/google/gemma-4-26b-a4b-it`; `none` for a model without reasoning control. A value the model does not document is a configuration error. Default: the lowest documented effort.',
   'models.profiles.<name>.maxOutputTokens':
     'Output limit of the call. Default: about 1.5 times the measured 95th percentile for the call site. A reply cut off by it is repaired once with double the limit.',
-  'models.profiles.<name>.temperature': 'Sampling temperature. Default 0.',
-  'models.profiles.<name>.timeoutMs': 'Per-call timeout in milliseconds.',
-  'models.profiles.<name>.retries': 'Attempts after the first for invalid output or an unavailable provider. Default: `models.maxRetries`.',
+  'models.profiles.<name>.temperature':
+    "Sampling temperature. Default: the model's recommended temperature where Yomorai's model catalogue records one (`@cf/mistralai/mistral-small-3.1-24b-instruct`: 0.15), else 0. Sampling changes only the model's proposals and descriptions; the rules decide every classification.",
+  'models.profiles.<name>.topP': "Nucleus sampling, sent as `top_p`. Default: the model's recommendation where the catalogue records one, else not sent.",
+  'models.profiles.<name>.topK':
+    "Sent as `top_k`. Accepted only for a model the catalogue records as accepting it (the Workers AI defaults; Mistral Small 3.1 takes 1 to 50); for any other model it is a configuration error. Default: the model's recommendation where the catalogue records one, else not sent.",
+  'models.profiles.<name>.timeoutMs':
+    'Timeout of one call in milliseconds, retries and rate-limit waits included; default 90 s for intent and drafting, 60 s for the linker, 120 s otherwise. A call site whose `timeoutMs` × (1 + retries), plus the same for `fallback`, exceeds 10 minutes is refused.',
+  'models.profiles.<name>.retries': 'Attempts after the first for invalid output or an unavailable provider, all within `timeoutMs` × (1 + retries). Default: `models.maxRetries`.',
   'models.profiles.<name>.structuredOutput':
     '`json_schema` sends the reply schema, `json_object` asks for JSON, `none` for neither. Default: `json_schema` where the model documents it. Replies are always validated.',
   'models.redaction': 'What is filled in an image before any vision call, besides `analysis.visual.masks`: an image whose sensitive regions cannot be determined is not sent (`image_not_redactable`).',
@@ -224,7 +230,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'models.gateway.id': "The gateway's id.",
   'models.gateway.cacheTtlSeconds': "How long an identical request is answered from the cache, in seconds (the gateway's minimum is 60).",
   'models.retention': 'What is kept of each model call: prompts and responses (`full`), only model, token counts and outcome (`metadata_only`), or nothing (`none`).',
-  'models.maxRetries': 'How often a model call is repeated after output that fails validation. After that the output is discarded and the review continues without it.',
+  'models.maxRetries':
+    'How often a model call is repeated after output that fails validation or an unavailable provider. After that the output is discarded and the review continues without it. Counts toward the 10-minute bound on a call (`models.profiles.<name>.timeoutMs`).',
   'models.maxConcurrentCalls':
     'Independent model calls of one role (classification batches) in flight at once. Results are the same as one after another; each call is reserved and recorded on its own.',
 

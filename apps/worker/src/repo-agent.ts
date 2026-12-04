@@ -1,14 +1,16 @@
 import { Agent } from 'agents';
-import { randomIds, type PullRequestEvent } from '@yomorai/core';
+import { isTerminal, randomIds, type PullRequestEvent } from '@yomorai/core';
 import type { AuditInput, ErrorCode, StageName } from '@yomorai/schemas';
-import { browserLimitOf, BrowserSlots, launchIntervalOf, type SlotAnswer } from './browser-slots.ts';
+import { connect } from '@cloudflare/playwright';
+import { closeBrowserRunSession } from '@yomorai/adapters-cloudflare';
+import { BROWSER_KEEP_ALIVE_MS, closeSessions, settleUnusedTickets, type SessionCloseDeps } from './browser-sessions.ts';
+import { browserLimitOf, BrowserSlots, launchIntervalOf, type DrainedSession, type SessionMeter, type SlotAnswer } from './browser-slots.ts';
 import type { Env } from './env.ts';
 import { sqlKv } from './kv.ts';
 import { clock, loggerOf, storeOf } from './platform.ts';
 import { RepoCore, type RepoSetup, type StartOptions } from './repo-core.ts';
 
-/** Keep-alive of warm Browser Run sessions: under the documented maximum. */
-export const BROWSER_KEEP_ALIVE_MS = 10 * 60_000;
+export { BROWSER_KEEP_ALIVE_MS } from './browser-sessions.ts';
 
 export interface ReviewWorkflowParams {
   reviewId: string;
@@ -96,9 +98,70 @@ export class RepoAgent extends Agent<Env> {
     await this.core.flush();
   }
 
-  /** The workflow ended in an error it could not recover from: the review must not stay `running`. */
+  /**
+   * The workflow ended in an error it could not recover from: the review must not stay `running`, and the
+   * browsers it acquired are closed and metered now, not left to their keep-alive (BROWSER-018).
+   */
   override async onWorkflowError(_workflowName: string, workflowId: string, error: string): Promise<void> {
     await this.core.workflowFailed(workflowId, 'The review workflow stopped: ' + error);
+    await this.closeBrowsers(workflowId, true).catch((e: unknown) => this.browsersNotClosed(workflowId, e));
+  }
+
+  private browsersNotClosed(reviewId: string | null, e: unknown): void {
+    loggerOf(this.env, { component: 'repo-agent' }).warn('browsers_not_closed', { reviewId, message: e instanceof Error ? e.message : String(e) });
+  }
+
+  private closeDeps(): SessionCloseDeps {
+    const env = this.env;
+    return {
+      drain: async (id) => this.slots.drainSessions(id, clock.now()),
+      forget: async (ids) => this.slots.forgetSessions(ids),
+      close: (sessionId) => closeBrowserRunSession(env.BROWSER, connect as never, sessionId),
+      store: storeOf(env),
+      settle: async (installationId, opId, usd) => {
+        const ledger = env.LEDGER.get(env.LEDGER.idFromName(installationId)) as unknown as { settle(opId: string, usd: number): Promise<void> };
+        await ledger.settle(opId, usd);
+      },
+      now: () => clock.now(),
+      keepAliveMs: BROWSER_KEEP_ALIVE_MS,
+    };
+  }
+
+  /**
+   * BROWSER-018, BUDGET-011: close and meter every session the review acquired. `ended`: the review is over (its
+   * Workflow stopped, or it was cancelled or superseded), so a session one of its steps still registers is drained
+   * as it registers.
+   */
+  private closeBrowsers(reviewId: string, ended: boolean) {
+    const sessions = ended ? this.slots.endReview(reviewId, clock.now()) : this.slots.drainSessions(reviewId, clock.now());
+    return closeSessions(this.closeDeps(), sessions);
+  }
+
+  /**
+   * BROWSER-018: reviews that may have just ended outside their Workflow (cancelled by a person, a push, a closed pull
+   * request or a revoked approval). A Workflow cancelled or terminated mid-wave may never reach its own closing
+   * steps, so the sessions of each review that did end are closed and metered now, in the background.
+   */
+  private reviewsMayHaveEnded(reviewIds: readonly string[]): void {
+    for (const id of reviewIds) {
+      this.ctx.waitUntil(
+        (async () => {
+          const review = await this.core.getReview(id);
+          if (review && isTerminal(review.state)) await this.closeBrowsers(id, true);
+        })().catch((e: unknown) => this.browsersNotClosed(id, e)),
+      );
+    }
+  }
+
+  /**
+   * BROWSER-018, BUDGET-012: what no closer came back for (`BrowserSlots.sweep`) is closed, metered and settled, in the
+   * background; reservations no session took are settled at nothing.
+   */
+  private sweepBrowsers(): void {
+    const swept = this.slots.sweep(clock.now());
+    if (swept.sessions.length === 0 && swept.tickets.length === 0) return;
+    const deps = this.closeDeps();
+    this.ctx.waitUntil(Promise.all([closeSessions(deps, swept.sessions), settleUnusedTickets(deps, swept.tickets)]).catch((e: unknown) => this.browsersNotClosed(null, e)));
   }
 
   /* RPC: configuration and reads */
@@ -125,17 +188,23 @@ export class RepoAgent extends Agent<Env> {
   }
 
   /* RPC: the coordinator facade */
-  handlePullRequestEvent(event: PullRequestEvent) {
-    return this.core.handlePullRequestEvent(event);
+  async handlePullRequestEvent(event: PullRequestEvent) {
+    const result = await this.core.handlePullRequestEvent(event);
+    this.reviewsMayHaveEnded([...result.superseded, ...result.cancelled]);
+    return result;
   }
   approve(input: Parameters<Core['approve']>[0]) {
     return this.core.approve(input);
   }
-  revoke(input: Parameters<Core['revoke']>[0]) {
-    return this.core.revoke(input);
+  async revoke(input: Parameters<Core['revoke']>[0]) {
+    const result = await this.core.revoke(input);
+    if (result.ok) this.reviewsMayHaveEnded([input.reviewId]);
+    return result;
   }
-  cancelReview(input: Parameters<Core['cancel']>[0]) {
-    return this.core.cancel(input);
+  async cancelReview(input: Parameters<Core['cancel']>[0]) {
+    const result = await this.core.cancel(input);
+    if (result.ok) this.reviewsMayHaveEnded([input.reviewId]);
+    return result;
   }
   requestReview(input: Parameters<Core['requestReview']>[0]) {
     return this.core.requestReview(input);
@@ -157,14 +226,33 @@ export class RepoAgent extends Agent<Env> {
   releaseBrowser(holder: string): void {
     this.slots.release(holder);
   }
-  takeSession(): string | null {
-    return this.slots.takeSession(clock.now());
+  takeSession(reviewId: string): string | null {
+    return this.slots.takeSession(reviewId, clock.now());
   }
-  giveSession(sessionId: string): void {
-    this.slots.giveSession(sessionId, clock.now());
+  holdTicket(reviewId: string, meter: SessionMeter): void {
+    this.slots.holdTicket(reviewId, meter, clock.now());
   }
-  dropSession(sessionId: string): void {
-    this.slots.dropSession(sessionId);
+  registerSession(sessionId: string, reviewId: string, ticket: string | null): boolean {
+    const ended = this.slots.registerSession(sessionId, reviewId, ticket, clock.now());
+    // A step of a review that has ended registered a session: it is closed and metered now.
+    if (ended) this.ctx.waitUntil(this.closeBrowsers(reviewId, true).catch((e: unknown) => this.browsersNotClosed(reviewId, e)));
+    this.sweepBrowsers();
+    return ended;
+  }
+  giveSession(sessionId: string, busyMs: number): void {
+    this.slots.giveSession(sessionId, busyMs, clock.now());
+  }
+  dropSession(sessionId: string, busyMs: number): void {
+    this.slots.dropSession(sessionId, busyMs, clock.now());
+  }
+  /* RPC: the end of a review's browser work (BROWSER-018) */
+  drainSessions(reviewId: string): DrainedSession[] {
+    const drained = this.slots.drainSessions(reviewId, clock.now());
+    this.sweepBrowsers();
+    return drained;
+  }
+  forgetSessions(sessionIds: string[]): void {
+    this.slots.forgetSessions(sessionIds);
   }
   reserveLaunch(): number {
     return this.slots.reserveLaunch(clock.now());

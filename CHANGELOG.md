@@ -6,6 +6,62 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+- Free plan intent no longer fails on about half of its calls. Its reasoning model, `@cf/qwen/qwen3.8-27b`, writes
+  longer replies than the paid plan's `glm-5.3`, on which the intent limit (1,216 tokens) was measured: measured live,
+  16 of its 32 intent replies were longer, so they were cut off, and those whose reasoning alone used the limit came
+  back with no content, which the Workers AI binding adapter reported as an answer without text instead of a cut-off
+  reply, so it was never repaired. Output limits are now per model where a model's measurements differ: qwen gets
+  intent 3,520 (p95 2,335) and classification, repair and fallback 5,696 (p95 3,758); every other model keeps the call
+  site's limit. A reply whose reasoning used the whole limit is now reported as cut off with empty text and repaired
+  once with double the limit (MODEL-014, MODEL-009).
+- Spend views name the price table version each period's entries were priced with and that version's own date. They
+  showed the entries' version beside the current table's date; a period priced by several versions now says "mixed
+  versions" and dates each one (BUDGET-008).
+
+- Workers AI's gemma (`@cf/google/gemma-4-26b-a4b-it`, the Free plan's visual model and the default intent linker)
+  answers `json_schema` requests again. It refused every reply schema with error 8007: its grammar engine (xgrammar)
+  cannot combine a pattern with a length limit, which every id had, nor compile zod's `starts_with` format. The schema
+  sent to a model is now a projection without the combinations xgrammar refuses, an id's length folded into its
+  pattern; replies are still validated against the full schema, so nothing is accepted that was not before. The
+  linker's 8007 refusals, hidden by the fallback to the reasoning model, were this (MODEL-018). The same unknown format
+  made qwen (`@cf/qwen/qwen3.8-27b`, the Free plan's reasoning model) refuse every intent call.
+- Workers AI's per-minute rate limit (code 3021, HTTP 429) is waited out with the bounded backoff, like running out
+  of capacity, instead of failing the call at once. Over REST (the CLI, the MCP server, the Action, DeepSeek and any
+  OpenAI-compatible endpoint) an HTTP 429 is waited out the same way, for as long as `Retry-After` asks up to 30 s
+  (MODEL-016).
+- Browser Run sessions are closed when a review's browser work ends, instead of being disconnected and left to idle.
+  A session belongs to the review that acquired it and is reused only between that review's own batches and waves;
+  once every batch has run the review closes all of them, and `finish` closes any opened since (test-candidate
+  self-checks), on success, failure, cancellation or a budget stop. The keep-alive drops from 10 minutes to 60 s, a
+  safety net for a crashed step. Before, sessions idled for their 10-minute keep-alive: on the measured deployment
+  about 80 to 85% of the billed browser time. Each review now starts its browsers cold, about 1.3 s later than one
+  that reused a previous review's session. A review cancelled, superseded or revoked has its sessions closed by the
+  repository's agent at once, even when its Workflow never reaches its own closing steps; a dropped session (lost
+  connection) is closed too, since Browser Run may keep it open; and session records of a terminated Workflow are
+  closed and metered by a sweep instead of being deleted after a day.
+- Browser time in the spend ledger matches what Browser Run bills: session wall time from acquisition to close, idle
+  included. Each closed session adds a `browser_session_idle` entry beside its executions' `browser_seconds`; a new
+  session reserves 4 minutes of browser time before it is acquired, and a budget that cannot cover it stops the
+  review (`budget_exhausted`). The reservation is kept by the repository's agent until the session registers, and a
+  session's entry is appended once in one ledger transaction, however many closers run at once. Costs per review shown
+  before this change left out the idle time.
+- **Faster visual descriptions: new default describer on both plans.** Visual differences are now described by
+  `@cf/mistralai/mistral-small-3.1-24b-instruct` (Workers AI, free tier) instead of `@cf/qwen/qwen3.8-27b` (paid) and
+  `@cf/google/gemma-4-26b-a4b-it` (free). On 10 real visual differences it answered in 3.5 s at the median and 4.9 s at
+  the 95th percentile (Qwen: 14.9 s and 43.6 s), every answer valid, at $0.00084 a call (Qwen: $0.0027). Its output
+  limit is 320 tokens, measured from its replies; a configured describer that reasons (such as `qwen3.8-27b`) keeps
+  the 3,776-token limit measured on one. A repository that configured its own vision model keeps it.
+- **Sampling per model.** `models.profiles.<site>` accepts `topP` and `topK` besides `temperature`. A call site
+  without them now uses the model's recommended sampling from Yomorai's model catalogue, else temperature 0 as before:
+  Mistral Small 3.1 temperature 0.15 (its model card), Gemma 4 (the intent linker) temperature 1.0, top-p 0.95, top-k
+  64 (Google's guidance); GLM-5.3 and Qwen 3.8 stay at temperature 0, because their vendors' sampling was no better
+  on Yomorai's own calls (and GLM-5.3's was slower). `top_k` is sent only to models that accept it; setting it for
+  any other model is a configuration error. Sampling changes what a model proposes or describes, never how a
+  difference is classified: the rules still decide that. Each model call records the sampling it used.
+- The built-in price table (version `2026-12-04.1`) adds Mistral Small 3.1 at $0.351 / $0.555 per million input /
+  output tokens; its Workers AI prices now come from the model catalogue, so a model's shown and charged prices
+  cannot differ.
+
 ## [0.0.5]
 
 - A review that reused another review's production capture (production-baseline cache) lists that capture with its

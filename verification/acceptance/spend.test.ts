@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatMicros, monthKey, readSpendView, spendView } from '@yomorai/core';
+import { formatMicros, monthKey, PRICE_TABLE, priceBook, readSpendView, spendView, spendViewOf, type SpendSummary } from '@yomorai/core';
 import { SPEND_NOTICE } from '@yomorai/schemas';
 import { classifier, scriptedReview } from './scripted-review.ts';
 
@@ -12,7 +12,7 @@ describe('spend ledger', () => {
     const models = entries.filter((e) => e.category === 'model');
     expect(models.map((e) => e.purpose).sort()).toEqual(['classify', 'intent']);
     for (const e of models) {
-      expect(e).toMatchObject({ provider: 'workers-ai', model: '@cf/qwen/qwen3.8-27b', effort: 'low', status: 'ok', cached: false, priceTableVersion: '2026-12-01.1' });
+      expect(e).toMatchObject({ provider: 'workers-ai', model: '@cf/qwen/qwen3.8-27b', effort: 'low', status: 'ok', cached: false, priceTableVersion: '2026-12-04.1' });
       expect(e.tokens!.input).toBeGreaterThan(0);
       expect(e.latencyMs).not.toBeNull();
       expect(e.profile).toMatchObject({ effort: 'low', structuredOutput: 'json_schema' });
@@ -53,7 +53,7 @@ describe('spend visibility', () => {
     expect(view.notice).toBe(SPEND_NOTICE);
     expect(view.notice).toMatch(/estimate/i);
     expect(view.notice).toMatch(/billing is authoritative/);
-    expect(view.priceTable).toEqual({ version: '2026-12-01.1', date: '2026-12-01' });
+    expect(view.priceTable).toEqual({ version: '2026-12-04.1', date: '2026-12-04' });
     expect(view.verified).toBe(true);
     expect(view.modelCalls.map((m) => m.purpose).sort()).toEqual(['classify', 'intent']);
     expect(Object.keys(view.totals.byCategory).sort()).toEqual(['browser', 'model', 'storage']);
@@ -67,5 +67,36 @@ describe('spend visibility', () => {
     expect(Object.values(all.byDay).reduce((a, b) => a + b, 0)).toBe(all.totals.totalMicros);
     expect(formatMicros(1234)).toBe('$0.001234');
     expect(spendView({ scope: { kind: 'review', id: 'r', period: null }, entries: [], verified: true }).totals.totalMicros).toBe(0);
+  });
+
+  it('[BUDGET-008] a view names the price table versions its entries were priced with, each with its own date, never the current date beside an older version', () => {
+    const scope = { kind: 'repository' as const, id: 'acme/shop', period: null };
+    const summary = (priceTableVersions: string[]): SpendSummary => ({
+      totalMicros: 10,
+      entries: priceTableVersions.length,
+      byCategory: {},
+      byModel: {},
+      byStage: {},
+      byDay: {},
+      byMonth: {},
+      priceTableVersions,
+    });
+    const view = (versions: string[]) => spendViewOf({ scope, summary: summary(versions), modelEntries: [], verified: true }).priceTable;
+    // The current table's version starts with its date: that is what dates an older entry's version.
+    expect(PRICE_TABLE.version.startsWith(PRICE_TABLE.date + '.')).toBe(true);
+    // Entries priced by an older table: its version with its own date, not today's table's.
+    expect(view(['2026-12-01.1'])).toEqual({ version: '2026-12-01.1', date: '2026-12-01' });
+    expect(view([PRICE_TABLE.version])).toEqual({ version: PRICE_TABLE.version, date: PRICE_TABLE.date });
+    // A range over two tables says so, and pairs each version with its own date, in the same order.
+    expect(view(['2026-12-01.1', PRICE_TABLE.version])).toEqual({ version: 'mixed versions: 2026-12-01.1, ' + PRICE_TABLE.version, date: '2026-12-01, ' + PRICE_TABLE.date });
+    // Prices from a repository's configuration are dated by that configuration.
+    const configured = priceBook({ date: '2026-11-20', models: {}, browserHourUsd: 0.09, perfRunnerHourUsd: 0.25, storageGbMonthUsd: 0.015 });
+    expect(view([configured.version])).toEqual({ version: configured.version, date: '2026-11-20' });
+    // A version that names no date is not given one.
+    expect(view(['legacy'])).toEqual({ version: 'legacy', date: 'unknown' });
+    // No entries: the current table.
+    expect(view([])).toEqual({ version: PRICE_TABLE.version, date: PRICE_TABLE.date });
+    // Entries in hand take the same path.
+    expect(spendView({ scope, entries: [], verified: true, book: { version: '2026-12-01.1', date: '2026-12-01' } }).priceTable).toEqual({ version: '2026-12-01.1', date: '2026-12-01' });
   });
 });

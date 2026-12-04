@@ -1,5 +1,5 @@
 import type { FinishReason, ModelCapabilities, ModelContent, ModelProvider, ModelRequest, ModelResponse, SecretStore } from '@yomorai/core';
-import { DOCUMENTED_MODELS, effortsFor, YomoraiError, type ModelRole, type RepoConfig } from '@yomorai/schemas';
+import { DOCUMENTED_MODELS, effortsFor, modelKeyIssue, modelKeyName, samplingParametersFor, YomoraiError, type ModelRole, type RepoConfig } from '@yomorai/schemas';
 
 /**
  * Model adapters (MODEL-001, MODEL-002). All three supported providers speak
@@ -22,7 +22,66 @@ export interface OpenAiCompatibleOptions {
   extraBody?: Record<string, unknown>;
   /** MODEL-013: requests go through an AI Gateway, which honours the cache headers. */
   gateway?: boolean;
+  /** MODEL-016: how a rate-limit wait is spent (tests pass a recorder). It may stop early when `signal` aborts. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** MODEL-016: the clock of a call's deadline (tests pass a fake one). */
+  now?: () => number;
 }
+
+/** MODEL-016: waits before the second, third and fourth attempt at a rate-limited request. */
+export const RATE_LIMIT_DELAYS_MS = [1_000, 4_000, 15_000] as const;
+/** MODEL-016: the longest `Retry-After` honoured; a longer one is capped to this. */
+export const RETRY_AFTER_CAP_MS = 30_000;
+
+/** MODEL-016: a call's deadline when neither the request nor the adapter sets a timeout. */
+export const DEFAULT_CALL_TIMEOUT_MS = 120_000;
+
+/** A timer wait that ends early, and its timer cleared, when `signal` aborts. */
+export const timerSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
+
+/**
+ * MODEL-016: a wait between attempts that the caller's signal ends at once, whatever `sleep` does with it: it rejects
+ * with the abort as soon as `signal` aborts.
+ */
+export async function waitUnlessAborted(sleep: (ms: number, signal?: AbortSignal) => Promise<void>, ms: number, signal: AbortSignal | undefined, aborted: () => Error): Promise<void> {
+  if (!signal) return sleep(ms);
+  if (signal.aborted) throw aborted();
+  let onAbort = () => {};
+  const stop = new Promise<never>((_, reject) => {
+    onAbort = () => reject(aborted());
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    await Promise.race([sleep(ms, signal), stop]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+  if (signal.aborted) throw aborted();
+}
+
+/** The wait a `Retry-After` header asks for (seconds or an HTTP date), capped; null when absent or unreadable. */
+export function retryAfterMs(header: string | null, now = Date.now()): number | null {
+  if (!header) return null;
+  const v = header.trim();
+  const ms = /^\d+(\.\d+)?$/.test(v) ? Number(v) * 1000 : Date.parse(v) - now;
+  if (!Number.isFinite(ms)) return null;
+  return Math.min(RETRY_AFTER_CAP_MS, Math.max(0, ms));
+}
+
+/**
+ * MODEL-016: a rate limit passes: HTTP 429, or Workers AI's per-minute limit (code 3021, observed 2026-12-04 as HTTP
+ * 429 "rate limiting: inference request per min rate reached") in the body whatever the status.
+ */
+const rateLimited = (status: number, body: string): boolean => status === 429 || /"code"\s*:\s*3021\b/.test(body);
 
 /**
  * MODEL-014: the request fields a reasoning effort maps to, from the model's documentation. An effort the
@@ -40,6 +99,25 @@ export function effortParameters(model: string, effort: string | undefined): Rec
   if (!control) return {};
   if (control.parameter === 'chat_template_kwargs.enable_thinking') return { chat_template_kwargs: { enable_thinking: e !== 'none' } };
   return { reasoning_effort: e };
+}
+
+/**
+ * MODEL-017: the sampling fields of a request. `temperature` when set; `top_p` and `top_k` only when set, and
+ * a field the model is not recorded to accept is refused before anything is sent, never dropped silently.
+ */
+export function samplingFields(model: string, request: Pick<ModelRequest, 'temperature' | 'topP' | 'topK'>): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (request.temperature !== undefined) out.temperature = request.temperature;
+  for (const [field, parameter] of [
+    ['topP', 'top_p'],
+    ['topK', 'top_k'],
+  ] as const) {
+    const value = request[field];
+    if (value === undefined) continue;
+    if (!samplingParametersFor(model).includes(parameter)) throw new YomoraiError('invalid_config', 'Model "' + model + '" is not documented to accept ' + parameter + '.');
+    out[parameter] = value;
+  }
+  return out;
 }
 
 /** MODEL-014: the response format for a structured-output mode. */
@@ -97,18 +175,41 @@ export function openAiCompatibleProvider(o: OpenAiCompatibleOptions): ModelProvi
   const doFetch = o.fetch ?? fetch;
   const base = o.baseUrl.replace(/\/+$/, '');
   const headers = { 'content-type': 'application/json', authorization: 'Bearer ' + o.apiKey };
+  const sleep = o.sleep ?? timerSleep;
+  const now = o.now ?? Date.now;
 
+  /**
+   * One request, with MODEL-016's waits for a rate limit, under ONE deadline: the request's timeout (else the
+   * adapter's). Each attempt may use what is left of it; a wait the deadline cannot fit is not made, and the call
+   * fails as `provider_unavailable` saying so; the caller's signal ends a wait at once.
+   */
   async function call(path: string, init: RequestInit, signal?: AbortSignal, extra: { timeoutMs?: number; headers?: Record<string, string> } = {}): Promise<Response> {
-    const timeout = AbortSignal.timeout(extra.timeoutMs ?? o.timeoutMs ?? 120_000);
+    const deadline = now() + (extra.timeoutMs ?? o.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS);
+    const failed = (name: string) => new YomoraiError('provider_unavailable', o.provider + ' request failed: ' + name, { retryable: true });
     let res: Response;
-    try {
-      res = await doFetch(base + path, { ...init, headers: { ...headers, ...(extra.headers ?? {}) }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
-    } catch (error) {
-      throw new YomoraiError('provider_unavailable', o.provider + ' request failed: ' + (error instanceof Error ? error.name : 'network error'), { retryable: true });
+    let text = '';
+    for (let attempt = 0; ; attempt++) {
+      const timeout = AbortSignal.timeout(Math.max(1, deadline - now()));
+      try {
+        res = await doFetch(base + path, { ...init, headers: { ...headers, ...(extra.headers ?? {}) }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+      } catch (error) {
+        throw failed(error instanceof Error ? error.name : 'network error');
+      }
+      if (res.ok) return res;
+      // The body may echo the request; never put it in the error.
+      text = (await res.text().catch(() => '')).slice(0, 2000);
+      if (!rateLimited(res.status, text)) break;
+      // MODEL-016: a rate limit is waited out, as the provider asks when it says how long, then reported.
+      const limited = (why: string) =>
+        new YomoraiError('provider_unavailable', o.provider + ' is rate limited (HTTP ' + res.status + ') after ' + (attempt + 1) + ' attempts' + why + '.', {
+          retryable: true,
+          details: { attempts: attempt + 1 },
+        });
+      if (attempt >= RATE_LIMIT_DELAYS_MS.length || signal?.aborted) throw limited('');
+      const wait = retryAfterMs(res.headers.get('retry-after'), now()) ?? RATE_LIMIT_DELAYS_MS[attempt]!;
+      if (wait >= deadline - now()) throw limited('; the next wait would pass the deadline of the call');
+      await waitUnlessAborted(sleep, wait, signal, () => failed('AbortError'));
     }
-    if (res.ok) return res;
-    // The body may echo the request; never put it in the error.
-    const text = (await res.text().catch(() => '')).slice(0, 2000);
     if (res.status === 404 || /model[^"]{0,40}(not found|does not exist|not exist|unknown)/i.test(text)) {
       throw new YomoraiError('model_unavailable', 'Model "' + o.model + '" is not available from ' + o.provider + ' (HTTP ' + res.status + ').');
     }
@@ -123,6 +224,7 @@ export function openAiCompatibleProvider(o: OpenAiCompatibleOptions): ModelProvi
       messages: [{ role: 'system', content: request.system }, ...request.messages.map((m) => ({ role: m.role, content: toApiContent(m.content) }))],
       max_tokens: request.maxOutputTokens,
       temperature: request.temperature ?? 0,
+      ...samplingFields(o.model, request),
       ...responseFormat(request),
       ...effortParameters(o.model, request.effort),
       ...(o.extraBody ?? {}),
@@ -238,7 +340,10 @@ export async function providerForRole(
   role: Pick<ModelRole, 'provider' | 'model' | 'endpoint' | 'apiKeySecret'>,
   env: ProviderEnvironment & { gateway?: RepoConfig['models']['gateway'] },
 ): Promise<ModelProvider> {
-  const keyName = role.apiKeySecret ?? (role.provider === 'deepseek' ? 'DEEPSEEK_API_KEY' : role.provider === 'workers-ai' ? 'CLOUDFLARE_API_TOKEN' : 'MODEL_API_KEY');
+  // MODEL-019: checked again where the key is read, so a configuration that bypassed validation still cannot send it.
+  const refused = modelKeyIssue(role);
+  if (refused) throw new YomoraiError('invalid_config', 'models: ' + refused.message + '.');
+  const keyName = modelKeyName(role);
   const apiKey = await env.secrets.get(keyName);
   if (!apiKey) throw new YomoraiError('invalid_config', 'Secret ' + keyName + ' is not set; it is needed for the ' + role.provider + ' model "' + role.model + '".');
   let baseUrl = role.endpoint;

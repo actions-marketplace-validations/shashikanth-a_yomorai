@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { completeJson, PLAN_DEFAULTS, providerMessage, resolveProfile, ScriptedModel, withPlanDefaults } from '@yomorai/ai';
+import { completeJson, MEASURED_OUTPUT_TOKENS, measuredLimit, PLAN_DEFAULTS, providerMessage, resolveProfile, ScriptedModel, withPlanDefaults } from '@yomorai/ai';
 import { affectsVerdict, decide, gateFixesOutcome } from '@yomorai/core';
 import { isSecondary, renderCheck, renderComment } from '@yomorai/reporting';
-import { modelProfileWarnings, parseRepoConfig, YomoraiError, type RepoConfigInput } from '@yomorai/schemas';
+import { MAX_CALL_MS, modelProfileWarnings, parseRepoConfig, YomoraiError, type RepoConfigInput } from '@yomorai/schemas';
 import { createRedactor } from '@yomorai/security';
 import { z } from 'zod';
 import { redPixels, reviewWithToken } from '../contracts/image-redaction-harness.ts';
@@ -120,6 +120,49 @@ describe('model I/O hardening', () => {
     expect((report.partialReasons ?? []).join(' ')).not.toContain('evidence could not be captured');
     // The difference the request concerns is undecided, so it weighs on the verdict: no note downplays it.
     expect(report.notes ?? []).not.toContainEqual(expect.stringContaining('do not affect the verdict'));
+  });
+
+  it('[MODEL-016] a configuration whose worst-case call cannot fit a review step is refused, naming the profile to lower', () => {
+    // The defaults, and the documented example (180 s, one retry: 6 + 4 minutes), fit.
+    expect(issuesOf({})).toEqual([]);
+    expect(issuesOf({ profiles: { classify: { timeoutMs: 180_000 } } })).toEqual([]);
+    // 300 s with one retry is 10 minutes before the fallback's 4.
+    expect(issuesOf({ profiles: { classify: { timeoutMs: 300_000 } } })).toEqual([
+      'models.profiles.classify: a classify call could take 14 min (timeoutMs × (1 + retries): 10 min, plus 4 min for the fallback), more than the 10 min a call may take within a review step; lower timeoutMs or retries',
+    ]);
+    // A large fallback budget is blamed on the fallback profile, once.
+    expect(issuesOf({ profiles: { fallback: { timeoutMs: 600_000 } } })).toEqual([expect.stringMatching(/^models\.profiles\.fallback: an intent call could take/)]);
+    // Retries set for every call site: blamed on maxRetries, once.
+    expect(issuesOf({ maxRetries: 3 })).toEqual([expect.stringMatching(/^models\.maxRetries: an intent call could take 14 min/)]);
+    expect(MAX_CALL_MS).toBe(10 * 60_000);
+  });
+
+  it('[MODEL-016] at the stage deadline, model calls still running stop: the differences are decided by the rules with a gap, and the review finishes', async () => {
+    const intentOk = new ScriptedModel('m', [JSON.stringify({ summary: 's', items: [], uncertainty: { level: 'low', reasons: [] } })]);
+    const deadline = new AbortController();
+    const model = {
+      provider: 'scripted',
+      model: 'm',
+      probe: intentOk.probe.bind(intentOk),
+      // Classification hangs until the request's signal aborts, as a slow provider would.
+      complete: (r: Parameters<typeof intentOk.complete>[0]) => {
+        if (r.system.includes('state what this pull request intends')) return intentOk.complete(r);
+        return new Promise<never>((_, reject) => {
+          const stop = () => reject(new YomoraiError('provider_unavailable', 'scripted request failed: AbortError', { retryable: true }));
+          if (r.signal?.aborted) stop();
+          r.signal?.addEventListener('abort', stop, { once: true });
+          if (!r.signal) reject(new Error('the call has no deadline'));
+          else setTimeout(() => deadline.abort(), 10);
+        });
+      },
+    };
+    const { outcome } = await scriptedReview({ models: { reasoning: model }, modelSignal: deadline.signal });
+    expect(outcome.status, outcome.reason).toBe('succeeded');
+    const report = outcome.report!;
+    const f = report.findings.find((x) => x.observation.kind === 'added_control')!;
+    expect(f.classification).toBe('inconclusive');
+    expect(f.gate.rules).toContain('provider_unavailable');
+    expect(report.evidenceGaps.map((g) => g.reason)).toContainEqual(expect.stringMatching(/^AI assessment for \d+ difference\(s\) not made \(provider_unavailable\): .*AbortError/));
   });
 
   it('[MODEL-016, CLASS-007] an AI request that could not be made about differences that do not affect the verdict is an evidence gap and a note, not a partial review', async () => {
@@ -320,15 +363,34 @@ describe('model I/O hardening', () => {
     expect(resolveProfile(r.config.models, 'visual', '@cf/google/gemma-4-26b-a4b-it')).toMatchObject({ effort: 'none' });
   });
 
+  it('[MODEL-017] sampling changes what the model is asked with, never how the rules decide: the same proposals give the same findings at any sampling', async () => {
+    const run = async (profile: { temperature: number; topP?: number }) => {
+      const { model } = classifier();
+      const config = configWith({ models: { profiles: { classify: profile } } });
+      const { outcome } = await scriptedReview({ config, models: { reasoning: model } });
+      expect(outcome.status, outcome.reason).toBe('succeeded');
+      const classify = model.requests.filter((r) => !r.system.includes('state what this pull request intends'));
+      return { classify, findings: outcome.report!.findings.map((f) => [f.observation.kind, f.classification, f.severity, f.gate.rules.join()]) };
+    };
+    const cold = await run({ temperature: 0 });
+    const warm = await run({ temperature: 1, topP: 0.9 });
+    expect(cold.classify[0]).toMatchObject({ temperature: 0 });
+    expect(cold.classify[0]!.topP).toBeUndefined();
+    expect(warm.classify[0]).toMatchObject({ temperature: 1, topP: 0.9 });
+    expect(warm.findings).toEqual(cold.findings);
+    expect(cold.findings.length).toBeGreaterThan(0);
+  });
+
   it('[MODEL-015] plan defaults: free and paid models per call site, used only when the repository configures none; no gpt-oss', () => {
     const none = configWith().models;
     expect(withPlanDefaults(none, 'paid')).toMatchObject({
-      visual: { model: '@cf/qwen/qwen3.8-27b' },
+      visual: { model: '@cf/mistralai/mistral-small-3.1-24b-instruct' },
       reasoning: { model: '@cf/zai-org/glm-5.3' },
       judge: { model: '@cf/deepseek-ai/deepseek-v4.1-flash-1017' },
     });
     expect(withPlanDefaults(none, 'free')).toMatchObject({
-      visual: { model: '@cf/google/gemma-4-26b-a4b-it' },
+      // The same describer on both plans: it is on the Workers AI free tier, fast and cheap (MODEL-015).
+      visual: { model: '@cf/mistralai/mistral-small-3.1-24b-instruct' },
       reasoning: { model: '@cf/qwen/qwen3.8-27b' },
       judge: { model: '@cf/google/gemma-4-26b-a4b-it' },
     });
@@ -338,8 +400,37 @@ describe('model I/O hardening', () => {
     expect(withPlanDefaults(own, 'paid')).toEqual({ ...own, linker: { ...PLAN_DEFAULTS.paid.linker, fallback: { provider: 'deepseek', model: 'deepseek-flash' } } });
     expect(withPlanDefaults(none, null)).toBe(none);
     expect(JSON.stringify(PLAN_DEFAULTS)).not.toMatch(/gpt-oss/i);
+    // MODEL-014: the vision limit is measured on the non-reasoning default (p95 205 → 320); a configured describer
+    // that reasons keeps the limit measured on one (p95 2,495 → 3,776), and so does a model the catalogue does not know.
+    const paid = withPlanDefaults(none, 'paid');
+    expect(resolveProfile(paid, 'visual', paid.visual!.model)).toMatchObject({ effort: 'none', maxOutputTokens: 320, temperature: 0.15 });
+    expect(resolveProfile(none, 'visual', '@cf/qwen/qwen3.8-27b').maxOutputTokens).toBe(3776);
+    expect(resolveProfile(none, 'visual', '@cf/google/gemma-4-26b-a4b-it').maxOutputTokens).toBe(320);
+    expect(resolveProfile(none, 'visual', 'some-undocumented-model').maxOutputTokens).toBe(3776);
     // Every default is documented and accepts what its call site needs.
     for (const plan of ['free', 'paid'] as const) expect(issuesOf(withPlanDefaults(none, plan))).toEqual([]);
+  });
+
+  it("[MODEL-014] the Free plan reasoning model gets the intent and classification limits measured on it, not the paid default's", () => {
+    const none = configWith().models;
+    const qwen = withPlanDefaults(none, 'free').reasoning!.model;
+    const glm = withPlanDefaults(none, 'paid').reasoning!.model;
+    expect(qwen).toBe('@cf/qwen/qwen3.8-27b');
+    // Measured on qwen3.8-27b at effort low (2026-12-04): intent p95 2,335 → 3,520, above glm-5.3's 1,216 that cut off
+    // about half of qwen's intent replies; classification p95 3,758 → 5,696.
+    expect(resolveProfile(none, 'intent', qwen)).toMatchObject({ effort: 'low', maxOutputTokens: 3520 });
+    expect(resolveProfile(none, 'classify', qwen).maxOutputTokens).toBe(5696);
+    // A repair or fallback answers either request: the larger of the two.
+    expect(resolveProfile(none, 'repair', qwen).maxOutputTokens).toBe(Math.max(3520, 5696));
+    expect(resolveProfile(none, 'fallback', qwen).maxOutputTokens).toBe(Math.max(3520, 5696));
+    // The engine's task context reads the same function.
+    expect(measuredLimit('intent', qwen, 'low')).toBe(3520);
+    // Every other model keeps the call site's limit, measured on glm-5.3; qwen's vision limit is unchanged.
+    for (const site of ['intent', 'classify', 'repair'] as const) expect(resolveProfile(none, site, glm).maxOutputTokens).toBe(MEASURED_OUTPUT_TOKENS[site].limit);
+    expect(resolveProfile(none, 'intent', 'some-undocumented-model').maxOutputTokens).toBe(1216);
+    expect(resolveProfile(none, 'visual', qwen).maxOutputTokens).toBe(3776);
+    // A configured limit still wins.
+    expect(resolveProfile({ ...none, profiles: { intent: { maxOutputTokens: 2000 } } }, 'intent', qwen).maxOutputTokens).toBe(2000);
   });
 
   it("[MODEL-015] a judge of the classifier's family is rejected; the describer's family is accepted with a warning; an unverified model is refused", () => {
@@ -348,7 +439,11 @@ describe('model I/O hardening', () => {
     );
     const free = withPlanDefaults(configWith().models, 'free');
     expect(issuesOf(free)).toEqual([]);
-    expect(modelProfileWarnings(free).join()).toContain('advisory only');
+    // The free plan's judge (gemma) is of neither its classifier's family nor its describer's (mistral).
+    expect(modelProfileWarnings(free)).toEqual([]);
+    const gemmaDescriber = { ...free, visual: { provider: 'workers-ai' as const, model: '@cf/google/gemma-4-26b-a4b-it' } };
+    expect(issuesOf(gemmaDescriber)).toEqual([]);
+    expect(modelProfileWarnings(gemmaDescriber).join()).toContain('advisory only');
     expect(issuesOf({ judge: { provider: 'workers-ai', model: '@cf/thinkingmachines/inkling-2-small' } }).join()).toContain('has not been verified');
   });
 });

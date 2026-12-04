@@ -20,7 +20,7 @@ import { createApi } from '@yomorai/api';
 import { chooseDerived, sureDerived, type LedgerPort } from '@yomorai/engine';
 import { FakeGitHub } from '@yomorai/github';
 import { CHECK_NAME, runActionIdentifier, runAgainAction } from '@yomorai/reporting';
-import { STAGES, YomoraiError, type AuditRecord, type DomNode, type Review, type ReviewEvent, type StartReviewResponse, type TestCandidate } from '@yomorai/schemas';
+import { MAX_CALL_MS, STAGES, YomoraiError, type AuditRecord, type DomNode, type Review, type ReviewEvent, type StartReviewResponse, type TestCandidate } from '@yomorai/schemas';
 import { signWebhookBody } from '@yomorai/security';
 import { SqlMetadataStore } from '@yomorai/storage';
 import { noopLogger } from '@yomorai/telemetry';
@@ -43,7 +43,7 @@ import {
   runPreparedUntil,
   type EnginePorts,
 } from '../../apps/worker/src/review-run.ts';
-import { BATCH_SIZE, chunk, runReviewSteps, STAGE_STEPS, type ReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
+import { BATCH_SIZE, chunk, runReviewSteps, STAGE_MODEL_DEADLINE_MS, STAGE_STEPS, STEP_TIMEOUT, type ReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
 import { BrowserSlots, browserLimitOf, launchIntervalOf } from '../../apps/worker/src/browser-slots.ts';
 import { openSession, sealSession } from '../../apps/worker/src/session.ts';
 import { handleWebhook, type WebhookContext, type WebhookResponse } from '../../apps/worker/src/webhook.ts';
@@ -372,6 +372,14 @@ afterEach(() => {
 });
 
 /* --------------------------------------------------------------- tests */
+
+describe('worker: model call bounds', () => {
+  it('[MODEL-016] a stage step stops its model calls with 5 minutes of the step left, and two worst-case calls fit before that', () => {
+    const step = Number(/^(\d+) minutes$/.exec(STEP_TIMEOUT)![1]) * 60_000;
+    expect(STAGE_MODEL_DEADLINE_MS + 5 * 60_000).toBeLessThanOrEqual(step);
+    expect(STAGE_MODEL_DEADLINE_MS).toBeGreaterThanOrEqual(2 * MAX_CALL_MS);
+  });
+});
 
 describe('worker: webhook intake', () => {
   it('[LIFE-009, AUDIT-004] a forged delivery is answered 401, changes nothing and leaves no audit record', async () => {
@@ -1496,17 +1504,20 @@ describe('worker: browser slots of a repository', () => {
 
   it('[BROWSER-011, BROWSER-012] warm sessions are reused one holder at a time, and a failed or stale one is never offered again', () => {
     const slots = new BrowserSlots(memoryKv(new Map()), { limit: 2, leaseMs: 60_000, keepAliveMs: 600_000 });
-    expect(slots.takeSession(0)).toBeNull();
-    slots.giveSession('s1', 0);
-    slots.giveSession('s2', 0);
-    const taken = slots.takeSession(1000);
+    expect(slots.takeSession('rev-a', 0)).toBeNull();
+    slots.registerSession('s1', 'rev-a', null, 0);
+    slots.registerSession('s2', 'rev-a', null, 0);
+    slots.giveSession('s1', 0, 0);
+    slots.giveSession('s2', 0, 0);
+    const taken = slots.takeSession('rev-a', 1000);
     expect(['s1', 's2']).toContain(taken);
     expect(slots.freeSessions()).toBe(1);
-    slots.dropSession(taken === 's1' ? 's2' : 's1');
-    expect(slots.takeSession(1000)).toBeNull();
+    slots.dropSession(taken === 's1' ? 's2' : 's1', 0, 1000);
+    expect(slots.takeSession('rev-a', 1000)).toBeNull();
     // Idle past its keep-alive, the service has closed it.
-    slots.giveSession('s3', 0);
-    expect(slots.takeSession(600_000)).toBeNull();
+    slots.registerSession('s3', 'rev-a', null, 0);
+    slots.giveSession('s3', 0, 0);
+    expect(slots.takeSession('rev-a', 600_000)).toBeNull();
   });
 });
 

@@ -3,10 +3,11 @@ import { YomoraiError, type CallProfileRecord, type SpendStatus } from '@yomorai
 import type { Redactor } from '@yomorai/security';
 import type { Span } from '@yomorai/telemetry';
 import { z } from 'zod';
+import { compilableSchema } from './grammar-schema.ts';
 import { guardRequest } from './privacy.ts';
 
 /**
- * Structured model calls (MODEL-003, MODEL-005, MODEL-009, MODEL-010, MODEL-011, MODEL-013, MODEL-014).
+ * Structured model calls (MODEL-003, MODEL-005, MODEL-009, MODEL-010, MODEL-011, MODEL-013, MODEL-014, MODEL-018).
  *
  * - The reply must parse as JSON and validate against a versioned schema. Invalid output is retried within
  *   the profile's bound, each retry carrying the previous reply and the validation errors (MODEL-010), and
@@ -16,6 +17,9 @@ import { guardRequest } from './privacy.ts';
  * - A refusal or content-filter stop is never parsed either: `model_refused` (MODEL-009).
  * - When the primary model is unavailable through all its attempts, a configured fallback answers, and
  *   every record names it (MODEL-011).
+ * - MODEL-016: the attempts with one model share one time budget, the profile's `timeoutMs` × (1 + `retries`); each
+ *   attempt gets at most what is left of it, and no retry or repair starts once it is spent. The fallback model has a
+ *   budget of its own, so a call lasts at most the two budgets together. A call the caller aborted is not tried again.
  * - Each attempt is reserved before it starts and settled with what the provider reported, including
  *   failed attempts (BUDGET-002, BUDGET-006), and each is a tracing generation with its tokens and cost.
  */
@@ -112,7 +116,14 @@ export interface CompleteJsonOptions<T> {
   cacheTtlSeconds?: number;
   hooks?: CallHooks;
   span?: Span;
+  /** MODEL-016: the clock of the call's time budget (tests pass a fake one). */
+  now?: () => number;
+  /** MODEL-016: ends the call's attempts and waits when it aborts (a stage's deadline); else the request's own signal. */
+  signal?: AbortSignal;
 }
+
+/** MODEL-016: the time the attempts with one model may take together. */
+export const callBudgetMs = (profile: Pick<CallProfileRecord, 'timeoutMs' | 'retries'>): number => profile.timeoutMs * (1 + profile.retries);
 
 export interface CompleteJsonResult<T> {
   value: T;
@@ -148,9 +159,13 @@ export function extractJson(text: string): unknown {
   }
 }
 
-/** A JSON Schema for the response format, from the validation schema itself (MODEL-014 `json_schema`). */
+/**
+ * The JSON Schema sent as the response format (MODEL-014 `json_schema`): generated from the validation
+ * schema itself, then projected to what grammar engines compile (MODEL-018). The projection only widens;
+ * the reply is still validated against the full zod schema.
+ */
 export function responseSchema(name: string, schema: z.ZodType): { name: string; schema: Record<string, unknown> } {
-  return { name: name.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 64), schema: z.toJSONSchema(schema, { unrepresentable: 'any' }) as Record<string, unknown> };
+  return { name: name.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 64), schema: compilableSchema(z.toJSONSchema(schema, { unrepresentable: 'any' }) as Record<string, unknown>) };
 }
 
 const UNAVAILABLE = new Set(['provider_unavailable', 'model_unavailable']);
@@ -161,6 +176,8 @@ function shaped(request: ModelRequest, profile: CallProfileRecord, maxOutputToke
     ...request,
     maxOutputTokens,
     temperature: profile.temperature,
+    ...(profile.topP === undefined ? {} : { topP: profile.topP }),
+    ...(profile.topK === undefined ? {} : { topK: profile.topK }),
     timeoutMs: profile.timeoutMs,
     effort: profile.effort,
     structuredOutput: request.json ? profile.structuredOutput : 'none',
@@ -170,7 +187,8 @@ function shaped(request: ModelRequest, profile: CallProfileRecord, maxOutputToke
 }
 
 export async function completeJson<T>(o: CompleteJsonOptions<T>): Promise<CompleteJsonResult<T>> {
-  const guarded = guardRequest(o.request, o.redactor);
+  const signal = o.signal ?? o.request.signal;
+  const guarded = guardRequest(signal ? { ...o.request, signal } : o.request, o.redactor);
   const jsonSchema = o.request.json ? responseSchema(o.task, o.schema) : undefined;
   const cache: ModelRequest['cache'] = o.retention === 'none' ? { skip: true } : o.cacheTtlSeconds ? { ttlSeconds: o.cacheTtlSeconds } : undefined;
   const calls: ModelAttempt[] = [];
@@ -178,6 +196,10 @@ export async function completeJson<T>(o: CompleteJsonOptions<T>): Promise<Comple
   let lastError = '';
   let target = o.target;
   let fallback: ModelIoRecord['fallback'] = null;
+  const now = o.now ?? Date.now;
+  // MODEL-016: the time budget of the current model; the fallback starts one of its own.
+  let deadline = now() + callBudgetMs(target.profile);
+  const timeLeft = (): boolean => deadline - now() > 0;
 
   const record = (outcome: ModelIoRecord['outcome']): ModelIoRecord => ({
     task: o.task,
@@ -212,14 +234,17 @@ export async function completeJson<T>(o: CompleteJsonOptions<T>): Promise<Comple
 
   /**
    * One attempt: reserved, sent, judged, then settled with what it used and how it ended, and traced.
-   * `mayRetryInvalid` decides whether invalid output is recorded as `retried` or as `error`.
+   * `mayRetryInvalid`, asked once the reply is in, decides whether invalid output is recorded as `retried` or as `error`.
+   * The attempt's timeout is at most what is left of the budget (MODEL-016).
    */
   async function attempt(
     t: CallTarget,
     callSite: string,
-    request: ModelRequest,
-    mayRetryInvalid: boolean,
+    shapedRequest: ModelRequest,
+    mayRetryInvalid: () => boolean,
   ): Promise<{ res: ModelResponse | null; error: unknown; call: ModelAttempt; value?: T; invalid?: string }> {
+    const left = Math.max(1, deadline - now());
+    const request = { ...shapedRequest, timeoutMs: Math.min(shapedRequest.timeoutMs ?? left, left) };
     const estimate = { provider: t.provider.provider, model: t.provider.model, inputTokens: estimateInputTokens(request), outputTokens: request.maxOutputTokens, callSite };
     const reservation = await o.hooks?.reserve?.(estimate);
     const generation = o.span?.child(o.task, {
@@ -228,6 +253,8 @@ export async function completeJson<T>(o: CompleteJsonOptions<T>): Promise<Comple
       modelParameters: {
         maxOutputTokens: request.maxOutputTokens,
         temperature: request.temperature ?? 0,
+        ...(request.topP === undefined ? {} : { topP: request.topP }),
+        ...(request.topK === undefined ? {} : { topK: request.topK }),
         effort: request.effort ?? 'none',
         structuredOutput: request.structuredOutput ?? 'none',
         callSite,
@@ -266,7 +293,7 @@ export async function completeJson<T>(o: CompleteJsonOptions<T>): Promise<Comple
       } catch (e) {
         invalid = e instanceof Error ? e.message : String(e);
       }
-      if (invalid !== undefined) status = mayRetryInvalid ? 'retried' : 'error';
+      if (invalid !== undefined) status = mayRetryInvalid() ? 'retried' : 'error';
     }
     const call: ModelAttempt = {
       provider: t.provider.provider,
@@ -320,12 +347,14 @@ export async function completeJson<T>(o: CompleteJsonOptions<T>): Promise<Comple
     let invalidRetries = 0;
     let unavailableRetries = 0;
     for (;;) {
-      const { res, error, call, value, invalid } = await attempt(target, callSite, request, invalidRetries < target.profile.retries);
+      const { res, error, call, value, invalid } = await attempt(target, callSite, request, () => invalidRetries < target.profile.retries && timeLeft());
       if (!res) {
         const code = (error as { code?: string }).code;
         if (!(error instanceof YomoraiError) || !UNAVAILABLE.has(code ?? '')) throw error;
-        // Unavailable: try again within the profile's bound, then the fallback, if any (MODEL-011).
-        if (unavailableRetries < target.profile.retries && code === 'provider_unavailable') {
+        // A call the caller gave up on is not tried again, nor handed to the fallback.
+        if (signal?.aborted) throw error;
+        // Unavailable: try again within the profile's bound and time budget, then the fallback, if any (MODEL-011).
+        if (unavailableRetries < target.profile.retries && code === 'provider_unavailable' && timeLeft()) {
           unavailableRetries++;
           continue;
         }
@@ -337,6 +366,7 @@ export async function completeJson<T>(o: CompleteJsonOptions<T>): Promise<Comple
           invalidRetries = 0;
           truncationRepaired = false;
           request = shaped(guarded.request, target.profile, target.profile.maxOutputTokens, jsonSchema, cache);
+          deadline = now() + callBudgetMs(target.profile);
           continue;
         }
         throw error;
@@ -353,13 +383,18 @@ export async function completeJson<T>(o: CompleteJsonOptions<T>): Promise<Comple
             details: { io: record('model_output_truncated') },
           });
         }
+        if (!timeLeft()) {
+          throw new YomoraiError('model_output_truncated', 'The ' + o.task + ' reply was cut off by the output limit, and the time budget of the call left no room for a repair.', {
+            details: { io: record('model_output_truncated') },
+          });
+        }
         truncationRepaired = true;
         request = { ...request, maxOutputTokens: Math.min(64_000, request.maxOutputTokens * 2) };
         continue;
       }
       if (value !== undefined) {
         const problem = o.check?.(value) ?? null;
-        if (problem && !checked) {
+        if (problem && !checked && timeLeft()) {
           checked = { value, count: problem.count };
           const repair = callSite === 'fallback' ? target.profile : (o.repair ?? target.profile);
           request = {
