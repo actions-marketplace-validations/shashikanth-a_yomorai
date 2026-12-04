@@ -16,6 +16,8 @@ import { isPermanent, loadPrepared, runPreparedBatch, withResolvedGithub, type E
 import { contextsPerBrowserOf, type DrainedSession, type SessionMeter, type SlotAnswer } from './browser-slots.ts';
 import { BROWSER_KEEP_ALIVE_MS, closeReviewSessions, SESSION_RESERVE_MS, type ClosedSessions } from './browser-sessions.ts';
 import { commentImageKey, commentImageUrl } from './comment-images.ts';
+import { placedStub, probeHere, stubOptions, type ProbeReport } from './placement.ts';
+import { probeDepsOf } from './placement-probe.ts';
 
 /**
  * GH-008: capability URLs of comment crops, under the deployment's public base URL. The base is DASHBOARD_URL,
@@ -33,6 +35,7 @@ export interface AgentRpc {
   getReview(reviewId: string): Promise<Review | null>;
   checkpoint: EngineCoordinator['checkpoint'];
   stageStarted: EngineCoordinator['stageStarted'];
+  beginStage: NonNullable<EngineCoordinator['beginStage']>;
   stageFinished: EngineCoordinator['stageFinished'];
   failReview: EngineCoordinator['fail'];
   cancelReview: EngineCoordinator['cancel'];
@@ -102,7 +105,7 @@ export function closeReviewBrowsers(c: Pick<PortsContext, 'env' | 'agent' | 'rev
       close: (sessionId) => closeBrowserRunSession(env.BROWSER, connect as never, sessionId),
       store: storeOf(env),
       settle: async (installationId, opId, usd) => {
-        const ledger = env.LEDGER.get(env.LEDGER.idFromName(installationId)) as unknown as LedgerRpc;
+        const ledger = (await placedStub(env, env.LEDGER, installationId)) as unknown as LedgerRpc;
         await ledger.settle(opId, usd);
       },
       now: () => clock.now(),
@@ -170,6 +173,8 @@ export function enginePorts(c: PortsContext, holder: string, github: GitHubPort 
   const coordinator: EngineCoordinator = {
     checkpoint: (id) => agent.checkpoint(id),
     stageStarted: (id, stage) => agent.stageStarted(id, stage),
+    // LIFE-013: one round trip to the agent per stage attempt.
+    beginStage: (id, stage) => agent.beginStage(id, stage),
     stageFinished: (id, stage, outcome) => agent.stageFinished(id, stage, outcome),
     fail: (id, failure) => agent.failReview(id, failure),
     cancel: (input) => agent.cancelReview(input),
@@ -242,10 +247,15 @@ export type BatchAnswer = { ok: true; derived: Record<string, Scenario[]>; ranDe
  * an error's class does not survive the RPC boundary.
  */
 export class BatchRunner extends DurableObject<Env> {
+  /** DEPLOYOPS-013: where a batch runner runs and its round trips to D1 and R2. */
+  async placementProbe(): Promise<ProbeReport> {
+    return probeHere(probeDepsOf(this.env));
+  }
+
   async runBatch(input: BatchInput): Promise<BatchAnswer> {
     const env = this.env;
-    const agent = (await getAgentByName<Env, RepoAgent>(env.REPO_AGENT, agentName(input.repository))) as unknown as AgentRpc;
-    const ledger = env.LEDGER.get(env.LEDGER.idFromName(input.installationId)) as unknown as LedgerRpc;
+    const agent = (await getAgentByName<Env, RepoAgent>(env.REPO_AGENT, agentName(input.repository), await stubOptions(env))) as unknown as AgentRpc;
+    const ledger = (await placedStub(env, env.LEDGER, input.installationId)) as unknown as LedgerRpc;
     const logger = loggerOf(env, { component: 'batch-runner', reviewId: input.reviewId, repository: input.repository, batch: input.name });
     const context: PortsContext = {
       env,

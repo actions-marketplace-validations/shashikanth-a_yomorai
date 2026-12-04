@@ -1,4 +1,5 @@
 import {
+  CLASSIFY_BATCH,
   describeVisual,
   inferIntent,
   measuredLimit,
@@ -10,12 +11,11 @@ import {
   type LinkCandidate,
   type ModelIoRecord,
   type TaskContext,
-  type VisualItem,
 } from '@yomorai/ai';
 import { compareAxe, compareAxTree, compareDom, compareFocusOrder, matchNodes, pageOf, placeObservation } from '@yomorai/analysis-dom';
 import { comparePerformance } from '@yomorai/analysis-perf';
 import { compareRuntime, compareSteps } from '@yomorai/analysis-runtime';
-import { collectMasks, compareVisual, compareVisualWith, type CompareVisualInput } from '@yomorai/analysis-visual';
+import { collectMasks, compareVisual, compareVisualWith, thirdPartyDiffers, type CompareVisualInput, type ThirdPartyDifference } from '@yomorai/analysis-visual';
 import { createEvidenceSink, persistExecution } from '@yomorai/browser';
 import {
   affectsVerdict,
@@ -29,6 +29,7 @@ import {
   meterMicros,
   modelCallEstimateMicros,
   modelCallMicros,
+  preloadedResults,
   priceBook,
   readSpendView,
   runStage,
@@ -50,6 +51,7 @@ import {
   Box as BoxSchema,
   AxeResult,
   AxTree,
+  ResourceTiming,
   DomSnapshot,
   FocusOrder,
   RuntimeEvents,
@@ -86,7 +88,7 @@ import { derivedIds, mapLimit, Semaphore } from './pool.ts';
 import { aggregateObservations } from './aggregate.ts';
 import { matchMemory, proposeNoiseCandidates } from './memory.ts';
 import { baselineCacheKey, cacheEntryFor, productionCommitNow, reuseBaseline } from './baseline-cache.ts';
-import { cropPng } from './crop.ts';
+import { describeEach, parseDom } from './vision-items.ts';
 import { commentImagesFor, wantsCommentImages } from './comment-images.ts';
 import { sensitiveBoxes } from './redact-image.ts';
 import { attemptMeasurement, performanceStatus, type PerfStageSummary } from './perf.ts';
@@ -129,6 +131,13 @@ export interface RunOptions {
    */
   performance?: true;
   /**
+   * MODEL-007: make only the intent model call, from the pull request alone, as its own durable step beside
+   * deployment discovery, and record its answer (or why there is none) for the intent stage, which then makes no call.
+   * Nothing is done when the stage would not use it: no reasoning model, sitemap discovery (the known routes come
+   * from the preview), or the stage already recorded.
+   */
+  intent?: true;
+  /**
    * VISUAL-008: run only the visual description (after the comparison), as its own durable step beside
    * classification. Without this, a whole-review run starts it in the background.
    */
@@ -160,6 +169,10 @@ interface ClassifyResult {
 /** CLASS-007: the gate rules that say a difference was decided without a model's assessment (MODEL-003, -009, -016). */
 const NO_ASSESSMENT_RULES = new Set(['no_assessment', 'invalid_model_output', 'model_output_truncated', 'model_refused', 'provider_unavailable']);
 /** CLASS-020: why a linker call was not made or not answered; each is recorded as an evidence gap. */
+/** MODEL-007: the part of the intent stage where a host's intent step records the model's answer. */
+const INTENT_PART = 'inferred';
+type InferredIntent = { value: Awaited<ReturnType<typeof inferIntent>>['value']; io: ModelIoRecord | null } | { failed: { code: string; message: string } };
+
 const LINK_CALL_FAILURES = new Set([
   'budget_exhausted',
   'unpriced_operation',
@@ -211,9 +224,11 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     input: { repository: target.repository, prNumber: target.prNumber, headSha: target.headSha, baseSha: target.baseSha },
   });
   const log = deps.logger.child({ traceId: input.traceId, reviewId });
+  /** LIFE-013: the finished stages this run needs are read at once, not one read per stage. */
+  const results = preloadedResults(deps.store, reviewId);
   const host: StageHost = {
     coordinator: deps.coordinator,
-    results: deps.store,
+    results,
     clock: deps.clock,
     sleep: deps.sleep,
     logger: log,
@@ -244,6 +259,15 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
   };
   /** BUDGET-006: the ledger entries of an operation, then its settlement with exactly their sum. */
   const settleWith = (opId: string, entries: SpendEntryInput[]): Promise<number> => settleOperation(deps, opId, entries);
+  /**
+   * Independent writes at once: the result of the last, once all have settled; the first failure, in the order given,
+   * is thrown, as it would have been had they run one after another.
+   */
+  const allOf = async <T>(...writes: [...Promise<unknown>[], Promise<T>]): Promise<T> => {
+    const settled = await Promise.allSettled(writes);
+    for (const x of settled) if (x.status === 'rejected') throw x.reason;
+    return (settled.at(-1) as PromiseFulfilledResult<T>).value;
+  };
   const METER_CATEGORY = { browser_seconds: 'browser', perf_runner_seconds: 'performance_runner', storage_bytes: 'storage' } as const;
   /** A metered non-model quantity as a priced ledger entry (BUDGET-006, BUDGET-007). */
   const meterEntry = (opId: string, stage: StageName | null, line: UsageLine, status: SpendStatus): SpendEntryInput => {
@@ -304,10 +328,13 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       throw error;
     }
     const lines = outcome.lines.filter((l) => l.quantity > 0);
-    await addUsage(lines);
-    await settleWith(
-      opId,
-      lines.map((l) => meterEntry(opId, stage, l, 'ok')),
+    // BUDGET-001, BUDGET-006: the usage record and the settlement (its ledger entries first) are independent writes.
+    await allOf(
+      addUsage(lines),
+      settleWith(
+        opId,
+        lines.map((l) => meterEntry(opId, stage, l, 'ok')),
+      ),
     );
     return outcome.value;
   }
@@ -331,29 +358,32 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       settle: async (opId, u) => {
         if (!opId) return;
         const tokens = { input: u.usage.inputTokens, cachedInput: u.usage.cachedInputTokens, output: u.usage.outputTokens, reasoning: u.usage.reasoningTokens };
-        await addUsage([
+        const usage = addUsage([
           { meter: 'model_input_tokens', subject: u.model, quantity: u.usage.inputTokens },
           { meter: 'model_output_tokens', subject: u.model, quantity: u.usage.outputTokens },
         ]);
-        return settleWith(opId, [
-          {
-            ...entryBase,
-            opId,
-            category: 'model',
-            stage,
-            purpose: u.callSite,
-            provider: u.provider,
-            model: u.model,
-            effort: u.profile.effort,
-            tokens,
-            quantity: null,
-            latencyMs: u.latencyMs,
-            status: u.status,
-            cached: u.cached,
-            costMicros: modelCallMicros(assertPriced(book, u.provider, u.model), tokens),
-            profile: u.profile,
-          },
-        ]);
+        return allOf(
+          usage,
+          settleWith(opId, [
+            {
+              ...entryBase,
+              opId,
+              category: 'model',
+              stage,
+              purpose: u.callSite,
+              provider: u.provider,
+              model: u.model,
+              effort: u.profile.effort,
+              tokens,
+              quantity: null,
+              latencyMs: u.latencyMs,
+              status: u.status,
+              cached: u.cached,
+              costMicros: modelCallMicros(assertPriced(book, u.provider, u.model), tokens),
+              profile: u.profile,
+            },
+          ]),
+        );
       },
     };
   };
@@ -401,11 +431,11 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
   const readAll = <const T extends readonly (() => Promise<unknown>)[]>(reads: T) =>
     mapLimit(reads, reads.length, (read) => read()) as Promise<{ -readonly [K in keyof T]: Awaited<ReturnType<T[K]>> }>;
   const none = async () => null;
-  /** The DOM snapshot among an observation's evidence ids, if it has one. */
+  /** The DOM snapshot among an observation's evidence ids, if it has one; its row is read once. */
   const domOf = async (evidence: string[]): Promise<DomSnapshot | null> => {
     for (const id of evidence) {
       const item = await deps.store.getEvidence(id);
-      if (item?.kind === 'dom_snapshot') return jsonOf(id, (v) => DomSnapshot.parse(v));
+      if (item?.kind === 'dom_snapshot') return parseDom(await readVerified(deps.blobs, item.sha256));
     }
     return null;
   };
@@ -424,44 +454,64 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       ids?: { next(prefix: string): string };
     },
   ): Promise<string> {
+    const id = (meta.ids ?? deps.ids).next('ev');
     const data = meta.bytes ?? utf8(JSON.stringify(redactor.redactValue(value)));
     const sha256 = await sha256Hex(data);
-    const id = (meta.ids ?? deps.ids).next('ev');
-    await deps.blobs.put(sha256, data, meta.contentType ?? 'application/json');
-    await deps.store.putEvidence({
-      id,
-      reviewId,
-      kind,
-      sha256,
-      bytes: data.byteLength,
-      contentType: meta.contentType ?? 'application/json',
-      metadata: {
-        repository: target.repository,
-        prNumber: target.prNumber,
-        commitSha: meta.deployment.sha ?? target.headSha,
-        deploymentId: meta.deployment.deploymentId,
-        environment: meta.environment,
-        route: meta.route,
-        viewport: meta.viewport,
-        browserProvider: 'engine',
-        browserVersion: 'n/a',
-        timestamp: new Date(deps.clock.now()).toISOString(),
-        scenarioId: meta.scenarioId,
-        executionId: 'engine',
-        checkpoint: meta.checkpoint,
-        pass: 1,
-        attempt: 1,
-      },
-      expiresAt: expiresAt(kind),
-    });
-    await meterStorage(id, kind === 'diff_mask' ? 'compare' : kind === 'lighthouse' ? 'measure_performance' : null, data.byteLength);
+    // The object, then its record; the storage is metered beside them (BUDGET-006).
+    const write = async () => {
+      await deps.blobs.put(sha256, data, meta.contentType ?? 'application/json');
+      await deps.store.putEvidence({
+        id,
+        reviewId,
+        kind,
+        sha256,
+        bytes: data.byteLength,
+        contentType: meta.contentType ?? 'application/json',
+        metadata: {
+          repository: target.repository,
+          prNumber: target.prNumber,
+          commitSha: meta.deployment.sha ?? target.headSha,
+          deploymentId: meta.deployment.deploymentId,
+          environment: meta.environment,
+          route: meta.route,
+          viewport: meta.viewport,
+          browserProvider: 'engine',
+          browserVersion: 'n/a',
+          timestamp: new Date(deps.clock.now()).toISOString(),
+          scenarioId: meta.scenarioId,
+          executionId: 'engine',
+          checkpoint: meta.checkpoint,
+          pass: 1,
+          attempt: 1,
+        },
+        expiresAt: expiresAt(kind),
+      });
+    };
+    await allOf(write(), meterStorage(id, kind === 'diff_mask' ? 'compare' : kind === 'lighthouse' ? 'measure_performance' : null, data.byteLength));
     return id;
   }
-  const saveModelIo = async (io: ModelIoRecord[], d: DeploymentsResult) => {
+  /**
+   * Model I/O records, stored at once, each its own evidence. LIFE-014: their ids derive from the operation's key (the
+   * stage attempt and the call, `classify:3:classify`, `classify:3:intent_link:<scenario>`), in the order given, never
+   * from the shared counter: calls that finish in another order store the same ids. Every key names one call of one
+   * attempt, so no two writes share an id.
+   */
+  const saveModelIo = async (io: ModelIoRecord[], d: DeploymentsResult, key: string) => {
     if (config.models.retention === 'none') return;
-    for (const record of io)
-      await storeJson('model_io', record, { environment: 'preview', route: '/', viewport: 'none', scenarioId: 'model', checkpoint: record.task.replace(/[^a-z]+/gi, '-'), deployment: d.preview });
+    const ids = derivedIds(reviewId + '|model_io|' + key);
+    await allOf(
+      ...io.map((record) =>
+        storeJson('model_io', record, { environment: 'preview', route: '/', viewport: 'none', scenarioId: 'model', checkpoint: record.task.replace(/[^a-z]+/gi, '-'), deployment: d.preview, ids }),
+      ),
+      Promise.resolve(),
+    );
   };
+  /**
+   * A token of this run of the engine, for keys of operations outside a stage attempt (the performance findings'
+   * classification): another run gets another one, so its writes never collide with this one's.
+   */
+  let runToken: string | null = null;
+  const thisRun = () => (runToken ??= deps.ids.next('run'));
 
   /* ------------------------------------------------------------ execution */
 
@@ -948,6 +998,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     ignored: { key: string; message: string; rule: string; count: number }[];
     masked: ReviewReport['maskedRegions'];
     diffMasks: Record<string, string>;
+    /** CLASS-009: what the evidence says about third-party files, for the report's notes. */
+    notes?: string[];
   }
   const comparisons = new Map<string, Promise<ScenarioComparison>>();
   function compared(run: ScenarioRuns, d: DeploymentsResult): Promise<ScenarioComparison> {
@@ -992,6 +1044,12 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
 
     // Checkpoints both environments captured are compared; the rest is preview-only.
     const common = production ? preview.checkpoints.filter((c) => production.checkpoints.includes(c)) : [];
+    // CLASS-009: third-party style sheets and fonts the two environments were served in different versions. A record
+    // that cannot be read (or predates the field) lists none, so nothing is put down to them.
+    const timing = (ref: RunRef) => () => jsonOf(ref.index[final(ref) + ':resource_timing'], (v) => ResourceTiming.parse(v)).catch(() => null);
+    const [prodTiming, prevTiming] = production && common.length && wants('visual') ? await readAll([timing(production), timing(preview)]) : [null, null];
+    const vendor = thirdPartyDiffers(prodTiming?.thirdParty ?? [], prevTiming?.thirdParty ?? []);
+    const notes = thirdPartyNotes(vendor, { production: prodTiming, preview: prevTiming });
     for (const cp of common) {
       const id = (kind: string) => prefix + '-' + cp + '-' + kind;
       // Everything this checkpoint's analyses read, read at once.
@@ -1023,6 +1081,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           production: { png: prodPng, dom: prodDom },
           productionSecondPass: second ? { png: secondPng, dom: secondDom } : null,
           preview: { png: prevPng, dom: prevDom },
+          ...(vendor.length ? { thirdPartyDiffers: vendor } : {}),
           config: config.analysis.visual,
           context,
           evidence: refs(cp, ['screenshot', 'dom_snapshot']),
@@ -1160,7 +1219,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
         observations[i] = { ...o, severityHint: 'info', deterministicFailure: false, summary: 'After the failed interaction: ' + o.summary, facts: { ...o.facts, consequenceOf: failure.kind } };
       }
     }
-    return { observations, gaps, ignored: [...ignored.values()], masked, diffMasks };
+    return { observations, gaps, ignored: [...ignored.values()], masked, diffMasks, ...(notes.length ? { notes } : {}) };
   }
 
   /**
@@ -1313,7 +1372,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       await skipStage(host, reviewId, 'measure_performance', perfSkipReason);
       return noPerformance;
     }
-    const stored = await deps.store.get(reviewId, 'measure_performance');
+    const stored = await results.get(reviewId, 'measure_performance');
     if (stored) return (stored.value as { skipped?: boolean }).skipped ? noPerformance : (stored.value as PerfResult);
     // A host that runs one stage per call measures here when asked to; otherwise its own step does.
     if (opts.until === 'measure_performance' && !perfTask) measurePerformance(d);
@@ -1336,45 +1395,35 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
    */
   async function classifyObservations(
     list: Observation[],
-    ctx: { name: string; firstId: number; span?: Span; intent: IntentRecord; baseline: ReviewReport['baseline']; d: DeploymentsResult; link?: boolean },
+    ctx: {
+      name: string;
+      firstId: number;
+      span?: Span;
+      intent: IntentRecord;
+      baseline: ReviewReport['baseline'];
+      d: DeploymentsResult;
+      link?: boolean;
+      /** The stage attempt (or run) the calls belong to: their model I/O records' ids derive from it (LIFE-014). */
+      attempt: string;
+    },
   ): Promise<ClassifyResult> {
     const proposals = new Map<string, ClassificationProposal>();
     const reasons = new Map<string, NonNullable<Parameters<typeof decide>[0]['noAssessmentReason']>>();
     let source: { model: string; promptVersion: string } | null = null;
     let unassessed = 0;
     let providerFailures: { observationIds: string[]; message: string }[] = [];
-    // CLASS-014: maintainer-created memory that applies to these observations.
-    const memory = await memoryMatches(list);
+    // CLASS-014: maintainer-created memory that applies to these observations; and the evidence the gate checks
+    // citations against (every observation's was stored by the comparison). Read at once.
+    const [memory, known] = await Promise.all([memoryMatches(list), evidenceIds()]);
     // MODEL-012: observations whose outcome the gate fixes whatever a model says are not sent.
+    const fixedByGate = (o: Observation) => gateFixesOutcome({ observation: o, intent: ctx.intent, baseline: ctx.baseline, memory: memory.get(o.id) ?? null });
     const ask = list.filter((o) => {
-      const fixed = gateFixesOutcome({ observation: o, intent: ctx.intent, baseline: ctx.baseline, memory: memory.get(o.id) ?? null });
+      const fixed = fixedByGate(o);
       if (fixed) reasons.set(o.id, 'no_assessment_needed');
       return !fixed;
     });
-    if (deps.models.reasoning && ask.length) {
-      try {
-        // MODEL-007: batches run concurrently up to the per-role bound, each reserved and recorded on its own.
-        // VISUAL-008: no output of the vision model reaches the classifier.
-        const r = await proposeClassifications(
-          taskContext(deps.models.reasoning, 'classify', ctx.name, 'classify', ctx.span),
-          { observations: ask, intent: ctx.intent },
-          { concurrency: config.models.maxConcurrentCalls, hooksFor: (batch) => modelHooks(ctx.name + ':b' + batch, 'classify') },
-        );
-        await saveModelIo(r.io, ctx.d);
-        for (const p of r.proposals) proposals.set(p.observationId, p);
-        for (const [id, reason] of Object.entries(r.failures)) reasons.set(id, reason);
-        unassessed = r.failedObservationIds.length;
-        providerFailures = r.providerFailures;
-        const last = r.io.at(-1);
-        source = last ? { model: last.model, promptVersion: last.promptVersion } : { model: deps.models.reasoning.model, promptVersion: PROMPT_VERSIONS.classify };
-      } catch (error) {
-        if (!(error instanceof YomoraiError) || error.code !== 'model_unavailable') throw error;
-        unassessed = ask.length;
-      }
-    } else if (!deps.models.reasoning) unassessed = ask.length;
-
-    const known = await evidenceIds();
     const observationIds = new Set(list.map((o) => o.id));
+    const index = new Map(list.map((o, i) => [o.id, i]));
     const findingId = (i: number) => 'F-' + String(ctx.firstId + i).padStart(3, '0');
     const decideOne = (observation: Observation, link: VerifiedLink | null) => {
       const reason = reasons.get(observation.id);
@@ -1392,42 +1441,186 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
         link,
       });
     };
+    // Model I/O is stored beside the work that follows it, and the classification waits for every write before it
+    // returns: nothing that decides an outcome reads it.
+    const writes: Promise<unknown>[] = [];
+    const inBackground = (write: Promise<unknown>) => {
+      write.catch(() => {});
+      writes.push(write);
+    };
 
-    // CLASS-017, CLASS-018: deterministic links first; CLASS-020: then, only for what is still unlinked, one
-    // linker call per scenario, whose proposals count only once code verified them.
+    // CLASS-017, CLASS-018: deterministic links first; CLASS-020: then, only for what is still unlinked, one linker
+    // call per scenario, whose proposals count only once code verified them. Every link is within one scenario, so
+    // each scenario is linked on its own, as soon as the classification of its differences is in; calls for different
+    // scenarios share the role's bound (MODEL-007), started in scenario order when several are ready at once.
     const linker = ctx.link ? (deps.models.linker ?? null) : null;
-    const linked = ctx.link
-      ? await linkAndDecide({
-          observations: list,
-          ctx: {
-            intent: ctx.intent,
-            pullRequest: input.pr,
-            criticalRoutes: new Set(config.routes.include.filter((r) => r.critical).map((r) => r.path)),
-            // CLASS-020: a fork's description was written outside the repository; no model link is accepted for it.
-            sameRepository: !input.isFork,
+    const lanes = new Semaphore(Math.max(1, config.models.maxConcurrentCalls));
+    // BUDGET-002, MODEL-007: classification comes before the optional links. A linker call reserves only once every
+    // classification batch has made its first reservation (or the classification has ended), so a link never holds
+    // budget a batch then cannot get; which call wins a tight budget does not depend on which model answers first.
+    // With no more batches than the bound, every batch reserves at once and no link waits.
+    const batchCount = deps.models.reasoning ? Math.ceil(ask.length / CLASSIFY_BATCH) : 0;
+    const reservedBatches = new Set<number>();
+    let openLinks!: () => void;
+    const linksMayReserve = new Promise<void>((resolve) => (openLinks = resolve));
+    if (reservedBatches.size >= batchCount) openLinks();
+    const batchHooks = (batch: number): CallHooks => {
+      const hooks = modelHooks(ctx.name + ':b' + batch, 'classify');
+      return {
+        ...hooks,
+        reserve: async (e) => {
+          try {
+            return await hooks.reserve!(e);
+          } finally {
+            reservedBatches.add(batch);
+            if (reservedBatches.size >= batchCount) openLinks();
+          }
+        },
+      };
+    };
+    const linkContext = (name: string): TaskContext => {
+      const task = taskContext(linker!, 'intent_link', name, 'classify', ctx.span);
+      const hooks = task.hooks!;
+      return {
+        ...task,
+        hooks: {
+          ...hooks,
+          reserve: async (e) => {
+            await linksMayReserve;
+            return hooks.reserve!(e);
           },
-          decideOne: decideOne,
-          findingId: (o) => findingId(list.indexOf(o)),
-          linkable: (o) => !gateFixesOutcome({ observation: o, intent: ctx.intent, baseline: ctx.baseline, memory: memory.get(o.id) ?? null }),
-          concurrency: config.models.maxConcurrentCalls,
-          ...(linker
-            ? {
-                // Each call is reserved against the review budget before it is made (BUDGET-002) and recorded as
-                // call site `intent_link` (BUDGET-006); a call the budget cannot cover is not made.
-                propose: async (scenarioId: string, candidates: LinkCandidate[]): Promise<LinkCallResult> => {
-                  try {
-                    const r = await proposeIntentLinks(taskContext(linker, 'intent_link', 'intent_link:' + scenarioId, 'classify', ctx.span), { candidates, intent: ctx.intent });
-                    await saveModelIo([r.io], ctx.d);
-                    return { ok: true, proposals: r.value, model: r.io.model };
-                  } catch (error) {
-                    if (!(error instanceof YomoraiError) || !LINK_CALL_FAILURES.has(error.code)) throw error;
-                    log.warn('intent_link_skipped', { scenarioId, code: error.code });
-                    return { ok: false, code: error.code, message: error.message };
-                  }
-                },
-              }
-            : {}),
-        })
+        },
+      };
+    };
+    const linkCtx = {
+      intent: ctx.intent,
+      pullRequest: input.pr,
+      criticalRoutes: new Set(config.routes.include.filter((r) => r.critical).map((r) => r.path)),
+      // CLASS-020: a fork's description was written outside the repository; no model link is accepted for it.
+      sameRepository: !input.isFork,
+    };
+    /**
+     * CLASS-020: at most one call per scenario. The calls made, by scenario, with the differences they were about: a
+     * scenario linked again (see the `model_unavailable` case below) reuses its call's answer, and the differences that
+     * call was not about are recorded as an evidence gap, never asked about in a second call.
+     */
+    const calls = new Map<string, { about: Set<string>; result: Promise<LinkCallResult> }>();
+    const notAsked = new Map<string, { checkpoint: string; differences: number }>();
+    const propose = (scenarioId: string, candidates: LinkCandidate[]): Promise<LinkCallResult> => {
+      const made = calls.get(scenarioId);
+      if (made) {
+        const fresh = candidates.filter((c) => !made.about.has(c.findingId + '=' + c.observation.id));
+        if (fresh.length) notAsked.set(scenarioId, { checkpoint: fresh[0]!.observation.checkpoint, differences: fresh.length });
+        else notAsked.delete(scenarioId);
+        return made.result;
+      }
+      const result = lanes.run(() => proposeOnce('intent_link:' + scenarioId, scenarioId, candidates));
+      calls.set(scenarioId, { about: new Set(candidates.map((c) => c.findingId + '=' + c.observation.id)), result });
+      return result;
+    };
+    const proposeOnce = async (name: string, scenarioId: string, candidates: LinkCandidate[]): Promise<LinkCallResult> => {
+      try {
+        // Each call is reserved against the review budget before it is made (BUDGET-002) and recorded as call site
+        // `intent_link` (BUDGET-006); a call the budget cannot cover is not made.
+        const r = await proposeIntentLinks(linkContext(name), { candidates, intent: ctx.intent });
+        inBackground(saveModelIo([r.io], ctx.d, ctx.attempt + ':' + name));
+        return { ok: true, proposals: r.value, model: r.io.model };
+      } catch (error) {
+        if (!(error instanceof YomoraiError) || !LINK_CALL_FAILURES.has(error.code)) throw error;
+        log.warn('intent_link_skipped', { scenarioId, code: error.code });
+        return { ok: false, code: error.code, message: error.message };
+      }
+    };
+    const scenarioIds = [...new Set(list.map((o) => o.scenarioId))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const byScenario = new Map(scenarioIds.map((id) => [id, list.filter((o) => o.scenarioId === id)]));
+    const waitingFor = new Map(scenarioIds.map((id) => [id, ask.filter((o) => o.scenarioId === id).length]));
+    const linking = new Map<string, ReturnType<typeof linkAndDecide<ReturnType<typeof decideOne>>>>();
+    const linkReady = () => {
+      if (!ctx.link) return;
+      for (const id of scenarioIds) {
+        if (linking.has(id) || waitingFor.get(id)! > 0) continue;
+        const run = linkAndDecide({
+          observations: byScenario.get(id)!,
+          ctx: linkCtx,
+          decideOne,
+          findingId: (o) => findingId(index.get(o.id)!),
+          linkable: (o) => !fixedByGate(o),
+          ...(linker ? { propose } : {}),
+        });
+        run.catch(() => {});
+        linking.set(id, run);
+      }
+    };
+    const classified = (ids: readonly string[]) => {
+      for (const id of ids) {
+        const o = list[index.get(id)!]!;
+        waitingFor.set(o.scenarioId, waitingFor.get(o.scenarioId)! - 1);
+      }
+      linkReady();
+    };
+
+    try {
+      linkReady();
+      if (deps.models.reasoning && ask.length) {
+        try {
+          // MODEL-007: batches run concurrently up to the per-role bound, each reserved and recorded on its own.
+          // VISUAL-008: no output of the vision model reaches the classifier.
+          const r = await proposeClassifications(
+            taskContext(deps.models.reasoning, 'classify', ctx.name, 'classify', ctx.span),
+            { observations: ask, intent: ctx.intent },
+            {
+              concurrency: config.models.maxConcurrentCalls,
+              hooksFor: batchHooks,
+              // A batch's answer completes the classification of the scenarios it was the last one for.
+              onBatch: (b) => {
+                for (const p of b.proposals) proposals.set(p.observationId, p);
+                for (const id of b.failed) reasons.set(id, b.reason ?? 'invalid_model_output');
+                classified(b.observationIds);
+              },
+            },
+          ).finally(openLinks);
+          inBackground(saveModelIo(r.io, ctx.d, ctx.attempt + ':' + ctx.name));
+          for (const p of r.proposals) proposals.set(p.observationId, p);
+          for (const [id, reason] of Object.entries(r.failures)) reasons.set(id, reason);
+          unassessed = r.failedObservationIds.length;
+          providerFailures = r.providerFailures;
+          const last = r.io.at(-1);
+          source = last ? { model: last.model, promptVersion: last.promptVersion } : { model: deps.models.reasoning.model, promptVersion: PROMPT_VERSIONS.classify };
+        } catch (error) {
+          if (!(error instanceof YomoraiError) || error.code !== 'model_unavailable') throw error;
+          unassessed = ask.length;
+          // No batch's answer counts then, not even one that came in before; scenarios linked on such answers are
+          // linked again without them, on the answer of the call already made for them (CLASS-020: one call per
+          // scenario). A difference that call was not about is an evidence gap.
+          await Promise.allSettled(linking.values());
+          proposals.clear();
+          for (const o of ask) reasons.delete(o.id);
+          linking.clear();
+          for (const id of scenarioIds) waitingFor.set(id, 0);
+          linkReady();
+        }
+      } else if (!deps.models.reasoning) unassessed = ask.length;
+      // Whatever was not classified by a batch (no model, or none available) is decided without an assessment now.
+      classified(ask.filter((o) => waitingFor.get(o.scenarioId)! > 0).map((o) => o.id));
+    } catch (error) {
+      // The classification failed: nothing more is linked, and what already started settles before the stage fails.
+      openLinks();
+      await Promise.allSettled([...linking.values(), ...writes]);
+      throw error;
+    }
+
+    // Every scenario's links, and every model I/O write, settled; the first failure, in scenario order, fails the stage.
+    const parts = await Promise.allSettled([...linking.values()]);
+    const stored = await Promise.allSettled(writes);
+    for (const x of [...parts, ...stored]) if (x.status === 'rejected') throw x.reason;
+    // The scenarios' results in scenario order, as one call over every scenario gives them.
+    const linked = ctx.link
+      ? (() => {
+          const done = scenarioIds.map((id) => (parts[[...linking.keys()].indexOf(id)] as PromiseFulfilledResult<Awaited<ReturnType<typeof linkAndDecide<ReturnType<typeof decideOne>>>>>).value);
+          const decided = new Map<string, ReturnType<typeof decideOne>>();
+          done.forEach((part, k) => byScenario.get(scenarioIds[k]!)!.forEach((o, j) => decided.set(o.id, part.decisions[j]!)));
+          return { decisions: list.map((o) => decided.get(o.id)!), proposals: done.flatMap((part) => part.proposals), skipped: done.flatMap((part) => part.skipped) };
+        })()
       : null;
     const decisions = linked?.decisions ?? list.map((o) => decideOne(o, null));
     for (const p of linked?.proposals ?? []) if (!p.accepted) log.info('intent_link_refused', { scenarioId: p.scenarioId, findingId: p.findingId, reason: p.reason });
@@ -1439,6 +1632,20 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       checkpoint: x.checkpoint,
       reason: 'intent link proposal for ' + x.differences + ' difference(s) not made (' + x.code + '): ' + x.message,
     }));
+    // CLASS-020: so are the differences a scenario's one call was not about (its classification was withdrawn after
+    // the call was made); a call that failed is already one.
+    for (const id of scenarioIds) {
+      const x = notAsked.get(id);
+      if (!x || !(await calls.get(id)!.result).ok) continue;
+      gaps.push({
+        kind: 'model_io',
+        environment: 'preview',
+        scenarioId: id,
+        checkpoint: x.checkpoint,
+        reason:
+          'intent link proposal for ' + x.differences + ' difference(s) not made (model_unavailable): the classification was unavailable after this scenario was linked, and a scenario is linked once',
+      });
+    }
     // MODEL-016: differences the provider could not assess are an evidence gap, with the provider's error code.
     // CLASS-007: one gap per scenario and checkpoint the failed batch covers, so each is weighed against the
     // differences it actually concerns, not only the batch's first.
@@ -1490,8 +1697,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     if (!perf.observations.length) return { findings: [], unassessed: 0 };
     const stored = await deps.store.getPart?.(reviewId, 'classify', 'performance');
     if (stored) return stored.value as { findings: Finding[]; unassessed: number };
-    const intent = (await deps.store.get(reviewId, 'analyze_intent'))?.value as { intent: IntentRecord } | undefined;
-    const r = await classifyObservations(perf.observations, { name: 'classify:perf', firstId: before + 1, intent: intent!.intent, baseline: d.baseline, d });
+    const intent = (await results.get(reviewId, 'analyze_intent'))?.value as { intent: IntentRecord } | undefined;
+    const r = await classifyObservations(perf.observations, { name: 'classify:perf', firstId: before + 1, intent: intent!.intent, baseline: d.baseline, d, attempt: thisRun() });
     await deps.store.putPart?.(reviewId, 'classify', 'performance', r);
     return r;
   }
@@ -1509,6 +1716,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     findings: Finding[];
     unassessed: number;
     notes: (string | null)[];
+    /** CLASS-009: notes on the evidence that do not make the review partial. */
+    evidenceNotes?: string[];
     testCandidates: number;
     /** CLASS-020: every link a model proposed, with whether code verified it. */
     linkProposals?: IntentLinkProposalRecord[];
@@ -1543,6 +1752,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           (limited.size ? 'Limited to the load scenario: ' + [...limited].map(([route, why]) => route + ' (' + why + ')').join('; ') + '.' : 'No route was limited.'),
       );
     }
+    out.push(...(r.evidenceNotes ?? []));
     if (vision && vision !== 'pending' && vision.note) out.push(vision.note);
     return out;
   }
@@ -1680,10 +1890,13 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       ...(r.linkProposals?.length ? { intentLinkProposals: r.linkProposals } : {}),
       ...(modelCalls.size ? { modelCalls: [...modelCalls.values()] } : {}),
     };
-    if (perfPart?.findings.length || (vision && vision !== 'pending' && vision.descriptions.length)) await deps.store.saveFindings(reviewId, findings);
-    await deps.store.saveGaps(reviewId, report.evidenceGaps);
-    await deps.store.saveReport(report);
-    if (partial) await deps.coordinator.setPartial(reviewId);
+    // Independent records of the same report, written at once.
+    await allOf(
+      perfPart?.findings.length || (vision && vision !== 'pending' && vision.descriptions.length) ? deps.store.saveFindings(reviewId, findings) : Promise.resolve(),
+      deps.store.saveGaps(reviewId, report.evidenceGaps),
+      deps.store.saveReport(report),
+      partial ? deps.coordinator.setPartial(reviewId) : Promise.resolve(),
+    );
     return report;
   }
 
@@ -1730,7 +1943,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
    * store a second candidate for a scenario. Returns the number of candidates, or why the review stopped.
    */
   async function generateTestCandidates(findings: Finding[], runs: ScenarioRuns[], d: DeploymentsResult): Promise<number | { status: 'stopped'; reason: string }> {
-    const stored = await deps.store.get(reviewId, 'generate_tests');
+    const stored = await results.get(reviewId, 'generate_tests');
     if (stored) return (stored.value as { count?: number }).count ?? 0;
     if (!deps.generateTests) {
       await skipStage(host, reviewId, 'generate_tests', 'no test generator is configured');
@@ -1789,17 +2002,9 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     // deployment discovery. With sitemap discovery the known routes come from the preview, so it waits.
     type IntentCall = { ok: true; r: Awaited<ReturnType<typeof inferIntent>> } | { ok: false; error: unknown };
     let earlyIntent: Promise<IntentCall> | null = null;
-    // Not in a run that only measures performance (PERF-006): that step runs beside the intent stage and would call the model a second time.
-    if (
-      deps.models.reasoning &&
-      !config.routes.discover.includes('sitemap') &&
-      opts.until !== 'discover_deployments' &&
-      !opts.batch &&
-      !opts.performance &&
-      !(await deps.store.get(reviewId, 'analyze_intent'))
-    ) {
+    const startIntent = (): Promise<IntentCall> => {
       const first = analyzePullRequest({ pr: input.pr, files: input.files, routesConfig: config.routes });
-      earlyIntent = inferIntent(taskContext(deps.models.reasoning, 'intent', 'intent', 'analyze_intent', root), {
+      return inferIntent(taskContext(deps.models.reasoning!, 'intent', 'intent', 'analyze_intent', root), {
         pr: input.pr,
         knownRoutes: knownRoutes(
           config,
@@ -1810,6 +2015,50 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
         (r): IntentCall => ({ ok: true, r }),
         (error: unknown): IntentCall => ({ ok: false, error }),
       );
+    };
+    if (opts.intent) {
+      // MODEL-007: the intent step of a host that runs stages as separate steps. The answer is recorded as a part of
+      // the stage; model I/O is stored as evidence by the stage, once the deployments it belongs to are known.
+      if (!deps.models.reasoning || config.routes.discover.includes('sitemap') || !deps.store.putPart || !deps.store.getPart) return pause();
+      // LIFE-006, BUDGET-004: the call is made only while the review may go on (not cancelled, superseded or out of
+      // budget, and within its duration limit), checked beside the reads; the stage that uses the answer starts, and
+      // is recorded, as every stage is.
+      const [recorded, inferred, checkpoint] = await Promise.all([
+        results.get(reviewId, 'analyze_intent'),
+        deps.store.getPart(reviewId, 'analyze_intent', INTENT_PART),
+        deps.coordinator.checkpoint(reviewId),
+      ]);
+      if (recorded || inferred) return pause();
+      if (checkpoint.action !== 'continue' || deps.clock.now() > host.deadlineMs!) {
+        log.info('intent_call_not_started', { reason: checkpoint.action === 'continue' ? 'duration_limit' : checkpoint.reason });
+        return pause();
+      }
+      const t0 = deps.clock.now();
+      const call = await startIntent();
+      const durationMs = deps.clock.now() - t0;
+      deps.metrics?.duration('intent_call_ms', durationMs, { outcome: call.ok ? 'succeeded' : 'failed' });
+      log.info('intent_call_finished', { outcome: call.ok ? 'succeeded' : 'failed', durationMs, ...(call.ok ? {} : { errorCode: call.error instanceof YomoraiError ? call.error.code : 'internal' }) });
+      if (call.ok) await deps.store.putPart(reviewId, 'analyze_intent', INTENT_PART, { value: call.r.value, io: config.models.retention === 'none' ? null : call.r.io } satisfies InferredIntent);
+      else if (call.error instanceof YomoraiError && ADVISORY_FAILURES.includes(call.error.code))
+        await deps.store.putPart(reviewId, 'analyze_intent', INTENT_PART, { failed: { code: call.error.code, message: call.error.message } } satisfies InferredIntent);
+      // Any other failure is left to the stage, which makes the call again and fails as it would have.
+      return pause();
+    }
+    // Not in a run that only measures performance (PERF-006): that step runs beside the intent stage and would call the model a second time.
+    const [intentRecorded, inferredPart] =
+      deps.models.reasoning && !config.routes.discover.includes('sitemap') && opts.until !== 'discover_deployments' && !opts.batch && !opts.performance
+        ? await Promise.all([results.get(reviewId, 'analyze_intent'), deps.store.getPart?.(reviewId, 'analyze_intent', INTENT_PART) ?? null])
+        : [true, null];
+    if (!intentRecorded) {
+      // The answer of a host's intent step, if it recorded one; otherwise the call starts now, beside discovery.
+      const inferred = inferredPart?.value as InferredIntent | undefined;
+      earlyIntent = inferred
+        ? Promise.resolve(
+            'failed' in inferred
+              ? { ok: false, error: new YomoraiError(inferred.failed.code as YomoraiError['code'], inferred.failed.message) }
+              : { ok: true, r: { value: inferred.value, io: inferred.io as ModelIoRecord } },
+          )
+        : startIntent();
     }
 
     // 1. Deployments
@@ -1879,7 +2128,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     if (input.deployments) await deps.store.saveDeployments(reviewId, [d.production, d.preview]);
 
     // 2. Intent
-    const s2 = await runStage<{ intent: IntentRecord; routes: KnownRoute[]; note: string | null }>(host, reviewId, 'analyze_intent', async ({ span }) => {
+    const s2 = await runStage<{ intent: IntentRecord; routes: KnownRoute[]; note: string | null }>(host, reviewId, 'analyze_intent', async ({ attempt, span }) => {
       let sitemapPaths: string[] | undefined;
       if (config.routes.discover.includes('sitemap')) {
         try {
@@ -1908,7 +2157,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
                 knownRoutes: known.map((k) => k.path),
                 directRoutes: first.intent.affectedRoutes.filter((x) => x.impact === 'direct').map((x) => x.path),
               });
-          await saveModelIo([r.io], d);
+          // An answer recorded by the intent step without model I/O (retention `none`) has nothing to store.
+          if (r.io) await saveModelIo([r.io], d, 'analyze_intent:' + attempt + ':intent');
           analysis = analyzePullRequest({
             pr: input.pr,
             files: input.files,
@@ -2047,6 +2297,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       ignored: ReviewReport['ignoredRuntimeEvents'];
       masked: ReviewReport['maskedRegions'];
       diffMasks: Record<string, string>;
+      notes?: string[];
     }>(host, reviewId, 'compare', async () => {
       const results = await together(Promise.all(runs.map((run) => compared(run, d))));
       const observations = results.flatMap((r) => r.observations);
@@ -2062,6 +2313,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
         ignored: [...ignored.values()],
         masked: dedupeMasked(results.flatMap((r) => r.masked)),
         diffMasks: Object.assign({}, ...results.map((r) => r.diffMasks)) as Record<string, string>,
+        notes: [...new Set(results.flatMap((r) => r.notes ?? []))],
       };
     });
     if (s6.status !== 'succeeded') return finish(s6);
@@ -2083,10 +2335,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     if (visionSkip) await skipStage(host, reviewId, 'describe_visual', visionSkip);
     const describeVisuals = (): Promise<StageResult<VisionResult>> => {
       const model = deps.models.visual!;
-      visionTask ??= runStage<VisionResult>(host, reviewId, 'describe_visual', async ({ span }) => {
+      visionTask ??= runStage<VisionResult>(host, reviewId, 'describe_visual', async ({ attempt, span }) => {
         try {
-          const items: VisualItem[] = [];
-          const notRedactable: string[] = [];
           // VISUAL-007: the same difference seen by several scenarios (same route, viewport, kind, element and
           // region) is described once; its description is attached to each of them.
           const sameAs = new Map<string, string[]>();
@@ -2099,50 +2349,34 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
             else sameAs.set(first, [...(sameAs.get(first) ?? []), o.id]);
           }
           const representatives = new Set(firstOf.values());
-          for (const o of visualObs) {
-            if (!representatives.has(o.id)) continue;
-            const [prodId, prevId] = [o.productionEvidence[0], o.previewEvidence[0]];
-            const prevPng = await bytesOf(prevId);
-            if (!prevId || !prevPng) continue;
-            const prodPng = await bytesOf(prodId);
-            const scale = profiles[o.viewport]?.deviceScaleFactor ?? 1;
-            // MODEL-008: masked, selector-matched and secret-bearing regions are filled before any pixel is
-            // sent; an image whose regions cannot be determined from its own DOM snapshot is not sent.
-            const fills = async (evidence: string[]) => sensitiveBoxes(await domOf(evidence), config, redactor);
-            const prevFill = await fills(o.previewEvidence);
-            const prodFill = prodId && prodPng ? await fills(o.productionEvidence) : [];
-            if (prevFill === null || prodFill === null) {
-              notRedactable.push(o.id);
-              log.warn('image_not_redactable', { observationId: o.id });
-              continue;
-            }
-            items.push({
-              observation: o,
-              production: prodId && prodPng ? { evidenceId: prodId, png: cropPng(prodPng, o.region!, scale, { fill: prodFill }) } : null,
-              preview: { evidenceId: prevId, png: cropPng(prevPng, o.region!, scale, { fill: prevFill }) },
-              diff: null,
-            });
-          }
-          const skippedNote = notRedactable.length ? notRedactable.length + ' visual difference(s) were not described: image_not_redactable' : null;
-          if (!items.length) return { descriptions: [], rejected: 0, note: skippedNote };
           // VISUAL-007: one call per difference, up to the role's bound at once (MODEL-007), each reserved and
-          // recorded under its own key; a call that fails leaves only its own difference undescribed.
-          const described: (VisualDescription[] | string)[] = new Array(items.length);
-          let next = 0;
-          const lane = async () => {
-            while (next < items.length) {
-              const i = next++;
+          // recorded under its own key; a call that fails leaves only its own difference undescribed. Each
+          // difference is called as soon as its own crops are ready.
+          const { described, notRedactable } = await describeEach<VisualDescription[] | string>(
+            visualObs.filter((o) => representatives.has(o.id)),
+            {
+              store: deps.store,
+              blobs: deps.blobs,
+              scaleOf: (viewport) => profiles[viewport]?.deviceScaleFactor ?? 1,
+              // MODEL-008: masked, selector-matched and secret-bearing regions are filled before any pixel is
+              // sent; an image whose regions cannot be determined from its own DOM snapshot is not sent.
+              fills: (dom) => sensitiveBoxes(dom, config, redactor),
+            },
+            Math.max(1, config.models.maxConcurrentCalls),
+            async (item) => {
               try {
-                const r = await describeVisual(taskContext(model, 'visual', 'visual:' + items[i]!.observation.id, 'describe_visual', span), [items[i]!]);
-                await saveModelIo([r.io], d);
-                described[i] = r.value;
+                const r = await describeVisual(taskContext(model, 'visual', 'visual:' + item.observation.id, 'describe_visual', span), [item]);
+                await saveModelIo([r.io], d, 'describe_visual:' + attempt + ':visual:' + item.observation.id);
+                return r.value;
               } catch (error) {
                 if (!(error instanceof YomoraiError) || !ADVISORY_FAILURES.includes(error.code)) throw error;
-                described[i] = error.code;
+                return error.code;
               }
-            }
-          };
-          await Promise.all(Array.from({ length: Math.min(items.length, Math.max(1, config.models.maxConcurrentCalls)) }, lane));
+            },
+          );
+          for (const id of notRedactable) log.warn('image_not_redactable', { observationId: id });
+          const skippedNote = notRedactable.length ? notRedactable.length + ' visual difference(s) were not described: image_not_redactable' : null;
+          if (!described.length) return { descriptions: [], rejected: 0, note: skippedNote };
           const failed = described.filter((x): x is string => typeof x === 'string');
           // VISUAL-005: a description may cite only evidence that exists for this review.
           const own = described.flatMap((x) => (typeof x === 'string' ? [] : x));
@@ -2150,7 +2384,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           const checked = validVisualDescriptions(withCopies, new Set(visualObs.map((o) => o.id)), await evidenceIds());
           for (const x of checked.rejected) log.warn('invalid_model_output', { stage: 'describe_visual', reason: x.reason, observationId: x.description.observationId });
           // The deterministic visual results stand on their own (MODEL-002).
-          const failedNote = failed.length ? 'visual differences were not described by a model: ' + [...new Set(failed)].join(', ') + ' (' + failed.length + ' of ' + items.length + ')' : null;
+          const failedNote = failed.length ? 'visual differences were not described by a model: ' + [...new Set(failed)].join(', ') + ' (' + failed.length + ' of ' + described.length + ')' : null;
           return { descriptions: checked.valid, rejected: checked.rejected.length, note: [skippedNote, failedNote].filter(Boolean).join('; ') || null };
         } catch (error) {
           // VISUAL-008: whatever goes wrong here is a note on the report; it never fails or changes the verdict.
@@ -2168,7 +2402,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     /** The described result when it is ready, null when no description applies, 'pending' while it runs. */
     const visionNow = async (): Promise<VisionResult | VisionStop | 'pending' | null> => {
       if (visionSkip) return null;
-      const stored = await deps.store.get(reviewId, 'describe_visual');
+      const stored = await results.get(reviewId, 'describe_visual');
       if (stored) return (stored.value as { skipped?: boolean }).skipped ? null : (stored.value as VisionResult);
       if (!visionSettled) return 'pending';
       return visionSettled.status === 'succeeded' ? visionSettled.value : { stopped: visionSettled };
@@ -2180,15 +2414,25 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       return r && r.status !== 'succeeded' ? finish(r) : pause();
     }
 
+    // What the publication reads of earlier runs, read beside classification: nothing in this run writes it before it
+    // is used.
+    type VerdictRecord = { at: string; conclusion: ReviewReport['conclusion']; decisions: string[]; pending: boolean };
+    const verdictRead = deps.store.getPart ? deps.store.getPart(reviewId, 'publish', 'verdict') : Promise.resolve(null);
+    verdictRead.catch(() => {});
+
     // 9. Classification: a model proposes, the gate decides (CLASS-003)
-    const s9 = await runStage<ClassifyResult>(host, reviewId, 'classify', async ({ span }) => {
-      const r = await classifyObservations(observations, { name: 'classify', firstId: 1, span, intent, baseline: d.baseline, d, link: true });
+    const s9 = await runStage<ClassifyResult>(host, reviewId, 'classify', async ({ attempt, span }) => {
+      const r = await classifyObservations(observations, { name: 'classify', firstId: 1, span, intent, baseline: d.baseline, d, link: true, attempt: 'classify:' + attempt });
       await deps.store.saveFindings(reviewId, r.findings);
       return r;
     });
     if (s9.status !== 'succeeded') return finish(s9);
     if (opts.until === 'classify') return pause();
     const findings = s9.value.findings;
+    // TESTGEN-005: the test candidates another step generated, read at report time, once classification is done
+    // (another step may record them meanwhile), beside the report stage's own read.
+    const testsCount = results.get(reviewId, 'generate_tests').then((r) => (r?.value as { count?: number } | undefined)?.count ?? 0);
+    testsCount.catch(() => {});
 
     // 10. Report. Visual descriptions are attached if they are ready, and marked pending otherwise (GH-005).
     // Test candidates come after the publication (TESTGEN-005): the count is what a retried run already
@@ -2201,22 +2445,27 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       gaps: [...s6.value.gaps, ...(s9.value.gaps ?? [])],
       ignored: s6.value.ignored,
       masked: s6.value.masked,
+      evidenceNotes: s6.value.notes ?? [],
       findings,
       unassessed: s9.value.unassessed,
       linkProposals: s9.value.linkProposals ?? [],
       notes: [s2.value.note],
-      testCandidates: ((await deps.store.get(reviewId, 'generate_tests'))?.value as { count?: number } | undefined)?.count ?? 0,
+      testCandidates: 0,
     };
     const forReport = (v: Awaited<ReturnType<typeof visionNow>>): VisionResult | 'pending' | null => (v === 'pending' ? 'pending' : v && 'stopped' in v ? null : v);
     const perfPartOf = async (p: PerfResult | null) => (p ? performanceFindings(p, findings.length, d) : null);
-    const s11 = await runStage<ReviewReport>(host, reviewId, 'report', async () => buildReport(reportInput, perf, await perfPartOf(perf), forReport(await visionNow())));
+    const s11 = await runStage<ReviewReport>(host, reviewId, 'report', async () => {
+      const [perfPart, vision, tests] = await Promise.all([perfPartOf(perf), visionNow(), testsCount]);
+      reportInput.testCandidates = tests;
+      return buildReport(reportInput, perf, perfPart, forReport(vision));
+    });
     if (s11.status !== 'succeeded') return finish(s11);
+    reportInput.testCandidates = await testsCount;
     if (opts.until === 'report') return pause();
 
     // 11. Publication: only with the coordinator's permit, and only from here (LIFE-007, GH-003).
     let report = s11.value;
-    type VerdictRecord = { at: string; conclusion: ReviewReport['conclusion']; decisions: string[]; pending: boolean };
-    let verdict = (await deps.store.getPart?.(reviewId, 'publish', 'verdict'))?.value as VerdictRecord | undefined;
+    let verdict = (await verdictRead)?.value as VerdictRecord | undefined;
     if (!verdict) {
       if (report.categories.performance?.status === 'pending') {
         // PERF-006: everything else is ready, so the results so far are published now, on the same check run
@@ -2278,7 +2527,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     await deps.coordinator.stageFinished(reviewId, 'publish', { status: 'succeeded' });
     // TESTGEN-005: the review ends once its test candidates were generated, or their failure recorded. A host
     // running one stage per step ends it in whichever of the two steps comes last.
-    if (!(await deps.store.get(reviewId, 'generate_tests'))) return pause();
+    if (!(await results.get(reviewId, 'generate_tests'))) return pause();
     report = (await deps.store.getReport(reviewId)) ?? report;
     await deps.coordinator.complete(reviewId, { partial: report.partial });
     // CLASS-014: regions that keep varying by themselves are proposed as noise masks; nothing applies until
@@ -2340,6 +2589,25 @@ function dedupeGaps(gaps: EvidenceGap[]): EvidenceGap[] {
     const k = [g.kind, g.environment, g.scenarioId, g.checkpoint].join('|');
     return seen.has(k) ? false : Boolean(seen.add(k));
   });
+}
+
+/**
+ * CLASS-009: what the report says about third-party files: each served in two versions, and what it may account
+ * for (text in the fonts it serves, or nothing), and those an environment could not record by content.
+ */
+function thirdPartyNotes(vendor: readonly ThirdPartyDifference[], timing: Record<'production' | 'preview', ResourceTiming | null>): string[] {
+  const out = vendor.map((v) =>
+    v.families.length
+      ? `Production and preview were served different versions of ${v.resource}, a third-party file serving the font ${v.families.join(', ')}; pixel differences on text set in it, and nothing else, are put down to it (cause third_party_resource).`
+      : `Production and preview were served different versions of ${v.resource}, a third-party ${v.kind === 'font' ? 'font no recorded font style sheet names' : 'style sheet that is not font faces only'}; no difference is put down to it.`,
+  );
+  for (const env of ['production', 'preview'] as const) {
+    const d = timing[env]?.thirdPartyDropped;
+    if (!d || d.unreadable + d.overLimit === 0) continue;
+    const parts = [d.unreadable ? d.unreadable + ' could not be read' : '', d.overLimit ? d.overLimit + ' were past the first 50 by URL' : ''].filter(Boolean);
+    out.push(`${d.unreadable + d.overLimit} third-party style sheet(s) or font(s) in ${env} were not recorded by content (${parts.join(', ')}); no difference is put down to them.`);
+  }
+  return out;
 }
 
 function dedupeMasked(masked: ReviewReport['maskedRegions']): ReviewReport['maskedRegions'] {

@@ -15,6 +15,7 @@ import {
   prepareReview,
   probeDeployments,
   runPreparedBatch,
+  runPreparedIntent,
   runPreparedPerformance,
   runPreparedUntil,
   runPreparedVision,
@@ -29,6 +30,7 @@ import {
 } from './review-run.ts';
 import { finishReview, runReviewSteps, stageModelSignal, type StepRuntime } from './review-steps.ts';
 import { browserLimitOf } from './browser-slots.ts';
+import { placedStub } from './placement.ts';
 import { closeReviewBrowsers, preparedConfig, withEnginePorts, type AgentRpc, type LedgerRpc, type PortsContext } from './engine-ports.ts';
 
 /**
@@ -39,6 +41,8 @@ import { closeReviewBrowsers, preparedConfig, withEnginePorts, type AgentRpc, ty
  *   prepare                 read configuration from the default branch, the pull request,
  *                           its changed files and the head commit's source; store them as
  *                           one object and return only its key
+ *   intent:infer            the intent model call, from the pull request alone, beside the
+ *                           probes and discovery (MODEL-007)
  *   deployments:probe:<n>   are the deployments ready? Between probes the Workflow sleeps
  *                           durably (`deployments:wait:<n>`); no step waits
  *   stage:<name>            engine stages; stages with nothing to wait for between them share
@@ -53,7 +57,8 @@ import { closeReviewBrowsers, preparedConfig, withEnginePorts, type AgentRpc, ty
  *                           (`exec:w2:<batch>:<n>`); the rest once every visit has run
  *                           (`exec:w2:all:<n>`)
  *   browsers:release        once every batch has run: close the review's browser sessions and
- *                           meter their time as billed (BROWSER-018, BUDGET-011)
+ *                           meter their time as billed (BROWSER-018, BUDGET-011), beside the
+ *                           stages that follow; test candidates and `finish` wait for it
  *   finish                  close what browsers the review still has (test-candidate self-checks),
  *                           release what it still holds in the ledger, drop the prepared input,
  *                           and show the final state on the check run when the review ended
@@ -71,7 +76,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
     const { reviewId, repository, installationId } = event.payload;
     const env = this.env;
     const agent = this.agent as unknown as AgentRpc;
-    const ledger = env.LEDGER.get(env.LEDGER.idFromName(installationId)) as unknown as LedgerRpc;
+    const ledger = (await placedStub(env, env.LEDGER, installationId)) as unknown as LedgerRpc;
     const logger = loggerOf(env, { component: 'review-workflow', reviewId, repository });
     // An operator self-test review (selftest-review.ts) never reads from or publishes to GitHub.
     const selftest = event.payload.selftest ?? null;
@@ -91,7 +96,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
      * connection use that object's isolate and memory, not this instance's, whose steps share one isolate.
      */
     const runBatchIsolated = async (runners: NonNullable<Env['BATCH_RUNNER']>, name: string, scenarios: Scenario[]) => {
-      const runner = runners.get(runners.idFromName(reviewId + ':' + name));
+      const runner = await placedStub(env, runners, reviewId + ':' + name);
       const r = await runner.runBatch({ reviewId, repository, installationId, selftest: Boolean(selftest), inputKey: prepared.ok ? prepared.inputKey : '', name, scenarios });
       if (!r.ok) throw new NonRetryableError(r.message, r.code);
       return { derived: r.derived, ranDerived: r.ranDerived };
@@ -163,10 +168,11 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
         runUntil: (stage) => withPorts('stage:' + stage, (ports) => runPreparedUntil(ports, inputs, inputKey, stage, stageModelSignal())),
         runPerformance: () => withPorts('stage:measure_performance', (ports) => runPreparedPerformance(ports, inputs, inputKey)),
         runVision: () => withPorts('stage:describe_visual', (ports) => runPreparedVision(ports, inputs, inputKey, stageModelSignal())),
+        runIntent: () => withPorts('intent:infer', (ports) => runPreparedIntent(ports, inputs, inputKey, stageModelSignal())),
         planned: () =>
-          withPorts('plan', async (ports) => {
-            const { scenarios, config } = await plannedScenarios(ports, inputs, inputKey);
-            return { scenarios, maxScenarios: config.budgets.limits.maxScenarios, maxDerivedPerRoute: config.budgets.limits.maxDerivedPerRoute };
+          withPorts('stage:plan_scenarios', async (ports) => {
+            const { scenarios, config, status, reason } = await plannedScenarios(ports, inputs, inputKey, stageModelSignal());
+            return { scenarios, maxScenarios: config.budgets.limits.maxScenarios, maxDerivedPerRoute: config.budgets.limits.maxDerivedPerRoute, status, ...(reason ? { reason } : {}) };
           }),
         runBatch: (name, scenarios) =>
           env.BATCH_RUNNER ? runBatchIsolated(env.BATCH_RUNNER, name, scenarios) : withPorts('exec:' + name, (ports) => runPreparedBatch(ports, inputs, inputKey, scenarios, 'batch:' + name)),
