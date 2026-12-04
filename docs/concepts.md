@@ -228,6 +228,53 @@ An intent item is accepted for an observation only when every one of these holds
   element (the element's test id, id or tag), and its quote is the author's
   own words (title, description or labels), not only code of the diff. An
   invariant naming the route always wins.
+- it **covers this difference**, as code can check it, not only its route
+  and category (CLASS-023):
+  - the observed element is within the item's targets
+    (`intent_ref_element_not_covered`). Targets are the components the
+    author's text or the diff gave the item; a model's component list is not
+    one. A design-token or global-style item (the diff's stylesheet item, or
+    a quote naming a token, a theme or a stylesheet) reaches every element.
+    Otherwise a component must share a word with the element's identity: its
+    recorded component, the selector's test id, id or tag, or the id, test id
+    and class names the page gives it. Common aliases count (`btn` for
+    button, `nav` for navigation, `modal` for dialog, `cta` for button); a
+    BEM or CSS-modules class keeps its block (`brand__sub` is `brand`), and
+    Tailwind-style utilities (`px-4`, `md:flex`) name nothing;
+  - for a style-property difference (colour, spacing, border radius,
+    typography) or any accessibility difference, the author's own words state
+    that property class (`intent_ref_property_not_stated:<class>`). The
+    vocabulary is fixed and broad: stems such as `colo(u)r*`, `dark*`,
+    `bright*`, `pad*`, `tight*`, `round*`, `font*`, `bold*`, `accessib*`,
+    colour names ("teal", "navy"), phrases ("breathing room", "screen
+    reader"), size words ("bigger", "narrower": spacing and typography) and
+    restyle words ("restyle", "redesign", "refresh", "visual update": colour,
+    typography, spacing and shape). The words come from the description
+    block, title or label holding the item's quote; for an item that quotes
+    only the diff, from anything the author wrote, commit messages included.
+    A negation counts only within its clause, three words before the word
+    ("no colour changes") or "unchanged" just after it, so "No functional
+    changes; colours updated" states colour. A model's paraphrase never
+    counts. Layout shifts, size changes, added or removed elements and text
+    changes have no property class.
+
+  When the cited item is grounded and in scope but code cannot verify that it
+  covers the difference, that is an evidence gap, not a verdict: the
+  difference is `inconclusive` (`intent_coverage_unverified`) and its action
+  asks the author to name the element or describe the property ("e.g.
+  'colour', 'darker' or a hex value"). Yomorai reads the title, the
+  description, the labels and the commit messages, not linked issues. A
+  difference is `unintended_change` only when no grounded, in-scope item was
+  cited for it.
+
+  Example: a pull request titled "Use icon for dialog close button", whose
+  description lists `src/styles/tokens.css` as a "token touch-up", lightens
+  the muted text colour on every page. A model citing the design-token item,
+  the title, or the dialog icon item to call the colour change of the brand
+  subtitle intended gets `inconclusive` with a question, never
+  `intended_change`: nothing the author wrote mentions a colour. "Update
+  brand colour to teal" with a token change makes the links', navigation's
+  and footer's colour changes intended.
 
 Consequences:
 

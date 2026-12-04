@@ -3,8 +3,8 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 269
-critical: 88
+count: 270
+critical: 89
 requirements:
   - id: AUDIT-001
     title: Audited events
@@ -1866,6 +1866,36 @@ requirements:
       - "3.1"
       - "3.2"
       - "4.3"
+  - id: CLASS-023
+    title: Intent coverage
+    capability: finding-classification
+    critical: true
+    statement: "An intent reference SHALL make a difference intended only when code verifies the cited item covers it: the element is within the components the author or diff gave the item (any element for a token or global-style item), and a colour, spacing, shape, typography or accessibility difference has its class stated in the author's text. A grounded, in-scope item whose coverage is unverified SHALL leave the difference inconclusive, asking the author to describe it."
+    spec: openspec/changes/review-speed-and-hardening/specs/finding-classification/spec.md
+    acceptance:
+      - An undescribed token change
+      - A described property change
+      - A token change in loose words
+      - Another property or another element
+      - No grounded, in-scope item
+      - Negation in its clause
+      - Where the author's words are read
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLASS-023]"
+      - kind: model
+        where: formal/classification/Classification.tla
+        ref: IntendedNeedsVerifiedCoverage, GapNotUnintended
+      - kind: property
+        where: verification/model-based/
+        ref: "[CLASS-023]"
+    tasks:
+      - "1.14"
   - id: GH-001
     title: Check run per reviewed SHA
     capability: github-reporting

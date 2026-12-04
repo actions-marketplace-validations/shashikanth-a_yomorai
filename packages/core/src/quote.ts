@@ -27,6 +27,11 @@ export interface PullRequestText {
   body: string;
   labels?: readonly string[];
   files: readonly { path: string; patch?: string | undefined }[];
+  /**
+   * The pull request's commit messages, when fetched (bounded). They never ground a quote (INTENT-007); they
+   * count only as the author's words stating a property class for an item quoting the diff (CLASS-023).
+   */
+  commitMessages?: readonly string[] | undefined;
 }
 
 /** `author`: title, visible description or a label. `diff`: a changed file path or added patch lines. */
@@ -114,6 +119,11 @@ export function addedRuns(patch: string): string[] {
   }
   if (current.length) runs.push(current.join('\n'));
   return runs;
+}
+
+/** The author's blocks as a reader sees them, not normalised: the title, each visible block of the description, each label. */
+export function authorTextBlocks(pr: Pick<PullRequestText, 'title' | 'body' | 'labels'>): string[] {
+  return [pr.title, ...descriptionBlocks(pr.body), ...(pr.labels ?? [])].filter((t) => t.trim() !== '');
 }
 
 /** Every block of the pull request a quote may come from, normalised, with its origin. */

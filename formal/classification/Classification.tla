@@ -2,7 +2,7 @@
 (***************************************************************************)
 (* Evidence-constrained classification of one finding.                     *)
 (* Requirements: CLASS-003, CLASS-004, CLASS-005, CLASS-009, CLASS-011,    *)
-(* CLASS-012, CLASS-013, CLASS-015, INTENT-007, PERF-004.                  *)
+(* CLASS-012, CLASS-013, CLASS-015, CLASS-023, INTENT-007, PERF-004.       *)
 (* The model's proposal is untrusted: it may be any label, with any        *)
 (* stated confidence and any proposed severity. The gate decides from      *)
 (* recorded evidence facts. All combinations of evidence facts are         *)
@@ -23,10 +23,17 @@
 (*  BugInvariant  any grounded, scoped item overrides an invariant that    *)
 (*                names no route (specificity ignored).                    *)
 (*  BugSeverity   the model's proposed severity raise is applied.          *)
+(*  BugCoverage   a grounded, scoped item is accepted for any difference   *)
+(*                on its route and category: the element need not be in    *)
+(*                its targets, nor the property class in the author's      *)
+(*                words.                                                   *)
+(*  BugGap        a grounded, in-scope item whose coverage code cannot     *)
+(*                verify leaves the difference unintended instead of       *)
+(*                inconclusive (a gap reported as a fail).                 *)
 (***************************************************************************)
 EXTENDS Naturals
 
-CONSTANTS Bug, BugConfidence, BugIntent, BugQuote, BugInvariant, BugSeverity
+CONSTANTS Bug, BugConfidence, BugIntent, BugQuote, BugInvariant, BugSeverity, BugCoverage, BugGap
 
 VARIABLES complete,    \* comparable evidence exists for both environments
           enough,      \* evidence completeness reaches minCompletenessForHigh
@@ -35,6 +42,8 @@ VARIABLES complete,    \* comparable evidence exists for both environments
           quote,       \* where the item's quote occurs (INTENT-007), see Quotes
           inv,         \* the strongest invariant of the intent covering this difference, see Invs
           element,     \* the item names a component matching the observed element
+          inTargets,   \* the observed element is within the item's targets (or it names none)
+          propStated,  \* not a style or accessibility change, or the author's words state its class
           envCause,    \* a deterministic environmental cause is recorded
           hint,        \* the deterministic severity hint
           comparable,  \* performance metric measured comparably in both
@@ -46,9 +55,9 @@ VARIABLES complete,    \* comparable evidence exists for both environments
           conf,        \* the published confidence, relative to minConfidenceForHigh
           perf         \* the performance verdict
 
-vars == <<complete, enough, detFail, itemScope, quote, inv, element, envCause, hint, comparable,
+vars == <<complete, enough, detFail, itemScope, quote, inv, element, inTargets, propStated, envCause, hint, comparable,
           proposal, propConf, propRaise, label, severity, conf, perf>>
-facts == <<complete, enough, detFail, itemScope, quote, inv, element, envCause, hint, comparable>>
+facts == <<complete, enough, detFail, itemScope, quote, inv, element, inTargets, propStated, envCause, hint, comparable>>
 
 Labels == {"intended_change", "confirmed_regression", "unintended_change",
            "environmental_difference", "inconclusive"}
@@ -85,6 +94,9 @@ Init == /\ complete \in BOOLEAN
         /\ quote \in Quotes
         /\ inv \in Invs
         /\ element \in BOOLEAN
+        /\ inTargets \in BOOLEAN
+        /\ element => inTargets     \* a component matching the element is a target
+        /\ propStated \in BOOLEAN
         /\ envCause \in BOOLEAN
         /\ hint \in {"medium", "high"}
         /\ comparable \in BOOLEAN
@@ -114,20 +126,35 @@ NotContradicted ==
     ELSE \/ inv \in {"none", "ungrounded"}
          \/ inv = "broad" /\ itemScope = "explicit" /\ quote = "author" /\ element
 
+\* CLASS-023: code verifies the item covers this very difference.
+Covers == BugCoverage \/ (inTargets /\ propStated)
+
 \* CLASS-013 / INTENT-007: the cited item justifies the change.
 IntentAccepted ==
-    IF BugIntent THEN proposal = "intended_change" /\ intentRef /\ NotContradicted
+    IF BugIntent THEN proposal = "intended_change" /\ intentRef /\ NotContradicted /\ Covers
     ELSE /\ proposal = "intended_change"
          /\ grounded
          /\ \/ itemScope = "explicit"
             \/ itemScope = "partial" /\ ~detFail
          /\ NotContradicted
+         /\ Covers
+
+\* CLASS-023: the cited item is grounded, in scope and not contradicted, but code
+\* cannot verify that it covers this difference: an evidence gap.
+CoverageGap ==
+    /\ ~BugGap
+    /\ proposal = "intended_change"
+    /\ grounded
+    /\ itemScope \in {"partial", "explicit"}
+    /\ NotContradicted
+    /\ ~Covers
 
 Decide ==
     IF ~complete THEN "inconclusive"
     ELSE IF envCause THEN "environmental_difference"
     ELSE IF IntentAccepted THEN "intended_change"
     ELSE IF detFail THEN "confirmed_regression"
+    ELSE IF CoverageGap THEN "inconclusive"
     ELSE IF proposal = "inconclusive" THEN "inconclusive"
     ELSE "unintended_change"
 
@@ -203,6 +230,23 @@ InvariantRespected ==
     label = "intended_change" =>
         \/ inv \in {"none", "ungrounded"}
         \/ inv = "broad" /\ itemScope = "explicit" /\ quote = "author" /\ element
+
+\* CLASS-023: no difference is intended on a model's word alone: code
+\* verified that the cited item covers it (element within the item's targets,
+\* property class stated in the author's words).
+IntendedNeedsVerifiedCoverage ==
+    label = "intended_change" => inTargets /\ propStated
+
+\* CLASS-023, rule 5 of AGENTS.md: what code could not verify is a gap. A
+\* grounded, in-scope, uncontradicted item cited for a difference that is not a
+\* deterministic failure never leaves it unintended.
+GapNotUnintended ==
+    (/\ label = "unintended_change"
+     /\ proposal = "intended_change")
+    => ~(/\ quote \in {"diff", "author"}
+         /\ itemScope \in {"partial", "explicit"}
+         /\ \/ inv \in {"none", "ungrounded"}
+            \/ inv = "broad" /\ itemScope = "explicit" /\ quote = "author" /\ element)
 
 \* CLASS-015: a published severity above the deterministic hint never comes
 \* from a model.

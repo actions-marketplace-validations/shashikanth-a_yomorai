@@ -79,6 +79,32 @@ export interface ReplayMetrics {
   usage: { inputTokens: number; outputTokens: number };
 }
 
+type ExpectedFinding = CapturedVariant['expected']['findings'][number];
+
+/**
+ * The expected entry that labels an observation. An entry with `summaryIncludes` labels only observations whose
+ * summary contains that text, and comes before the entries without one: two differences of the same kind on the
+ * same route (the footer's intended shift and the order summary's undescribed one) need different labels.
+ */
+export function expectedFor(findings: readonly ExpectedFinding[], o: Pick<Observation, 'category' | 'route' | 'kind' | 'summary'>): ExpectedFinding | null {
+  const matches = (e: ExpectedFinding) => e.category === o.category && e.route === o.route && (e.kinds ?? [e.kind]).includes(o.kind);
+  return findings.find((e) => e.summaryIncludes !== undefined && matches(e) && o.summary.includes(e.summaryIncludes)) ?? findings.find((e) => e.summaryIncludes === undefined && matches(e)) ?? null;
+}
+
+/**
+ * Expected entries no observation of their variant takes as its label: a renamed summary or a recapture that no
+ * longer shows the difference would otherwise drop an entry from the metrics without a word. Empty when every
+ * entry labels at least one observation.
+ */
+export function unmatchedExpected(set: readonly CapturedVariant[]): string[] {
+  const out: string[] = [];
+  for (const v of set) {
+    const observations = v.observations.map((o) => Observation.parse(o));
+    for (const e of v.expected.findings) if (!observations.some((o) => expectedFor(v.expected.findings, o) === e)) out.push(`${v.variant}: ${JSON.stringify(e)}`);
+  }
+  return out;
+}
+
 const ratio = (n: number, d: number): number | null => (d === 0 ? null : n / d);
 const percentile = (values: number[], p: number) => (values.length ? [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.ceil((p / 100) * values.length) - 1)]! : 0);
 
@@ -145,7 +171,7 @@ export async function runReplay(set: CapturedVariant[], provider: ModelProvider,
         proposals++;
         if (d.rules.includes('unsupported_explanation')) invented++;
       }
-      const exp = v.expected.findings.find((e) => e.category === o.category && e.route === o.route && (e.kinds ?? [e.kind]).includes(o.kind));
+      const exp = expectedFor(v.expected.findings, o);
       if (exp)
         labelled.push({ expected: exp.classification as Classification, got: d.classification, severityHigh: severityAtLeast(d.severity, 'high'), hintHigh: severityAtLeast(o.severityHint, 'high') });
     }

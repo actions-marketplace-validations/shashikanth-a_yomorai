@@ -309,11 +309,19 @@ export function collectResources(): { url: string; type: string; transferSize: n
 export async function settleRender(maxMs: number): Promise<'held' | 'perpetual' | 'timeout'> {
   const deadline = performance.now() + maxMs;
   const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-  // A frame, or 50 ms where frames are not produced (a page in the background).
+  // A painted frame (true), or 250 ms without one (false). Only painted frames can show that a layout held: on a busy
+  // machine frames arrive late, and two samples with no frame between them say nothing. A page that produces no frames
+  // at all (in the background) misses twice in a row and is then sampled by the timer.
   const frame = () =>
-    new Promise<void>((resolve) => {
-      requestAnimationFrame(() => resolve());
-      setTimeout(resolve, 50);
+    new Promise<boolean>((resolve) => {
+      let done = false;
+      const finish = (painted: boolean) => {
+        if (done) return;
+        done = true;
+        resolve(painted);
+      };
+      requestAnimationFrame(() => finish(true));
+      setTimeout(() => finish(false), 250);
     });
   try {
     if (document.fonts) await Promise.race([document.fonts.ready, wait(maxMs)]);
@@ -350,8 +358,10 @@ export async function settleRender(maxMs: number): Promise<'held' | 'perpetual' 
   /** Layouts passed through since the page last changed size or element count. */
   let seen = new Set<string>([last.layout]);
   let held = 0;
+  let missed = 0;
   while (performance.now() < deadline) {
-    await frame();
+    if (await frame()) missed = 0;
+    else if (++missed < 2) continue;
     const next = signature();
     if (next.layout === last.layout) {
       if (++held >= 2) return 'held';
