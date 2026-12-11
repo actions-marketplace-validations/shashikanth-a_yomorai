@@ -20,7 +20,7 @@
     "@astrojs/starlight": "0.43.2",
     "astro": "^7.4.14",
     "gsap": "^3.15.1",
-    "preact": "^11.2.0",
+    "preact": "^11.3.0",
     "three": "^0.187.0"
   },
   "devDependencies": {
