@@ -95,7 +95,7 @@ runs:
     # Local mode only: the configuration, from the default branch of the base repository. Never the pull request's head.
     - name: Fetch the configuration from the default branch
       if: inputs.mode == 'local'
-      uses: actions/checkout@v7
+      uses: actions/checkout@v7.0.1
       with:
         repository: ${{ github.repository }}
         ref: ${{ github.event.repository.default_branch }}
